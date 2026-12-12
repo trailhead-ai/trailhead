@@ -198,6 +198,24 @@ directory is a git work tree: a run is found through `--repo`, and the records t
                       `security` when only the audit reported). recheck-security-prepare says `run` or `skip` for the
                       audit. recheck-check settles Phases 3 and 4 when every re-run reviewer is clean and otherwise
                       returns `findings` for an ask: it never decides a finding or dispatches a second fix.
+    flow-out          records what the build found, once Phases 1 to 4 are ticked (else `end-phases-unfinished`): settles each
+                      spec follow-up entry still folded into the parent (`done` when a done child names it, otherwise back
+                      to `open`; a settle that fails is listed in field `entries-failed` and does not hold the run), writes
+                      the test-value lessons when the parent carries a findings section, writes one `- Carry-forward:` line
+                      in the End Phases note, and ticks Phase 5 with the boundary label in the same write. It ticks no
+                      Flow-out checklist item: the area-profile, assumption and lesson judgments are not done by a script
+                      step. A second run with Phase 5 ticked writes nothing. Outcomes `recorded`, `refused`.
+    close             the close gates, then the one write that sets the parent `done`: every child terminal, every Flow-out
+                      item ticked, every enumerated state with a `## State` section in the `craft/design-doc` file (the
+                      label fails closed), the criterion observations through observation_gate.py, and no entry still
+                      folded into the parent. A failing gate is `refused` with its reason-code and a remedy naming what is
+                      missing, and writes nothing. The write carries Phase 6, the run-total row and the Measurement tally
+                      in its diff and the branch and phase-boundary labels; the gate job directories of the run are removed
+                      after it. The outcome is `unshipped`: fields `parent` (task/<name>), `branch`, `head` and `report`
+                      (one line each: the phase lines, the test-value line with the lesson counts, the push line, metrics).
+                      The engine end reads the last result file, so close is the last script step and offers the
+                      `/portage:pull_request create` hand-off; nothing is pushed here. A parent already `done` returns the
+                      stored result and writes nothing.
 
 REASON_CODES names every reason-code a refusal can carry; the step file routes the outcome, and a stop says the
 reason. A script that could not run, or a run opened for another parent, is a failed step: stderr gets
@@ -270,6 +288,8 @@ OUTCOMES = {
     "recheck-prepare": ("correctness", "security", "refused"),
     "recheck-security-prepare": ("run", "skip", "refused"),
     "recheck-check": ("settled", "findings", "refused"),
+    "flow-out": ("recorded", "refused"),
+    "close": ("unshipped", "refused"),
 }
 PASS_BUDGET = 30
 PICK_ITEM_LIMIT = 100
@@ -340,6 +360,9 @@ REASON_CODES = {
     "recheck-prepare": (),
     "recheck-security-prepare": (),
     "recheck-check": ("phase-write-failed",),
+    "flow-out": ("end-phases-unfinished", "phase-write-failed"),
+    "close": ("not-closable", "end-phases-unfinished", "children-unfinished", "flow-out-unticked", "state-coverage",
+              "design-doc-label", "observation-gate", "followups-unsettled", "close-write-failed"),
 }
 RESULT_FILES = {step: f"{step}-result.json" for step in OUTCOMES}
 DESIGN_LABEL = "craft/design-doc"
@@ -1352,6 +1375,23 @@ END_REMEDIES = {
     "phase-write-failed": "lore could not write the phase tick twice; fix the cause, then run execute again: it "
                           "resumes at the first unticked phase",
     "diff-failed": "git could not diff the change against its base; fix the repository, then run execute again",
+    "end-phases-unfinished": "a phase through 4 is not ticked; run execute again: it resumes at the first unticked phase",
+    "not-closable": "only an in-progress parent can be closed; look at the record's status, then run execute again",
+    "children-unfinished": "finish, drop or supersede each child task named, then run execute again: it resumes at "
+                           "the close",
+    "flow-out-unticked": "do the work of each unticked Flow-out item (update the touched area profiles, capture the "
+                         "assumptions, decisions and follow-ups) and tick it by hand, then run execute again: it "
+                         "resumes at the close",
+    "state-coverage": "add each missing State section to the design doc and commit it, then run execute again: it "
+                      "resumes at the close",
+    "design-doc-label": "commit the design doc by hand and record its repository-relative path as the "
+                        "craft/design-doc label, then run execute again: it resumes at the close",
+    "observation-gate": "record the missing criterion observations (and the operator attestation of a manual check) on "
+                        "the parent, then run execute again: it resumes at the close",
+    "followups-unsettled": "settle each entry still folded into the parent (found_work.py entry), then run execute "
+                           "again: it resumes at the close",
+    "close-write-failed": "lore could not write the close twice; fix the cause, then run execute again: it resumes at "
+                          "the close",
 }
 
 
@@ -2146,6 +2186,410 @@ def _round_accept(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
     return _round_settle(runner, run, name, "findings accepted by the operator")
 
 
+# -- flow-out and close ---------------------------------------------------------------------------------------------
+
+CARRY_PREFIX = "- Carry-forward:"
+FLOW_OUT_HEADING = re.compile(r"^## Flow-out[ \t]*$", re.MULTILINE)
+UNTICKED_ITEM = re.compile(r"^\s*- \[ \] (.+?)\s*$")
+STATE_HEADING = re.compile(r"^## State — (.+?)[ \t]*$", re.MULTILINE)
+STATES_HEADING = "## Enumerated states"
+TALLY_HEADING = "## Measurement tally"
+TOTAL_COLUMNS = ("Run total", "Tasks", "Dispatches", "Dispatches/task", "Wall clock", "Lessons", "Retrieval")
+ENTRY_ID = re.compile(r"^F[1-9][0-9]*$")
+SEVERE = ("critical", "important")
+OBSERVATION_TIMEOUT = 60
+
+
+def _command(main_fn, argv: list[str], stdin: str | None = None, **kwargs) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main_fn(argv, stdin=stdin, **kwargs)
+    return code, out.getvalue(), err.getvalue()
+
+
+def _folded_listing(runner, spec: str, name: str, vault: str) -> tuple[list[tuple[str, bool]] | None, str]:
+    """([(entry id, whether a done child names it)] of the entries folded into the parent, the listing text); None
+    when the listing failed."""
+    code, out, _ = _command(found_work.main, ["entries", "--spec", spec, "--folded-into", f"task/{name}",
+                                              "--vault", vault], runner=runner)
+    if code != 0:
+        return None, out
+    found, current = [], None
+    for line in out.splitlines():
+        if ENTRY_ID.fullmatch(line):
+            current = [line, False]
+            found.append(current)
+        elif current is not None and line.startswith("  named-by: ") and "(done)" in line:
+            current[1] = True
+    return [(i, built) for i, built in found], out
+
+
+def _transition(runner, kind: str, name: str, spec: str, vault: str, ids: list[str], reason: str) -> tuple[bool, str]:
+    doc = {"transition": kind, "parent": f"task/{name}", "spec": spec, "entries": ids, "reason": reason}
+    code, out, _ = _command(found_work.main, ["entry", "--session", "build", "--vault", vault], json.dumps(doc),
+                            runner=runner)
+    retry = next((ln for ln in out.splitlines() if ln.startswith("retry:")), "")
+    return code == 0, retry
+
+
+def _settle_entries(runner, read, name: str, spec: str) -> dict[str, list[str]]:
+    listed, _ = _folded_listing(runner, spec, name, read.vault)
+    if listed is None:
+        return {"entries-failed": ["listing"]}
+    built = [i for i, yes in listed if yes]
+    rest = [i for i, yes in listed if not yes]
+    fields: dict[str, list[str]] = {}
+    for kind, ids, reason, key in (("done", built, "built by a done child of the plan", "entries-done"),
+                                   ("reopen", rest, "no done child of the plan built it", "entries-reopened")):
+        if not ids:
+            continue
+        ok, retry = _transition(runner, kind, name, spec, read.vault, ids, reason)
+        fields.setdefault(key if ok else "entries-failed", []).extend(ids)
+        if not ok and retry:
+            fields.setdefault("entries-retry", []).append(gap_task.scrubbed(retry, 400))
+    return fields
+
+
+def _write_lessons(runner, run: slice_steps.Run, read, name: str, target: str) -> str:
+    if not any(ln.strip() == test_value.FINDINGS_HEADING for ln in read.body.splitlines()):
+        return "none"
+    record = run.root / "flow-out-record.md"
+    record.write_text(read.body, encoding="utf-8")
+    code, out, err = _tv(["lessons", "write", "--record", str(record), "--task", f"task/{name}", "--vault",
+                          read.vault, "--repo", target], lore=runner)
+    printed = next((ln.removeprefix("lessons-written: ") for ln in out.splitlines()
+                    if ln.startswith("lessons-written: ")), "")
+    if code != 0 or not printed:
+        return "refused"
+    if printed.isdigit():
+        return printed
+    return "write-failed"
+
+
+def _carry(body: str, text: str) -> str:
+    lines, start, end = _end_lines(body)
+    found = next((i for i in range(start + 1, end) if lines[i].startswith(CARRY_PREFIX)), None) \
+        if start is not None else None
+    if found is None:
+        return _insert_end(body, [text])
+    lines[found] = text
+    return "\n".join(lines) + "\n"
+
+
+def _flow_out(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
+    target = _target(run)
+    read = _read(runner, name)
+    phases = _phases(read.body)
+    if not all(phases.get(k, (False, ""))[0] for k in ("1", "2", "2.5", "3", "4")):
+        return _end_refused("end-phases-unfinished")
+    if phases.get("5", (False, ""))[0]:
+        return "recorded", {"resumed": ["Phase 5 was ticked by an earlier run"]}
+    spec = _spec_of(read)
+    fields = _settle_entries(runner, read, name, spec) if spec else {}
+    written = _write_lessons(runner, run, read, name, target)
+    claim = _stored(run, "claim")
+    carry = (f"{CARRY_PREFIX} executor-lessons {(claim.get('executor-lessons') or ['error'])[0]} "
+             f"{(claim.get('executor-lessons-count') or ['0'])[0]}; "
+             f"test-value-lessons {(claim.get('test-value-lessons') or ['failed'])[0]}; test-value-written {written}")
+    parts = [f"{label} {','.join(fields[key])}" for key, label in (("entries-done", "done"),
+             ("entries-reopened", "reopened"), ("entries-failed", "failed")) if key in fields]
+    note = "; ".join(parts) or ("no entries folded" if spec else "no spec link")
+    refused = _tick(runner, name, lambda r: _carry(_set_phase(r.body, "5", True, note), carry),
+                    boundary=_head(target))
+    return refused or ("recorded", {**fields, "written": [written]})
+
+
+def _closed_again(run: slice_steps.Run, name: str) -> tuple[str, dict]:
+    try:
+        stored = _stored(run, "close")
+    except StepFailed:
+        stored = None
+    if stored and stored.get("parent") == [f"task/{name}"]:
+        return "unshipped", stored
+    return "unshipped", {"parent": [f"task/{name}"], "report": [f"task/{name} is already done; nothing was written"]}
+
+
+def _close_refused(code: str, detail: str) -> tuple[str, dict]:
+    return "refused", {"reason-code": [code], "remedy": [f"{detail} {END_REMEDIES[code]}"]}
+
+
+def _unticked(body: str) -> list[str]:
+    found = FLOW_OUT_HEADING.search(body)
+    if found is None:
+        return []
+    rest = body[found.end():]
+    nxt = re.search(r"^## ", rest, re.MULTILINE)
+    section = rest[:nxt.start()] if nxt else rest
+    return [m.group(1) for m in map(UNTICKED_ITEM.match, section.splitlines()) if m]
+
+
+def _enumerated_states(body: str) -> list[str]:
+    states: list[str] = []
+    for line in sp._section_text(body, STATES_HEADING).splitlines():
+        if line.startswith("- "):
+            states.append(line[2:].strip())
+        elif states or line.strip():
+            break
+    return states
+
+
+def _doc_text(target: str, label) -> tuple[str | None, str]:
+    """(the design doc's text, why it could not be read) for the `craft/design-doc` label, held to the same safe
+    shape the preflight uses and to a path inside the target repository."""
+    if not isinstance(label, str) or not SAFE_REF.fullmatch(label) or label.startswith("/") \
+            or ".." in label.split("/"):
+        return None, "the craft/design-doc label is missing or not a safe repository-relative path."
+    root = Path(target).resolve()
+    first, _, rest = label.partition("/")
+    for candidate in (label, rest if first == root.name else ""):
+        path = (root / candidate).resolve() if candidate else None
+        if path is not None and path.is_relative_to(root) and path.is_file():
+            return path.read_text(encoding="utf-8", errors="replace"), ""
+    return None, f"the design doc {label} is not a file in {root.name}."
+
+
+def _state_gate(read, target: str) -> tuple[dict | None, tuple[str, dict] | None]:
+    """(the report fields, a refusal) of the state-coverage gate."""
+    wanted = _enumerated_states(read.body)
+    if not wanted:
+        return None, None
+    doc, why = _doc_text(target, gather._labels(read.sidecar).get(DESIGN_LABEL))
+    if doc is None:
+        return None, _close_refused("design-doc-label", why)
+    have = [m.strip() for m in STATE_HEADING.findall(doc)]
+    missing = [w for w in wanted if w not in have]
+    if missing:
+        return None, _close_refused("state-coverage", f"The design doc has no `## State — <name>` section for: "
+                                    f"{', '.join(gap_task.scrubbed(m, 80) for m in missing)}.")
+    return {"parent": len(wanted), "doc": len(have), "missing": 0}, None
+
+
+def _observation_gate(body: str) -> tuple[str | None, tuple[str, dict] | None]:
+    try:
+        done = subprocess.run([sys.executable, str(_SCRIPT_DIR / "observation_gate.py")], input=body, text=True,
+                              capture_output=True, timeout=OBSERVATION_TIMEOUT, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None, _close_refused("observation-gate", "The observation gate could not run.")
+    if done.returncode == 0:
+        return done.stdout, None
+    said = next((ln.removeprefix("observation-gate: reason: ") for ln in done.stderr.splitlines()
+                 if ln.startswith("observation-gate: reason: ")), "")
+    code = next((ln.removeprefix("observation-gate: reason-code: ") for ln in done.stderr.splitlines()
+                 if ln.startswith("observation-gate: reason-code: ")), "")
+    return None, _close_refused("observation-gate", gap_task.scrubbed(
+        f"The observation gate refused the close: {said or 'no reason given'}{f' ({code})' if code else ''}.", 400))
+
+
+def _observation_line(out: str) -> str:
+    lines = out.splitlines()
+    covered = lines[0].removeprefix("covers: ").split(", ") if lines and lines[0] != "covers: none" else []
+    observed = [c for c in covered if any(ln.startswith(f"{c}: ") for ln in lines[1:])]
+    return f"criterion-observations: covered {len(covered)}, observed {len(observed)}, missing {len(covered) - len(observed)}"
+
+
+def _children_gate(runner, read, name: str) -> tuple[str, dict] | None:
+    open_children = [r[1] for r in _graph(runner, read.vault, name)[1:] if r[2] not in TERMINAL]
+    if open_children:
+        return _close_refused("children-unfinished", f"Child tasks still open: {', '.join(open_children)}.")
+    return None
+
+
+def _followups_gate(runner, read, name: str, spec: str | None, noted: str) -> tuple[str, dict] | None:
+    if spec is None:
+        return None
+    listed, _ = _folded_listing(runner, spec, name, read.vault)
+    failed = re.search(r"failed ([^;]+)", noted)
+    held = set(failed.group(1).split(",")) if failed else set()
+    left = [i for i, _ in (listed or []) if i not in held]
+    if left:
+        return _close_refused("followups-unsettled", f"Entries still folded into the parent: {', '.join(left)}.")
+    return None
+
+
+def _found_work_report(runner, name: str) -> tuple[list[str], list[str]]:
+    """(the needs-the-operator lines, the decision sentences) of `found_work.py report --parent`."""
+    code, out, _ = _command(found_work.main, ["report", "--parent", f"task/{name}", "--session", "build"],
+                            runner=runner)
+    if code != 0:
+        return [f"The decision log could not be read: run found_work.py report --parent task/{name}."], []
+    lines = out.rstrip("\n").splitlines()
+    cut = max((i for i, ln in enumerate(lines) if not ln.strip()), default=-1)
+    return lines[:cut], lines[cut + 1:]
+
+
+def _test_value_line(body: str, note: str) -> str:
+    state = note.rpartition("; ")[2].strip()
+    if state.startswith("off"):
+        return "test-value review off" + state.removeprefix("off")
+    if state == "found-nothing":
+        return "reviewed, nothing found"
+    if state == "rolled-back":
+        return "resolutions refused and rolled back"
+    if state.startswith("did-not-run"):
+        return f"test-value review did not run{state.removeprefix('did-not-run')}"
+    if state != "ran":
+        return state or "no tests changed"
+    rows = [[c.strip() for c in ln.strip().strip("|").split("|")] for ln in body.splitlines() if ln.startswith("| ")]
+    mine = [r for r in rows if len(r) == len(test_value.FINDINGS_COLUMNS) and r[1] == test_value.SOURCE_REVIEWER]
+    counts = {k: sum(1 for r in mine if r[5] == k) for k in ("collapsed", "rewritten", "kept")}
+    deletes = sum(1 for r in mine if r[3] == "delete")
+    return (f"{len(mine)} findings: {counts['collapsed']} collapsed, {counts['rewritten']} rewritten, "
+            f"{counts['kept']} kept; {deletes} of them delete verdicts")
+
+
+def _lessons_words(note_line: str, claim: dict) -> str:
+    written = re.search(r"test-value-written (\S+)", note_line)
+    loaded = (claim.get("test-value-lessons") or ["failed"])[0]
+    w = written.group(1) if written else "none"
+    shown_w = {"none": "0", "refused": "refused", "write-failed": "write-failed"}.get(w, w)
+    if loaded == "failed":
+        shown_l = "not loaded: search failed"
+    else:
+        shown_l = f"{loaded} loaded"
+    return f"lessons: {shown_w} written, {shown_l}"
+
+
+def _table_after(body: str, heading: str, add: list[str]) -> str:
+    lines = body.rstrip("\n").split("\n") if body else []
+    start = next((i for i, ln in enumerate(lines) if ln.strip() == heading), None)
+    if start is None:
+        return "\n".join([*lines, "", heading, "", *add]) + "\n"
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    table = [i for i in range(start + 1, end) if lines[i].startswith("|")]
+    at = table[-1] + 1 if table else end
+    return "\n".join([*lines[:at], "", *add, *lines[at:]]) + "\n"
+
+
+def _metrics(body: str, run: slice_steps.Run, clock, claim: dict, written: str) -> tuple[list[str], str]:
+    rows = []
+    for ln in body.splitlines():
+        cells = [c.strip() for c in ln.strip().strip("|").split("|")] if ln.startswith("|") else []
+        if len(cells) == len(METRICS_COLUMNS) and cells[2].isdigit():
+            rows.append(cells)
+    dispatches = sum(int(r[2]) for r in rows)
+    started = [events.parse_time(e["time"]) for e in run.state.events if slice_steps._kind(e) == "worker-started"]
+    minutes = max(int((clock() - min(started)).total_seconds()) // 60, 0) if started else 0
+    per = f"{dispatches / len(rows):.2f}" if rows else "0.00"
+    outcome = (claim.get("executor-lessons") or ["error"])[0]
+    retrieval = f"{outcome} {(claim.get('executor-lessons-count') or ['0'])[0]}" if outcome == "loaded" else outcome
+    lessons = {"none": "0"}.get(written, written)
+    total = _row("Run total", str(len(rows)), str(dispatches), per, f"{minutes}m", lessons, retrieval)
+    line = (f"metrics: {len(rows)} tasks, {dispatches} dispatches ({per}/task), {minutes}m wall clock, "
+            f"{lessons} lessons written, {retrieval} lessons consumed (executor lessons: {outcome})")
+    return [_row(*TOTAL_COLUMNS), _row(*["---"] * len(TOTAL_COLUMNS)), total], line
+
+
+def _findings_tally(run: slice_steps.Run) -> list[str]:
+    lines = []
+    for step in ("correctness", "recheck-correctness"):
+        found = slice_steps.latest_attempt(run, step)
+        for f in (_findings_of(found[0]) or []) if found else []:
+            if str(f.get("severity", "")).lower() in SEVERE:
+                lines.append(f"- {f['severity']} ({step}): {gap_task.scrubbed(f['title'], 120)} — local or "
+                             "cross-task and plan section: not classified by the engine")
+    return lines or ["- no Critical or Important correctness finding was reported"]
+
+
+def _phase_words(phases: dict, key: str, label: str, fallback: str = "ticked") -> str:
+    note = phases.get(key, (False, ""))[1]
+    note = re.sub(r"^pre-simplify [0-9a-f]+;? ?", "", note) if key == "2" else note
+    return f"{label}: {gap_task.scrubbed(note or fallback, 200)}"
+
+
+def _report_lines(runner, run, name, phases, body, claim, gate_note, state_fields, observed, metrics_line, tally,
+                  noted, branch) -> list[str]:
+    operator, decisions = ([], [])
+    if _spec_of_body(runner, name) is not None:
+        operator, decisions = _found_work_report(runner, name)
+    failed = re.search(r"failed ([^;]+)", noted)
+    if failed:
+        operator = [f"Needs the operator: entries {failed.group(1)} folded into the parent were not settled; run "
+                    "found_work.py entries --folded-into and settle each by hand.", *operator]
+    try:
+        gates = json.loads((run.root / GATE_TALLY).read_text(encoding="utf-8"))
+        gate = f"gate: green at {phases['1'][1].removeprefix('head ')[:7]}; full gates: {int(gates['gates'])}, queued {int(gates['queued'])} minutes"
+    except (OSError, ValueError, KeyError, TypeError):
+        gate = _phase_words(phases, "1", "gate", "green")
+    state = ("state-coverage: parent {parent}, doc {doc}, missing {missing}".format(**state_fields)
+             if state_fields else "state-coverage: no enumerated states")
+    lines = [
+        gate,
+        _phase_words(phases, "2", "simplify", "no changes"),
+        f"test-value: {_test_value_line(body, phases['2.5'][1])}; {_lessons_words(gate_note, claim)}",
+        _phase_words(phases, "3", "correctness"),
+        _phase_words(phases, "4", "security"),
+        state,
+        observed,
+        f"push: nothing pushed here; task branch {branch} is published by the pull request hand-off",
+        metrics_line,
+        f"measurement tally: {len(tally)} line(s) recorded in the parent",
+    ]
+    head = [*operator, ""] if operator else [f"Closed task/{name}; the branch {branch} is not pushed yet."]
+    tail = ["", *decisions] if decisions else []
+    return [gap_task.scrubbed(ln, 600) if ln else "" for ln in [*head, *lines, *tail]]
+
+
+def _spec_of_body(runner, name: str) -> str | None:
+    return _spec_of(_read(runner, name))
+
+
+def _close(runner, run: slice_steps.Run, name: str, clock) -> tuple[str, dict]:
+    target = _target(run)
+    read = _read(runner, name)
+    status = read.sidecar.get("status")
+    if status == "done":
+        return _closed_again(run, name)
+    if status != "in-progress":
+        return _end_refused("not-closable")
+    phases = _phases(read.body)
+    if not all(phases.get(k, (False, ""))[0] for k in ("1", "2", "2.5", "3", "4", "5")):
+        return _end_refused("end-phases-unfinished")
+    spec = _spec_of(read)
+    noted = phases["5"][1]
+    open_items = _unticked(read.body)
+    refusal = _children_gate(runner, read, name)
+    if refusal is None and open_items:
+        refusal = _close_refused("flow-out-unticked", f"Unticked Flow-out items: {'; '.join(open_items)}.")
+    state_fields = None
+    if refusal is None:
+        state_fields, refusal = _state_gate(read, target)
+    observed = ""
+    if refusal is None:
+        out, refusal = _observation_gate(read.body)
+        observed = _observation_line(out or "")
+    refusal = refusal or _followups_gate(runner, read, name, spec, noted)
+    if refusal:
+        return refusal
+    claim = _stored(run, "claim")
+    carry = next((ln for ln in read.body.splitlines() if ln.startswith(CARRY_PREFIX)), "")
+    written = (re.search(r"test-value-written (\S+)", carry) or [None, "none"])[1]
+    total_rows, metrics_line = _metrics(read.body, run, clock, claim, written)
+    tally = _findings_tally(run)
+    head, branch = _head(target), name
+
+    def edit(body: str) -> str:
+        body = _set_phase(body, "6", True, "closed")
+        body = _table_after(body, METRICS_HEADING, total_rows)
+        return body.rstrip("\n") + f"\n\n{TALLY_HEADING}\n\n" + "\n".join(tally) + "\n"
+
+    new = edit(read.body)
+    done = runner(["record", "update", f"task/{name}", "--vault", read.vault, "--status", "done", "--diff",
+                   "--label", f"craft/branch={branch}", "--label", f"{BOUNDARY_LABEL}={head}"],
+                  _diff(read.body, new))
+    if done.returncode != 0:
+        return _close_refused("close-write-failed", f"lore said: {gap_task.scrubbed(done.stderr or '', 200)}.")
+    shutil.rmtree(run.root / "gate-jobs", ignore_errors=True)
+    report = _report_lines(runner, run, name, phases, read.body, claim, carry, state_fields, observed, metrics_line,
+                           tally, noted, branch)
+    return "unshipped", {"parent": [f"task/{name}"], "branch": [branch], "head": [head], "report": report}
+
+
+FLOW_STEPS = {
+    "flow-out": lambda runner, run, name, now: _flow_out(runner, run, name),
+    "close": lambda runner, run, name, now: _close(runner, run, name, _clock(now)),
+}
+
+
 END_STEPS = {
     "end-begin": lambda runner, run, name, base: _end_begin(runner, run, name, base),
     "gate-check": lambda runner, run, name, base: _gate_check(runner, run, name, "gate"),
@@ -2205,6 +2649,8 @@ def main(argv: list[str], *, runner=None, env=None, git=None, now=None, hostname
             outcome, fields = _claim(runner, run, name, a.repo, env, camp, a.base)
         elif a.step in LOOP_STEPS:
             outcome, fields = LOOP_STEPS[a.step](runner, run, name, budget or PASS_BUDGET, now)
+        elif a.step in FLOW_STEPS:
+            outcome, fields = FLOW_STEPS[a.step](runner, run, name, now)
         elif a.step in END_STEPS:
             outcome, fields = END_STEPS[a.step](runner, run, name, a.base)
         else:

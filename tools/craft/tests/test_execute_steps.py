@@ -2313,3 +2313,291 @@ def test_the_review_brief_names_the_real_scoped_test_command_the_gate_re_runs(wo
     brief = kept(engine, "review-brief.md")
     section = brief.split("## The scoped test command", 1)[1]
     assert expected in section
+
+
+# -- flow-out and close ---------------------------------------------------------------------------------------------
+
+def close_steps(after="ended", pause=False):
+    def script(name, outcomes):
+        return {"name": name, "kind": "script", "script": "execute_steps.py", "outcomes": outcomes}
+
+    steps = [s for s in end_steps() if s["name"] != "flow-out"]
+    steps += [script("flow-out", {"recorded": "pause" if pause else "close", "refused": "stopped"}),
+              script("close", {"unshipped": after, "refused": "stopped"}),
+              {"name": after, "kind": "end"} if after == "ended"
+              else {"name": after, "kind": "ask", "outcomes": {"stop": "stopped"}}]
+    if pause:
+        steps.append({"name": "pause", "kind": "ask", "outcomes": {"confirm": "close", "stop": "stopped"}})
+    return steps
+
+
+def close_world(world, lore, tmp_path, after="ended", pause=False, **kwargs):
+    engine = end_world(world, lore, tmp_path, **kwargs)
+    engine.use({"ritual": "execute", "steps": close_steps(after, pause)})
+    return engine
+
+
+FLOW_OUT_DONE = ("\n## Flow-out\n\n- [x] Touched area/subsystem profiles updated with what changed\n"
+                 "- [x] New decisions / lessons / follow-ups surfaced during the build recorded\n")
+FLOW_OUT_OPEN = FLOW_OUT_DONE.replace("[x] Touched", "[ ] Touched")
+STATES = "\n## Enumerated states\n\n- alpha\n- beta\n"
+OBSERVED = ("\n**Covers:** AC1\n\n## Criterion observations\n\n"
+            "- **AC1** — automated-assertion — tests/test_x.py::test_one\n")
+DESIGN_DOC = ("docs/design/a.md", "# Design\n\n## State — alpha\n\ntext\n\n## State — beta\n\ntext\n")
+
+
+def labelled(lore, label):
+    done = lore(["record", "update", f"task/{PLAN}", "--label", label])
+    assert done.returncode == 0, done.stderr
+
+
+def sidecar_of(lore, name=PLAN):
+    return json.loads(lore(["record", "show", "--json", f"task/{name}"]).stdout)["sidecar"]
+
+
+def test_a_passing_close_ends_with_the_parent_done_the_result_unshipped_and_the_end_naming_the_pull_request_handoff(
+        world, lore, tmp_path):
+    engine = close_world(world, lore, tmp_path, body=BODY + STATES + OBSERVED + FLOW_OUT_DONE,
+                         work=(("src/feature.py", "x = 1\n"), DESIGN_DOC))
+    labelled(lore, f"craft/design-doc={DESIGN_DOC[0]}")
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("end", "ended")
+    assert (action["parent"], action["handoff"]) == (f"task/{PLAN}", "/portage:pull_request create")
+    stored = kept(engine, "close-result.json")
+    assert (stored["outcome"], stored["fields"]["parent"]) == ("unshipped", [f"task/{PLAN}"])
+    assert status_of(lore, PLAN) == "done"
+    labels = sidecar_of(lore)["labels"]
+    assert labels["craft/branch"] == PLAN and labels["craft/phase-boundary"] == git(world.repo, "rev-parse", "HEAD")
+    body = body_of(lore, PLAN)
+    assert phase_lines(lore)["5"][0] and phase_lines(lore)["6"][0]
+    assert "| Run total | Tasks | Dispatches |" in body and "## Measurement tally" in body
+
+
+def refused_close(engine, lore, code, *words):
+    action = drive_end(engine)
+    assert (action["action"], action["step"]) == ("end", "stopped")
+    assert code in action["message"] and all(w in action["message"] for w in words), action["message"]
+    assert action["handoff"] is None
+    assert kept(engine, "close-result.json")["fields"]["reason-code"] == [code]
+    assert status_of(lore, PLAN) == "in-progress" and not phase_lines(lore)["6"][0]
+
+
+def test_a_design_doc_missing_an_enumerated_state_ends_the_run_with_the_gate_reason_and_the_parent_not_done(
+        world, lore, tmp_path):
+    doc = (DESIGN_DOC[0], DESIGN_DOC[1].split("## State — beta")[0])
+    engine = close_world(world, lore, tmp_path, body=BODY + STATES + FLOW_OUT_DONE,
+                         work=(("src/feature.py", "x = 1\n"), doc))
+    labelled(lore, f"craft/design-doc={DESIGN_DOC[0]}")
+
+    refused_close(engine, lore, "state-coverage", "beta")
+
+
+@pytest.mark.parametrize("label", ["", "craft/design-doc=/etc/passwd", "craft/design-doc=docs/../../x.md",
+                                   "craft/design-doc=docs/design/none.md"],
+                         ids=["no-label", "absolute", "traversal", "no-such-file"])
+def test_a_parent_with_enumerated_states_and_no_usable_design_doc_label_fails_the_gate_closed(
+        world, lore, tmp_path, label):
+    engine = close_world(world, lore, tmp_path, body=BODY + STATES + FLOW_OUT_DONE)
+    if label:
+        labelled(lore, label)
+
+    refused_close(engine, lore, "design-doc-label")
+
+
+def test_a_design_doc_label_with_a_dot_dot_segment_is_refused_even_when_it_resolves_to_a_file_in_the_repository(
+        world, lore, tmp_path):
+    engine = close_world(world, lore, tmp_path, body=BODY + STATES + FLOW_OUT_DONE,
+                         work=(("src/feature.py", "x = 1\n"), DESIGN_DOC))
+    labelled(lore, "craft/design-doc=docs/other/../design/a.md")
+
+    refused_close(engine, lore, "design-doc-label")
+
+
+def test_a_design_doc_label_that_is_a_symlink_to_a_file_outside_the_repository_is_refused(world, lore, tmp_path):
+    engine = close_world(world, lore, tmp_path, body=BODY + STATES + FLOW_OUT_DONE)
+    outside = tmp_path / "outside.md"
+    outside.write_text(DESIGN_DOC[1])
+    (world.repo / "docs").mkdir(exist_ok=True)
+    (world.repo / "docs" / "linked.md").symlink_to(outside)
+    git(world.repo, "add", ".")
+    git(world.repo, "-c", "commit.gpgsign=false", "commit", "-qm", "link the design doc")
+    labelled(lore, "craft/design-doc=docs/linked.md")
+
+    refused_close(engine, lore, "design-doc-label")
+
+
+def test_a_covered_criterion_with_no_observation_ends_the_run_naming_it_and_the_parent_not_done(
+        world, lore, tmp_path):
+    engine = close_world(world, lore, tmp_path, body=BODY + "\n**Covers:** AC1\n" + FLOW_OUT_DONE)
+
+    refused_close(engine, lore, "observation-gate", "AC1")
+
+
+def test_a_child_task_still_open_ends_the_run_naming_it_and_the_parent_not_done(world, lore, tmp_path):
+    engine = close_world(world, lore, tmp_path, kids=("done", "ready"), body=BODY + FLOW_OUT_DONE)
+
+    refused_close(engine, lore, "children-unfinished", kid(2))
+
+
+def test_an_unticked_flow_out_checklist_ends_the_run_naming_the_item_and_the_parent_not_done(
+        world, lore, tmp_path):
+    engine = close_world(world, lore, tmp_path, body=BODY + FLOW_OUT_OPEN)
+
+    refused_close(engine, lore, "flow-out-unticked", "Touched area/subsystem profiles")
+
+
+def test_a_run_closed_twice_writes_nothing_the_second_time_and_keeps_the_report(world, lore, tmp_path):
+    engine = close_world(world, lore, tmp_path, after="hold", body=BODY + FLOW_OUT_DONE)
+    assert drive_end(engine)["step"] == "hold"
+    first = kept(engine, "close-result.json")
+    before = lore(["record", "show", "--json", f"task/{PLAN}"]).stdout
+    counting = Counting(lore)
+
+    code = execute_steps.main(["--repo", str(world.repo), "--run", world.run, "--step", "close", "--spec", PLAN,
+                               "--vault", str(world.vault)], runner=counting, env=world.env)
+
+    assert code == 0 and world.capsys.readouterr().out.splitlines()[-1] == json.dumps({"outcome": "unshipped"})
+    assert [c for c in counting.calls if c[:2] == ["record", "update"]] == []
+    assert lore(["record", "show", "--json", f"task/{PLAN}"]).stdout == before
+    again = json.loads((engine.run_root() / "close-result.json").read_text())
+    assert again["fields"]["parent"] == first["fields"]["parent"] and again["fields"]["report"] == first["fields"]["report"]
+
+
+def report_of(engine):
+    return drive_end(engine)["report"].splitlines()
+
+
+def test_the_completion_report_names_each_phase_the_test_value_line_and_the_lesson_load_outcome(
+        world, lore, tmp_path):
+    engine = close_world(world, lore, tmp_path, body=BODY + FLOW_OUT_DONE)
+
+    report = report_of(engine)
+
+    claim = kept(engine, "claim-result.json")["fields"]
+    assert any(ln.startswith("test-value: no tests changed; lessons: 0 written, ") for ln in report)
+    assert f"executor lessons: {claim['executor-lessons'][0]}" in " ".join(report)
+    for phase in ("gate:", "simplify:", "correctness:", "security:", "push:", "metrics:"):
+        assert any(ln.startswith(phase) for ln in report), phase
+
+
+@pytest.mark.parametrize("carry, loaded, words", [
+    ("- Carry-forward: test-value-written 2", "3", "lessons: 2 written, 3 loaded"),
+    ("- Carry-forward: test-value-written none", "0", "lessons: 0 written, 0 loaded"),
+    ("- Carry-forward: test-value-written write-failed", "failed", "lessons: write-failed written, not loaded: search failed"),
+])
+def test_the_lesson_words_of_the_completion_report_say_how_many_were_written_and_how_many_loaded(
+        carry, loaded, words):
+    assert execute_steps._lessons_words(carry, {"test-value-lessons": [loaded]}) == words
+
+
+def test_the_completion_report_says_a_reviewer_that_found_nothing_reviewed_and_found_nothing(world, lore, tmp_path):
+    engine = close_world(world, lore, tmp_path, body=BODY + FLOW_OUT_DONE, work=TESTED)
+    engine.phases.full["test-value-review"] = '```json\n{"findings": []}\n```\n'
+
+    report = report_of(engine)
+
+    assert any(ln.startswith("test-value: reviewed, nothing found; lessons: ") for ln in report)
+
+
+def test_the_close_removes_the_gate_job_directories_of_the_run(world, lore, tmp_path):
+    engine = close_world(world, lore, tmp_path, after="hold", body=BODY + FLOW_OUT_DONE)
+
+    drive_end(engine)
+
+    assert not (engine.run_root() / "gate-jobs").exists()
+
+
+def folded_entry(number, title):
+    return (f"- **F{number}.** {title}\n  - status: folded into task/{PLAN}\n  - what: a helper is duplicated\n"
+            f"  - where: `a.py`\n  - found: while building the first slice\n")
+
+
+def entries_world(world, lore, tmp_path):
+    seed_spec(lore, SPEC, spec_body(followups=folded_entry(1, "Built entry") + folded_entry(2, "Unbuilt entry")))
+    engine = close_world(world, lore, tmp_path, after="hold", kids=("ready", "ready"), body=BODY + FLOW_OUT_DONE,
+                         spec=SPEC_ID)
+    done = lore(["record", "update", f"task/{kid(1)}"], f"**Delivers:** Resolves {SPEC_ID}#F1: Built entry\n")
+    assert done.returncode == 0, done.stderr
+    for i in (1, 2):
+        assert lore(["record", "update", f"task/{kid(i)}", "--status", "done"]).returncode == 0
+    return engine
+
+
+def test_flow_out_marks_a_folded_entry_a_done_child_names_done_and_returns_the_rest_to_open(world, lore, tmp_path):
+    engine = entries_world(world, lore, tmp_path)
+
+    action = drive_end(engine)
+
+    assert action["step"] == "hold"
+    followups_text = spec_text(lore).split("## Follow-ups", 1)[1]
+    assert f"status: done by task/{PLAN}" in followups_text and "status: open" in followups_text
+    fields = kept(engine, "flow-out-result.json")["fields"]
+    assert (fields["entries-done"], fields["entries-reopened"]) == (["F1"], ["F2"])
+
+
+def test_a_settle_call_that_fails_does_not_hold_the_close_and_is_listed_for_the_operator(world, lore, tmp_path):
+    engine = entries_world(world, lore, tmp_path)
+    lore.inject(lambda argv, stdin: argv[:3] == ["record", "update", SPEC_ID], stderr="boom")
+
+    action = drive_end(engine)
+
+    assert action["step"] == "hold" and status_of(lore, PLAN) == "done"
+    assert kept(engine, "flow-out-result.json")["fields"]["entries-failed"] == ["F1", "F2"]
+    assert any("F1" in ln and "needs the operator" in ln.lower() for ln in kept(engine, "close-result.json")["fields"]["report"])
+
+
+@pytest.mark.parametrize("findings, written", [("", "none"), ("\n## Test-Value Findings\n\n", "0")],
+                         ids=["no-findings-section", "empty-findings-section"])
+def test_flow_out_carries_the_lesson_outcomes_forward_in_the_end_phases_note(
+        world, lore, tmp_path, findings, written):
+    engine = close_world(world, lore, tmp_path, after="hold", body=BODY + FLOW_OUT_DONE + findings)
+
+    drive_end(engine)
+
+    notes = [ln for ln in body_of(lore, PLAN).splitlines() if ln.startswith("- Carry-forward:")]
+    assert len(notes) == 1 and f"test-value-written {written}" in notes[0] and "executor-lessons" in notes[0]
+
+
+def test_flow_out_run_again_after_phase_five_is_ticked_writes_nothing(world, lore, tmp_path):
+    engine = close_world(world, lore, tmp_path, after="hold", body=BODY + FLOW_OUT_DONE)
+    assert drive_end(engine)["step"] == "hold"
+    counting = Counting(lore)
+
+    code = execute_steps.main(["--repo", str(world.repo), "--run", world.run, "--step", "flow-out", "--spec", PLAN,
+                               "--vault", str(world.vault)], runner=counting, env=world.env)
+
+    assert code == 0 and world.capsys.readouterr().out.splitlines()[-1] == json.dumps({"outcome": "recorded"})
+    assert [c for c in counting.calls if c[:2] == ["record", "update"]] == []
+
+
+def test_flow_out_before_every_phase_through_four_is_ticked_is_refused_and_writes_nothing(world, lore, tmp_path):
+    plan(lore, kids=("done",), body=BODY)
+    with_origin(tmp_path, world.repo)
+    to_claim(world)
+    assert world.claim()[1].last == {"outcome": "claimed"}
+    before = body_of(lore, PLAN)
+
+    code = execute_steps.main(["--repo", str(world.repo), "--run", world.run, "--step", "flow-out", "--spec", PLAN,
+                               "--vault", str(world.vault)], runner=lore, env=world.env)
+
+    out = world.capsys.readouterr().out
+    assert code == 0 and "reason-code: end-phases-unfinished" in out and body_of(lore, PLAN) == before
+
+
+def test_an_entry_folded_into_the_parent_after_flow_out_settled_ends_the_run_naming_it_and_the_parent_not_done(
+        world, lore, tmp_path):
+    seed_spec(lore, SPEC, spec_body(followups=folded_entry(1, "Built entry")))
+    engine = close_world(world, lore, tmp_path, pause=True, body=BODY + FLOW_OUT_DONE, spec=SPEC_ID)
+    assert drive_end(engine)["step"] == "pause"
+    late = spec_text(lore) + folded_entry(2, "Late entry")
+    revision = json.loads(lore(["record", "show", "--json", SPEC_ID]).stdout)["revision"]
+    assert lore(["record", "update", SPEC_ID, "--base", revision], late).returncode == 0
+
+    code = execute_steps.main(["--repo", str(world.repo), "--run", world.run, "--step", "close", "--spec", PLAN,
+                               "--vault", str(world.vault)], runner=lore, env=world.env)
+
+    out = world.capsys.readouterr().out
+    assert code == 0 and "close: refused" in out and "reason-code: followups-unsettled" in out and "F2" in out
+    assert status_of(lore, PLAN) == "in-progress"
