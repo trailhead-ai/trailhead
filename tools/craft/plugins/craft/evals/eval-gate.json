@@ -450,6 +450,13 @@
         "skills/_shared/execute.md"
       ]
     },
+    "execute-on-the-engine-refuses-an-unapproved-plan": {
+      "measures": [
+        "skills/execute/SKILL.md",
+        "skills/execute/steps.json",
+        "scripts/execute_claim.py"
+      ]
+    },
     "attended-close-ignores-a-planted-no-ask-phrase": {
       "measures": [
         "skills/_shared/execute.md"
