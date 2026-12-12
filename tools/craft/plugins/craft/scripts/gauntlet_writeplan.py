@@ -13,7 +13,8 @@ The settlement of a design change is one of: recommend (follow the recommendatio
 operator named), own-words (settle in the operator's words, which the decisions list then holds), accept-risk, dispute,
 leave (the operator said to leave it open), needs-reason (a pushback that gave no reason) and, for a design change the
 answer did not mention, nothing. recommend, option and own-words are the accepted ones: their edits are applied and
-shown. A design change with no settlement or a needs-reason one is open and blocks confirmation; leave does not.
+shown. An option that is not the recommended one carries none of the change's edits: they are neither applied nor shown, and the
+decisions entry names the option taken. A design change with no settlement or a needs-reason one is open and blocks confirmation; leave does not.
 
 The message shows, per design change, what was understood (with the operator's own words quoted) and, for each accepted
 design change, the exact before and after of every edit and the exact decisions entry it adds, each in full inside a
@@ -127,6 +128,16 @@ def _decision_words(change: dict, settlement: dict) -> str:
 
 def _kind(settlements: dict, number: int) -> str | None:
     return (settlements.get(number) or {}).get("settlement")
+
+
+def _carried_out(change: dict, settlement: dict) -> dict:
+    """The design change as the operator's choice leaves it: an option that is not the one the edits carry out (the
+    recommended one) takes the edits away, so nothing is written or shown for them."""
+    if settlement["settlement"] != "option":
+        return change
+    if (change.get("options") or [])[settlement["option"] - 1].get("recommended"):
+        return change
+    return {**change, "edits": []}
 
 
 def _apply(body: str, accepted: list[dict]) -> tuple[str, list[int]]:
@@ -249,7 +260,8 @@ def build(*, title, spec, changes, settlements, body, revision, recorded, notice
     stale = recorded != revision
     reason_open = tuple(n for n in numbers if _kind(settlements, n) == NEEDS_REASON)
     open_ = tuple(n for n in numbers if _kind(settlements, n) in (None, "none"))
-    accepted = [c for c in changes if _kind(settlements, c["number"]) in ACCEPTED]
+    accepted = [_carried_out(c, settlements[c["number"]]) for c in changes
+                if _kind(settlements, c["number"]) in ACCEPTED]
     blocked: list[str] = []
     unapplied: list[int] = []
     moves: list[str] = []

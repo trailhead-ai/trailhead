@@ -356,12 +356,29 @@ def test_a_design_change_left_open_on_purpose_does_not_block_confirmation():
 
 
 def test_every_accepted_design_changes_edit_appears_in_the_message_verbatim_and_applying_them_gives_the_body():
-    result = plan(CHANGES, {1: RECOMMEND, 2: {"settlement": "option", "option": 2}, 3: RECOMMEND})
+    result = plan(CHANGES, {1: RECOMMEND, 2: {"settlement": "option", "option": 1}, 3: RECOMMEND})
 
     for edit in (EDIT_A, EDIT_B):
         assert edit["before"] in result.message and edit["after"] in result.message
     assert "as AC1 does" in section(result.message, gw.HEAD_WRITTEN)
     assert result.body == applied(BODY, EDIT_A, EDIT_B)
+
+
+def test_taking_an_option_the_edit_does_not_carry_out_writes_and_shows_no_edit_and_the_entry_names_that_option():
+    change = one(1, [EDIT_A])
+
+    result = plan([change], {1: {"settlement": "option", "option": 2}})
+
+    assert result.body is not None and EDIT_A["after"] not in result.body
+    assert EDIT_A["after"] not in result.message and "Edit 1 of 1" not in result.message
+    assert "- **D3.** Drop 1 \u2192 Dropped" in result.body
+    assert "You take option 2: Drop 1" in result.message
+
+
+def test_taking_the_option_the_edit_carries_out_writes_the_edit():
+    result = plan([one(1, [EDIT_A])], {1: {"settlement": "option", "option": 1}})
+
+    assert EDIT_A["after"] in result.body and EDIT_A["after"] in result.message
 
 
 @pytest.mark.parametrize("kind", ["accept-risk", "dispute", "leave", "needs-reason"])

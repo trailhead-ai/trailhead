@@ -553,16 +553,18 @@ def test_a_second_round_of_the_direction_writes_its_own_edits_and_decision_after
 # -- an open question settled by an option or the recommendation adds a decision --------------------------------------
 
 
-@pytest.mark.parametrize("entry, decision", [
-    ({"change": 1, "settlement": "recommend"}, "Redact the value."),
-    ({"change": 1, "settlement": "option", "option": 2}, "Drop the field"),
-], ids=["recommendation", "option"])
+@pytest.mark.parametrize("entry, decision, landing", [
+    ({"change": 1, "settlement": "recommend"}, "Redact the value.", "AC3"),
+    ({"change": 1, "settlement": "option", "option": 2}, "Drop the field", gw._NO_EDIT_REASON),
+], ids=["recommendation", "option-the-edit-does-not-carry-out"])
 def test_an_open_question_settled_by_the_recommendation_or_an_option_adds_a_decision_entry(
-    gauntlet_world, lore, entry, decision
+    gauntlet_world, lore, entry, decision, landing
 ):
     confirm = at_confirm(gauntlet_world, lore, entries=[entry], changes=[THIRD], words="Go with that.")
     assert f"- **D1.** {decision}" in message_of(confirm)
 
     approve(gauntlet_world, confirm)
 
-    assert f"- **D1.** {decision} → AC3" in spec_now(lore)["body"]
+    body = spec_now(lore)["body"]
+    assert f"- **D1.** {decision} → {landing}" in body
+    assert (EDIT_THIRD["after"] in body) is (landing == "AC3")
