@@ -15,7 +15,8 @@ operator's answer.
   `title`, `revision`, `body` (the spec as it reads now, with the direction edits applied),
   `findings` (the findings left for wording, each `{id, severity, text}`, the id being
   `<reviewer>:F<n>`) and `criteria` (the criteria whose check is a manual check and that carry no
-  class, each `{id, text}`).
+  class, each `{id, text}`) and `machine_settled`, the machine checks the operator already settled
+  at the direction stop (`{criterion: what they answered}`).
 - `attempt_dir`: the folder you write into. `report_file`: where your report goes.
 - `answer_file` and `answer_kind`, when the operator answered before this step. Read the file only
   when `answer_kind` is `reply`: it is the operator's own words about your last draft, and your new
@@ -50,7 +51,8 @@ per criterion, and none for a criterion that is not listed.
    - an instrument could observe the result and the check should not stay manual at all (a
      production error rate, a log line, a response time): propose `machine-means` with `means`. A
      person is never asked to approve such a check as human-only; the proposal goes back to the
-     operator's direction stop as a design change.
+     operator's direction stop as a design change. Never propose `machine-means` for a criterion
+     listed in `machine_settled`; the operator answered it, so propose one of the other classes.
 3. **No instrument could observe the result.** It exists only in a person's perception or physical
    act (how a message sounds, how a surface feels, a person pressing a control on a device): propose
    `human-only` with `sense`, the sense or act in a few words, and `why`, why no instrument can

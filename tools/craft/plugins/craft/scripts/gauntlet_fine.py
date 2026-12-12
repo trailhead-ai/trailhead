@@ -111,6 +111,8 @@ REMEDIES = {
     "unsafe-field": "write each field of a proposal as one plain line, with no *, backtick, leading # or dash",
     "criteria-unreadable": "the spec's criteria cannot be read; run the review again",
     "spec-unreadable": "the spec's classes cannot be read; run the review again",
+    "machine-already-settled": "the operator already settled this machine check (see machine_settled in the "
+                               "inputs); propose a different class for the criterion",
     "judgement-missing": "the run holds no accepted judgement; run the review again",
     "held-unreadable": "the run's design-changes.json cannot be read; start the review again",
 }
@@ -253,9 +255,14 @@ def _validate(path: Path, run_dir) -> dict:
         proposals = gc.check_proposals(doc["classes"], final)
     except gc.ProposalError as refused:
         raise _Bad(refused.code, str(refused)) from None
+    settled = inputs.get("machine_settled") or {}
     for proposal in proposals:
-        if proposal["class"] == "machine-means" and _IDENTIFIER.search(proposal["means"]):
+        if proposal["class"] != "machine-means":
+            continue
+        if _IDENTIFIER.search(proposal["means"]):
             raise _Bad("identifier-in-means", "a machine means names a finding identifier or a criterion number")
+        if proposal["criterion"] in settled:
+            raise _Bad("machine-already-settled", f"{proposal['criterion']}'s machine check was settled by the operator")
     return {"gist": gist, "inputs": inputs, "refs": refs, "final": final, "records": records, "proposals": proposals}
 
 
@@ -283,14 +290,45 @@ def prepare(run_root, read, judge_folder) -> tuple[str, dict]:
                     for p in judgement["fine"]]
         title = judge["title"]
         criteria = [{"id": i, "text": t} for i, t in gc.eligible(read.body)]
+        machine_settled = _machine_settled(run_root)
     except _Bad as bad:
         return "refused", {"reason-code": [bad.code], "remedy": [REMEDIES[bad.code]]}
     except (KeyError, TypeError, gc.ProposalError, ValueError):
         return "refused", {"reason-code": ["inputs-missing"], "remedy": [REMEDIES["inputs-missing"]]}
     path = run_root / INPUTS_FILE
     sp.write_json_atomically(str(path), {"spec": read.name, "title": title, "revision": read.revision,
-                                         "body": read.body, "findings": findings, "criteria": criteria})
+                                         "body": read.body, "findings": findings, "criteria": criteria,
+                                         "machine_settled": machine_settled})
     return "prepared", {"inputs": [str(path)]}
+
+
+def _answer_words(change: dict, settlement: dict) -> str:
+    kind = settlement["settlement"]
+    if kind == "recommend":
+        return f"followed the recommendation: {change['recommendation']}"
+    if kind == "option":
+        return f"took the option: {change['options'][settlement['option'] - 1]['text']}"
+    if kind == "own-words":
+        return f"settled it in their own words: {settlement['decision']}"
+    return {"accept-risk": "accepted it as a risk", "dispute": "disputed it", "leave": "left it open"}[kind]
+
+
+def _machine_settled(run_root: Path) -> dict[str, str]:
+    """{criterion: the operator's answer} for each machine check a returned design change put to the operator and the
+    operator settled, so the drafter does not propose it again."""
+    path = run_root / HELD_FILE
+    if not path.is_file():
+        return {}
+    held = _read_json(path, "held-unreadable")
+    settle_path = run_root / SETTLEMENTS_FILE
+    settlements = _read_json(settle_path, "held-unreadable").get("settlements", {}) if settle_path.is_file() else {}
+    found = {}
+    for change in held.get("design_changes", []):
+        answer = settlements.get(str(change.get("number")))
+        if change.get("machine") and answer and answer.get("settlement") in (
+                "recommend", "option", "own-words", "accept-risk", "dispute", "leave"):
+            found[change["criterion"]] = _answer_words(change, answer)
+    return found
 
 
 # -- the sift ------------------------------------------------------------------------------------------------------
@@ -341,10 +379,21 @@ def _edit_change(record: dict, reasons: list[str]) -> dict:
     }
 
 
-def _machine_change(proposal: dict) -> dict:
+_LEAD = re.compile(r"^\s*[-*]?\s*\*\*AC[1-9][0-9]*\.?\*\*\.?\s*")
+_TRAIL = re.compile(r"\s*\*Verified by:.*$", re.S)
+
+
+def _criterion_words(line: str) -> str:
+    """The criterion's own sentence, without its number or its verification note; empty when a number remains."""
+    words = " ".join(_TRAIL.sub("", _LEAD.sub("", line)).split())
+    return "" if _IDENTIFIER.search(words) else words
+
+
+def _machine_change(proposal: dict, text: str) -> dict:
     return {
         "heading": "Decide whether a manual check should become a machine check", "kind": "decides",
-        "does": f"A machine could observe what a manual check looks at: {proposal['means']}.",
+        "does": (f"A machine could observe what the manual check on \"{text}\" looks at: {proposal['means']}."
+                 if text else f"A machine could observe what a manual check looks at: {proposal['means']}."),
         "why": "A check an instrument can observe should not stay manual, and which instrument to build is "
                "a design call.",
         "options": [{"text": f"Plan the instrument: {proposal['means']}",
@@ -352,7 +401,7 @@ def _machine_change(proposal: dict) -> dict:
                      "recommended": True},
                     {"text": "Keep the manual check", "cost": "The check stays with a person"}],
         "recommendation": "Plan the instrument.", "reason": "A machine check is repeatable and a person's is not.",
-        "edits": [], "findings": [], "source": "fine",
+        "edits": [], "findings": [], "source": "fine", "machine": True, "criterion": proposal["criterion"],
         "key": _key("machine-means", proposal["criterion"], proposal["means"]),
     }
 
@@ -398,7 +447,9 @@ def sift(run_root, folder, *, runner, vault) -> tuple[str, dict]:
         checked = _validate(Path(folder) / DRAFT_FILE, run_root)
         records = [(r, _reasons(r)) for r in checked["records"]]
         back = [_edit_change(r, why) for r, why in records if why]
-        back += [_machine_change(p) for p in checked["proposals"] if p["class"] == "machine-means"]
+        texts = {c["id"]: _criterion_words(c["text"]) for c in checked["inputs"].get("criteria", [])}
+        back += [_machine_change(p, texts.get(p["criterion"], "")) for p in checked["proposals"]
+                 if p["class"] == "machine-means"]
         if back:
             numbers = _returned_held(run_root, back)
             _reopen(run_root, numbers)

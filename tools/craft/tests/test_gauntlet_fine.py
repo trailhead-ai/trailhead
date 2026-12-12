@@ -11,6 +11,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_gauntlet_prepare import NO_DECISIONS  # noqa: F401
@@ -460,3 +461,32 @@ def test_a_change_returned_twice_keeps_its_held_number_and_is_open_again_while_a
     final = json.loads((run / "design-changes.json").read_text())
     assert [c["number"] for c in final["design_changes"]] == [1, 2, 3] and final["numbers"] == [3]
     assert json.loads((run / "settlements.json").read_text())["settlements"] == {"1": {"settlement": "recommend"}}
+
+
+# -- a machine check the operator settled is not proposed again ----------------------------------------------------------
+
+
+def test_a_machine_check_the_operator_settled_is_named_in_its_change_and_refused_when_the_drafter_proposes_it_again(
+    tmp_path, lore
+):
+    seeded(lore)
+    machine = {"criterion": "AC2", "class": "machine-means", "means": "a colour contrast probe"}
+    run, attempt = sift_inputs(tmp_path, draft(classes=[machine]))
+    assert gf.sift(run, attempt, runner=lore, vault="default")[0] == "direction"
+    change = json.loads((run / "design-changes.json").read_text())["design_changes"][1]
+    assert "The banner is easy to read at a glance." in change["does"]
+    (run / "settlements.json").write_text(json.dumps({"settlements": {"2": {"settlement": "recommend"}}}))
+    judged_folder = tmp_path / "judged"
+    judged_folder.mkdir()
+    (judged_folder / "judgement.json").write_text(json.dumps({"design_changes": [], "fine": []}))
+    read = SimpleNamespace(name=SPEC, revision="r1", body=BODY)
+
+    assert gf.prepare(run, read, judged_folder)[0] == "prepared"
+
+    settled = json.loads((run / gf.INPUTS_FILE).read_text())["machine_settled"]
+    assert list(settled) == ["AC2"] and "Plan the instrument" in settled["AC2"]
+    (attempt / gf.DRAFT_FILE).write_text(json.dumps(draft(classes=[machine])))
+    assert gf.check_file(attempt / gf.DRAFT_FILE, run)[0] == "machine-already-settled"
+    stopgap = {"criterion": "AC2", "class": "stopgap", "means": "a colour contrast probe"}
+    (attempt / gf.DRAFT_FILE).write_text(json.dumps(draft(classes=[stopgap])))
+    assert gf.check_file(attempt / gf.DRAFT_FILE, run) is None
