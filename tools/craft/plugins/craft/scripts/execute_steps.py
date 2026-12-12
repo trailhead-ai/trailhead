@@ -201,7 +201,10 @@ directory is a git work tree: a run is found through `--repo`, and the records t
                       critical or important one the reviewer recommends anything but fixing, and every finding when
                       none is to be fixed (the reviewer withheld its pass and recommends no fix) is not decided and sends the round
                       to an ask once the routine decisions are made. Findings decided `folded` write
-                      `execute-brief.md` and return `fix`. round-accept ticks the two lines after the operator accepted.
+                      `execute-brief.md` and return `fix`. When a finding stands for the operator beside folded ones, the
+                      ask lists the folded ones too (`also-fixing`) and keeps them; round-accept, after the operator
+                      confirmed, writes the fix brief for them and returns `fix` (the one re-review follows), and with
+                      none kept ticks the two lines.
     fix-check         after the `fix` worker (execute-executor, one dispatch for every folded finding): a clean tree and
                       at least one commit past the pre-fix SHA, else `findings`; `gate` writes the gate brief.
     fix-gate-check    the gate-check for `gate-fix`: `green` moves the phase-boundary label to the gated head without a
@@ -323,7 +326,7 @@ OUTCOMES = {
     "round-prepare": ("review", "refused"),
     "security-prepare": ("run", "skip", "refused"),
     "round-check": ("settled", "fix", "findings", "refused"),
-    "round-accept": ("settled", "refused"),
+    "round-accept": ("settled", "fix", "refused"),
     "fix-check": ("gate", "findings", "refused"),
     "fix-gate-check": ("green", "stale"),
     "recheck-prepare": ("correctness", "security", "refused"),
@@ -2342,9 +2345,15 @@ def _round_check(runner, run: slice_steps.Run, name: str, rechecked: bool = Fals
         if f["decision"] == "folded":
             folded.append(f)
     if standing:
-        return _asked(folder, verdict, audit, **{"needs-operator": [_title_of(f) for f in standing]})
+        _save(run, pending_fold={"folded": folded, "reported": owed} if folded else None)
+        return _asked(folder, verdict, audit, **{"needs-operator": [_title_of(f) for f in standing],
+                                                 **({"also-fixing": [_title_of(f) for f in folded]} if folded else {})})
+    return _dispatch_fix(run, name, owed, folded)
+
+
+def _dispatch_fix(run: slice_steps.Run, name: str, owed: dict, folded: list[dict]) -> tuple[str, dict]:
     head = _head(_target(run))
-    _save(run, pre_fix=head, reported=owed)
+    _save(run, pre_fix=head, reported=owed, pending_fold=None)
     _fix_brief(run, name, head, folded)
     return "fix", {"folded": [str(len(folded))], "pre-fix": [head]}
 
@@ -2381,6 +2390,9 @@ def _recheck_security_prepare(runner, run: slice_steps.Run, name: str) -> tuple[
 
 
 def _round_accept(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
+    pending = _state(run).get("pending_fold")
+    if pending:
+        return _dispatch_fix(run, name, pending["reported"], pending["folded"])
     return _round_settle(runner, run, name, "findings accepted by the operator")
 
 
@@ -3288,7 +3300,8 @@ ASKS = {
     "round-ask": ("The correctness or security review needs your decision: a finding is for you (one with a trigger "
                   "is never decided by the run), a reviewer needed context, or a fix did not land. Answer confirm to "
                   "accept the round as it stands: Phases 3 and 4 are ticked, and with a trigger finding standing "
-                  "that ticks them without building the fix. Answer redirect, once you have acted, to start the end "
+                  "that ticks them without building the fix of the standing finding (the folded findings listed "
+                  "beside it are still fixed, then re-reviewed once). Answer redirect, once you have acted, to start the end "
                   "phases again, or stop to end the run.", ("round-check", "fix-check", "recheck-check")),
     "flow-ask": ("The flow-out step could not record what the build found; the reason is below. Fix what it names, "
                  "then answer redirect to write the flow-out brief again, or stop to end the run.",

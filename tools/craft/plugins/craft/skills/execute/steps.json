@@ -649,6 +649,7 @@
       "script": "execute_steps.py",
       "outcomes": {
         "settled": "flow-brief",
+        "fix": "fix",
         "refused": "stopped"
       }
     },

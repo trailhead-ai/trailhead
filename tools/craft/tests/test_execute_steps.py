@@ -2393,6 +2393,72 @@ def test_a_finding_the_escalation_rule_covers_asks_after_the_routine_decisions_a
     assert not phase_lines(lore)["3"][0]
 
 
+def answer_confirm(engine, tmp_path):
+    path = tmp_path / "confirm.txt"
+    path.write_text("ok\n")
+    assert engine.engine("answer", "--kind", "confirm", "--file", str(path)).code == 0
+
+
+STANDING_BESIDE_FOLDED = (
+    finding(id="c1", title="Spec promises the wrong limit", trigger="the fix changes an acceptance criterion"),
+    finding(id="c2", title="Missing guard in feature", where=["src/feature.py:2"]))
+
+
+def test_the_ask_for_a_standing_finding_lists_the_folded_findings_beside_it(world, lore, tmp_path):
+    engine = finding_world(world, lore, tmp_path)
+    reviewed(engine, "correctness", "FIX_FIRST", *STANDING_BESIDE_FOLDED)
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("ask", "round-ask")
+    fields = kept(engine, "round-check-result.json")["fields"]
+    assert fields["needs-operator"] == ["Spec promises the wrong limit"]
+    assert fields["also-fixing"] == ["Missing guard in feature"]
+    assert "Missing guard in feature" in world.run_step("round-ask")[1]
+
+
+def test_confirming_the_ask_still_fixes_the_folded_findings_beside_the_standing_one(world, lore, tmp_path):
+    engine = finding_world(world, lore, tmp_path)
+    reviewed(engine, "correctness", "FIX_FIRST", *STANDING_BESIDE_FOLDED)
+    assert drive_end(engine)["step"] == "round-ask"
+    answer_confirm(engine, tmp_path)
+
+    action = drive_end(engine)
+
+    seen = engine.phases.seen
+    assert seen[seen.index("fix"):] == ["fix", "gate-fix", "recheck-correctness", "recheck-security"]
+    assert len(engine.briefs) == 1
+    assert "Missing guard in feature" in engine.briefs[0] and "Spec promises the wrong limit" not in engine.briefs[0]
+    assert (action["action"], action["step"]) == ("end", "flow-out")
+    assert phase_lines(lore)["3"][0] and phase_lines(lore)["4"][0]
+
+
+def test_a_second_confirm_after_the_re_review_stands_settles_without_dispatching_the_fix_again(
+        world, lore, tmp_path):
+    engine = finding_world(world, lore, tmp_path)
+    reviewed(engine, "correctness", "FIX_FIRST", *STANDING_BESIDE_FOLDED)
+    reviewed(engine, "recheck-correctness", "FIX_FIRST", finding(id="c3", title="Still wrong after the fix"))
+    assert drive_end(engine)["step"] == "round-ask"
+    answer_confirm(engine, tmp_path)
+    assert drive_end(engine)["step"] == "round-ask"
+    answer_confirm(engine, tmp_path)
+
+    action = drive_end(engine)
+
+    assert engine.phases.seen.count("fix") == 1 and (action["action"], action["step"]) == ("end", "flow-out")
+
+
+def test_confirming_an_ask_that_has_nothing_folded_beside_it_settles_without_a_fix(world, lore, tmp_path):
+    engine = finding_world(world, lore, tmp_path)
+    reviewed(engine, "correctness", "FIX_FIRST", STANDING_BESIDE_FOLDED[0])
+    assert drive_end(engine)["step"] == "round-ask"
+    answer_confirm(engine, tmp_path)
+
+    action = drive_end(engine)
+
+    assert "fix" not in engine.phases.seen and (action["action"], action["step"]) == ("end", "flow-out")
+
+
 def test_the_boundary_label_moves_to_the_gated_fix_head_so_a_resume_is_not_stopped_by_the_fix_commits(
         world, lore, tmp_path):
     engine = finding_world(world, lore, tmp_path)
