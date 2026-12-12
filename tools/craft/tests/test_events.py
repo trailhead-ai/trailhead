@@ -734,10 +734,14 @@ def test_a_write_cut_short_by_a_file_size_limit_leaves_the_file_as_it_was(lore_r
     before = path.read_bytes()
     soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
     previous = signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    # Linux caps the file offset a write reaches, macOS the bytes of one write (and a truncate back to the
+    # old size must stay under the cap). A line longer than the file plus the 100 bytes of headroom is cut
+    # short on both.
     resource.setrlimit(resource.RLIMIT_FSIZE, (len(before) + 100, hard))
+    long_verdict = {"verdict": "failed", "reason": "write-failed", "detail": ("a few words " * 40)[: events.DETAIL_MAX]}
     try:
         with pytest.raises(events.EventRefused) as err:
-            _append(lore_runner, seq=2, at=T0 + timedelta(seconds=1))
+            _append(lore_runner, "attempt-verdict", long_verdict, seq=2, at=T0 + timedelta(seconds=1))
     finally:
         resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
         signal.signal(signal.SIGXFSZ, previous)
