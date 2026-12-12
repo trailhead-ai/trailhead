@@ -28,6 +28,7 @@ from test_plan_shape import GOOD, task
 from test_slice_create import Crash, CrashingRunner
 from trailhead.tests._git_support import hermetic_git_env  # noqa: F401  (fixture)
 from test_spec_parts import ENTRY, revisions, seed_spec, seed_task, spec_body
+from test_stop_page import LINK, Runner
 
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 if str(SCRIPTS) not in sys.path:
@@ -561,6 +562,7 @@ class RealScripts(Stub):
         self.written: list[dict] = []
         self.recorded: list[dict] = []
         self.stored: dict[str, dict] = {}
+        self.publish: dict = {}
 
     def script(self, path, args):
         name = Path(path).name
@@ -568,7 +570,7 @@ class RealScripts(Stub):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = {"plan_steps.py": plan_steps.main, "plan_render.py": plan_render.main}[name](
-                list(args), runner=self.lore, env=self.env)
+                list(args), runner=self.lore, env=self.env, **(self.publish if name == "plan_render.py" else {}))
         self.results += [json.loads(p.read_text()) for p in self.root.rglob("prepare-result.json")]
         self.written = [json.loads(p.read_text()) for p in self.root.rglob("write-result.json")] or self.written
         self.recorded = [json.loads(p.read_text()) for p in self.root.rglob("record-result.json")] or self.recorded
@@ -3501,6 +3503,85 @@ def test_the_stop_shows_the_plan_from_the_records_and_offers_exactly_the_kinds_i
     assert message.index("## Blocking approval") < message.index("## Planned tasks")
     assert [ln for ln in message.splitlines() if ln[:2] in ("1.", "2.", "3.")] == [
         "1. First task: First task works.", "2. Second task: Second task works.", "3. Third task: Third task works."]
+
+
+OUTSIDE_NOTICE = "No page published: this run is outside a workspace. The full message follows.\n"
+
+
+def published_world(world, tmp_path, runner=None, *, in_workspace=True):
+    """`world` with the plan stop's page seam injected: a publisher script that exists and a runner standing in for
+    it, and its repo a camp workspace root unless the run is to stay in the cache."""
+    if in_workspace:
+        world.repo = workspace(tmp_path, "app")
+    script = tmp_path / "publish_site.py"
+    script.write_text("")
+    world.runner = runner or Runner(LINK + "\n")
+    world.stub.publish = {"publisher": script, "publish_runner": world.runner}
+    return world
+
+
+def test_a_stop_in_a_workspace_stores_the_decision_only_message_and_a_reply_to_it_disposes_a_shown_critical(
+    plan_world, lore, capsys, tmp_path
+):
+    world = published_world(plan_world, tmp_path)
+    stop_world(world, lore, capsys, tmp_path, answered=False)
+
+    action, message = shown_stop(world)
+
+    assert Path(action["message_file"]).read_text() == message and LINK in message.splitlines()
+    assert [ln for ln in message.splitlines() if re.match(r"- C\d+\. ", ln)] == [
+        "- C1. Task order breaks (raised by: Builder) - disposition: none yet",
+        "- C2. No test contract (raised by: Reliability) - disposition: none yet"]
+    assert "- Q1. Should it also page? (unanswered)" in message
+    assert "First task works." not in message and "Which store?" not in message and "## " not in message
+    assert action["answer_kinds"] == ANSWER_KIND_ORDER
+
+    reply(world, tmp_path, "reply", "C2 accept: the endpoint is behind the admin guard\n")
+    _, again = shown_stop(world)
+
+    assert [c["disposition"] for c in plan_council.read_criticals(parent_body(lore))] == [
+        None, "accepted-as-risk: the endpoint is behind the admin guard"]
+    assert [ln for ln in again.splitlines() if re.match(r"- C\d+\. ", ln)] == [
+        "- C1. Task order breaks (raised by: Builder) - disposition: none yet"]
+
+
+def test_a_reply_naming_a_critical_the_decision_only_stop_did_not_show_is_refused_and_writes_nothing(
+    plan_world, lore, capsys, tmp_path
+):
+    world = published_world(plan_world, tmp_path)
+    stop_world(world, lore, capsys, tmp_path)
+    shown_stop(world)
+    reply(world, tmp_path, "reply", "C2 accept: guarded\n")
+    shown_stop(world)
+    before = vault_state(lore)
+
+    reply(world, tmp_path, "reply", "C2 dispute: changed my mind\n")
+    _, message = shown_stop(world)
+
+    assert "Your reply was not recorded: nothing was written." in message
+    assert "- line 1: C2 is not shown by the stop you answered" in message
+    assert vault_state(lore) == before
+
+
+@pytest.mark.parametrize("how", ["no-link", "failing-publisher", "cache"])
+def test_a_stop_whose_page_could_not_be_published_is_the_notice_then_the_full_message(
+    how, plan_world, lore, capsys, tmp_path
+):
+    runner = {"no-link": Runner("not a link\n"), "failing-publisher": Runner("", returncode=1),
+              "cache": Runner(LINK + "\n")}[how]
+    world = published_world(plan_world, tmp_path, runner, in_workspace=how != "cache")
+    stop_world(world, lore, capsys, tmp_path, answered=False)
+
+    _, message = shown_stop(world)
+
+    notice = OUTSIDE_NOTICE if how == "cache" else (
+        f"No page published ({'no-link' if how == 'no-link' else 'publish-failed'}). The full message follows.\n")
+    assert message.startswith(notice) and message[len(notice):].startswith("# Plan stop:")
+    assert "## Planned tasks" in message and "- Q1. Should it also page? (unanswered)" in message
+    assert [ln for ln in message.splitlines() if re.match(r"- C\d+\. ", ln)] == [
+        "- C1. Task order breaks (raised by: Builder) - disposition: none yet",
+        "- C2. No test contract (raised by: Reliability) - disposition: none yet"]
+    assert LINK not in message and (how == "cache") == (runner.calls == [])
 
 
 def test_a_reply_of_dispositions_runs_the_dispose_step_and_the_next_stop_shows_what_was_recorded_against_what(

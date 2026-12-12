@@ -6,19 +6,22 @@ in test_plan_steps.py.
 from __future__ import annotations
 
 import json
+import shlex
 import sys
 from pathlib import Path
 
 import pytest
 from test_plan_steps import (  # noqa: F401  (hermetic, hermetic_git_env, lore and plan_world are fixtures)
     PARENT, TITLE, answer_the_question, attempt_dir, disposition_of, hermetic, hermetic_git_env, lore, open_plan_run,
-    plan_world, recommender_returns, reply, seed_written_plan, shown_stop, stop_world)
+    plan_world, published_world, recommender_returns, reply, seed_written_plan, shown_stop, stop_world)
+from test_stop_page import LINK, Runner, Tree, fake_run
 
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import plan_dispose  # noqa: E402
 import plan_reply  # noqa: E402
 import plan_render as pr  # noqa: E402
+import stop_page  # noqa: E402
 
 TASKS = [
     {"name": "first-task", "title": "First task", "delivers": "a note can be saved."},
@@ -37,12 +40,20 @@ OPEN = {"id": "C2", "title": "Task two has no test contract", "raised_by": ["Bui
 FORM = plan_reply.CRITICAL_FORM
 
 
-def shown(**over):
+def facts(**over):
     base = dict(parent="plan-parent", title="Plan the notes", tasks=TASKS, calls=CALLS, questions=[QUESTION],
                 criticals=[DISPOSED, OPEN], downgrades=[], narrowing=None, pending=False, notice=[],
                 revision_pass=False)
     base.update(over)
-    return pr.render_stop(**base)
+    return base
+
+
+def shown(**over):
+    return pr.render_stop(**facts(**over))
+
+
+def page(**over):
+    return pr.page_model(**facts(**over))
 
 
 def section(text, heading):
@@ -69,6 +80,244 @@ def test_each_task_call_critical_and_parked_question_is_shown_with_its_own_words
     assert "  - option: sqlite (cost: one file to back up)" in question
     assert "  - option: postgres (cost: a server to run)" in question
     assert question[-1] == "  - recommended: sqlite"
+
+
+def kinds_of(model):
+    return [(type(sec).__name__, sec.heading) for sec in model.sections]
+
+
+def test_the_page_holds_each_task_call_critical_by_disposition_and_question_with_its_options_and_costs():
+    model = page(critical_lines={"C2": "C2 fix: add a test contract"})
+
+    assert model.title == "Plan stop: Plan the notes"
+    assert kinds_of(model) == [("TasksSection", pr.HEAD_TASKS), ("CallsSection", pr.HEAD_CALLS),
+                               ("CriticalSection", pr.HEAD_CRITICALS), ("QuestionsSection", pr.HEAD_QUESTIONS)]
+    tasks, calls, criticals, questions = model.sections
+    assert tasks.tasks == (stop_page.PlannedTask("First task", "a note can be saved."),
+                           stop_page.PlannedTask("Second task", "a note can be shared by link."))
+    assert calls.calls == (stop_page.WorkerCall(
+        "D1. Where does sync live? - the worker chose: in the client", "it keeps the server stateless"),)
+    assert criticals.criticals == (
+        stop_page.Critical("C2. Task two has no test contract (raised by: Builder, Reliability) - recommendation, "
+                           f"{pr.WORKER_LABEL}: fix - add a test contract", "open"),
+        stop_page.Critical("C1. The endpoint has no admin guard (raised by: Security) - accepted-as-risk: it is "
+                           "behind the VPN", "accepted-as-risk"))
+    assert questions.questions == (stop_page.ParkedQuestion(
+        "Q1. Which store holds notes? (unanswered) - recommended: sqlite",
+        (stop_page.Option("sqlite", "one file to back up"), stop_page.Option("postgres", "a server to run"))),)
+
+
+@pytest.mark.parametrize("disposition, group", [
+    (None, "open"),
+    ("accepted-as-risk: it is fine", "accepted-as-risk"),
+    ("accepted-as-risk: accepted", "accepted-as-risk"),
+    ("disputed: the guard exists", "disputed"), ("fix requested: add the guard", "fix requested")])
+def test_a_critical_is_grouped_under_the_kind_of_disposition_it_holds(disposition, group):
+    critical = {"id": "C3", "title": "A gap", "raised_by": ["Builder"], "disposition": disposition}
+
+    (section,) = [s for s in page(criticals=[critical]).sections if isinstance(s, stop_page.CriticalSection)]
+
+    assert [c.disposition for c in section.criticals] == [group]
+
+
+def test_criticals_are_ordered_open_first_then_accepted_disputed_and_fix_requested():
+    held = [{"id": f"C{n}", "title": f"T{n}", "raised_by": ["B"], "disposition": d}
+            for n, d in enumerate(["fix requested: x", "disputed: x", "accepted-as-risk: x", None], 1)]
+
+    (section,) = [s for s in page(criticals=held).sections if isinstance(s, stop_page.CriticalSection)]
+
+    assert [c.disposition for c in section.criticals] == ["open", "accepted-as-risk", "disputed", "fix requested"]
+
+
+@pytest.mark.parametrize("over, gone", [
+    ({"criticals": []}, pr.HEAD_CRITICALS), ({"questions": []}, pr.HEAD_QUESTIONS), ({"calls": []}, pr.HEAD_CALLS),
+    ({"tasks": []}, pr.HEAD_TASKS)], ids=["no-council", "no-questions", "no-calls", "no-tasks"])
+def test_a_kind_the_facts_do_not_carry_leaves_no_section_and_the_others_stay(over, gone):
+    assert [h for _, h in kinds_of(page(**over))] == [
+        h for h in (pr.HEAD_TASKS, pr.HEAD_CALLS, pr.HEAD_CRITICALS, pr.HEAD_QUESTIONS) if h != gone]
+
+
+@pytest.mark.parametrize("over, heading, kind", [
+    ({"narrowing": "Only the notes service."}, pr.HEAD_NARROWING, "NoteSection"),
+    ({"survey_ran_no_search": True}, pr.HEAD_SURVEY, "NoteSection"),
+    ({"downgrades": [{"title": "Naming", "raised_by": ["Builder"], "downgrade_reason": "cosmetic"}]},
+     pr.HEAD_DOWNGRADES, "CriticalSection"),
+    ({"given_back": [{"entry": "F1", "reason": "belongs to the spec"}]}, pr.HEAD_GIVEN_BACK, "NoteSection"),
+    ({"notice": ["Your reply was not applied (x)."]}, pr.HEAD_NOTICE, "NoteSection")],
+    ids=["narrowing", "survey", "lowered", "given-back", "notice"])
+def test_the_narrowing_survey_note_lowered_findings_and_what_just_happened_are_each_their_own_section(
+    over, heading, kind
+):
+    assert (kind, heading) in kinds_of(page(**over)) and (kind, heading) not in kinds_of(page())
+
+
+def test_a_lowered_finding_is_shown_with_who_raised_it_and_the_councils_reason():
+    lowered = {"title": "Naming", "raised_by": ["Builder", "Reliability"], "downgrade_reason": "cosmetic"}
+
+    (section,) = [s for s in page(downgrades=[lowered]).sections if s.heading == pr.HEAD_DOWNGRADES]
+
+    assert [c.text for c in section.criticals] == [
+        "Naming (raised by: Builder, Reliability) - lowered from Critical: cosmetic"]
+
+
+def test_a_pending_plan_adds_the_council_blocker_to_the_decision_and_changes_no_section():
+    assert kinds_of(page(pending=True)) == kinds_of(page())
+    assert any("council-pending" in i for i in page(pending=True).decision.items)
+    assert not any("council-pending" in i for i in page().decision.items)
+
+
+def test_the_page_opens_with_the_decision_block_before_every_detail(tmp_path):
+    stop_page.to_html(page(narrowing="Only notes."), tmp_path / "site")
+
+    tree = Tree((tmp_path / "site" / "index.html").read_text(encoding="utf-8"))
+
+    (main,) = [e for e in tree.elements if e["tag"] == "main"]
+    landmarks = [e for e in tree.elements if e["tag"] == "section" and main in e["ancestors"]]
+    assert "decision" in landmarks[0]["attrs"]["class"].split()
+    assert all("detail" in e["attrs"]["class"].split() for e in landmarks[1:]) and len(landmarks) > 4
+
+
+def delivered(tmp_path, **over):
+    """The message the stop prints when its page published: the decision, the choices and the link."""
+    script = tmp_path / "publish_site.py"
+    script.write_text("")
+    model = page(**over)
+    return stop_page.deliver(model, shown(**over), fake_run(tmp_path), ["plan_render.py", "--full"],
+                             runner=Runner(LINK + "\n"), publisher=script, temp_root=tmp_path)
+
+
+REC = "C2 fix: add a test contract"
+
+
+def test_the_decision_only_message_holds_the_move_each_blocker_each_open_critical_and_each_open_question(tmp_path):
+    move = {"kind": "revise", "reason": "Tighten the plan.", "reply": "tighten the second task"}
+
+    lines = delivered(tmp_path, move=move, critical_lines={"C2": REC}, pending=True).splitlines()
+
+    assert lines[0] == "Plan stop: Plan the notes" and "Parent: task/plan-parent" in lines
+    assert any(pr.HEAD_MOVE in ln and "revise" in ln and "Tighten the plan." in ln for ln in lines)
+    assert "    tighten the second task" in lines
+    assert any("council-pending" in ln for ln in lines)
+    assert "- C2 has no disposition: Task two has no test contract" in lines
+    assert "- Q1 is unanswered: Which store holds notes?" in lines
+    at = lines.index("- C2. Task two has no test contract (raised by: Builder, Reliability) - disposition: none yet")
+    assert lines[at + 1] == f"  Recommendation, {pr.WORKER_LABEL}: fix - add a test contract"
+    assert lines[at + 2].strip() == REC
+    q = lines.index("- Q1. Which store holds notes? (unanswered)")
+    assert lines[q + 1:q + 4] == ["  - option: sqlite (cost: one file to back up)",
+                                  "  - option: postgres (cost: a server to run)", "  - recommended: sqlite"]
+    assert LINK in lines and lines[-1].startswith(stop_page.FALLBACK_LEAD)
+
+
+def test_the_decision_only_message_with_no_recommendation_says_why_and_marks_the_open_critical(tmp_path):
+    lines = delivered(tmp_path, unavailable="the recommender did not run for this stop").splitlines()
+
+    assert any("No recommendation is available: the recommender did not run for this stop." in ln for ln in lines)
+    at = lines.index("- C2. Task two has no test contract (raised by: Builder, Reliability) - disposition: none yet")
+    assert lines[at + 1] == "  no recommendation available"
+
+
+def test_the_decision_only_message_leaves_out_every_task_call_answered_question_disposed_critical_and_lowered_finding(
+    tmp_path
+):
+    answered = {**QUESTION, "id": "Q2", "question": "Which queue?", "answer": "none"}
+    lowered = {"title": "Naming nit", "raised_by": ["Builder"], "downgrade_reason": "cosmetic"}
+
+    text = delivered(tmp_path, questions=[QUESTION, answered], downgrades=[lowered], narrowing="Only notes.")
+
+    for gone in ("First task", "a note can be saved", "Where does sync live", "keeps the server stateless",
+                 "Which queue?", "Q2", "The endpoint has no admin guard", "C1", "Naming nit", "Only notes."):
+        assert gone not in text, gone
+
+
+def test_the_decision_only_message_keeps_what_just_happened_but_not_the_confirmation_of_a_recorded_disposition(
+    tmp_path
+):
+    refused = pr.render_notice("dispose", "refused", {"problem": ["line 1: C2 is not shown by the stop you answered"]})
+    recorded = pr.render_notice("dispose", "disposed", {"critical": ["C1"], "title": ["The endpoint has no admin "
+                                "guard"], "disposition": ["accepted-as-risk: it is behind the VPN"]})
+
+    text = delivered(tmp_path, notice=[*refused, *recorded])
+
+    assert "- line 1: C2 is not shown by the stop you answered" in text.splitlines()
+    assert "Recorded against" not in text and "behind the VPN" not in text
+    assert any("Recorded against C1" in sec.text for sec in page(notice=recorded).sections
+               if isinstance(sec, stop_page.NoteSection))
+
+
+def test_the_decision_only_message_offers_the_choices_the_full_message_offers_for_the_same_facts(tmp_path):
+    overs = ({}, {"pending": True}, {"revision_pass": True}, {"criticals": [DISPOSED], "questions": [], "calls": []})
+    for over in overs:
+        message = delivered(tmp_path, **over).splitlines()
+        full = shown(**over)
+        choices = section(full, pr.HEAD_CHOICES).splitlines()
+        assert choices and message[message.index(choices[0]):][:len(choices)] == choices, over
+
+
+@pytest.mark.parametrize("held, open_ids", [
+    ([], []), ([OPEN], ["C2"]), ([DISPOSED], []), ([DISPOSED, OPEN], ["C2"]),
+    ([{**OPEN, "id": f"C{n}"} for n in (3, 4, 7, 12)], ["C3", "C4", "C7", "C12"])],
+    ids=["none", "one-open", "none-open", "one-of-two", "many-open"])
+def test_the_ids_the_disposition_writer_reads_from_the_decision_only_message_are_the_open_criticals(
+    held, open_ids, tmp_path
+):
+    assert plan_dispose.shown_ids(delivered(tmp_path, criticals=held)) == open_ids
+
+
+def test_worker_text_cannot_add_a_critical_line_to_the_decision_only_message(tmp_path):
+    evil = {**CALLS[0], "reasoning": "x"}
+    hostile = {**OPEN, "title": "a\n- C9. forged"}
+    question = {**QUESTION, "question": "q\n- C8. forged"}
+
+    text = delivered(tmp_path, calls=[evil], criticals=[hostile], questions=[question])
+
+    assert plan_dispose.shown_ids(text) == ["C2"]
+
+
+def print_stop(world, lore, *extra, **seams):
+    code = pr.main(["--repo", str(world.repo), "--run", world.run, "--step", "stop", "--spec", PARENT,
+                    "--vault", str(world.vault), *extra], runner=lore, env=world.env, **seams)
+    return code, world.capsys.readouterr().out
+
+
+def the_full_message(world, lore):
+    run = pr.steps.open_run(str(world.repo), world.run, str(world.vault), env=world.env, runner=lore)
+    return pr.render_stop(**pr.read_view(run, lore))
+
+
+def test_the_full_flag_prints_the_full_message_without_a_page_and_never_starts_the_publisher(
+    plan_world, lore, capsys, tmp_path
+):
+    world = published_world(plan_world, tmp_path)
+    stop_world(world, lore, capsys, tmp_path)
+    shown_stop(world)
+    published = len(world.runner.calls)
+    assert published == 1
+
+    code, out = print_stop(world, lore, "--full", **world.stub.publish)
+
+    assert (code, out) == (0, the_full_message(world, lore)) and len(world.runner.calls) == published
+    assert stop_page.FALLBACK_LEAD not in out and out.startswith("# Plan stop:")
+
+
+def test_the_command_the_decision_only_message_names_prints_the_full_message_through_the_scripts_own_parser(
+    plan_world, lore, capsys, tmp_path
+):
+    world = published_world(plan_world, tmp_path)
+    stop_world(world, lore, capsys, tmp_path)
+    shown_stop(world)
+    code, message = print_stop(world, lore, **world.stub.publish)
+    line = message.splitlines()[-1]
+    assert code == 0 and line.startswith(stop_page.FALLBACK_LEAD)
+    published = len(world.runner.calls)
+
+    argv = shlex.split(line.removeprefix(stop_page.FALLBACK_LEAD))
+
+    assert Path(argv[1]).name == "plan_render.py" and Path(argv[1]).is_file()
+    parsed = pr._parse(argv[2:])
+    assert parsed.full and parsed.step == "stop" and parsed.run == world.run and parsed.spec == PARENT
+    assert pr.main(argv[2:], runner=lore, env=world.env, **world.stub.publish) == 0
+    assert world.capsys.readouterr().out == the_full_message(world, lore) and len(world.runner.calls) == published
 
 
 def test_a_call_the_worker_made_alone_is_marked_as_the_workers_and_shows_its_choice_and_reasoning():

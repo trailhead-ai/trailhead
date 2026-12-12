@@ -5,7 +5,9 @@ it shows and reads what the operator would read. The criteria words come from a 
 from __future__ import annotations
 
 import json
+import os
 import re
+import shlex
 import sys
 import unicodedata
 from pathlib import Path
@@ -18,8 +20,14 @@ import pending_check  # noqa: E402
 import ship_state  # noqa: E402
 import slice_render as sr  # noqa: E402
 import slice_steps  # noqa: E402
+import spec_parts as sp  # noqa: E402
+import stop_page  # noqa: E402
+import test_slice_steps as tss  # noqa: E402
+from test_run_dir import repo  # noqa: E402,F401
 from test_ship_state import BRANCH  # noqa: E402
 from test_slice_prepare import Fx, _sibling, hermetic_git, lore, ship_run  # noqa: E402,F401
+from test_slice_steps import slice_world  # noqa: E402,F401
+from test_stop_page import LINK, Runner, Tree  # noqa: E402
 
 SPEC_BODY = """# The spec
 
@@ -91,6 +99,58 @@ def test_the_why_text_is_the_text_under_the_why_this_slice_section(why):
 def test_a_covered_criterion_is_shown_in_the_specs_words_not_the_proposers():
     text = shown()
     assert "- AC1: A note can be saved." in text and "WORDS THE PROPOSER MADE UP" not in text
+
+
+def criterion_statuses(model):
+    """{criterion id: status} over every criteria section of the page model; a criterion's text opens with its id."""
+    return {c.text.partition(":")[0]: c.status
+            for sec in model.sections if isinstance(sec, stop_page.CriteriaSection) for c in sec.criteria}
+
+
+def page(prop=None, tokens=TOKENS, writes=(), blocked=None, notes=()):
+    return sr.page_model(prop or proposal(), STATEMENT, sr.SpecView(SPEC_BODY), tokens, list(writes), blocked, notes)
+
+
+SET_ASIDE_AC4 = {"set_asides": [{"criterion": "AC4", "waits_on": "legal sign-off"}]}
+ONLY_AC1 = {"candidates": ["AC1"], "partial": [], "waiting": []}
+
+
+@pytest.mark.parametrize(
+    "over, tokens, criterion, status",
+    [
+        ({}, TOKENS, "AC1", "covered"),
+        ({"partial_covers": ["AC2"]}, TOKENS, "AC2", "partly-covered"),
+        ({}, TOKENS, "AC2", "left-for-later"),
+        ({}, {**TOKENS, "candidates": ["AC1"], "partial": ["AC2"]}, "AC2", "left-for-later"),
+        ({}, TOKENS, "AC3", "waiting-on-a-check"),
+        (SET_ASIDE_AC4, TOKENS, "AC4", "set-aside"),
+        ({}, ONLY_AC1, "AC2", "already-done"),
+    ],
+    ids=["covered", "partly", "left", "left-partial-token", "waiting", "set-aside", "done"],
+)
+def test_every_criterion_of_the_spec_carries_the_status_the_proposal_and_tokens_give_it(
+    over, tokens, criterion, status
+):
+    assert criterion_statuses(page(proposal(**over), tokens))[criterion] == status
+
+
+def test_the_page_shows_every_criterion_in_the_specs_words_never_the_proposers_and_what_a_set_aside_waits_on():
+    texts = [c.text for sec in page(proposal(**SET_ASIDE_AC4)).sections
+             if isinstance(sec, stop_page.CriteriaSection) for c in sec.criteria]
+    assert "AC1: A note can be saved." in texts
+    assert "AC4: A shared note can be revoked. (waits on: legal sign-off)" in texts
+    assert len(texts) == 4 and not [t for t in texts if "WORDS THE PROPOSER MADE UP" in t]
+
+
+def test_the_page_groups_criteria_under_the_specs_own_headings_in_the_specs_order():
+    groups = [(sec.heading, [c.text.partition(":")[0] for c in sec.criteria])
+              for sec in page().sections if isinstance(sec, stop_page.CriteriaSection)]
+    assert groups == [("Capture", ["AC1", "AC2"]), ("Sharing", ["AC3", "AC4"])]
+
+
+def test_without_tokens_only_the_criteria_the_slice_chose_carry_a_status():
+    prop = proposal(covers=["AC1"], partial_covers=["AC2"], **SET_ASIDE_AC4)
+    assert criterion_statuses(page(prop, None)) == {"AC1": "covered", "AC2": "partly-covered", "AC4": "set-aside"}
 
 
 def test_covered_criteria_sit_under_the_headings_the_spec_gave_them():
@@ -566,3 +626,234 @@ def test_a_sibling_worktree_refusal_read_by_the_real_reader_and_stored_by_prepar
 def test_the_branch_not_found_remedy_says_removing_the_label_also_ends_the_pull_request_check(tmp_path):
     remedy = remedy_of(refusal_text(tmp_path, "branch-not-found"))
     assert "remove the label" in remedy and "ends the pull request check" in remedy
+
+
+# -- the proposal stop as a published page --------------------------------------------------------------------
+
+
+class PageSpy(Runner):
+    """A publisher runner that records the page folder's index.html as it was when the publisher was started."""
+
+    def __call__(self, argv, **kw):
+        self.index = (Path(argv[2]) / "index.html").read_text(encoding="utf-8")
+        return super().__call__(argv, **kw)
+
+
+@pytest.fixture
+def publish_script(tmp_path):
+    path = tmp_path / "publish_site.py"
+    path.write_text("")
+    return path
+
+
+def stop_args(world, step="stop", *extra):
+    return ["--repo", str(world.repo), "--run", world.run, "--step", step, "--spec", tss.SPEC,
+            "--vault", str(world.vault), *extra]
+
+
+def print_stop(world, lore, runner, publisher, step="stop", *extra):
+    code = sr.main(stop_args(world, step, *extra), runner=lore, env=world.env, publisher=publisher,
+                   publish_runner=runner)
+    return code, world.capsys.readouterr().out
+
+
+def printed_today(world, lore, step="stop"):
+    run = slice_steps.open_run(str(world.repo), world.run, str(world.vault), env=world.env, runner=lore)
+    return sr.render_stop(step, run, sr.SpecView(sp.read_spec(lore, tss.SPEC).body), lore)
+
+
+def at_the_proposal(world, lore, **over):
+    tss.to_the_stop(world, lore, **over)
+    full = printed_today(world, lore)
+    assert tss.STATEMENT["try_it"] in full
+    return full
+
+
+def test_a_published_proposal_stop_prints_the_claim_the_choices_and_the_link_without_the_detail(
+    slice_world, lore, publish_script
+):
+    at_the_proposal(slice_world, lore)
+    runner = PageSpy(LINK + "\nLocal to this machine only.\n")
+
+    code, out = print_stop(slice_world, lore, runner, publish_script)
+
+    lines = out.splitlines()
+    assert code == 0 and LINK in lines and "Local to this machine only." in lines
+    assert "You will be able to: you can do the first thing." in lines
+    assert [ln.split(":")[0] for ln in lines if ln.startswith(("confirm:", "redirect:", "stop:"))] == [
+        "confirm", "redirect", "stop"]
+    assert tss.STATEMENT["try_it"] not in out and tss.STATEMENT["why"] not in out
+    assert lines[-1].startswith(stop_page.FALLBACK_LEAD)
+    assert runner.calls[0][1]["env"] is slice_world.env
+
+
+def test_the_published_page_opens_with_the_decision_and_holds_the_whole_proposal(slice_world, lore, publish_script):
+    at_the_proposal(slice_world, lore)
+    runner = PageSpy(LINK + "\n")
+
+    print_stop(slice_world, lore, runner, publish_script)
+
+    tree = Tree(runner.index)
+    (decision,) = tree.with_class("decision")
+    assert "you can do the first thing." in decision["text"] and "confirm:" in decision["text"]
+    details = tree.with_class("detail")
+    assert details and all(decision["index"] < d["index"] for d in details)
+    detail_text = " ".join(d["text"] for d in details)
+    assert tss.STATEMENT["try_it"] in detail_text and tss.STATEMENT["why"] in detail_text
+    assert "AC1: First thing works." in detail_text and "create-parent" in detail_text
+
+
+def test_a_stale_proposal_page_decision_gives_the_reason_and_offers_no_confirm(slice_world, lore, publish_script):
+    tss.to_the_stop(slice_world, lore, stale=True)
+    runner = PageSpy(LINK + "\n")
+
+    _, out = print_stop(slice_world, lore, runner, publish_script)
+
+    assert "confirm:" not in out and "redirect:" in out and "stop:" in out
+    assert printed_today(slice_world, lore).count("- confirm:") == 0
+    assert LINK in out
+
+
+def test_a_prepare_note_is_in_the_decision_the_session_shows(slice_world, lore, publish_script):
+    at_the_proposal(slice_world, lore)
+    run = slice_steps.open_run(str(slice_world.repo), slice_world.run, str(slice_world.vault), env=slice_world.env,
+                               runner=lore)
+    slice_steps._store(run, "prepare", "candidates", {"note": ["reopen-abandoned: write-failed"]})
+
+    _, out = print_stop(slice_world, lore, PageSpy(LINK + "\n"), publish_script)
+
+    assert "reopen-abandoned: write-failed" in out
+
+
+NOTICE = "No page published ({}). The full message follows.\n"
+OUTSIDE = "No page published: this run is outside a workspace. The full message follows.\n"
+
+
+@pytest.mark.parametrize(
+    "runner, reason",
+    [(Runner("", returncode=1), "publish-failed"), (Runner("not a link\n"), "no-link")],
+    ids=["failing-publisher", "no-link"],
+)
+def test_a_proposal_whose_page_cannot_be_published_prints_the_notice_then_the_full_message(
+    slice_world, lore, publish_script, runner, reason
+):
+    full = at_the_proposal(slice_world, lore)
+
+    code, out = print_stop(slice_world, lore, runner, publish_script)
+
+    assert (code, out) == (0, NOTICE.format(reason) + full)
+    assert LINK not in out and stop_page.FALLBACK_LEAD not in out
+
+
+def test_a_proposal_stop_with_no_publisher_prints_the_notice_then_the_full_message(slice_world, lore, tmp_path):
+    full = at_the_proposal(slice_world, lore)
+    runner = Runner(LINK + "\n")
+
+    code, out = print_stop(slice_world, lore, runner, tmp_path / "missing" / "publish_site.py")
+
+    assert (code, out) == (0, NOTICE.format("publisher-missing") + full) and runner.calls == []
+
+
+def test_a_proposal_stop_of_a_run_in_the_cache_prints_the_notice_then_the_full_message_and_starts_no_publisher(
+    slice_world, lore, publish_script, repo
+):
+    slice_world.repo = repo
+    full = at_the_proposal(slice_world, lore)
+    runner = Runner(LINK + "\n")
+
+    code, out = print_stop(slice_world, lore, runner, publish_script)
+
+    assert (code, out) == (0, OUTSIDE + full) and runner.calls == []
+
+
+def test_the_full_flag_prints_the_full_proposal_and_publishes_nothing(slice_world, lore, publish_script):
+    full = at_the_proposal(slice_world, lore)
+    runner = Runner(LINK + "\n")
+
+    code, out = print_stop(slice_world, lore, runner, publish_script, "stop", "--full")
+
+    assert (code, out) == (0, full) and runner.calls == []
+
+
+def test_the_command_the_fallback_line_names_prints_the_full_proposal_through_the_scripts_own_parser(
+    slice_world, lore, publish_script
+):
+    full = at_the_proposal(slice_world, lore)
+    _, shown = print_stop(slice_world, lore, PageSpy(LINK + "\n"), publish_script)
+    line = shown.splitlines()[-1]
+    assert line.startswith(stop_page.FALLBACK_LEAD)
+
+    argv = shlex.split(line.removeprefix(stop_page.FALLBACK_LEAD))
+
+    assert Path(argv[1]).name == "slice_render.py" and Path(argv[1]).is_file()
+    parsed = sr._parse(argv[2:])
+    assert parsed.full and parsed.step == "stop" and parsed.run == slice_world.run
+    runner = Runner(LINK + "\n")
+    code = sr.main(argv[2:], runner=lore, env=slice_world.env, publisher=publish_script, publish_runner=runner)
+    assert (code, slice_world.capsys.readouterr().out) == (0, full) and runner.calls == []
+
+
+def other_stop(world, lore, step):
+    """Bring the run to `step` (a stop other than a confirmable proposal) and return nothing; each is what the
+    step file reaches it by or the stored result that stop reads."""
+    if step == "refused-proposal":
+        tss.to_the_stop(world, lore, criteria=[{"id": "AC1", "text": "words the proposer made up"}])
+        return "stop"
+    if step == "stop-decision":
+        tss.to_the_decision(world, lore)
+        return step
+    tss.seed_candidates(lore)
+    world.open()
+    run = slice_steps.open_run(str(world.repo), world.run, str(world.vault), env=world.env, runner=lore)
+    stored = {
+        "stop-result": ("prepare", "complete", {}),
+        "stop-blocked": ("prepare", "refused", {"reason-code": ["pr-unreadable"], "repo": ["o/r"]}),
+        "stop-pr-open": ("prepare", "pr-open", PULL),
+        "stop-pr-closed": ("prepare", "pr-closed", PULL),
+        "stop-changed": ("create", "stale", {"changed": ["AC2 text changed"]}),
+    }[step]
+    slice_steps._store(run, "prepare", "candidates", {})
+    slice_steps._store(run, *stored)
+    return step
+
+
+@pytest.mark.parametrize(
+    "step",
+    ["refused-proposal", "stop-decision", "stop-result", "stop-changed", "stop-blocked", "stop-pr-open",
+     "stop-pr-closed"],
+)
+def test_a_stop_that_is_not_a_confirmable_proposal_prints_its_message_unchanged_and_starts_no_publisher(
+    slice_world, lore, publish_script, step
+):
+    shown = other_stop(slice_world, lore, step)
+    runner = Runner(LINK + "\n")
+
+    code, out = print_stop(slice_world, lore, runner, publish_script, shown)
+
+    assert (code, out) == (0, printed_today(slice_world, lore, shown)) and runner.calls == []
+    assert out.startswith("# ") and stop_page.FALLBACK_LEAD not in out
+
+
+WORKER_FILES = [("stop", "proposal.json"), ("stop", "statement.json"), ("stop-decision", "report.json")]
+
+
+@pytest.mark.parametrize("step, name", WORKER_FILES)
+def test_a_worker_file_that_is_a_symlink_fails_the_render(slice_world, lore, publish_script, tmp_path, step, name):
+    if step == "stop":
+        tss.to_the_stop(slice_world, lore)
+    else:
+        tss.to_the_decision(slice_world, lore)
+    run = slice_steps.open_run(str(slice_world.repo), slice_world.run, str(slice_world.vault), env=slice_world.env,
+                               runner=lore)
+    folder = slice_steps.latest_attempt(run, "propose")[0]
+    target = tmp_path / "elsewhere.json"
+    target.write_text((folder / name).read_text())
+    (folder / name).unlink()
+    os.symlink(target, folder / name)
+    runner = Runner(LINK + "\n")
+
+    code = sr.main(stop_args(slice_world, step), runner=lore, env=slice_world.env, publisher=publish_script,
+                   publish_runner=runner)
+
+    captured = slice_world.capsys.readouterr()
+    assert code == 2 and captured.out == "" and "reason-code: render-failed" in captured.err and runner.calls == []

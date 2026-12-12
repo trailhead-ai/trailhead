@@ -79,6 +79,8 @@ extend-exclude = ["tools/craft/tests/fixtures/candidate_set_pre_linear_fix_basel
 # Fixtures imported from a sibling test module are requested by name as test arguments, which pyflakes
 # reads as a redefinition of the import.
 "tools/craft/tests/test_plan_render.py" = ["F811"]
+"tools/craft/tests/test_slice_render.py" = ["F811"]
+"tools/craft/tests/test_stop_page.py" = ["F811"]
 
 [tool.ruff.lint]
 # E/W = pycodestyle (the PEP 8 checker), F = pyflakes (unused imports/vars, etc.).

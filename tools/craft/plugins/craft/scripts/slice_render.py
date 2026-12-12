@@ -2,7 +2,7 @@
 """Slice render: the message the operator reads at each stop of the slice step file. It writes nothing.
 
     slice_render.py --repo R --run RUNID --step stop|stop-decision|stop-result|stop-changed|stop-blocked|
-                    stop-pr-open|stop-pr-closed --spec S [--vault V]
+                    stop-pr-open|stop-pr-closed --spec S [--vault V] [--full]
 
 The run engine runs it as the `render` script of an ask step (the argv above, the vault being the vault root the
 run's events live in) and shows its whole stdout as the ask's message. The step name says which stop it is:
@@ -16,6 +16,14 @@ run's events live in) and shows its whole stdout as the ask's message. The step 
                    never shown. When the plan says the proposal is stale, the writes section gives the reason
                    instead and confirm is not offered; when it says refused, the message is the fixed line
                    `proposal refused: <reason-code>` and none of the proposal's words.
+                   A confirmable (or stale) proposal is also published as a page on the run's workspace
+                   (`stop_page.deliver`): the page holds every criterion of the spec under its own heading with a
+                   badge (covered by this slice, covered partly, left for later, waiting on a check, set aside,
+                   already done), the statement and the writes; the message printed is then only the claim, the
+                   choices and the page link, with a line naming the command that prints the full message. When no
+                   page can be published the message is a notice followed by the full message. `--full` prints the
+                   full message and publishes nothing. A refused proposal and every other stop print their
+                   message as it is, with no page.
     stop-decision  a needs-decision report: its question, numbered options and recommendation (a question that
                    begins `SPEC-CHANGING:` says choosing changes the spec), with replies `choose` (the option's
                    words), `free` (the operator's own words) and `stop`.
@@ -36,8 +44,8 @@ run's events live in) and shows its whole stdout as the ask's message. The step 
 
 The proposer's files in its attempt folder are `proposal.json` (slice_create.py's proposal shape), `statement.json`
 (`{"try_it": str, "why": str}`) and, for no-proposal, `no-proposal.json` (`{"result": complete|waiting|stopped,
-"reason": str}`); `report.json` carries a needs-decision. A file that is missing or malformed fails the render
-(exit 2), so a stop never shows a proposal without its statement.
+"reason": str}`); `report.json` carries a needs-decision. A file that is missing, malformed or a symlink fails the
+render (exit 2), so a stop never shows a proposal without its statement.
 
 Pure renderers (`render_proposal`, `render_decision`, `render_result`, `render_changed`, `render_blocked`) take
 what they show as arguments; `main` gathers it from the run, the spec and `slice_create.py plan`.
@@ -49,6 +57,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import unicodedata
 from pathlib import Path
@@ -65,6 +74,7 @@ import ship_state  # noqa: E402
 import slice_create  # noqa: E402
 import slice_steps as steps  # noqa: E402
 import spec_parts as sp  # noqa: E402
+import stop_page  # noqa: E402
 
 PROG = "slice_render.py"
 STOP_STEPS = ("stop", "stop-decision", "stop-result", "stop-changed", "stop-blocked", "stop-pr-open",
@@ -463,7 +473,7 @@ def _no_candidate_detail(spec: SpecView, fields: dict[str, list[str]]) -> tuple[
 
 def _json(path: Path, what: str):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(run_dir.read_regular_text(path))
     except (OSError, ValueError):
         raise RenderError(f"{what} is missing or is not JSON") from None
 
@@ -493,33 +503,45 @@ def with_notes(text: str, notes: list[str]) -> str:
 
 
 def render_stop(step: str, run: steps.Run, spec: SpecView, runner) -> str:
-    text = _stop_message(step, run, spec, runner)
-    return with_notes(text, steps.read_result(run, "prepare")["fields"].get("note", []))
+    return _stop(step, run, spec, runner)[0]
+
+
+def _stop(step: str, run: steps.Run, spec: SpecView, runner) -> tuple[str, stop_page.PageModel | None]:
+    """The full message of a stop and, for a proposal the plan did not refuse, the page that carries it."""
+    notes = steps.read_result(run, "prepare")["fields"].get("note", [])
+    if step == "stop":
+        text, page = _proposal_stop(run, spec, runner, notes)
+        return with_notes(text, notes), page
+    return with_notes(_stop_message(step, run, spec, runner), notes), None
+
+
+def _proposal_stop(run: steps.Run, spec: SpecView, runner, notes) -> tuple[str, stop_page.PageModel | None]:
+    """The full message of a proposal stop (before the prepare notes go in) and its page, None when refused."""
+    attempt = steps.latest_attempt(run, "propose")
+    if attempt is None:
+        raise RenderError("the log shows no accepted propose attempt")
+    folder = attempt[0]
+    proposal = _json(folder / steps.PROPOSAL_FILE, "proposal.json")
+    statement = _need(_json(folder / "statement.json", "statement.json"), ("try_it", "why"), "statement.json")
+    try:
+        tokens = _json(run.root / "slice-inputs.json", "slice-inputs.json")["tokens"]
+    except (RenderError, KeyError):
+        tokens = None
+    try:
+        outcome, fields = _plan(run, folder / steps.PROPOSAL_FILE, runner)
+        writes = [f"- {w}" for w in fields.get("write", [])]
+        blocked = None
+        if outcome == "refused":
+            return render_refused(fields.get("reason-code", []), fields.get("detail", [])), None
+        if outcome != "plan":
+            blocked = [f"- {c}" for c in fields.get("changed", [])]
+        text = render_proposal(proposal, statement, spec, tokens, writes, blocked)
+    except (KeyError, TypeError) as exc:
+        raise RenderError(f"proposal.json is not a proposal ({exc})") from None
+    return text, page_model(proposal, statement, spec, tokens, writes, blocked, notes)
 
 
 def _stop_message(step: str, run: steps.Run, spec: SpecView, runner) -> str:
-    if step == "stop":
-        attempt = steps.latest_attempt(run, "propose")
-        if attempt is None:
-            raise RenderError("the log shows no accepted propose attempt")
-        folder = attempt[0]
-        proposal = _json(folder / steps.PROPOSAL_FILE, "proposal.json")
-        statement = _need(_json(folder / "statement.json", "statement.json"), ("try_it", "why"), "statement.json")
-        try:
-            tokens = _json(run.root / "slice-inputs.json", "slice-inputs.json")["tokens"]
-        except (RenderError, KeyError):
-            tokens = None
-        try:
-            outcome, fields = _plan(run, folder / steps.PROPOSAL_FILE, runner)
-            writes = [f"- {w}" for w in fields.get("write", [])]
-            blocked = None
-            if outcome == "refused":
-                return render_refused(fields.get("reason-code", []), fields.get("detail", []))
-            if outcome != "plan":
-                blocked = [f"- {c}" for c in fields.get("changed", [])]
-            return render_proposal(proposal, statement, spec, tokens, writes, blocked)
-        except (KeyError, TypeError) as exc:
-            raise RenderError(f"proposal.json is not a proposal ({exc})") from None
     if step == "stop-decision":
         attempt = steps.latest_attempt(run, "propose")
         if attempt is None:
@@ -561,10 +583,93 @@ def _parse(argv: list[str]):
     ap.add_argument("--step", required=True, choices=STOP_STEPS)
     ap.add_argument("--spec", required=True)
     ap.add_argument("--vault")
+    ap.add_argument("--full", action="store_true")
     return ap.parse_args(argv)
 
 
-def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, hostname=None) -> int:
+_PAGE_STATUS_ORDER = ("covered", "partly-covered", "set-aside", "waiting-on-a-check", "left-for-later")
+
+
+def _status_of(criterion: str, proposal: dict, tokens: dict | None) -> str | None:
+    """The status a criterion has on the page: what the proposal does with it, else where the tokens place it.
+    With no tokens a criterion the proposal does not choose has no status."""
+    if criterion in proposal["covers"]:
+        return "covered"
+    if criterion in proposal["partial_covers"]:
+        return "partly-covered"
+    if criterion in [s["criterion"] for s in proposal["set_asides"]]:
+        return "set-aside"
+    if tokens is None:
+        return None
+    if criterion in tokens["waiting"]:
+        return "waiting-on-a-check"
+    if criterion in [*tokens["candidates"], *tokens["partial"]]:
+        return "left-for-later"
+    return "already-done"
+
+
+def _criteria_sections(spec: SpecView, proposal: dict, tokens: dict | None) -> list:
+    waits = {s["criterion"]: s["waits_on"] for s in proposal["set_asides"]}
+    chosen = [*proposal["covers"], *proposal["partial_covers"], *waits]
+    for c in chosen:
+        spec.say(c)
+    groups = [(heading, list(ids)) for heading, ids in spec.groups]
+    placed = {c for _, ids in groups for c in ids}
+    stray = [c for c in dict.fromkeys(chosen) if c not in placed]
+    if stray:
+        groups.append((UNGROUPED, stray))
+    sections = []
+    for heading, ids in groups:
+        shown = []
+        for c in ids:
+            status = _status_of(c, proposal, tokens)
+            if status is None:
+                continue
+            aside = f" (waits on: {plain(waits[c])})" if c in waits else ""
+            shown.append(stop_page.Criterion(f"{c}: {spec.say(c)}{aside}", status))
+        if shown:
+            sections.append(stop_page.CriteriaSection(plain(heading), tuple(shown)))
+    return sections
+
+
+def _write_task(write: str) -> stop_page.PlannedTask:
+    name, _, detail = plain(write).removeprefix("- ").partition(" | ")
+    return stop_page.PlannedTask(name, detail)
+
+
+def page_model(proposal: dict, statement: dict, spec: SpecView, tokens: dict | None, writes: list[str],
+               blocked: list[str] | None = None, notes=()) -> stop_page.PageModel:
+    """The proposal stop as a page: the decision (the claim, the plan's reason when confirming cannot go on, the
+    prepare notes, the choices), then the spec's every criterion under its own headings with its status, the
+    statement, the visual surface and the writes confirming would make. A criterion's words come from the spec."""
+    items = [f"{HEAD_BE_ABLE}: {plain(proposal['claim'])}"]
+    if blocked:
+        items += [plain(b).removeprefix("- ") for b in ["The proposal cannot be applied as it stands:", *blocked]]
+    items += [f"Note: {plain(n)}" for n in notes]
+    choices = CHOICES_NO_CONFIRM if blocked else CHOICES_PROPOSAL
+    sections: list = [stop_page.NoteSection(HEAD_TRY, plain(statement["try_it"], lines=True)),
+                      stop_page.NoteSection(HEAD_WHY, plain(statement["why"], lines=True))]
+    criteria = _criteria_sections(spec, proposal, tokens)
+    sections += criteria or [stop_page.NoteSection(HEAD_CRITERIA, " ".join(_criteria(spec, proposal)))]
+    states = proposal["enumerated_states"]
+    sections.append(stop_page.NoteSection(
+        "Visual surface", plain(states, lines=True) if states else "This slice touches no visual surface."))
+    if not blocked:
+        sections.append(stop_page.TasksSection("Writes confirming will make", tuple(_write_task(w) for w in writes)))
+    return stop_page.PageModel(f"Slice proposal: {plain(proposal['title'])}",
+                               stop_page.Decision(tuple(items), tuple(c.removeprefix("- ") for c in choices)),
+                               tuple(sections))
+
+
+def full_command(script, a) -> list[str]:
+    """The command that prints a stop's full message in the terminal: `script` (a render script taking this
+    module's arguments) with the arguments it ran with, and --full."""
+    return [sys.executable, str(Path(script).resolve()), "--repo", a.repo, "--run", a.run, "--step", a.step,
+            "--spec", a.spec, *(["--vault", a.vault] if a.vault else []), "--full"]
+
+
+def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, hostname=None, publisher=None,
+         publish_runner=subprocess.run, temp_root=None) -> int:
     runner = runner or found_work.lore_runner
     env = os.environ if env is None else env
     try:
@@ -578,7 +683,10 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
             if isinstance(exc, RenderError):
                 raise
             raise RenderError("the spec could not be read") from None
-        text = render_stop(a.step, run, spec, runner)
+        text, page = _stop(a.step, run, spec, runner)
+        if page is not None and not a.full:
+            text = stop_page.deliver(page, text, run, full_command(__file__, a), runner=publish_runner,
+                                     publisher=publisher, temp_root=temp_root, env=env)
     except (RenderError, steps.StepFailed) as failed:
         print(f"{PROG}: reason: {failed}", file=sys.stderr)
         print(f"{PROG}: reason-code: render-failed", file=sys.stderr)
