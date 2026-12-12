@@ -57,6 +57,7 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
+import markdown_section  # noqa: E402
 import spec_parts as sp  # noqa: E402
 from gate_plumbing import safe_keeping_paths  # noqa: E402
 
@@ -71,6 +72,8 @@ WORDING = "wording"
 KINDS = ("revisits", "decides")
 MAX_TEXT = 1000
 MAX_LONG = 4000
+OWNED_SECTIONS = ("waiting", "human-only approvals", "gauntlet")
+_HEADING = re.compile(r"^ {0,3}(#{1,2})[ \t]+(.*?)[ \t]*#*[ \t]*$")
 MAX_FILE_BYTES = 256 * 1024
 _TOP_KEYS = {"design_changes", "fine"}
 _REQUIRED = {"heading", "kind", "does", "why", "edits", "findings"}
@@ -109,6 +112,7 @@ REMEDIES = {
                              "and cost with no finding identifier and no criterion number; say what the criterion "
                              "says in its own words",
     "edit-not-found": "an edit's before text is copied from the spec exactly and is not empty",
+    "edit-in-owned-section": "do not edit Waiting, Human-only approvals or Gauntlet; a script writes them",
     "edit-ambiguous": "an edit's before text occurs in the spec exactly once; lengthen it until it does",
     "bad-same-as": "same_as names a number held from an earlier round, once; a new design change names none",
     "held-unreadable": "the run's design-changes.json cannot be read; start the review again",
@@ -230,6 +234,28 @@ def _options(raw, kind: str) -> None:
         raise _Bad("bad-options", "at most one option is recommended")
 
 
+def sections(body: str) -> dict[str, tuple[str, str]]:
+    """{casefolded name: (name as written, the section's text)} for each level-1 or level-2 section; the lines before
+    the first heading are the section named ''. A name met twice holds both texts."""
+    lines, masked = markdown_section.split_body(body)
+    found: dict[str, tuple[str, list[str]]] = {"": ("", [])}
+    current = ""
+    for line, fenced in zip(lines, masked):
+        match = None if fenced else _HEADING.match(line)
+        if match:
+            name = match.group(2).strip()
+            current = ("# " if len(match.group(1)) == 1 else "") + " ".join(name.casefold().split())
+            found.setdefault(current, (name, []))
+        found[current][1].append(line)
+    return {key: (name, "\n".join(text)) for key, (name, text) in found.items()}
+
+
+def changed_sections(before: str, after: str) -> list[tuple[str, str]]:
+    a, b = sections(before), sections(after)
+    empty = ("", "")
+    return [(key, (b.get(key) or a[key])[0]) for key in {**a, **b} if a.get(key, empty)[1] != b.get(key, empty)[1]]
+
+
 def _edits(raw, body: str) -> None:
     if not isinstance(raw, list):
         raise _Bad("bad-type", "edits must be a list")
@@ -245,6 +271,8 @@ def _edits(raw, body: str) -> None:
             raise _Bad("edit-not-found", "an edit's before text is not in the spec")
         if count > 1:
             raise _Bad("edit-ambiguous", f"an edit's before text occurs {count} times in the spec")
+        if any(key in OWNED_SECTIONS for key, _ in changed_sections(body, body.replace(edit["before"], edit["after"], 1))):
+            raise _Bad("edit-in-owned-section", "an edit is inside a section a script writes")
 
 
 def _change(raw, index: int, body: str, refs: dict[str, str]) -> list[tuple[str, str]]:

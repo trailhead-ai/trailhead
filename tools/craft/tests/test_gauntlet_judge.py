@@ -326,6 +326,29 @@ def test_an_edit_spanning_lines_of_the_spec_holds(tmp_path):
     assert check(tmp_path, edited(lambda d: d["design_changes"][0].update(edits=[span]))) is None
 
 
+OWNED = {
+    "waiting": "## Waiting\n\n- **AC1.** set aside \u2014 waits on: the new viewer\n",
+    "human-only-approvals": "## Human-only Approvals\n\n- **AC1** \u2014 approved \u2014 abc123\n",
+    "gauntlet": "## Gauntlet\n\n- Spec review (gauntlet, 2026-01-01): reviewers that reported: facts.\n",
+}
+
+
+@pytest.mark.parametrize("section", OWNED.values(), ids=OWNED)
+def test_an_edit_inside_a_section_a_script_owns_is_refused(tmp_path, section):
+    root = make_run(tmp_path)
+    inputs = {**JUDGE_INPUTS, "body": BODY + "\n" + section}
+    (root / "judge-inputs.json").write_text(json.dumps(inputs), encoding="utf-8")
+    owned_line = section.splitlines()[2]
+    doc = edited(lambda d: d["design_changes"][0].update(
+        edits=[{"before": owned_line, "after": owned_line + " and more"}]))
+    path = root / "attempt" / "judgement.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+
+    found = gauntlet_judge.check_file(path, run_dir=root)
+
+    assert found is not None and found[0] == "edit-in-owned-section"
+
+
 # -- the file itself --------------------------------------------------------------------------------------------
 
 

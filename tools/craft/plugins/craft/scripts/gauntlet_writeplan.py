@@ -47,6 +47,7 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 import decisions_gate  # noqa: E402
+import gauntlet_judge  # noqa: E402
 import markdown_section  # noqa: E402
 from criterion_gate import scrub_credential_shaped  # noqa: E402
 from covers_gate import DuplicateHeadingError  # noqa: E402
@@ -135,7 +136,10 @@ def _apply(body: str, accepted: list[dict]) -> tuple[str, list[int]]:
             before, after = edit["before"], _redact(edit["after"])
             if not before or _unsafe(before + after) or trial.count(before) != 1:
                 break
-            trial = trial.replace(before, after, 1)
+            moved = trial.replace(before, after, 1)
+            if any(key in gauntlet_judge.OWNED_SECTIONS for key, _ in gauntlet_judge.changed_sections(trial, moved)):
+                break
+            trial = moved
         else:
             edited = trial
             continue

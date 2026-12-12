@@ -705,3 +705,13 @@ def test_the_confirm_stop_prints_in_full_with_no_page_and_records_nothing(gauntl
 
     assert code == 0 and capsys.readouterr().out == message_of(confirm)
     assert (root / "direction-stop.json").read_text() == anchor
+
+
+@pytest.mark.parametrize("heading", ["## Waiting", "## Human-only Approvals", "## Gauntlet"])
+def test_an_accepted_edit_inside_a_section_a_script_owns_is_not_applied_and_nothing_is_offered(heading):
+    body = BODY + f"\n{heading}\n\n- an entry a script wrote\n"
+    owned = {"before": "- an entry a script wrote", "after": "- an entry the review rewrote"}
+
+    result = plan([revisiting(1, [owned])], {1: RECOMMEND}, body=body)
+
+    assert result.unapplied == (1,) and (result.body, result.confirmable) == (None, False)

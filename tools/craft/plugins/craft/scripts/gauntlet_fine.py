@@ -79,7 +79,7 @@ SETTLEMENTS_FILE = "settlements.json"
 JUDGE_INPUTS_FILE = gauntlet_judge.JUDGE_INPUTS_FILE
 SECURITY_LENS = gauntlet_judge.SECURITY_LENS
 DIRECTION_SECTIONS = ("problem", "objectives", "non-goals", "non goals", "nongoals", "decisions")
-OWNED_SECTIONS = ("waiting", "human-only approvals", "gauntlet")
+OWNED_SECTIONS = gauntlet_judge.OWNED_SECTIONS
 HEAD_NOTICE = "What just happened"
 HEAD_PREDECESSOR = "The spec this review retires"
 SUPERSEDES_LABEL = "craft/supersedes"
@@ -88,7 +88,6 @@ MAX_TEXT = 1000
 MAX_LONG = 4000
 _EDIT_KEYS = {"before", "after", "findings"}
 _TOKEN = re.compile(r"\d+(?:[.,]\d+)*|[^\W\d_]+")
-_HEADING = re.compile(r"^ {0,3}(#{1,2})[ \t]+(.*?)[ \t]*#*[ \t]*$")
 _IDENTIFIER = re.compile(
     gauntlet_judge._FINDING_IN_TEXT.pattern + "|" + gauntlet_judge._CRITERION_IN_TEXT.pattern, re.I
 )
@@ -138,29 +137,11 @@ def _text(value, where: str, *, limit: int, plain_line: bool) -> str:
     return value
 
 
+sections = gauntlet_judge.sections
+_changed_sections = gauntlet_judge.changed_sections
+
+
 # -- the spec's sections and criteria ---------------------------------------------------------------------------
-
-
-def sections(body: str) -> dict[str, tuple[str, str]]:
-    """{casefolded name: (name as written, the section's text)} for each level-1 or level-2 section; the lines before
-    the first heading are the section named ''. A name met twice holds both texts."""
-    lines, masked = markdown_section.split_body(body)
-    found: dict[str, tuple[str, list[str]]] = {"": ("", [])}
-    current = ""
-    for line, fenced in zip(lines, masked):
-        match = None if fenced else _HEADING.match(line)
-        if match:
-            name = match.group(2).strip()
-            current = ("# " if len(match.group(1)) == 1 else "") + " ".join(name.casefold().split())
-            found.setdefault(current, (name, []))
-        found[current][1].append(line)
-    return {key: (name, "\n".join(text)) for key, (name, text) in found.items()}
-
-
-def _changed_sections(before: str, after: str) -> list[tuple[str, str]]:
-    a, b = sections(before), sections(after)
-    empty = ("", "")
-    return [(key, (b.get(key) or a[key])[0]) for key in {**a, **b} if a.get(key, empty)[1] != b.get(key, empty)[1]]
 
 
 def _criteria(body: str) -> list[tuple[str | None, str]]:
