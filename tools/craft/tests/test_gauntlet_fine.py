@@ -431,6 +431,19 @@ def test_a_plain_words_reply_at_the_fine_stop_starts_the_drafter_again_with_the_
     assert action["step"] == "fine-stop"
 
 
+@pytest.mark.parametrize("reply", ["approve AC2\nand make the constraints terser", "make it terser\napprove AC2"],
+                         ids=["words-after-the-line", "words-before-the-line"])
+def test_a_reply_that_holds_an_approval_line_and_other_words_is_asked_of_the_drafter_not_accepted(
+    gauntlet_world, lore, reply
+):
+    seeded(lore)
+
+    action, seen = to_stop(gauntlet_world, draft=drafted(), at_visit=2, answers={"fine-stop": [("reply", reply)]})
+
+    assert seen[-7:] == ["fine", "sift", "fine-stop", "fine-reply", "fine", "sift", "fine-stop"]
+    assert "accept" not in seen
+
+
 # -- the held numbers: a returned change keeps its number, a new one takes the next free one ---------------------------
 
 

@@ -14,8 +14,9 @@ is never passed on.
               for the reviewers. Outcomes: prepared, refused. A refusal's stored result holds `reason-code`,
               `changed` (the gate's detail, when it gave one) and `remedy`, which the engine's end message shows.
 
-    fine-reply  decides where a reply at the fine stop goes: a reply whose words carry an exact approval line
-              (human_only.py's own reading) goes to `accept`, any other words go on to the fine drafter. Outcomes:
+    fine-reply  decides where a reply at the fine stop goes: a reply that holds nothing but exact approval lines
+              (human_only.py's own reading) goes to `accept`, any other words, a line among them or not, go on to
+              the fine drafter. Outcomes:
               approval, words.
 
     accept    runs gauntlet_accept.py over the words of the latest operator answer: the writes that accept the fine
@@ -252,9 +253,9 @@ def _sift(run: slice_steps.Run, runner) -> str:
 
 
 def _fine_reply(run: slice_steps.Run) -> str:
-    """Route the operator's reply at the fine stop: an exact approval line is an acceptance, plain words are asked of
-    the fine drafter again."""
-    outcome = "approval" if human_only._approved_ids(_answer_words(run, "no-answer")) else "words"
+    """Route the operator's reply at the fine stop: a reply of nothing but exact approval lines is an acceptance,
+    any other words are asked of the fine drafter again."""
+    outcome = "approval" if human_only.only_approval_lines(_answer_words(run, "no-answer")) else "words"
     _store(run, "fine-reply", outcome, {})
     return outcome
 
