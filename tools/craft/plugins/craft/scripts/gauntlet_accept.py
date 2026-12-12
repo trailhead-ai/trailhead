@@ -82,6 +82,8 @@ RISKS = {"accept-risk": "Accepted as a risk", "dispute": "Disputed"}
 REMEDIES = {
     "stale-edit": "stop here and start the review again over the spec as it reads now",
     "spec-changed-after-write-began": "stop here and start the review again over the spec as it reads now",
+    "spec-changed-since-shown": "the spec was changed after the fine stop was shown; stop here and start the review "
+                                "again over the spec as it reads now",
     "ready-gate-refused": "clear what the lines below name, then accept again",
     "supersedes-label-invalid": "the spec's craft/supersedes label must name a spec; correct the label, "
     "then accept again",
@@ -301,6 +303,9 @@ class _Accept:
 
     def run(self):
         sidecar, body, revision = self.read()
+        if revision != self.fine.get("revision") and not self.ledger.produced(body, revision):
+            raise _Stop("stale", "spec-changed-since-shown", [NOTHING_WRITTEN, "The spec has changed since the fine stop "
+                                                              "was shown, so what you were shown no longer holds."])
         self.reconcile(body, revision)
         if not self.ledger.has_landed(FLIP) and sidecar.get("status") == "ready" \
                 and self.ledger.decide(FLIP, body, revision) == gauntlet_ledger.LANDED:

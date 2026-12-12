@@ -536,10 +536,9 @@ def test_a_criterion_reworded_after_the_fine_edits_landed_is_not_approved_when_t
 
     outcome, fields = accept(root, lore, "approve AC2")
 
-    assert outcome == "refused", fields
+    assert (outcome, fields["reason-code"]) == ("stale", ["spec-changed-since-shown"]), fields
     assert "approved \u2014" not in spec_body(lore)
     assert status_of(lore) == "draft"
-    assert any("AC2: [ready-human-only-unapproved]" in line for line in fields["lines"]), fields["lines"]
 
 
 def nth_spec_update(n):
@@ -638,3 +637,21 @@ def test_a_risk_accepted_in_the_first_round_is_in_the_summary_after_the_fine_pas
     assert lines_of(gauntlet, "Accepted as a risk") == [
         f'- Accepted as a risk: {SETTLED_HEADING} — the operator said: "we will live with it"']
     assert "Decide a drafted edit that reaches the design" in section(gauntlet, "- Design changes settled")
+
+
+# -- (11) an acceptance over a spec someone else changed after the fine stop was shown writes nothing --------------------
+
+
+def test_an_outside_edit_after_the_fine_stop_was_shown_makes_accept_stale_and_writes_nothing(gauntlet_world, lore):
+    root = at_stop(gauntlet_world, lore, drafted([EDIT], ASIDES))
+    changed = spec_body(lore).replace("Operators wait too long", "Operators wait far too long")
+    assert changed != spec_body(lore)
+    assert lore(["record", "update", f"spec/{SPEC}"], changed).returncode == 0
+    before = len(calls(lore, "record", "update"))
+
+    outcome, fields = accept(root, lore)
+
+    assert (outcome, fields["reason-code"]) == ("stale", ["spec-changed-since-shown"])
+    assert fields["lines"][0] == "Nothing was written to the spec."
+    assert spec_body(lore) == changed and status_of(lore) == "draft"
+    assert len(calls(lore, "record", "update")) == before

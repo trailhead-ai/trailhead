@@ -78,6 +78,13 @@ class Ledger:
         """Whether the ledger holds a landing for `write`, whatever body it was for."""
         return any(line.get("event") == "landed" and line.get("write") == write for line in self._lines())
 
+    def produced(self, body: str, revision: str) -> bool:
+        """Whether the spec as it reads now is one this run's writes made: a revision a landing recorded, or a body an
+        intent meant to write (a landing whose record a crash lost)."""
+        lines = self._lines()
+        return any((line.get("event") == "landed" and line.get("revision") == revision)
+                   or (line.get("event") == "intent" and line.get("hash") == digest(body)) for line in lines)
+
     def decide(self, write: str, body: str, revision: str) -> str:
         intents = [line for line in self._lines() if line.get("event") == "intent" and line.get("write") == write]
         if not intents:
