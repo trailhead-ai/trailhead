@@ -2408,6 +2408,52 @@ class TestExecuteBuildRoleWrites:
         )
 
 
+class TestExecuteTestValueReviewerWrites:
+    ROLE = "execute-test-value-reviewer"
+
+    @pytest.fixture
+    def review(self, world, tmp_path):
+        """A run whose test-value-review step has its worker attempt open; the world, the plugin env, the folder."""
+        world.env["XDG_CACHE_HOME"] = str(world.repo / ".cache")
+        world.open_run()
+        env = {"CLAUDE_PLUGIN_ROOT": str(plugin_with_execute_roles(tmp_path))}
+        out = world.run_dir(
+            "begin", "--run", world.run, "--step", "test-value-review", "--branches", "worker", "--outcomes",
+            "REVIEWED", "--success", "REVIEWED",
+        )
+        return world, env, Path(out.split("dir: ")[1].split("\n")[0])
+
+    def write(self, world, env, target):
+        return world.call(world.payload("Write", {"file_path": str(target)}, agent=f"craft:{self.ROLE}"), env)
+
+    @pytest.mark.parametrize("name", ["report.json", "full.md"])
+    def test_the_reviewers_write_of_a_report_file_into_its_attempt_folder_is_allowed(self, review, name):
+        world, env, attempt = review
+
+        allowed(self.write(world, env, attempt / name))
+
+    def test_the_reviewers_write_into_an_earlier_attempts_folder_is_denied_once_a_retry_has_begun(self, review):
+        world, env, first = review
+        second = world.retry()
+
+        denied(self.write(world, env, first / "report.json"), "Write", "write-outside-attempt", role=self.ROLE)
+        allowed(self.write(world, env, second / "report.json"))
+
+    @pytest.mark.parametrize("where", ["working tree", "run directory", "vault record", "another run's folder"])
+    def test_the_reviewers_write_outside_its_attempt_folder_is_denied(self, review, where):
+        world, env, attempt = review
+        other_run = world.root.parent / "20260101T000000Z-aaaaaa" / "steps" / "0001-test-value-review" / "worker"
+        other_run.mkdir(parents=True)
+        target = {
+            "working tree": world.repo / "tests" / "test_x.py",
+            "run directory": world.root / "report.json",
+            "vault record": world.vault / "spec" / "new.md",
+            "another run's folder": other_run / "report.json",
+        }[where]
+
+        denied(self.write(world, env, target), "Write", "write-outside-attempt", role=self.ROLE)
+
+
 class TestSharedRolesStayUnjudged:
     CALLS = {
         "a working tree write": lambda w: ("Write", {"file_path": str(w.repo / "src" / "new.py")}),
