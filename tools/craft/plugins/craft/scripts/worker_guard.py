@@ -26,7 +26,7 @@ For a run worker the guard denies:
     write-outside-attempt a Write, Edit, MultiEdit or NotebookEdit whose target is not inside the attempt
                           folder of the open run's current worker, or when that folder is or sits under a
                           symlink; except that the roles in TREE_WRITER_ROLES (the execute build roles
-                          execute-executor and execute-assumption-prover) may also write inside the working
+                          execute-executor and execute-assumption-prover, and execute-simplifier) may also write inside the working
                           directory's repository, but never into a run directory of the placement, a vault or
                           a `.git` folder;
     read-outside-scope    a Read, Grep or Glob whose target, search root or pattern base is not under the
@@ -132,7 +132,7 @@ import run_dir  # noqa: E402
 LOG_ONLY_ENV = "CRAFT_WORKER_GUARD_LOG_ONLY"
 DENIALS_FILE = "worker-denials.log"
 WORKER_BRANCH = "worker"
-TREE_WRITER_ROLES = frozenset({"execute-executor", "execute-assumption-prover"})
+TREE_WRITER_ROLES = frozenset({"execute-executor", "execute-assumption-prover", "execute-simplifier"})
 ONEOFF_ROLE = "oneoff-worker"
 WEB_DOMAIN_FILTERS = ("allowed_domains", "blocked_domains")
 ONEOFF_BRANCH = "oneoff"

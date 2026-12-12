@@ -135,7 +135,8 @@ directory is a git work tree: a run is found through `--repo`, and the records t
     The end phases. After the last task the run goes on, in this order, through the steps below; WORKER_STEPS also
     holds the shape of the worker steps they dispatch: `gate` and `gate-cleanup` (execute-test-runner), `simplify`
     (execute-simplifier), `test-value-review` (execute-test-value-reviewer), `resolve` (execute-executor in its
-    test-value resolution mode), `correctness` (execute-code-reviewer) and `security` (execute-security-auditor). The engine records progress in two places. The run log holds each step's outcome. The
+    test-value resolution mode), `correctness` (execute-code-reviewer) and `security` (execute-security-auditor), then the findings round's `fix` (execute-executor),
+    `gate-fix` (execute-test-runner), `recheck-correctness` and `recheck-security` (the same two reviewers again). The engine records progress in two places. The run log holds each step's outcome. The
     parent's `## End Phases` note (a plan parent, or the standalone task itself) holds the checklist an attended run
     keeps: a `base: <sha>` line, a line per phase (`- [ ] Phase 1: Test-runner gate`, Phase 2 Simplify, 2.5 Test value,
     3 Correctness, 4 Security, 5 Flow-out, 6 Close) ticked at the end of the phase in the same `lore record update` that
@@ -173,11 +174,30 @@ directory is a git work tree: a run is found through `--repo`, and the records t
                       tick in state rolled-back, the refusal codes in field `refused`).
     cleanup-prepare   `gate` when HEAD is not the gated HEAD (the test-value phase committed), else `clear`.
     round-prepare     the security trigger (a path or an added line naming auth, crypto, secret, session, token or
-                      permission, or a Security-surface flag in the note), and the correctness brief; `security-prepare`
-                      then says `run` or `skip`.
-    round-check       `settled` (SHIP, and CLEAR when the audit ran) ticks Phases 3 and 4 on their own lines and hands to
-                      flow-out; `findings` carries the verdicts and is for an ask. round-accept ticks the same two lines
-                      after the operator accepted the findings.
+                      permission; an added line that handles a credential or untrusted input, the semantic read of
+                      Phase 4 trigger (c); or a Security-surface flag in the note), and the correctness brief, which
+                      names the spec the parent links; `security-prepare` then says `run` or `skip`.
+    round-check       `settled` (SHIP, and CLEAR when the audit ran, or every finding decided without a fix) ticks
+                      Phases 3 and 4 on their own lines and hands to flow-out. Otherwise each reviewer that reported
+                      leaves one fenced `json` block of findings in its full report, each with the reviewer's
+                      recommended `decision` (folded by default; deferred, separate, brainstorm, dropped) and an optional
+                      `trigger` naming why the escalation rule covers it. A parent with no spec link, or a report with
+                      no usable block, is for an ask (`findings`). Every finding without a trigger is decided through
+                      `found_work.py decide --session build` (a document on stdin; a security finding by location only
+                      and held; a deferred, separate or brainstorm item carries `check: {"unchecked": "empty-reply"}`,
+                      because a script step cannot start the followup-checker and the run has no checker worker: the item
+                      is written unchecked and says so in the log). A finding with a trigger is not decided and sends
+                      the round to an ask once the routine decisions are made. Findings decided `folded` write
+                      `execute-brief.md` and return `fix`. round-accept ticks the two lines after the operator accepted.
+    fix-check         after the `fix` worker (execute-executor, one dispatch for every folded finding): a clean tree and
+                      at least one commit past the pre-fix SHA, else `findings`; `gate` writes the gate brief.
+    fix-gate-check    the gate-check for `gate-fix`: `green` moves the phase-boundary label to the gated head without a
+                      tick, so a resume starts again at Phase 3; `stale` is an ask.
+    recheck-prepare   the one re-review round: rewrites the correctness and security briefs for the post-fix HEAD and
+                      names the first reviewer to run again, only the reviewers that reported (`correctness`, or
+                      `security` when only the audit reported). recheck-security-prepare says `run` or `skip` for the
+                      audit. recheck-check settles Phases 3 and 4 when every re-run reviewer is clean and otherwise
+                      returns `findings` for an ask: it never decides a finding or dispatches a second fix.
 
 REASON_CODES names every reason-code a refusal can carry; the step file routes the outcome, and a stop says the
 reason. A script that could not run, or a run opened for another parent, is a failed step: stderr gets
@@ -243,8 +263,13 @@ OUTCOMES = {
     "cleanup-check": ("green", "stale"),
     "round-prepare": ("review", "refused"),
     "security-prepare": ("run", "skip", "refused"),
-    "round-check": ("settled", "findings", "refused"),
+    "round-check": ("settled", "fix", "findings", "refused"),
     "round-accept": ("settled", "refused"),
+    "fix-check": ("gate", "findings", "refused"),
+    "fix-gate-check": ("green", "stale"),
+    "recheck-prepare": ("correctness", "security", "refused"),
+    "recheck-security-prepare": ("run", "skip", "refused"),
+    "recheck-check": ("settled", "findings", "refused"),
 }
 PASS_BUDGET = 30
 PICK_ITEM_LIMIT = 100
@@ -270,6 +295,14 @@ WORKER_STEPS = {
                     "tools": ["Read", "Grep", "Glob", "Bash"], "success": ("SHIP",)},
     "security": {"agent": "execute-security-auditor", "procedure": ["agents/security-auditor.md"],
                  "tools": ["Read", "Grep", "Glob", "Bash"], "success": ("CLEAR",)},
+    "fix": {"agent": "execute-executor", "procedure": ["agents/executor.md"], "tools": BUILD_TOOLS,
+            "success": ("DONE", "DONE_WITH_CONCERNS")},
+    "gate-fix": {"agent": "execute-test-runner", "procedure": ["agents/test-runner.md"], "tools": ["Bash", "Read"],
+                 "success": ("PASS",)},
+    "recheck-correctness": {"agent": "execute-code-reviewer", "procedure": ["agents/code-reviewer.md"],
+                            "tools": ["Read", "Grep", "Glob", "Bash"], "success": ("SHIP",)},
+    "recheck-security": {"agent": "execute-security-auditor", "procedure": ["agents/security-auditor.md"],
+                         "tools": ["Read", "Grep", "Glob", "Bash"], "success": ("CLEAR",)},
 }
 REASON_CODES = {
     "entry": (
@@ -302,6 +335,11 @@ REASON_CODES = {
     "security-prepare": (),
     "round-check": ("phase-write-failed",),
     "round-accept": ("phase-write-failed",),
+    "fix-check": ("tree-dirty",),
+    "fix-gate-check": ("phase-write-failed",),
+    "recheck-prepare": (),
+    "recheck-security-prepare": (),
+    "recheck-check": ("phase-write-failed",),
 }
 RESULT_FILES = {step: f"{step}-result.json" for step in OUTCOMES}
 DESIGN_LABEL = "craft/design-doc"
@@ -1296,6 +1334,12 @@ GATE_QUEUED = re.compile(r"queued=([0-9]{1,6})")
 SURFACE_LINE = re.compile(r"^\s*(?:[-*]\s*)?Security-surface:[ \t]*(.+?)[ \t]*$", re.IGNORECASE | re.MULTILINE)
 SURFACE_NOTE = re.compile(r"^- (Security-surface \([A-Za-z0-9._-]+\): .+)$", re.MULTILINE)
 SECURITY_WORDS = re.compile(r"auth|crypto|secret|session|token|permission", re.IGNORECASE)
+CREDENTIAL_WORDS = re.compile(r"password|passwd|passphrase|credential|api[_-]?key|private[_-]?key|bearer|\.pem\b",
+                              re.IGNORECASE)
+UNTRUSTED_INPUT = re.compile(r"request\.(?:args|form|json|data|values|files|headers|cookies)|sys\.argv|\binput\(|"
+                             r"os\.system|shell\s*=\s*True|\beval\(|\bexec\(|pickle\.loads?|yaml\.load\(|innerHTML")
+JSON_FENCE = re.compile(r"^```json[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL | re.IGNORECASE)
+DECISIONS = ("folded", "deferred", "separate", "brainstorm", "dropped")
 DUPLICATION_WORDS = re.compile(r"duplicat|scaffold|structur", re.IGNORECASE)
 END_REMEDIES = {
     "base-unresolvable": "the base the change started from does not resolve; fix the base (or fetch it) by hand, then "
@@ -1527,6 +1571,10 @@ def _gate_check(runner, run: slice_steps.Run, name: str, worker: str) -> tuple[s
                          "remedy": ["the gate did not certify the current HEAD on a clean tree; run it again with a "
                                     "fresh job directory"]}
     _save(run, gated_head=head)
+    if worker == "gate-fix":
+        refused = _tick(runner, name, lambda read: read.body, boundary=head)
+        if refused:
+            return refused
     if worker == "gate":
         def tick(read):
             return _set_phase(read.body, "1", True, f"head {head}") if not _phases(read.body)["1"][0] else read.body
@@ -1855,30 +1903,47 @@ def _security_trigger(target: str, base: str, body: str) -> tuple[list[str], str
     paths = [p for p in names.stdout.splitlines() if SECURITY_WORDS.search(p)]
     if paths:
         why.append("paths: " + ", ".join(paths[:10]))
-    if any(ln.startswith("+") and not ln.startswith("+++") and SECURITY_WORDS.search(ln)
-           for ln in added.stdout.splitlines()):
+    lines = [ln for ln in added.stdout.splitlines() if ln.startswith("+") and not ln.startswith("+++")]
+    if any(SECURITY_WORDS.search(ln) for ln in lines):
         why.append("the diff adds a security keyword")
+    if any(CREDENTIAL_WORDS.search(ln) or UNTRUSTED_INPUT.search(ln) for ln in lines):
+        why.append("the diff handles a credential or untrusted input (semantic read)")
     flags = SURFACE_NOTE.findall(body)
     if flags:
         why.append(f"{len(flags)} Security-surface flag(s) from the per-task reviews")
     return why, None
 
 
-def _round_prepare(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
+def _spec_of(read) -> str | None:
+    related = read.sidecar.get("related")
+    specs = related.get("spec") if isinstance(related, dict) else None
+    spec = specs[0] if isinstance(specs, list) and specs and isinstance(specs[0], str) else None
+    return None if spec is None else spec if spec.startswith("spec/") else f"spec/{spec}"
+
+
+def _write_briefs(run: slice_steps.Run, name: str, task, why: list[str], head: str, again: str | None = None) -> None:
+    """The correctness brief, and the security brief when the audit runs; `again` is the pre-fix commit of a re-review."""
     target, st = _target(run), _state(run)
-    task = _read(runner, name)
-    why, failed = _security_trigger(target, st["base"], task.body)
-    if failed:
-        return _end_refused("diff-failed")
-    head = _head(target)
-    _save(run, security_fired=bool(why), security_reasons=why)
+    spec = _spec_of(task)
     guards = "Scrutinise the simplify commits for control-flow changes touching auth, session or permission surfaces."
+    re_review = [] if again is None else [
+        "## Re-review", f"This is the one re-review round. The findings you reported were fixed in the commits "
+        f"{again}..{head}; check them, and review the whole change again, never the fix commits alone."]
     parts = [
         "# Correctness brief", DATA_NOTE,
         "## Intent document", f"task/{name}: its **Delivers:** / **Test contract:** / **Files:** payload is the what.",
         _fenced(task.body),
+        "## Spec", f"The spec this task's parent links: {spec}. Read it with `lore record show {spec}`."
+        if spec else "No spec is linked to this task.",
         "## The change", f"Working directory: {target}", f"Base: {st['base']}", f"Head: {head}",
         f"Review the full `git diff {st['base']}..{head}`, never the fix commits alone. {guards}",
+        *re_review,
+        "## Findings format",
+        "End your full report with one fenced `json` block `{\"findings\": [{\"id\", \"title\", \"what\", \"where\": "
+        "[\"path:line\"], \"found\", \"security\": false, \"decision\": \"folded|deferred|separate|brainstorm|dropped\", "
+        "\"reason\", \"trigger\"}]}`. `decision` is your recommendation (folded when the finding is about what this "
+        "change did or what the spec promises). Set `trigger` only when the fix would change the spec's objectives, "
+        "non-goals or acceptance criteria, cannot be undone, or lies outside the allowed actions.",
         "## Security review",
         "A security review runs beside yours in this round." if why else
         "None is triggered; recommend one in your report when the diff touches auth, input validation, crypto, "
@@ -1891,8 +1956,23 @@ def _round_prepare(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
             "## Why this audit runs", "\n".join(f"- {w}" for w in why),
             "## The change", f"Working directory: {target}", f"Base: {st['base']}", f"Head: {head}",
             f"Audit the full `git diff {st['base']}..{head}`.",
+            *re_review,
+            "## Findings format",
+            "End your full report with the same fenced `json` findings block as the correctness brief gives, "
+            "with `security` true and `where` a `path:line` location; give no exploit detail.",
         ]
         (run.root / SECURITY_BRIEF).write_text("\n\n".join(audit) + "\n", encoding="utf-8")
+
+
+def _round_prepare(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
+    target, st = _target(run), _state(run)
+    task = _read(runner, name)
+    why, failed = _security_trigger(target, st["base"], task.body)
+    if failed:
+        return _end_refused("diff-failed")
+    head = _head(target)
+    _save(run, security_fired=bool(why), security_reasons=why)
+    _write_briefs(run, name, task, why, head)
     return "review", {"security": ["fired" if why else "not-fired"], **({"reason": why} if why else {})}
 
 
@@ -1914,14 +1994,152 @@ def _round_settle(runner, run: slice_steps.Run, name: str, note: str) -> tuple[s
                                    "queued-minutes": [str(tally.get("queued", 0))]})
 
 
-def _round_check(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
-    folder, verdict = _attempt(run, "correctness", ("SHIP", "FIX_FIRST", "BLOCK"))
-    fired = bool(_state(run).get("security_fired"))
-    audit = _attempt(run, "security", ("CLEAR", "FINDINGS"))[1] if fired else "not-run"
-    if verdict == "SHIP" and audit in ("CLEAR", "not-run"):
-        return _round_settle(runner, run, name, "SHIP")
+def _findings_of(folder: Path) -> list[dict] | None:
+    """The findings a reviewer's full report carries in its one fenced `json` block, each checked for the fields the
+    decision needs; None when the report holds no such block or any finding is unusable."""
+    blocks = JSON_FENCE.findall(_full_text(folder))
+    if len(blocks) != 1:
+        return None
+    try:
+        found = json.loads(blocks[0])
+    except ValueError:
+        return None
+    items = found.get("findings") if isinstance(found, dict) else None
+    if not isinstance(items, list) or not items:
+        return None
+    out = []
+    for item in items:
+        if not isinstance(item, dict):
+            return None
+        title, where = item.get("title"), item.get("where")
+        decision = item.get("decision", "folded")
+        if not (isinstance(title, str) and title.strip() and decision in DECISIONS and isinstance(where, list)
+                and all(isinstance(w, str) for w in where) and isinstance(item.get("security", False), bool)):
+            return None
+        out.append({**item, "decision": decision, "security": bool(item.get("security", False))})
+    return out
+
+
+def _decision_document(name: str, spec: str, f: dict) -> dict:
+    security = f["security"]
+    finding = {"title": "Security finding" if security else f["title"], "where": f["where"], "security": security}
+    if not security:
+        finding["what"] = str(f.get("what") or f["title"])
+        finding["found"] = str(f.get("found") or "the whole-change review")
+    else:
+        finding.update({k: f[k] for k in ("severity", "category") if isinstance(f.get(k), str)})
+    reason = str(f.get("reason") or "").strip() or "decided on the reviewer's recommendation"
+    doc = {"decision": f["decision"], "parent": f"task/{name}", "spec": spec, "finding": finding, "reason": reason}
+    if f["decision"] in found_work.WRITE_FOR_LATER:
+        doc["check"] = {"unchecked": "empty-reply", **({"security": True, "held": True} if security else {})}
+    if security:
+        doc["held"] = True
+    return doc
+
+
+def _decide(runner, doc: dict) -> tuple[int, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = found_work.main(["decide", "--session", "build"], stdin=json.dumps(doc), runner=runner)
+    if code == 1 and "malformed-input" in err.getvalue() and {"severity", "category"} & set(doc["finding"]):
+        again = {**doc, "finding": {k: v for k, v in doc["finding"].items() if k not in ("severity", "category")}}
+        return _decide(runner, again)
+    return code, _reason(err.getvalue()) or ""
+
+
+def _fix_brief(run: slice_steps.Run, name: str, head: str, folded: list[dict]) -> None:
+    st = _state(run)
+    listed = []
+    for n, f in enumerate(folded, 1):
+        where = ", ".join(f["where"]) or "(no location)"
+        detail = "" if f["security"] else f"\n{_fenced(str(f.get('what') or ''))}"
+        listed.append(f"{n}. {'Security finding' if f['security'] else f['title']} — {where}{detail}")
+    parts = [
+        "# Findings fix", DATA_NOTE,
+        "This is a fix dispatch for the whole-change review's findings: build the fixes the list names and nothing "
+        "else. There is no intent document of its own.",
+        "## Inputs", f"- base SHA: {st['base']}", f"- pre-fix SHA: {head}", f"- working directory: {_target(run)}",
+        "- scoped test command: the narrowest tests covering the files you change and their callers, run in the "
+        "foreground with a Bash tool timeout of 600000 ms; never the full suite, the run's gate runs it",
+        "- Fix the findings in sequence and commit each separately by pathspec, GPG-signed. Never push.",
+        "## The findings to fix", "\n".join(listed),
+        "## Your report",
+        "The report outcome is DONE or DONE_WITH_CONCERNS when every finding is fixed and committed, else "
+        "NEEDS_CONTEXT or BLOCKED.",
+    ]
+    (run.root / EXECUTOR_BRIEF).write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+
+
+def _asked(folder: Path, verdict: str, audit: str, **more: list[str]) -> tuple[str, dict]:
     return "findings", {"correctness": [verdict], "security": [audit],
-                        "summary": [gap_task.scrubbed(str(_report(folder).get("summary") or ""), 400)]}
+                        "summary": [gap_task.scrubbed(str(_report(folder).get("summary") or ""), 400)], **more}
+
+
+def _title_of(f: dict) -> str:
+    return "a security finding" if f["security"] else f["title"]
+
+
+def _round_check(runner, run: slice_steps.Run, name: str, rechecked: bool = False) -> tuple[str, dict]:
+    st = _state(run)
+    reported = st["reported"] if rechecked else {"correctness": True, "security": bool(st.get("security_fired"))}
+    cstep, sstep = ("recheck-correctness", "recheck-security") if rechecked else ("correctness", "security")
+    folders, verdict, audit = {}, "SHIP", "not-run"
+    if reported["correctness"]:
+        folders["correctness"], verdict = _attempt(run, cstep, ("SHIP", "FIX_FIRST", "BLOCK"))
+    if reported["security"]:
+        folders["security"], audit = _attempt(run, sstep, ("CLEAR", "FINDINGS"))
+    folder = folders.get("correctness") or folders["security"]
+    if verdict == "SHIP" and audit in ("CLEAR", "not-run"):
+        return _round_settle(runner, run, name, "SHIP after one fix round" if rechecked else "SHIP")
+    if rechecked:
+        return _asked(folder, verdict, audit)
+    owed = {"correctness": verdict != "SHIP", "security": audit == "FINDINGS"}
+    spec = _spec_of(_read(runner, name))
+    found = [_findings_of(folders[reviewer]) for reviewer in owed if owed[reviewer]]
+    if spec is None or any(group is None for group in found):
+        return _asked(folder, verdict, audit)
+    findings = [f for group in found for f in group]
+    folded, counts = [], {}
+    for f in (f for f in findings if not f.get("trigger")):
+        code, why = _decide(runner, _decision_document(name, spec, f))
+        if code != 0:
+            return _asked(folder, verdict, audit, **{"decide-failed": [f"{_title_of(f)}: exit {code} {why}".strip()]})
+        counts[f["decision"]] = counts.get(f["decision"], 0) + 1
+        if f["decision"] == "folded":
+            folded.append(f)
+    standing = [f for f in findings if f.get("trigger")]
+    if standing:
+        return _asked(folder, verdict, audit, **{"needs-operator": [_title_of(f) for f in standing]})
+    if not folded:
+        return _round_settle(runner, run, name, "findings decided: " + ", ".join(
+            f"{n} {kind}" for kind, n in counts.items()))
+    head = _head(_target(run))
+    _save(run, pre_fix=head, reported=owed)
+    _fix_brief(run, name, head, folded)
+    return "fix", {"folded": [str(len(folded))], "pre-fix": [head]}
+
+
+def _fix_check(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
+    target, st = _target(run), _state(run)
+    folder, _ = _attempt(run, "fix", ("DONE", "DONE_WITH_CONCERNS"))
+    if _dirty(target, untracked=True):
+        return _end_refused("tree-dirty")
+    head = _head(target)
+    if head == st["pre_fix"]:
+        return _asked(folder, "FIX_FIRST", "not-run", **{"decide-failed": ["the fix dispatch committed nothing"]})
+    _gate_brief(run, target)
+    return "gate", {"head": [head], "pre-fix": [st["pre_fix"]]}
+
+
+def _recheck_prepare(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
+    st = _state(run)
+    head = _head(_target(run))
+    _write_briefs(run, name, _read(runner, name), st.get("security_reasons") or [], head, st["pre_fix"])
+    return ("correctness" if st["reported"]["correctness"] else "security"), {"head": [head]}
+
+
+def _recheck_security_prepare(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
+    return ("run" if _state(run)["reported"]["security"] else "skip"), {}
 
 
 def _round_accept(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
@@ -1942,6 +2160,11 @@ END_STEPS = {
     "security-prepare": lambda runner, run, name, base: _security_prepare(runner, run, name),
     "round-check": lambda runner, run, name, base: _round_check(runner, run, name),
     "round-accept": lambda runner, run, name, base: _round_accept(runner, run, name),
+    "fix-check": lambda runner, run, name, base: _fix_check(runner, run, name),
+    "fix-gate-check": lambda runner, run, name, base: _gate_check(runner, run, name, "gate-fix"),
+    "recheck-prepare": lambda runner, run, name, base: _recheck_prepare(runner, run, name),
+    "recheck-security-prepare": lambda runner, run, name, base: _recheck_security_prepare(runner, run, name),
+    "recheck-check": lambda runner, run, name, base: _round_check(runner, run, name, rechecked=True),
 }
 
 

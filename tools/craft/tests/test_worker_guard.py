@@ -2212,7 +2212,11 @@ class TestStoredFailureDenial:
 
 # -- the execute build roles and the shared roles ----------------------------
 
-BUILD_ROLES = [("execute-assumption-prover", "prove"), ("execute-executor", "build")]
+BUILD_ROLES = [
+    ("execute-assumption-prover", "prove"),
+    ("execute-executor", "build"),
+    ("execute-simplifier", "simplify"),
+]
 SHARED_ROLES = [
     "executor",
     "assumption-prover",

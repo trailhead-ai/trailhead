@@ -1500,7 +1500,14 @@ END_ROUTES = {
     "correctness": {"SHIP": "security-prepare", "FIX_FIRST": "security-prepare", "BLOCK": "security-prepare",
                     "NEEDS_CONTEXT": "round-ask"},
     "security": {"CLEAR": "round-check", "FINDINGS": "round-check", "NEEDS_CONTEXT": "round-ask"},
+    "fix": {"DONE": "fix-check", "DONE_WITH_CONCERNS": "fix-check", "NEEDS_CONTEXT": "round-ask",
+            "BLOCKED": "round-ask"},
+    "gate-fix": {"PASS": "fix-gate-check", "FAIL": "gate-ask", "ERROR": "gate-ask"},
+    "recheck-correctness": {"SHIP": "recheck-security-prepare", "FIX_FIRST": "recheck-security-prepare",
+                            "BLOCK": "recheck-security-prepare", "NEEDS_CONTEXT": "round-ask"},
+    "recheck-security": {"CLEAR": "recheck-check", "FINDINGS": "recheck-check", "NEEDS_CONTEXT": "round-ask"},
 }
+FIX_ROUND = ("fix", "gate-fix", "recheck-correctness", "recheck-security")
 
 
 def end_steps():
@@ -1535,7 +1542,17 @@ def end_steps():
         worker("correctness"),
         script("security-prepare", {"run": "security", "skip": "round-check", "refused": "stopped"}),
         worker("security"),
-        script("round-check", {"settled": "flow-out", "findings": "round-ask", "refused": "stopped"}),
+        script("round-check", {"settled": "flow-out", "fix": "fix", "findings": "round-ask", "refused": "stopped"}),
+        worker("fix"),
+        script("fix-check", {"gate": "gate-fix", "findings": "round-ask", "refused": "stopped"}),
+        worker("gate-fix"),
+        script("fix-gate-check", {"green": "recheck-prepare", "stale": "gate-ask"}),
+        script("recheck-prepare", {"correctness": "recheck-correctness", "security": "recheck-security",
+                                   "refused": "stopped"}),
+        worker("recheck-correctness"),
+        script("recheck-security-prepare", {"run": "recheck-security", "skip": "recheck-check", "refused": "stopped"}),
+        worker("recheck-security"),
+        script("recheck-check", {"settled": "flow-out", "findings": "round-ask", "refused": "stopped"}),
         script("round-accept", {"settled": "flow-out", "refused": "stopped"}),
         {"name": "gate-ask", "kind": "ask", "outcomes": {"redirect": "end-begin", "stop": "stopped"}},
         {"name": "simplify-ask", "kind": "ask", "outcomes": {"confirm": "tv-prepare", "stop": "stopped"}},
@@ -1593,19 +1610,20 @@ class Phases:
     def report(self, step):
         if step in self.reports:
             return self.reports[step]
-        if step in ("gate", "gate-cleanup"):
+        if step in ("gate", "gate-cleanup", "gate-fix"):
             return "PASS", f"1 passed. head={self.head()} clean=true queued=2"
         return {"simplify": ("DONE", "Simplified."), "test-value-review": ("REVIEWED", "Judged."),
                 "resolve": ("DONE", "Resolved."), "correctness": ("SHIP", "Fine."),
-                "security": ("CLEAR", "Fine.")}[step]
+                "security": ("CLEAR", "Fine."), "fix": ("DONE", "Fixed."), "recheck-correctness": ("SHIP", "Fine."),
+                "recheck-security": ("CLEAR", "Fine.")}[step]
 
 
 def end_world(world, lore, tmp_path, kids=("done", "done"), body=BODY, work=(("src/feature.py", "x = 1\n"),),
-              standalone=False, claude=None):
+              standalone=False, claude=None, spec=None):
     if standalone:
-        make(lore, PLAN, "ready", body=body)
+        make(lore, PLAN, "ready", body=body, spec=spec)
     else:
-        plan(lore, kids=kids, body=body)
+        plan(lore, kids=kids, body=body, spec=spec)
     with_origin(tmp_path, world.repo)
     to_claim(world)
     rc, claimed, err = world.claim()
@@ -1909,11 +1927,15 @@ SECURITY_CASES = [
     ((("src/session_store.py", "x = 1\n"),), True),
     ((("src/store.py", "password_token = 1\n"),), True),
     ((("docs/readme.txt", "plain words\n"),), False),
+    ((("src/store.py", "password = load_password()\n"),), True),
+    ((("src/handler.py", "data = request.args.get('q')\n"),), True),
+    ((("src/arith.py", "total = 1 + 2\n"),), False),
 ]
 
 
 @pytest.mark.parametrize("work, fires", SECURITY_CASES, ids=["path-names-session", "added-line-names-token",
-                                                            "plain-docs-change"])
+                                                            "plain-docs-change", "diff-handles-a-credential",
+                                                            "diff-reads-untrusted-input", "plain-code-change"])
 def test_the_security_review_runs_only_when_the_change_touches_what_the_phase_names(
         world, lore, tmp_path, work, fires):
     engine = end_world(world, lore, tmp_path, work=work)
@@ -1963,13 +1985,159 @@ def test_findings_the_operator_accepts_tick_both_phases_and_end_the_end_phases(w
     assert lines["3"][0] and lines["4"][0] and "accepted by the operator" in lines["3"][1]
 
 
+# -- the findings round: each finding decided through found_work.py, one fix dispatch, one re-review ----------------
+
+SPEC = "the-spec"
+SPEC_ID = f"spec/{SPEC}"
+
+
+def finding(**more):
+    return {"id": "c1", "title": "Wrong value in feature", "what": "x is one where the spec says two",
+            "where": ["src/feature.py:1"], "found": "whole-change review", "security": False,
+            "decision": "folded", "reason": "it is about what the slice changed", **more}
+
+
+def finding_world(world, lore, tmp_path, work=(("src/feature.py", "x = 1\n"),)):
+    seed_spec(lore, SPEC, spec_body({"AC1": "First works. *Verified by: automated assertion.*"}))
+    engine = end_world(world, lore, tmp_path, work=work, spec=SPEC_ID)
+    engine.briefs = []
+    engine.phases.effects["fix"] = lambda repo, action: (
+        engine.briefs.append((engine.run_root() / "execute-brief.md").read_text()),
+        commit_file(repo, "src/feature.py", f"x = {len(engine.briefs) + 1}\n"))
+    return engine
+
+
+def reviewed(engine, step, outcome, *findings):
+    engine.phases.reports[step] = (outcome, "See the findings.")
+    engine.phases.full[step] = "Review.\n\n" + fenced({"findings": list(findings)})
+
+
+def spec_text(lore):
+    return json.loads(lore(["record", "show", "--json", SPEC_ID]).stdout)["body"]
+
+
+def test_a_finding_decided_folded_gets_one_fix_dispatch_then_a_gate_then_one_re_review_and_ticks_when_clean(
+        world, lore, tmp_path):
+    engine = finding_world(world, lore, tmp_path)
+    reviewed(engine, "correctness", "FIX_FIRST", finding(), finding(id="c2", title="Missing guard in feature",
+                                                                       where=["src/feature.py:2"]))
+
+    action = drive_end(engine)
+
+    seen = engine.phases.seen
+    assert seen[seen.index("correctness"):] == ["correctness", "fix", "gate-fix", "recheck-correctness"]
+    assert len(engine.briefs) == 1
+    assert "Wrong value in feature" in engine.briefs[0] and "Missing guard in feature" in engine.briefs[0]
+    assert (action["action"], action["step"]) == ("end", "flow-out")
+    lines = phase_lines(lore)
+    assert lines["3"][0] and lines["4"][0]
+    assert kept(engine, "round-check-result.json")["outcome"] == "fix"
+    assert kept(engine, "recheck-check-result.json")["outcome"] == "settled"
+
+
+def test_a_finding_decided_deferred_writes_the_spec_follow_up_entry_and_dispatches_no_fix(world, lore, tmp_path):
+    engine = finding_world(world, lore, tmp_path)
+    reviewed(engine, "correctness", "FIX_FIRST", finding(decision="deferred", reason="it would balloon the slice"))
+
+    action = drive_end(engine)
+
+    assert "fix" not in engine.phases.seen and "recheck-correctness" not in engine.phases.seen
+    follow_ups = spec_text(lore).split("## Follow-ups", 1)[1]
+    assert "Wrong value in feature" in follow_ups
+    assert (action["action"], action["step"]) == ("end", "flow-out")
+    assert phase_lines(lore)["3"][0] and phase_lines(lore)["4"][0]
+
+
+def test_a_finding_that_stands_after_the_one_re_review_asks_and_ticks_neither_phase(world, lore, tmp_path):
+    engine = finding_world(world, lore, tmp_path)
+    reviewed(engine, "correctness", "FIX_FIRST", finding())
+    reviewed(engine, "recheck-correctness", "FIX_FIRST", finding(id="c2", title="Still wrong after the fix"))
+
+    action = drive_end(engine)
+
+    seen = engine.phases.seen
+    assert (seen.count("fix"), seen.count("gate-fix"), seen.count("recheck-correctness")) == (1, 1, 1)
+    assert (action["action"], action["step"]) == ("ask", "round-ask")
+    assert kept(engine, "recheck-check-result.json")["outcome"] == "findings"
+    assert not phase_lines(lore)["3"][0] and not phase_lines(lore)["4"][0]
+    assert "Still wrong after the fix" not in spec_text(lore)
+
+
+def test_only_the_reviewers_that_reported_findings_are_dispatched_again_in_the_re_review(world, lore, tmp_path):
+    engine = finding_world(world, lore, tmp_path, work=(("src/session_store.py", "x = 1\n"),))
+    reviewed(engine, "security", "FINDINGS", finding(id="s1", title="Path traversal at load", security=True,
+                                                        where=["src/session_store.py:1"]))
+
+    action = drive_end(engine)
+
+    seen = engine.phases.seen
+    assert seen[seen.index("security"):] == ["security", "fix", "gate-fix", "recheck-security"]
+    assert (action["action"], action["step"]) == ("end", "flow-out")
+
+
+def test_a_security_finding_reaches_the_fix_brief_and_the_decision_log_by_location_only(world, lore, tmp_path):
+    engine = finding_world(world, lore, tmp_path, work=(("src/session_store.py", "x = 1\n"),))
+    reviewed(engine, "security", "FINDINGS", finding(id="s1", title="Path traversal at load", security=True,
+                                                        what="EXPLOIT-DETAIL-9", found="EXPLOIT-DETAIL-9",
+                                                        where=["src/session_store.py:1"]))
+
+    drive_end(engine)
+
+    assert "src/session_store.py:1" in engine.briefs[0]
+    assert "EXPLOIT-DETAIL-9" not in engine.briefs[0]
+
+
+def test_a_finding_the_escalation_rule_covers_asks_after_the_routine_decisions_are_made_and_dispatches_no_fix(
+        world, lore, tmp_path):
+    engine = finding_world(world, lore, tmp_path)
+    reviewed(engine, "correctness", "FIX_FIRST",
+             finding(id="c1", title="Spec promises the wrong limit", trigger="the fix changes an acceptance criterion"),
+             finding(id="c2", title="Odd helper name elsewhere", decision="deferred", reason="too broad for the slice"))
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("ask", "round-ask")
+    assert "fix" not in engine.phases.seen
+    assert "Odd helper name elsewhere" in spec_text(lore)
+    assert "Spec promises the wrong limit" not in spec_text(lore)
+    assert not phase_lines(lore)["3"][0]
+
+
+def test_the_boundary_label_moves_to_the_gated_fix_head_so_a_resume_is_not_stopped_by_the_fix_commits(
+        world, lore, tmp_path):
+    engine = finding_world(world, lore, tmp_path)
+    reviewed(engine, "correctness", "FIX_FIRST", finding())
+    reviewed(engine, "recheck-correctness", "BLOCK", finding(id="c2", title="Still wrong after the fix"))
+
+    drive_end(engine)
+
+    sidecar = json.loads(lore(["record", "show", "--json", f"task/{PLAN}"]).stdout)["sidecar"]
+    assert gather._labels(sidecar)["craft/phase-boundary"] == git(world.repo, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("linked", [True, False], ids=["spec-linked", "no-spec-link"])
+def test_the_correctness_brief_names_the_spec_the_parent_links(world, lore, tmp_path, linked):
+    seed_spec(lore, SPEC, spec_body({"AC1": "First works. *Verified by: automated assertion.*"}))
+    engine = end_world(world, lore, tmp_path, spec=SPEC_ID if linked else None)
+
+    drive_end(engine)
+
+    assert (SPEC_ID in kept(engine, "correctness-brief.md")) is linked
+
+
 def route_cases():
     return [(step, outcome, target) for step, routes in END_ROUTES.items() for outcome, target in routes.items()]
 
 
 @pytest.mark.parametrize("step, outcome, target", route_cases(), ids=[f"{s}-{o}" for s, o, _ in route_cases()])
 def test_each_report_outcome_an_end_worker_lists_reaches_its_route(world, lore, tmp_path, step, outcome, target):
-    engine = end_world(world, lore, tmp_path, work=(("src/session_store.py", "x = 1\n"), *TESTED[1:]))
+    if step in FIX_ROUND:
+        engine = finding_world(world, lore, tmp_path, work=(("src/session_store.py", "x = 1\n"),))
+        reviewed(engine, "correctness", "FIX_FIRST", finding())
+        reviewed(engine, "security", "FINDINGS", finding(id="s1", title="Path traversal at load", security=True,
+                                                            where=["src/session_store.py:1"]))
+    else:
+        engine = end_world(world, lore, tmp_path, work=(("src/session_store.py", "x = 1\n"), *TESTED[1:]))
     engine.phases.full["test-value-review"] = fenced(FINDING)
     engine.phases.effects["resolve"] = lambda repo, action: commit_file(repo, "tests/test_x.py", TEST_FILE + "\n")
     engine.phases.full["resolve"] = fenced(KEPT)
