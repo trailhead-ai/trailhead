@@ -254,6 +254,20 @@ def _own_live_runners(ws):
     return [pid for pid in ws.runner_pids() if str(ws.stub) in _command_line(pid)]
 
 
+def _is_worker_group(pgid, request_dir):
+    """True only for a live group leader that is this request's worker: its argv carries the request
+    directory (the worker is started as ``python -c <bootstrap> <roots> <request dir> <lock>``). A pid
+    read from worker.pid is otherwise untrusted: it may be 0, 1, this process, or since reused."""
+    return (pgid > 1 and pgid not in (os.getpid(), os.getpgrp()) and _alive(pgid)
+            and str(request_dir) in _command_line(pgid))
+
+
+def _kill_worker_group(pgid, request_dir):
+    if _is_worker_group(pgid, request_dir):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(pgid, signal.SIGKILL)
+
+
 def _kill_runner_group(ws, pid):
     if _alive(pid) and str(ws.stub) in _command_line(pid):
         with contextlib.suppress(ProcessLookupError, PermissionError):
@@ -265,14 +279,14 @@ def _reap(ws):
     if ws.eval_root.exists():
         for pidfile in ws.eval_root.glob("*/worker.pid"):
             try:
-                groups.append(int(pidfile.read_text()))
+                pgid = int(pidfile.read_text())
             except (ValueError, OSError):
-                pass
+                continue
+            if _is_worker_group(pgid, pidfile.parent):
+                groups.append(pgid)
     for pgid in groups:
-        try:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(pgid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
     ws.disown()
     runners = _own_live_runners(ws)
     for pgid in runners:
@@ -489,6 +503,33 @@ class TestRunnerReaping:
         finally:
             stranger.kill()
             stranger.wait()
+
+    def test_leaving_the_workspace_spares_a_live_unrelated_group_leader_recorded_as_a_worker_pid(
+            self, tmp_path, monkeypatch, capsys):
+        stranger = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        try:
+            with _workspace(tmp_path, monkeypatch, capsys) as w:
+                request = w.eval_root / "local-strangerpid1"
+                request.mkdir(parents=True)
+                (request / "worker.pid").write_text(f"{stranger.pid}\n")
+            assert stranger.poll() is None
+        finally:
+            stranger.kill()
+            stranger.wait()
+
+    def test_leaving_the_workspace_kills_the_worker_it_started(self, tmp_path, monkeypatch, capsys):
+        with _workspace(tmp_path, monkeypatch, capsys) as w:
+            w.set("hold")
+            w.set("hold-ignores-owner")
+            request_id = w.started("c1")
+            until(lambda: w.count("case-started-c1"))
+            worker = w.worker_pid(request_id)
+            os.kill(worker, signal.SIGSTOP)
+            assert _alive(worker)
+        try:
+            assert not _alive(worker)
+        finally:
+            _kill_worker_group(worker, w.req(request_id))
 
     def test_a_held_runner_exits_by_itself_when_its_owner_dies_without_teardown(
             self, ws):
