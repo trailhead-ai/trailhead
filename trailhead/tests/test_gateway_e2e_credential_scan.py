@@ -37,6 +37,7 @@ def _spawn_with_argument(value: str, seconds: str = "30") -> subprocess.Popen:
     return proc
 
 
+@pytest.mark.needs_linux_proc
 def test_a_secret_in_a_live_processs_arguments_is_reported_by_label_and_program_never_by_value():
     proc = _spawn_with_argument(SECRET)
     try:
@@ -49,6 +50,7 @@ def test_a_secret_in_a_live_processs_arguments_is_reported_by_label_and_program_
     assert SECRET not in problems[0]
 
 
+@pytest.mark.needs_linux_proc
 def test_the_argument_scan_finds_nothing_when_no_process_carries_the_secret():
     proc = _spawn_with_argument("unrelated-value")
     try:
@@ -58,6 +60,7 @@ def test_the_argument_scan_finds_nothing_when_no_process_carries_the_secret():
         proc.wait()
 
 
+@pytest.mark.needs_linux_proc
 def test_the_sampler_keeps_what_a_short_lived_process_showed_after_it_has_exited():
     gone_before = _spawn_with_argument(SECRET, "0.1")
     gone_before.wait()

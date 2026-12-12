@@ -692,7 +692,8 @@ class TestWorkflowSizeCap:
 
 
 def open_fds() -> int:
-    return len(os.listdir("/proc/self/fd"))
+    """How many descriptors this process holds: /proc/self/fd where it exists, /dev/fd elsewhere (macOS)."""
+    return len(os.listdir("/proc/self/fd" if os.path.isdir("/proc/self/fd") else "/dev/fd"))
 
 
 class TestGitsMemoryIsBounded:

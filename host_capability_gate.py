@@ -6,9 +6,12 @@ carries the marker of the capability it needs:
 - `needs_unix_socket`: the test binds or listens on a Unix-domain socket.
 - `needs_process_table`: the test, or the code it runs, reads processes it did not start.
 - `needs_tmux`: the test starts a real tmux server.
+- `needs_linux_proc`: the subject, or a fixture the test cannot do without, reads Linux's `/proc` by
+  design. Hosts without it (macOS, sandboxed or not) leave these tests out; Linux, which CI is, runs them.
 
 A capability is probed once per test-run process, by attempting the operation for real (never by
-reading an environment variable), and only when a collected test needs it. A test that needs a
+reading an environment variable; `linux_proc` reads `/proc/self/stat`), and only when a collected test
+needs it. A test that needs a
 missing capability is deselected, not skipped, so CI's skipped-count ceiling is untouched and CI,
 which is never sandboxed, runs everything. A test is marked only when its failure root cause is the
 capability being denied; a denial raised inside a test body is never converted into a skip.
@@ -35,7 +38,15 @@ from pathlib import Path
 
 import pytest
 
-CLOSING_PREFIX = "left out by the sandbox: "
+CLOSING_PREFIX = "left out on this host: "
+_SANDBOX_DENIED = "run from a host terminal (outside the sandbox)"
+# Where the tests of a capability that is missing do run, for the closing line.
+WHERE_THEY_RUN = {
+    "unix_socket": _SANDBOX_DENIED,
+    "process_table": _SANDBOX_DENIED,
+    "tmux": _SANDBOX_DENIED,
+    "linux_proc": "run on Linux (CI runs them)",
+}
 _MARKER_PREFIX = "needs_"
 _COUNTS_KEY = "host_capability_left_out"
 _STASH = pytest.StashKey[dict]()
@@ -92,10 +103,20 @@ def probe_tmux(
             runner([tmux, "-S", sock, "kill-server"], capture_output=True, text=True, timeout=_PROBE_TIMEOUT)
 
 
+def probe_linux_proc(*, proc_root: Path = Path("/proc")) -> bool:
+    """True when `<proc_root>/self/stat` can be read, as it can on Linux."""
+    try:
+        (proc_root / "self" / "stat").read_bytes()
+    except OSError:
+        return False
+    return True
+
+
 PROBES: dict[str, Callable[[], bool]] = {
     "unix_socket": probe_unix_socket,
     "process_table": probe_process_table,
     "tmux": probe_tmux,
+    "linux_proc": probe_linux_proc,
 }
 _RESULTS: dict[str, bool] = {}
 
@@ -155,11 +176,11 @@ def _plural(n: int) -> str:
 def closing_line(report: Mapping | None) -> str | None:
     if not report:
         return None
-    named = ", ".join(f"{name} ({_plural(n)})" for name, n in sorted(report["per_capability"].items()))
-    return (
-        f"{CLOSING_PREFIX}{named} — {_plural(report['total'])} left out; the sandbox denies what they need, "
-        "so they run only from a host terminal (outside the sandbox)"
-    )
+    by_place: dict[str, list[str]] = {}
+    for name, n in sorted(report["per_capability"].items()):
+        by_place.setdefault(WHERE_THEY_RUN[name], []).append(f"{name} ({_plural(n)})")
+    segments = "; ".join(f"{', '.join(names)} {place}" for place, names in sorted(by_place.items()))
+    return f"{CLOSING_PREFIX}{segments} — {_plural(report['total'])} left out in all"
 
 
 def write_closing_line(config) -> None:

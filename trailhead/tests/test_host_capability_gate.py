@@ -20,7 +20,7 @@ import host_capability_gate as gate
 
 from ._tier_runs import REPO, run_pytest
 
-CAPS = ("unix_socket", "process_table", "tmux")
+CAPS = ("unix_socket", "process_table", "tmux", "linux_proc")
 SCRATCH_TESTS = """
 import pytest
 
@@ -43,6 +43,10 @@ def test_tmux():
 @pytest.mark.needs_tmux
 def test_socket_and_tmux():
     pass
+
+@pytest.mark.needs_linux_proc
+def test_proc():
+    pass
 """
 
 
@@ -52,6 +56,7 @@ def _ungated_env() -> dict[str, str]:
 
 
 def _scratch(tmp_path: Path, present: dict[str, bool], tests: str = SCRATCH_TESTS) -> Path:
+    present = {**dict.fromkeys(CAPS, True), **present}
     (tmp_path / "test_scratch.py").write_text(textwrap.dedent(tests))
     calls = tmp_path / "probe-calls"
     (tmp_path / "conftest.py").write_text(
@@ -109,7 +114,9 @@ def test_a_test_needing_a_missing_capability_is_left_out_and_the_rest_run(tmp_pa
     _scratch(tmp_path, {"unix_socket": False, "process_table": True, "tmux": True})
     result = _run(tmp_path, area)
     assert result.returncode == 0, result.stdout
-    assert _outcomes(result.stdout) == {"test_plain": "PASSED", "test_ps": "PASSED", "test_tmux": "PASSED"}
+    assert _outcomes(result.stdout) == {
+        "test_plain": "PASSED", "test_ps": "PASSED", "test_tmux": "PASSED", "test_proc": "PASSED"
+    }
     assert "2 deselected" in result.stdout
 
 
@@ -118,7 +125,7 @@ def test_every_test_runs_when_every_capability_is_present(tmp_path, area):
     _scratch(tmp_path, dict.fromkeys(CAPS, True))
     result = _run(tmp_path, area)
     assert result.returncode == 0, result.stdout
-    assert len(_outcomes(result.stdout)) == 5
+    assert len(_outcomes(result.stdout)) == 6
     assert _sandbox_line(result.stdout) is None
 
 
@@ -152,7 +159,29 @@ def test_the_closing_line_names_each_missing_capability_with_its_count_and_where
     assert "unix_socket (2 tests)" in line and "process_table (1 test)" in line
     assert "tmux" not in line
     assert "3 tests left out" in line
-    assert "host terminal" in line and "outside the sandbox" in line
+    assert "run from a host terminal (outside the sandbox)" in line
+    assert "linux_proc" not in line
+
+
+def test_a_run_missing_only_linux_proc_names_linux_and_never_the_sandbox(tmp_path):
+    _scratch(tmp_path, {"linux_proc": False})
+    result = _run(tmp_path, "root")
+    line = _sandbox_line(result.stdout)
+    assert line is not None, result.stdout
+    assert "linux_proc (1 test)" in line and "1 test left out" in line
+    assert "run on Linux (CI runs them)" in line
+    assert "sandbox" not in line and "host terminal" not in line
+    ran = {"test_plain", "test_socket", "test_ps", "test_tmux", "test_socket_and_tmux"}
+    assert _outcomes(result.stdout).keys() == ran
+
+
+def test_a_run_missing_both_kinds_says_where_each_kind_runs(tmp_path):
+    _scratch(tmp_path, {"unix_socket": False, "linux_proc": False})
+    line = _sandbox_line(_run(tmp_path, "root").stdout)
+    assert line is not None
+    assert "unix_socket (2 tests) run from a host terminal (outside the sandbox)" in line
+    assert "linux_proc (1 test) run on Linux (CI runs them)" in line
+    assert "3 tests left out in all" in line
 
 
 def test_the_sandbox_line_comes_before_the_tier_line_so_the_tier_line_stays_last(tmp_path):
@@ -193,7 +222,7 @@ def test_a_parallel_run_still_leaves_the_tests_out_and_the_controller_prints_the
     _scratch(tmp_path, {"unix_socket": False, "process_table": True, "tmux": False})
     result = _run(tmp_path, "root", "-n", "2")
     assert result.returncode == 0, result.stdout
-    assert _outcomes(result.stdout) == {"test_plain": "PASSED", "test_ps": "PASSED"}
+    assert _outcomes(result.stdout) == {"test_plain": "PASSED", "test_ps": "PASSED", "test_proc": "PASSED"}
     line = _sandbox_line(result.stdout)
     assert line is not None, result.stdout
     assert "unix_socket (2 tests)" in line and "tmux (2 tests)" in line
@@ -283,6 +312,18 @@ def test_the_process_table_probe_reports_unavailable_when_ps_cannot_be_executed(
         raise PermissionError(1, "Operation not permitted", "ps")
 
     assert gate.probe_process_table(runner=runner) is False
+
+
+def test_the_proc_probe_reads_the_given_root_and_reports_whether_it_has_a_self_entry(tmp_path):
+    (tmp_path / "self").mkdir()
+    (tmp_path / "self" / "stat").write_text("1 (init) S 0")
+    assert gate.probe_linux_proc(proc_root=tmp_path) is True
+    assert gate.probe_linux_proc(proc_root=tmp_path / "absent") is False
+
+
+def test_the_proc_probe_reports_unavailable_when_the_entry_cannot_be_read(tmp_path):
+    (tmp_path / "self" / "stat").mkdir(parents=True)
+    assert gate.probe_linux_proc(proc_root=tmp_path) is False
 
 
 def test_the_tmux_probe_leaves_tmux_tests_to_their_own_guard_when_tmux_is_not_installed(tmp_path):

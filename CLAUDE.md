@@ -121,14 +121,17 @@ an unmarked test stays in the default run. Keep one wiring smoke per seam unmark
 in-process lore runner's contract test. Tests are re-homed to a tier, never deleted for being
 slow.
 
-**Tests that need a host capability.** A test whose subject needs an operation the Claude Code
-sandbox forbids carries `@pytest.mark.needs_unix_socket` (binds a Unix-domain socket),
-`needs_process_table` (reads processes it did not start) or `needs_tmux` (starts a real tmux server).
+**Tests that need a host capability.** A test whose subject needs an operation the host
+may deny carries `@pytest.mark.needs_unix_socket` (binds a Unix-domain socket), `needs_process_table`
+(reads processes it did not start), `needs_tmux` (starts a real tmux server) — all three denied by the
+Claude Code sandbox — or `needs_linux_proc` (reads Linux's `/proc` by design; macOS lacks it, sandboxed or not).
 `host_capability_gate.py` probes each capability once per run by attempting it, and a run on a host
-that denies one deselects (never skips) those tests and says so in the closing line
-`left out by the sandbox: <capability> (<n> tests) ...`. A green sandboxed run therefore does not cover them: run
-the suite from a host terminal, outside the sandbox, before calling work done. Mark a test only when its
-failure root cause is the denied operation; CI is never sandboxed and runs them all.
+that lacks one deselects (never skips) those tests and says so in the closing line
+`left out on this host: <capability> (<n> tests) run <where> ...`: the first three `run from a host terminal
+(outside the sandbox)`, `linux_proc` `run on Linux (CI runs them)`. A green run with that line does not cover
+those tests, so run them from a host terminal, or on Linux, before calling work done. Mark a test only when its
+subject needs the capability; when only a helper reads `/proc`, port the helper. CI is never sandboxed and
+runs on Linux, so it runs them all.
 
 **What gates merge.** `main` has no branch protection or ruleset, so a pull request merges
 when every job of the `tests` workflow is green. Each tier is a job of that workflow
