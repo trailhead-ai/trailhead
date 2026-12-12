@@ -143,10 +143,12 @@ def test_collect_writes_judge_inputs_holding_exactly_what_the_scripts_wrote(tmp_
 
 def test_collect_hands_the_judge_the_design_changes_held_from_earlier_rounds_so_a_returning_one_can_be_named(tmp_path):
     root = run_dir_with_inputs(tmp_path)
-    change = {"number": 4, "heading": "Keep the leak closed", "kind": "decides", "does": "Closes it.", "why": "It leaks.",
+    change = {"number": 4, "heading": "Keep the leak closed", "kind": "decides",
+              "does": "Closes it.", "why": "It leaks.",
               "edits": [{"before": "a", "after": "b"}], "findings": [{"id": "attacker:F1", "touches": "decisions"}],
               "reasoning": "long text", "options": []}
-    (root / "design-changes.json").write_text(json.dumps({"judgement": "m", "numbers": [4], "design_changes": [change]}))
+    (root / "design-changes.json").write_text(
+        json.dumps({"judgement": "m", "numbers": [4], "design_changes": [change]}))
 
     gauntlet_findings.collect(root, accepted_for(tmp_path, ["facts"]))
 
@@ -206,7 +208,7 @@ def test_collect_names_every_reviewer_in_the_order_the_step_file_runs_them(tmp_p
     assert doc["failed"] == []
 
 
-def test_collect_treats_a_report_written_in_the_name_of_another_reviewer_as_a_failure_of_the_step_that_left_it(tmp_path):
+def test_collect_treats_a_report_written_in_another_reviewers_name_as_a_failure_of_the_step_that_left_it(tmp_path):
     root = run_dir_with_inputs(tmp_path)
     accepted = {"facts": attempt_folder(tmp_path, "facts", findings_doc("premise"))}
 

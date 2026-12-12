@@ -165,9 +165,9 @@ def answer_ask(world, action, kind, words):
 
 def walk(world, spec=SPEC, reports=None, limit=80, actions=None, parks=False, answers=None, at_ask=None,
          at_visit=1) -> tuple[dict, list[str]]:
-    """Open a gauntlet run for `spec` and drive it to its end: (the end action, the steps the log shows entered, in order).
-    A worker step is answered from `reports` (default: every reviewer reports and the judge judges), step name ->
-    (outcome, files[, the verdict the engine should give, default valid]); a step with no report fails the walk.
+    """Open a gauntlet run for `spec` and drive it to its end: (the end action, the steps the log shows entered, in
+    order). A worker step is answered from `reports` (default: every reviewer reports and the judge judges), step name
+    -> (outcome, files[, the verdict the engine should give, default valid]); a step with no report fails the walk.
     Every worker action handed out is appended to `actions` when given; with `parks`, a run that parks ends the walk
     there, returning the park action. An ask step is answered from `answers`, step name -> (answer kind, words) or a
     list of them taken in turn (default: DEFAULT_ANSWER); with `at_ask` naming a step, the walk ends at the first ask of
@@ -239,7 +239,8 @@ def test_the_shipped_gauntlet_step_file_loads_and_routes_every_outcome_the_adapt
     adapter_steps = {n: s for n, s in loaded.items() if s["kind"] == "script" and s["script"] == "gauntlet_steps.py"}
     assert set(adapter_steps) == set(gauntlet_steps.OUTCOMES), "a step the adapter does not know, or one it lacks"
     for name, step in adapter_steps.items():
-        assert set(gauntlet_steps.OUTCOMES[name]) <= set(step["outcomes"]), f"{name} prints an outcome it does not route"
+        assert set(gauntlet_steps.OUTCOMES[name]) <= set(step["outcomes"]), (
+            f"{name} prints an outcome it does not route")
     for step in loaded.values():
         assert set(step["outcomes"].values()) <= set(loaded), f"{step['name']} routes to a step the file lacks"
 
@@ -370,7 +371,9 @@ def test_a_reviewer_that_fails_its_retries_is_named_by_collect_and_the_later_rev
     assert [r["reviewer"] for r in collected[0].judge["reports"]] == [n for n in REVIEWERS if n not in failed]
 
 
-def test_a_review_where_every_reviewer_failed_refuses_collect_and_writes_no_judge_inputs(gauntlet_world, lore, collected):
+def test_a_review_where_every_reviewer_failed_refuses_collect_and_writes_no_judge_inputs(
+    gauntlet_world, lore, collected
+):
     seed_spec(lore, SPEC, spec_body() + NO_DECISIONS, status="draft")
 
     end, seen = walk(gauntlet_world, reports=failing(*REVIEWERS))
@@ -389,7 +392,8 @@ def test_the_judge_inputs_carry_the_spec_the_gate_lines_and_the_maturity_block_t
 
     prepared, judge = json.loads(inputs_written[0]), collected[0].judge
     assert set(judge) == set(gauntlet_findings.JUDGE_KEYS)
-    assert (judge["spec"], judge["body"], judge["maturity"]) == (prepared["spec"], prepared["body"], prepared["maturity"])
+    assert (judge["spec"], judge["body"], judge["maturity"]) == (
+        prepared["spec"], prepared["body"], prepared["maturity"])
     assert judge["gate_lines"] == prepared["ready_lines"] + prepared["decision_lines"]
 
 
@@ -411,7 +415,8 @@ def test_a_findings_file_that_fails_the_check_is_refused_by_the_engine_and_the_w
     _, files, _ = reviewed("attacker")
     break_it(files["findings.json"])
 
-    walk(gauntlet_world, reports={**STUB_REPORTS, "attacker": ("reviewed", files, "failed"), "judge": judged(["attacker"]),
+    walk(gauntlet_world, reports={**STUB_REPORTS, "attacker": ("reviewed", files, "failed"),
+                                  "judge": judged(["attacker"]),
                            "read": read_as_recommended(["attacker"])})
 
     verdicts = [e for e in gauntlet_world.log("attempt-verdict") if e["step"] == "attacker"]

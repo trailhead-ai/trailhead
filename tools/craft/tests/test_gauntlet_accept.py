@@ -3,8 +3,9 @@ that stops partway is resumed.
 
 The unit-level tests walk the real step file to the fine stop (the helpers of test_gauntlet_fine.py), leave the run open
 and call `gauntlet_accept.accept` over its run directory with the in-process lore runner; the run-level tests answer the
-fine stop and let the engine run the router and accept steps. Everything lands in a real spec through real lore, and what
-was written is judged by reading the spec back (and by the real ready gate through the flip), never by a restated line.
+fine stop and let the engine run the router and accept steps. Everything lands in a real spec through real lore, and
+what was written is judged by reading the spec back (and by the real ready gate through the flip), never by a restated
+line.
 """
 
 from __future__ import annotations
@@ -49,8 +50,10 @@ ASIDES = [ASIDE_AC2, ASIDE_AC4, ASIDE]
 FULL = [HUMAN, STOPGAP, ASIDE]
 SETTLED_HEADING = "Decide how the leaked value is handled"
 LEGACY = (
-    "\n## Gauntlet\n\n- Adversarial spec review (gauntlet, 2026-01-01): 8 passes — maturity: production (basis: stamp);\n"
-    "  facts 3/3 confirmed. Criticals dispositioned: C1 `resolved` (from proposal). Important 2, Minor 1, detail below.\n"
+    "\n## Gauntlet\n\n- Adversarial spec review (gauntlet, 2026-01-01): 8 passes — maturity: production "
+    "(basis: stamp);\n"
+    "  facts 3/3 confirmed. Criticals dispositioned: C1 `resolved` (from proposal). "
+    "Important 2, Minor 1, detail below.\n"
 )
 
 
@@ -115,7 +118,8 @@ def make_spec_with_label(lore, label, body=BODY):
 
 
 def make_old_spec(lore, name="old-spec"):
-    assert seed_spec(lore, name, "# Old spec\n\n## Acceptance Criteria\n\n- **AC1.** Old. *Verified by: automated assertion.*\n",
+    assert seed_spec(lore, name, "# Old spec\n\n## Acceptance Criteria\n\n"
+                     "- **AC1.** Old. *Verified by: automated assertion.*\n",
                      status="ready") == f"spec/{name}"
 
 
@@ -423,11 +427,12 @@ def test_a_set_aside_appears_under_waiting_with_what_it_waits_on(gauntlet_world,
 
     assert outcome == "accepted", fields
     waiting = section(spec_body(lore), "## Waiting")
-    for criterion, waits in (("AC2", "the new banner design"), ("AC4", "the spinner redesign"), ("AC5", "the new log viewer")):
+    for criterion, waits in (("AC2", "the new banner design"), ("AC4", "the spinner redesign"),
+                             ("AC5", "the new log viewer")):
         assert f"- **{criterion}.** set aside" in waiting and f"waits on: {waits}" in waiting
 
 
-# -- (8) a run that stops partway is resumed by running the step again ---------------------------------------------------
+# -- (8) a run that stops partway is resumed by running the step again -------------------------------------------------
 
 
 def build_world(root: Path, capsys):
@@ -574,4 +579,5 @@ def test_a_lore_write_that_fails_once_is_made_again_by_running_the_step_again_an
     assert outcome == "accepted", fields
     assert final_state(lore) == ref_state
     spent = {k: v - before[k] for k, v in writes(lore).items()}
-    assert spent == {k: ref_writes[k] + (1 if k == ("gap" if name == "gap-tasks" else "spec") else 0) for k in ref_writes}
+    assert spent == {k: ref_writes[k] + (1 if k == ("gap" if name == "gap-tasks" else "spec") else 0)
+                     for k in ref_writes}

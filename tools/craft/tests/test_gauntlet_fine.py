@@ -146,7 +146,7 @@ def test_a_drafted_set_with_nothing_in_it_says_so_and_lists_no_classes(gauntlet_
     assert "## Classes" not in text and "approve AC" not in text
 
 
-# -- (2) where an edit sits decides, never the drafter's tag --------------------------------------------------------------
+# -- (2) where an edit sits decides, never the drafter's tag -----------------------------------------------------------
 
 SENT_BACK = {
     "problem": edit("Operators wait too long for the report.", "Operators wait far too long for the report."),
@@ -205,7 +205,7 @@ def test_the_direction_stop_after_a_return_says_how_many_items_the_fine_pass_sen
     assert "The fine pass sent back 2 items that reach the design (design changes 2, 3)." in message_of(second)
 
 
-# -- (3) the drafter runs after the direction is settled and reads the spec as it then stands ---------------------------
+# -- (3) the drafter runs after the direction is settled and reads the spec as it then stands --------------------------
 
 
 def fine_inputs(world):
@@ -238,7 +238,7 @@ def test_the_drafter_starts_after_the_go_when_the_direction_holds_and_reads_the_
     assert {f["id"] for f in inputs["findings"]} == {f"{name}:F1" for name in REVIEWERS if name != "attacker"}
 
 
-# -- the drafted file's check -------------------------------------------------------------------------------------------
+# -- the drafted file's check ------------------------------------------------------------------------------------------
 
 
 def make_run(tmp_path, body=BODY):
@@ -250,8 +250,9 @@ def make_run(tmp_path, body=BODY):
                                                   "findings": [], "criteria": criteria}))
     reports = [{"reviewer": r, "confidence": "high: x", "findings": [
         {"id": "F1", "source": r, "severity": "Important", "text": f"{r} found a gap"}]} for r in REVIEWERS]
-    (run / "judge-inputs.json").write_text(json.dumps({"spec": SPEC, "title": "The spec", "body": body, "reports": reports,
-                                                       "failed": [], "notes": [], "gate_lines": [], "maturity": {}}))
+    (run / "judge-inputs.json").write_text(json.dumps({
+        "spec": SPEC, "title": "The spec", "body": body, "reports": reports,
+        "failed": [], "notes": [], "gate_lines": [], "maturity": {}}))
     (run / "design-changes.json").write_text(json.dumps({"judgement": "m", "numbers": [1], "design_changes": [
         {"number": 1, "heading": "h", "kind": "decides", "does": "d", "why": "w", "edits": [], "findings": []}]}))
     attempt = tmp_path / "attempt"
@@ -270,7 +271,8 @@ def draft(edits=(), classes=(), **over):
 
 
 def test_a_well_formed_draft_passes_the_file_check(tmp_path):
-    assert check(tmp_path, draft([edit("Keep the report short.", "Keep the report brief.")], [HUMAN, STOPGAP, ASIDE])) is None
+    doc = draft([edit("Keep the report short.", "Keep the report brief.")], [HUMAN, STOPGAP, ASIDE])
+    assert check(tmp_path, doc) is None
 
 
 CHECK_ROWS = {
@@ -320,7 +322,8 @@ def test_an_edit_inside_a_section_a_script_owns_is_refused(tmp_path, section):
 
 
 def test_a_second_edit_may_rely_on_the_text_the_first_left(tmp_path):
-    doc = draft([edit("Keep the report short.", "Keep the report brief."), edit("report brief.", "report brief and clear.")])
+    doc = draft([edit("Keep the report short.", "Keep the report brief."),
+                 edit("report brief.", "report brief and clear.")])
 
     assert check(tmp_path, doc) is None
 
@@ -408,7 +411,7 @@ def test_the_fine_worker_step_starts_no_reviewer_and_holds_no_agent_starting_too
     assert step["outcomes"] == {"drafted": "sift"} and step["file_checks"] == {"fine-draft.json": "gauntlet_fine"}
 
 
-# -- (7) a reply at the fine stop starts the drafter again ---------------------------------------------------------------
+# -- (7) a reply at the fine stop starts the drafter again -------------------------------------------------------------
 
 
 def test_a_plain_words_reply_at_the_fine_stop_starts_the_drafter_again_with_the_words_and_the_stop_renders_again(
@@ -427,7 +430,7 @@ def test_a_plain_words_reply_at_the_fine_stop_starts_the_drafter_again_with_the_
     assert action["step"] == "fine-stop"
 
 
-# -- the held numbers: a returned change keeps its number, a new one takes the next free one ------------------------------
+# -- the held numbers: a returned change keeps its number, a new one takes the next free one ---------------------------
 
 
 def sift_inputs(tmp_path, draft_doc, held_settled=None):
@@ -445,8 +448,8 @@ def test_a_change_returned_twice_keeps_its_held_number_and_is_open_again_while_a
     run, attempt = sift_inputs(tmp_path, draft([returned]), {"1": {"settlement": "recommend"}})
 
     first = gf.sift(run, attempt, runner=lore, vault="default")
-    (run / "settlements.json").write_text(json.dumps({"settlements": {"1": {"settlement": "recommend"},
-                                                                       "2": {"settlement": "dispute", "reason": "no"}}}))
+    settlements = {"1": {"settlement": "recommend"}, "2": {"settlement": "dispute", "reason": "no"}}
+    (run / "settlements.json").write_text(json.dumps({"settlements": settlements}))
     again = gf.sift(run, attempt, runner=lore, vault="default")
     held = json.loads((run / "design-changes.json").read_text())
     (attempt / gf.DRAFT_FILE).write_text(json.dumps(draft([edit("The tool runs on one machine.", "x", "attacker:F1")])))

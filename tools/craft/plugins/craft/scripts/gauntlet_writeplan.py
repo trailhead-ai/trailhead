@@ -26,8 +26,8 @@ design change's edit no longer applies (`unapplied`) or the edits would leave a 
 `blocked` says each reason in plain words.
 
 A decision entry is `- **D<n>.** <the operator's words, on one line, credential-redacted, no arrow> -> <landing>`: the
-landing is the criteria of the edited spec that hold the design change's edit text, else the `## ` section that holds it,
-else `Dropped` with a reason when the design change has no edit.
+landing is the criteria of the edited spec that hold the design change's edit text, else the `## ` section that holds
+it, else `Dropped` with a reason when the design change has no edit.
 """
 
 from __future__ import annotations

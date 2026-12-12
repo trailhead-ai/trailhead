@@ -209,7 +209,7 @@ STALE_SPEC = [
 
 
 @pytest.mark.parametrize("alter, code, named", [s[1:] for s in STALE_SPEC], ids=[s[0] for s in STALE_SPEC])
-def test_a_spec_or_an_edit_that_no_longer_matches_what_was_shown_returns_to_the_stop_naming_the_changes_and_writes_nothing(
+def test_a_stale_spec_or_edit_returns_to_the_stop_naming_the_changes_and_writes_nothing(
     gauntlet_world, lore, alter, code, named
 ):
     confirm = at_confirm(gauntlet_world, lore)
@@ -243,7 +243,8 @@ def test_a_decisions_list_that_already_has_entries_gets_the_new_entry_after_them
 
     approve(gauntlet_world, confirm)
 
-    expected = (held.replace(EDIT_FIRST["before"], EDIT_FIRST["after"]).replace(EDIT_THIRD["before"], EDIT_THIRD["after"])
+    expected = (held.replace(EDIT_FIRST["before"], EDIT_FIRST["after"])
+                .replace(EDIT_THIRD["before"], EDIT_THIRD["after"])
                 .replace(earlier, f"{earlier}\n- **D2.** {DECISION} → AC3"))
     assert spec_now(lore)["body"] == expected
 
@@ -257,7 +258,8 @@ def test_an_empty_decisions_list_followed_by_another_section_gets_the_entry_and_
 
     approve(gauntlet_world, confirm)
 
-    expected = (held.replace(EDIT_FIRST["before"], EDIT_FIRST["after"]).replace(EDIT_THIRD["before"], EDIT_THIRD["after"])
+    expected = (held.replace(EDIT_FIRST["before"], EDIT_FIRST["after"])
+                .replace(EDIT_THIRD["before"], EDIT_THIRD["after"])
                 .replace("## Decisions\n\n", f"## Decisions\n\n- **D1.** {DECISION} → AC3\n\n"))
     assert spec_now(lore)["body"] == expected
 
@@ -283,7 +285,7 @@ def test_a_write_lore_rejects_leaves_the_spec_as_it_was_says_none_landed_and_is_
     assert len(updates(lore)) == 1
 
 
-# -- (5) an operator decision gets a landing that resolves ---------------------------------------------------------------
+# -- (5) an operator decision gets a landing that resolves -------------------------------------------------------------
 
 
 def test_an_operator_decision_is_written_with_a_landing_the_decisions_check_resolves_in_the_edited_spec(
@@ -363,7 +365,7 @@ def test_a_credential_in_an_edit_and_in_the_operators_decision_is_redacted_in_th
     assert "- **D1.** Use the key [redacted]" in written
 
 
-# -- (9)-(12) a re-run neither repeats a landed write nor strands a half-changed spec -----------------------------------
+# -- (9)-(12) a re-run neither repeats a landed write nor strands a half-changed spec ----------------------------------
 
 
 def at_confirm_open(world, lore):
@@ -484,7 +486,7 @@ def test_an_approval_while_a_design_change_is_open_or_needs_a_reason_writes_noth
     assert spec_now(lore) == seen and updates(lore) == []
 
 
-# -- a write that landed but reported a failure, and a ledger line cut short --------------------------------------------
+# -- a write that landed but reported a failure, and a ledger line cut short -------------------------------------------
 
 
 def test_a_write_that_landed_but_reported_a_failure_is_decided_by_reading_the_spec_again_and_is_not_repeated(

@@ -143,7 +143,8 @@ TABLE: dict[str, Entry] = {
         "which gauntlet_prepare wrote and classed above; it reads no record"
     ),
     "gauntlet_classes.py": _not(
-        "renders class qualifiers from proposal fields and edits one criterion's bullet of a body it is handed; reads no "
+        "renders class qualifiers from proposal fields and edits one criterion's bullet of a body it is "
+        "handed; reads no "
         "record and writes no Decisions text"
     ),
     "gauntlet_fine.py": _not(

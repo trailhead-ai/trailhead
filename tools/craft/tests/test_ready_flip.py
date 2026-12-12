@@ -110,9 +110,11 @@ def test_a_passing_draft_lands_the_review_stamp_in_the_same_write_as_ready(runne
 def test_a_design_level_summary_stamp_follows_a_finding_level_gauntlet_section_kept_byte_for_byte(
     runner, capsys, tmp_path
 ):
-    legacy = "\n## Gauntlet\n\n- Adversarial spec review (gauntlet, 2026-01-01): 8 passes.\n  Important 2, detail below.\n"
+    legacy = ("\n## Gauntlet\n\n- Adversarial spec review (gauntlet, 2026-01-01): 8 passes.\n"
+              "  Important 2, detail below.\n")
     _make_spec(runner, _body(AUTOMATED) + legacy)
-    summary = ["- Spec review (gauntlet, 2026-12-01): reviewers that reported: facts. Maturity: production (basis: stamp).",
+    summary = ["- Spec review (gauntlet, 2026-12-01): reviewers that reported: facts. "
+               "Maturity: production (basis: stamp).",
                '- Accepted as a risk: the log stays internal — the operator said: "it is a private log"']
     stamp = tmp_path / "summary.md"
     stamp.write_text("\n".join(summary) + "\n")

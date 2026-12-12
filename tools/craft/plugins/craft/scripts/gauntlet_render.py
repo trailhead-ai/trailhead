@@ -203,7 +203,8 @@ def _entry(change: dict) -> list[str]:
         out.append(f"   The spec settles: \"{plain(change['quote'])}\"")
     if change.get("options"):
         out.append("   Options:")
-        out += [f"   - {plain(o['text'])} (cost: {plain(o['cost'])})" + (" - recommended" if o.get("recommended") else "")
+        out += [f"   - {plain(o['text'])} (cost: {plain(o['cost'])})"
+                + (" - recommended" if o.get("recommended") else "")
                 for o in change["options"]]
     out += [f"   Recommendation: {plain(change['recommendation'])}", f"   Reason: {plain(change['reason'])}"]
     if change.get("reasoning"):
@@ -243,7 +244,8 @@ def _choices(changes: list[dict], failed: list[str]) -> list[str]:
     else:
         out.append("- go: nothing is open, so move on to the fine pass (answer kind `approve`)")
     if failed:
-        out.append(f"- re-run: run {REVIEWER_NAMES[failed[0]]} again" + (", the others after" if len(failed) > 1 else "")
+        out.append(f"- re-run: run {REVIEWER_NAMES[failed[0]]} again"
+                   + (", the others after" if len(failed) > 1 else "")
                    + " (answer kind `redirect`)")
     out.append("- your own words: answer, ask or push back, naming a design change by its number; no fixed form "
                "(answer kind `reply`)")
@@ -292,7 +294,8 @@ def page_model(*, title, spec, changes, failed, notice) -> stop_page.PageModel:
     choices = next(lines for heading, lines in sections if heading == HEAD_CHOICES)
     details = tuple(
         stop_page.DesignChangeSection(
-            f"{c['number']}. {plain(c['heading'])}", int(c["number"]), str(c.get("kind", "")), plain(c.get("quote") or ""),
+            f"{c['number']}. {plain(c['heading'])}", int(c["number"]), str(c.get("kind", "")),
+            plain(c.get("quote") or ""),
             tuple(stop_page.DesignOption(plain(o["text"]), plain(o["cost"]), bool(o.get("recommended")))
                   for o in c.get("options") or []),
             plain(c["recommendation"]), plain(c["reason"]), plain(c.get("reasoning") or "", lines=True),

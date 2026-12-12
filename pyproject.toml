@@ -81,6 +81,13 @@ extend-exclude = ["tools/craft/tests/fixtures/candidate_set_pre_linear_fix_basel
 "tools/craft/tests/test_plan_render.py" = ["F811"]
 "tools/craft/tests/test_slice_render.py" = ["F811"]
 "tools/craft/tests/test_stop_page.py" = ["F811"]
+"tools/craft/tests/test_gauntlet_accept.py" = ["F811"]
+"tools/craft/tests/test_gauntlet_answer.py" = ["F811"]
+"tools/craft/tests/test_gauntlet_fine.py" = ["F811"]
+"tools/craft/tests/test_gauntlet_judge.py" = ["F811"]
+"tools/craft/tests/test_gauntlet_render.py" = ["F811"]
+"tools/craft/tests/test_gauntlet_seam.py" = ["F811"]
+"tools/craft/tests/test_gauntlet_settle.py" = ["F811"]
 
 [tool.ruff.lint]
 # E/W = pycodestyle (the PEP 8 checker), F = pyflakes (unused imports/vars, etc.).

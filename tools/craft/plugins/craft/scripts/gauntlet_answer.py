@@ -51,7 +51,8 @@ KEYS = {
     "dispute": ("reason",), "leave": ("reason",), "none": (),
 }
 REMEDIES = {
-    "bad-reading": "write reading.json as {\"question\": bool, \"readings\": [{\"change\": N, \"settlement\": KIND, ...}]}",
+    "bad-reading": "write reading.json as "
+    '{"question": bool, "readings": [{"change": N, "settlement": KIND, ...}]}',
     "quote-not-in-words": "quote the operator's words exactly, copying them from the answer file, or leave the "
                           "reason out; never put words in their mouth",
     "unknown-change": "name a design change by the number the stop printed, one of those the answer is about",

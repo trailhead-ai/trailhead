@@ -23,8 +23,8 @@ once it has, so a crash at any point is resumed by running the step again:
                  cleared; a refusal leaves the label and puts the command to run again in the end report
 
 Before the first write that changes the spec the final body is put through the ready gate in memory (gap tasks aside,
-which the gate has to read). A refusal (`refused`, reason-code `ready-gate-refused`) writes nothing and `fields["lines"]`
-holds the gate's lines with what would clear each; a `craft/supersedes` label that is not a spec id
+which the gate has to read). A refusal (`refused`, reason-code `ready-gate-refused`) writes nothing and
+`fields["lines"]` holds the gate's lines with what would clear each; a `craft/supersedes` label that is not a spec id
 (`supersedes-label-invalid`) is refused the same way and never put into a command. `stale` (an edit's before text is
 gone, or the spec was changed by someone else after this step began a write) writes nothing either. Both go back to the
 fine stop. A write lore rejects fails the step (`StepFailed`, exit 2) with nothing retried here. `accepted` carries
@@ -32,8 +32,8 @@ fine stop. A write lore rejects fails the step (`StepFailed`, exit 2) with nothi
 
 The summary lines, one bullet each: the reviewers that reported and the maturity, the design changes settled, the fine
 pass, the approvals given, and one line for each design change the operator accepted as a risk or disputed, quoting
-their own reason when they gave one (never a reason they did not give). Every text is one line, credential-redacted, with
-no control character.
+their own reason when they gave one (never a reason they did not give). Every text is one line, credential-redacted,
+with no control character.
 """
 
 from __future__ import annotations
@@ -83,14 +83,16 @@ REMEDIES = {
     "stale-edit": "stop here and start the review again over the spec as it reads now",
     "spec-changed-after-write-began": "stop here and start the review again over the spec as it reads now",
     "ready-gate-refused": "clear what the lines below name, then accept again",
-    "supersedes-label-invalid": "the spec's craft/supersedes label must name a spec; correct the label, then accept again",
+    "supersedes-label-invalid": "the spec's craft/supersedes label must name a spec; correct the label, "
+    "then accept again",
     "write-blocked": "settle the edits that would leave a decision pointing at nothing, then accept again",
 }
 CLEARS = {
     "ready-no-class": "reply in your own words so the fine pass proposes a class for it, or, for a human-only check, "
                       "reply with its exact approval line",
     "ready-human-only-unapproved": "reply with its exact approval line",
-    "ready-human-only-stale-approval": "its wording changed after it was approved; reply with its exact approval line again",
+    "ready-human-only-stale-approval": "its wording changed after it was approved; "
+    "reply with its exact approval line again",
 }
 CLEARS_OTHER = "change what the line names, then accept again"
 
@@ -199,7 +201,9 @@ class _Accept:
             except gap_task.Refused as refused:
                 if refused.exit_code == 2:
                     raise StepFailed(refused.code, str(refused)) from None
-                raise _Stop("refused", "ready-gate-refused", [NOTHING_WRITTEN, f"{c['criterion']}: {refused}"]) from None
+                raise _Stop(
+                    "refused", "ready-gate-refused", [NOTHING_WRITTEN, f"{c['criterion']}: {refused}"]
+                ) from None
         return links
 
     def qualified(self, body: str, links: dict[str, str]) -> tuple[str, list[str]]:
@@ -214,7 +218,9 @@ class _Accept:
                     out = gc.with_qualifier(out, ident, gc.qualifier(proposal, links[ident]))
                 elif c["class"] == "human-only":
                     if ident not in self.approved:
-                        notes.append(f'{ident}: not approved, your reply holds no line that is exactly "approve {ident}".')
+                        notes.append(
+                            f'{ident}: not approved, your reply holds no line that is exactly "approve {ident}".'
+                        )
                     elif self.reworded(after, ident, proposal, c["fingerprint"]):
                         notes.append(f"{ident}: its wording changed since it was shown, so an approval of the old "
                                      f'wording would be stale; the line "approve {ident}" is not taken.')

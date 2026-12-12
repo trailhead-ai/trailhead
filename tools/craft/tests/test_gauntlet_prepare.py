@@ -179,7 +179,8 @@ def test_a_spec_that_cannot_be_gauntleted_is_refused_with_its_reason_code_and_no
 
 
 def test_a_refused_criterion_names_the_criterion_at_fault_in_a_scrubbed_detail_line(lore, tmp_path, capsys):
-    draft(lore, spec_body({"AC1": f"Uses `{TOKEN}` and `src/gate.py` here. *Verified by: automated assertion.*"}) + NO_DECISIONS)
+    draft(lore, spec_body({"AC1": f"Uses `{TOKEN}` and `src/gate.py` here. *Verified by: automated assertion.*"})
+          + NO_DECISIONS)
 
     r = run(lore, tmp_path, capsys)
 

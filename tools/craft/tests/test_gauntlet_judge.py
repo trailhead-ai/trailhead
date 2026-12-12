@@ -42,7 +42,9 @@ BODY = (
     "- **AC1.** The command writes its summary. *Verified by: automated assertion.*\n"
 )
 QUOTE = "The summary is written to out/summary.json"
-DIRECTION_TAGS = ["problem", "objectives", "non-goals", "decisions", "criterion-added", "criterion-removed", "direction"]
+DIRECTION_TAGS = [
+    "problem", "objectives", "non-goals", "decisions", "criterion-added", "criterion-removed", "direction"
+]
 
 
 def finding(reviewer, number, severity="Important"):
@@ -50,7 +52,8 @@ def finding(reviewer, number, severity="Important"):
 
 
 REPORTS = [
-    {"reviewer": "facts", "confidence": "high: read it", "findings": [finding("facts", 1), finding("facts", 2, "Minor")]},
+    {"reviewer": "facts", "confidence": "high: read it",
+     "findings": [finding("facts", 1), finding("facts", 2, "Minor")]},
     {"reviewer": "builder", "confidence": "high: read it", "findings": [finding("builder", 1, "Minor")]},
     {"reviewer": "attacker", "confidence": "high: read it",
      "findings": [{**finding("attacker", 1, "Critical"), "security": True}, finding("attacker", 2, "Minor")]},
@@ -143,12 +146,14 @@ def test_a_judgement_checked_with_no_run_directory_is_refused_for_want_of_the_in
 
 ATTACKER_BAD = {
     "an-attacker-finding-merged-with-another-finding": (
-        lambda d: d["design_changes"][1]["findings"].append(ref("builder:F1")) or d["fine"].pop(), "attacker-not-alone"),
+        lambda d: d["design_changes"][1]["findings"].append(ref("builder:F1")) or d["fine"].pop(),
+        "attacker-not-alone"),
     "an-attacker-finding-merged-with-the-other-attacker-finding": (
         lambda d: (d["design_changes"][1]["findings"].append(ref("attacker:F2")), d["design_changes"].pop()),
         "attacker-not-alone"),
     "an-attacker-finding-left-in-the-fine-list": (
-        lambda d: (d["design_changes"].pop(), d["fine"].append(ref("attacker:F2", "wording"))), "attacker-in-fine-list"),
+        lambda d: (d["design_changes"].pop(), d["fine"].append(ref("attacker:F2", "wording"))),
+        "attacker-in-fine-list"),
     "an-attacker-design-change-with-no-reasoning": (lambda d: d["design_changes"][1].pop("reasoning"), "no-reasoning"),
     "an-attacker-design-change-with-blank-reasoning": (
         lambda d: d["design_changes"][1].update(reasoning="  "), "no-reasoning"),
@@ -282,7 +287,9 @@ def test_a_quote_that_holds_a_criterion_number_is_refused_so_the_judge_retries_w
     assert found is not None and found[0] == "identifier-in-message" and "quote" in found[1]
 
 
-@pytest.mark.parametrize("text", ["the BF2 board and the ABAC1 module", "the F key and the ACID rules", "a safe 4 users rule"])
+@pytest.mark.parametrize(
+    "text", ["the BF2 board and the ABAC1 module", "the F key and the ACID rules", "a safe 4 users rule"]
+)
 def test_message_text_that_only_resembles_an_identifier_holds(tmp_path, text):
     assert check(tmp_path, edited(lambda d: d["design_changes"][0].update(heading=text))) is None
 
@@ -486,8 +493,8 @@ def test_the_judge_is_handed_only_what_a_reviewer_is_and_no_answer_or_item_from_
     assert set(judge[0]["inputs"]) == set(reviewer["inputs"])
     assert not {"answer_file", "answer_kind", "item", "previous_failure"} & set(judge[0]["inputs"])
     assert end["step"] == "end"
-    assert seen[-14:] == ["collect", "judge", "number", "direction", "read", "settle", "confirm", "write", "fine-inputs",
-                          "fine", "sift", "fine-stop", "accept", "end"]
+    assert seen[-14:] == ["collect", "judge", "number", "direction", "read", "settle", "confirm", "write",
+                          "fine-inputs", "fine", "sift", "fine-stop", "accept", "end"]
 
 
 @pytest.fixture
@@ -523,7 +530,8 @@ def test_a_judgement_failing_the_check_is_refused_by_the_engine_the_judge_is_ret
     broken = copy.deepcopy(JUDGED_DOC)
     broken["fine"].append(broken["design_changes"].pop()["findings"][0] | {"touches": "wording"})
 
-    end, seen = walk(gauntlet_world, reports={**STUB_REPORTS, "judge": ("judged", {"judgement.json": broken}, "failed")},
+    end, seen = walk(gauntlet_world,
+                     reports={**STUB_REPORTS, "judge": ("judged", {"judgement.json": broken}, "failed")},
                      parks=True)
 
     verdicts = [e for e in gauntlet_world.log("attempt-verdict") if e["step"] == "judge"]

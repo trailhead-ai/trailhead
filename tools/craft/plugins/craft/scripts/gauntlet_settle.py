@@ -24,11 +24,11 @@ exactly the edits and decision entries the operator was shown. The outcomes:
               on disk after the display, down to one character), or the edits would leave a decision landing pointing
               at nothing (`write-blocked`). A changed message is confirmed only by approving the new one.
 
-A write lore rejects or reports as failed is decided by reading the spec again: a body equal to the confirmed one landed,
-a revision other than the base is someone else's change (stale), and otherwise nothing landed and the step fails with
-`spec-write-failed` (exit 2, no retry here; a re-run of the step resumes through the ledger). Every write is recorded
-in the run's write ledger (gauntlet_ledger.py) before it is made and after it lands, so a crash between the write and its
-record neither repeats the write nor strands a half-changed spec.
+A write lore rejects or reports as failed is decided by reading the spec again: a body equal to the confirmed one
+landed, a revision other than the base is someone else's change (stale), and otherwise nothing landed and the step fails
+with `spec-write-failed` (exit 2, no retry here; a re-run of the step resumes through the ledger). Every write is
+recorded in the run's write ledger (gauntlet_ledger.py) before it is made and after it lands, so a crash between the
+write and its record neither repeats the write nor strands a half-changed spec.
 """
 
 from __future__ import annotations

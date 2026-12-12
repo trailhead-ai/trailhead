@@ -13,17 +13,17 @@ criterion that has a manual check and no class yet (`eligible`), as one of CLASS
                    class a criterion can carry and it goes back to the direction stop as a design change
 
 `check_proposals(raw, body)` refuses (ProposalError, a stable `code`) a proposal that is not shaped so (`bad-keys`,
-`bad-class`, `bad-criterion`, `unsafe-field`), one for a criterion the spec does not hold (`unknown-criterion`), one for a
-criterion that already carries a class (`criterion-has-class`: machine-verified, a stopgap, a human-only class, a
+`bad-class`, `bad-criterion`, `unsafe-field`), one for a criterion the spec does not hold (`unknown-criterion`), one for
+a criterion that already carries a class (`criterion-has-class`: machine-verified, a stopgap, a human-only class, a
 set-aside, or any class a manual check states) and a second one for the same criterion (`repeated-criterion`).
 
 The qualifier written into a criterion is rendered by script from the proposal's fields and nothing else:
 `qualifier(proposal, link=None)` is `*Human-only: <sense> — <why>.*` or, for a stopgap given the link of its gap task,
 `*Stopgap: <link>.*`, so no drafted prose lands in a criterion. A field must be one plain line: a line break or any
 control character, a leading `#` or dash (a heading or a bullet once placed in a spec), a `*` or a backtick (they end or
-open spans of the criterion grammar), the gate's own separator (an em dash) in a sense, and an empty field are refused as
-`unsafe-field`; a credential-shaped string is redacted (`[redacted]`). `with_qualifier(body, identifier, text)` is the
-one edit that writes it: a single insertion right after the criterion's verification trailer, leaving every other
+open spans of the criterion grammar), the gate's own separator (an em dash) in a sense, and an empty field are refused
+as `unsafe-field`; a credential-shaped string is redacted (`[redacted]`). `with_qualifier(body, identifier, text)` is
+the one edit that writes it: a single insertion right after the criterion's verification trailer, leaving every other
 character of the spec as it was (`no-trailer` when the criterion names none). `wording_fingerprint` is
 `criterion_gate.fingerprint` of the criterion's text as it will read once its qualifier is written, the value
 human_only.py computes on the written spec and the operator's approval is bound to.
@@ -102,7 +102,8 @@ def normalize(proposal) -> dict:
 
 
 def qualifier(proposal, link: str | None = None) -> str:
-    """The qualifier text for a human-only proposal, or for a stopgap given its gap task's link; nothing else is read."""
+    """The qualifier text for a human-only proposal, or for a stopgap given its gap task's link; nothing else is
+    read."""
     fields = normalize(proposal)
     if fields["class"] == "human-only":
         return f"*Human-only: {fields['sense']} {SENSE_SEPARATOR} {fields['why']}.*"

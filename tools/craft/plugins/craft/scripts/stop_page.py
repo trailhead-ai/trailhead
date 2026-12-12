@@ -6,10 +6,10 @@ site published into the workspace's ``sites/`` tree by the outpost
 publishes nothing.
 
 The page itself is a ``PageModel``: a title, a ``Decision`` (items and choices, also what a terminal
-message is built from) and typed detail sections. ``DesignChangeSection`` (one spec-review design change: options or the settled quote, the reasoning, the findings
-behind it, its edits before and after) is one more section kind. ``to_html`` writes it as a self-contained
-``index.html`` with the decision ahead of every detail section; every string is escaped, control and
-bidi characters are dropped, and an empty section is left out.
+message is built from) and typed detail sections. ``DesignChangeSection`` (one spec-review design change: options or the
+settled quote, the reasoning, the findings behind it, its edits before and after) is one more section kind. ``to_html``
+writes it as a self-contained ``index.html`` with the decision ahead of every detail section; every string is escaped,
+control and bidi characters are dropped, and an empty section is left out.
 
 ``publish`` returns ``Published`` (the link and the publisher's caveat lines,
 as plain text with control and bidi characters dropped) or ``NotPublished`` carrying one fixed reason code:

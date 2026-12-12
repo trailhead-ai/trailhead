@@ -134,7 +134,8 @@ def test_a_reading_marked_as_a_question_stores_no_settlement_and_leaves_the_earl
     root, _, _ = run_over(tmp_path, TWO, WORDS, reading({"change": 1, "settlement": "recommend"}))
     before = (root / gw.SETTLEMENTS_FILE).read_bytes()
 
-    _, outcome, fields = run_over(tmp_path, TWO, WORDS, reading({"change": 2, "settlement": "recommend"}, question=True),
+    _, outcome, fields = run_over(tmp_path, TWO, WORDS,
+                                  reading({"change": 2, "settlement": "recommend"}, question=True),
                                   folder_name="again")
 
     assert outcome == "question" and fields.get("reason-code") is None
@@ -153,7 +154,8 @@ def test_a_later_reading_changes_only_the_design_changes_it_names(tmp_path):
     run_over(tmp_path, TWO, WORDS, reading({"change": 1, "settlement": "recommend"},
                                            {"change": 2, "settlement": "recommend"}))
 
-    root, _, _ = run_over(tmp_path, TWO, WORDS, reading({"change": 2, "settlement": "leave", "reason": "Leave the third"}),
+    root, _, _ = run_over(tmp_path, TWO, WORDS,
+                          reading({"change": 2, "settlement": "leave", "reason": "Leave the third"}),
                           folder_name="again")
 
     assert stored(root) == {"1": {"settlement": "recommend"},
@@ -317,7 +319,8 @@ def test_a_design_change_the_answer_did_not_mention_stays_open_and_blocks_confir
 
     assert sorted(result.open) == [n for n in expected if n not in settlements]
     assert result.confirmable is (not result.open)
-    assert (numbered(section(result.message, gw.HEAD_OPEN)) if result.open else []) == [str(n) for n in sorted(result.open)]
+    opened = numbered(section(result.message, gw.HEAD_OPEN)) if result.open else []
+    assert opened == [str(n) for n in sorted(result.open)]
     assert (gw.HEAD_OPEN in result.message) is bool(result.open)
 
 
@@ -452,7 +455,8 @@ def test_the_decision_landings_an_edit_moves_are_shown_and_repointed_in_the_body
 
 
 def test_an_edit_that_leaves_a_decision_landing_pointing_at_nothing_is_named_and_nothing_is_offered():
-    remove = {"before": "- **AC2.** The command retries three times. *Verified by: automated assertion.*\n", "after": ""}
+    remove = {"before": "- **AC2.** The command retries three times. *Verified by: automated assertion.*\n",
+              "after": ""}
 
     result = plan([one(1, [remove])], {1: RECOMMEND})
 
@@ -490,7 +494,8 @@ def test_the_answer_reader_is_one_worker_step_holding_neither_a_shell_nor_the_ag
     reader = loaded["read"]
     assert reader["kind"] == "worker" and reader["branches"] is None and reader["agent"] == "spec-answer-reader"
     assert reader["tools"] and not {"Bash", "Agent"} & set(reader["tools"])
-    assert reader["file_checks"] == {"reading.json": "gauntlet_answer"} and reader["files"] == {"read": ["reading.json"]}
+    assert reader["file_checks"] == {"reading.json": "gauntlet_answer"}
+    assert reader["files"] == {"read": ["reading.json"]}
     assert reader["outcomes"] == {"read": "settle"}
     assert set(gauntlet_steps.OUTCOMES["settle"]) == {"direction", "confirm"}
     assert loaded["settle"]["outcomes"] == {"direction": "direction", "confirm": "confirm"}
@@ -648,7 +653,9 @@ def test_a_reading_that_no_longer_holds_when_it_is_settled_sends_the_operator_ba
     assert not (gauntlet_world.run_root() / gw.SETTLEMENTS_FILE).exists()
 
 
-def test_a_stored_answer_changed_after_it_was_recorded_stops_the_settle_step_and_stores_nothing(gauntlet_world, lore, capsys):
+def test_a_stored_answer_changed_after_it_was_recorded_stops_the_settle_step_and_stores_nothing(
+    gauntlet_world, lore, capsys
+):
     action, _ = at_the_stop(gauntlet_world, lore, TWO_CHANGES)
     answer_ask(gauntlet_world, action, "reply", "Take both as you recommend.")
     read_as(gauntlet_world, settled_both(), expect="valid")
@@ -668,7 +675,8 @@ def test_a_confirmation_with_the_spec_changed_since_the_stop_was_shown_offers_no
     action, _ = at_the_stop(gauntlet_world, lore, TWO_CHANGES)
     answer_ask(gauntlet_world, action, "reply", "Take both as you recommend.")
     seed = json.loads(lore(["record", "show", "--json", f"spec/{SPEC}"]).stdout)
-    assert lore(["record", "update", f"spec/{SPEC}", "--base", seed["revision"]], seed["body"] + "\nMore.\n").returncode == 0
+    updated = lore(["record", "update", f"spec/{SPEC}", "--base", seed["revision"]], seed["body"] + "\nMore.\n")
+    assert updated.returncode == 0
     read_as(gauntlet_world, settled_both())
 
     confirm = next_action(gauntlet_world)

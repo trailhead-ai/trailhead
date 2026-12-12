@@ -108,7 +108,8 @@ def test_the_entries_and_the_page_sections_follow_the_design_changes_numbers_in_
 
     wanted = [str(n) for n in sorted(given)]
     assert [n for n, _ in NUMBERED.findall(text)] == wanted
-    assert [h for _, h in NUMBERED.findall(text)] == [f"Keep the behaviour {n} as the design settled it" for n in wanted]
+    assert [h for _, h in NUMBERED.findall(text)] == [
+        f"Keep the behaviour {n} as the design settled it" for n in wanted]
     assert [d["attrs"]["data-number"] for d in tree.with_class("design-change")] == wanted
 
 
@@ -257,7 +258,8 @@ def test_the_go_choice_is_offered_only_when_no_design_change_is_open():
 
 def failure_line(text, reviewer):
     plain = gr.REVIEWER_NAMES[reviewer]
-    found = [ln for ln in section(text, gr.HEAD_FAILED).splitlines() if ln.startswith(f"- {plain[:1].upper()}{plain[1:]}")]
+    found = [ln for ln in section(text, gr.HEAD_FAILED).splitlines()
+             if ln.startswith(f"- {plain[:1].upper()}{plain[1:]}")]
     assert len(found) == 1, reviewer
     match = re.search(r"Recommendation: (re-run|proceed)\b.*Reason: (.+)$", found[0])
     assert match, found[0]
@@ -350,8 +352,8 @@ def judgement(changes, reports):
     placed = {f["id"] for c in changes for f in c["findings"]}
     fine = [{"id": f"{n}:F1", "touches": "wording"} for n, r in reports.items()
             if n in REVIEWERS and r is not FAILS and r[1]["findings.json"]["findings"] and f"{n}:F1" not in placed]
-    return ("judged", {"judgement.json": {"design_changes": [{k: v for k, v in c.items() if k not in ("number", "behind")}
-                                                              for c in changes], "fine": fine}})
+    stripped = [{k: v for k, v in c.items() if k not in ("number", "behind")} for c in changes]
+    return ("judged", {"judgement.json": {"design_changes": stripped, "fine": fine}})
 
 
 SECURITY = {

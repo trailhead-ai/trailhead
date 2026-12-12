@@ -106,7 +106,9 @@ def test_the_qualifier_goes_beside_the_trailer_of_a_criterion_that_wraps_onto_a_
 
     after = gc.with_qualifier(BODY, "AC4", text)
 
-    assert gc.criterion_text(after, "AC4") == f"- **AC4.** The spinner looks right.\n  *Verified by: manual check.* {text}"
+    assert gc.criterion_text(after, "AC4") == (
+        f"- **AC4.** The spinner looks right.\n  *Verified by: manual check.* {text}"
+    )
 
 
 def test_a_criterion_that_names_no_trailer_cannot_take_a_qualifier():

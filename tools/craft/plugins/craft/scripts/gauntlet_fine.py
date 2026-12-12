@@ -23,16 +23,16 @@ edit-breaks-criteria, identifier-in-means, and the proposal codes of gauntlet_cl
 criterion-has-class, repeated-criterion, bad-class, bad-criterion, unsafe-field).
 
 `sift(run_root, folder, runner=, vault=)` is the sift step's work and the one place that decides where each item goes,
-from the edit itself and the reports, never from a tag the drafter wrote. An edit is sent back to the direction stop when
-it, applied to the text as the edits before it left it,
+from the edit itself and the reports, never from a tag the drafter wrote. An edit is sent back to the direction stop
+when it, applied to the text as the edits before it left it,
 
     - changes a section the direction owns (problem, objectives, non-goals or decisions),
     - adds or removes a criterion,
     - changes the words of a criterion beyond case, spacing and punctuation (a number, a word), or
     - cites a finding the reports show came from the attacker lens;
 
-and so is every class proposal of the machine-means class (an instrument could observe the check). (An edit in a section a
-script owns, Waiting, Human-only approvals or Gauntlet, is refused by the file check instead.) Each item sent back
+and so is every class proposal of the machine-means class (an instrument could observe the check). (An edit in a section
+a script owns, Waiting, Human-only approvals or Gauntlet, is refused by the file check instead.) Each item sent back
 becomes a design change written in the script's own words: it keeps the number a held change with the same `key` has (so
 a change returned again keeps its number) and a new one takes the next number after the highest held; the held file's
 current numbers become the returned ones and their settlements are cleared, so the direction stop asks them again. The
@@ -85,7 +85,9 @@ MAX_LONG = 4000
 _EDIT_KEYS = {"before", "after", "findings"}
 _TOKEN = re.compile(r"\d+(?:[.,]\d+)*|[^\W\d_]+")
 _HEADING = re.compile(r"^ {0,3}(#{1,2})[ \t]+(.*?)[ \t]*#*[ \t]*$")
-_IDENTIFIER = re.compile(gauntlet_judge._FINDING_IN_TEXT.pattern + "|" + gauntlet_judge._CRITERION_IN_TEXT.pattern, re.I)
+_IDENTIFIER = re.compile(
+    gauntlet_judge._FINDING_IN_TEXT.pattern + "|" + gauntlet_judge._CRITERION_IN_TEXT.pattern, re.I
+)
 REMEDIES = {
     "file-not-readable": "write fine-draft.json as one JSON object in the attempt folder",
     "bad-keys": "use exactly the keys gist, edits and classes; an edit holds before, after and findings",
@@ -231,7 +233,8 @@ def _walk(body: str, raw_edits, refs: dict[str, str]) -> tuple[str, list[dict]]:
             raise _Bad("edit-in-owned-section", f"edit {n} is inside a section a script writes")
         updated = text.replace(before, after, 1)
         records.append({"before": before, "after": after, "findings": list(cited), "sections": changed,
-                        "criteria": _criteria_change(text, updated), "attacker": any(refs[f] == SECURITY_LENS for f in cited)})
+                        "criteria": _criteria_change(text, updated),
+                        "attacker": any(refs[f] == SECURITY_LENS for f in cited)})
         text = updated
     return text, records
 
@@ -275,7 +278,8 @@ def prepare(run_root, read, judge_folder) -> tuple[str, dict]:
         judgement = _read_json(Path(judge_folder) / gauntlet_judge.JUDGEMENT_FILE, "judgement-missing")
         judge = _read_json(run_root / JUDGE_INPUTS_FILE, "inputs-missing")
         behind = {f"{r['reviewer']}:{f['id']}": f for r in judge["reports"] for f in r["findings"]}
-        findings = [{"id": p["id"], "severity": behind[p["id"]].get("severity", ""), "text": behind[p["id"]].get("text", "")}
+        findings = [{"id": p["id"], "severity": behind[p["id"]].get("severity", ""),
+                     "text": behind[p["id"]].get("text", "")}
                     for p in judgement["fine"]]
         title = judge["title"]
         criteria = [{"id": i, "text": t} for i, t in gc.eligible(read.body)]
@@ -284,8 +288,8 @@ def prepare(run_root, read, judge_folder) -> tuple[str, dict]:
     except (KeyError, TypeError, gc.ProposalError, ValueError):
         return "refused", {"reason-code": ["inputs-missing"], "remedy": [REMEDIES["inputs-missing"]]}
     path = run_root / INPUTS_FILE
-    sp.write_json_atomically(str(path), {"spec": read.name, "title": title, "revision": read.revision, "body": read.body,
-                                         "findings": findings, "criteria": criteria})
+    sp.write_json_atomically(str(path), {"spec": read.name, "title": title, "revision": read.revision,
+                                         "body": read.body, "findings": findings, "criteria": criteria})
     return "prepared", {"inputs": [str(path)]}
 
 
@@ -326,7 +330,8 @@ def _edit_change(record: dict, reasons: list[str]) -> dict:
     return {
         "heading": f"Decide a drafted edit that reaches the design: {said}", "kind": "decides",
         "does": f"Makes a drafted edit to the spec that is more than a wording matter: {said}.",
-        "why": "The fine pass only settles wording, and this edit reaches what the spec decides, so it is decided here.",
+        "why": "The fine pass only settles wording, and this edit reaches what the spec decides, "
+               "so it is decided here.",
         "options": [{"text": "Make the edit as drafted", "cost": "The spec's direction changes as the edit says",
                      "recommended": True},
                     {"text": "Leave the spec as it is", "cost": "What the edit answered stays open"}],
@@ -340,8 +345,10 @@ def _machine_change(proposal: dict) -> dict:
     return {
         "heading": "Decide whether a manual check should become a machine check", "kind": "decides",
         "does": f"A machine could observe what a manual check looks at: {proposal['means']}.",
-        "why": "A check an instrument can observe should not stay manual, and which instrument to build is a design call.",
-        "options": [{"text": f"Plan the instrument: {proposal['means']}", "cost": "The criterion is checked by a machine",
+        "why": "A check an instrument can observe should not stay manual, and which instrument to build is "
+               "a design call.",
+        "options": [{"text": f"Plan the instrument: {proposal['means']}",
+                     "cost": "The criterion is checked by a machine",
                      "recommended": True},
                     {"text": "Keep the manual check", "cost": "The check stays with a person"}],
         "recommendation": "Plan the instrument.", "reason": "A machine check is repeatable and a person's is not.",
@@ -405,7 +412,8 @@ def sift(run_root, folder, *, runner, vault) -> tuple[str, dict]:
     edits = [{"before": r["before"], "after": r["after"], "findings": r["findings"],
               "where": ", ".join(_safe_name(name) for _, name in r["sections"])} for r, _ in records]
     path = run_root / SET_FILE
-    sp.write_json_atomically(str(path), {"spec": inputs["spec"], "title": inputs["title"], "revision": inputs["revision"],
+    sp.write_json_atomically(str(path), {"spec": inputs["spec"], "title": inputs["title"],
+                                         "revision": inputs["revision"],
                                          "gist": checked["gist"], "edits": edits, "classes": classes})
     return "fine", {"fine-set": [str(path)], "edits": [str(len(edits))], "classes": [str(len(classes))]}
 
@@ -437,7 +445,8 @@ def _class_lines(classes: list[dict]) -> list[str]:
             out += [f"- Set aside: {words}", f"  Waits on: {plain(c['waits_on'])}"]
         else:
             out += [f"- Human-only: {plain(c['sense'])}", f"  Why no instrument can stand in: {plain(c['why'])}",
-                    "  The criterion as it will read:", "  ```", *("  " + ln for ln in plain(c["text"], lines=True).split("\n")),
+                    "  The criterion as it will read:", "  ```",
+                    *("  " + ln for ln in plain(c["text"], lines=True).split("\n")),
                     "  ```", f"  To approve this exact wording reply with: {c['approval']}",
                     f"  Wording fingerprint: {c['fingerprint']}"]
     return out

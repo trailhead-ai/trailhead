@@ -162,7 +162,9 @@ def test_only_a_criterion_on_an_exact_approve_line_is_approved_and_the_rest_are_
     assert out.splitlines() == ["approved: AC7", "left unapproved: AC9"]
 
 
-def test_an_exact_line_after_the_criterion_was_reworded_is_refused_as_stale_and_writes_nothing(runner, capsys, tmp_path):
+def test_an_exact_line_after_the_criterion_was_reworded_is_refused_as_stale_and_writes_nothing(
+    runner, capsys, tmp_path
+):
     _make(runner, _body(BANNER, CHIME))
     shown = _shown(runner, "AC7,AC9")
     _replace(runner, _show(runner)["body"].replace("The banner is blue.", "The banner is green."))

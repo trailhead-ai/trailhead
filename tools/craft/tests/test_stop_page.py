@@ -243,7 +243,8 @@ def design_change(number=1, **over):
         heading=f"{number}. Keep the summary file", number=number, kind="decides", quote="",
         options=(stop_page.DesignOption("Redact the value", "one extra pass", True),
                  stop_page.DesignOption("Drop the field", "readers lose it", False)),
-        recommendation="Redact the value.", reason="It keeps the field.", reasoning="Anyone with log access can read it.",
+        recommendation="Redact the value.", reason="It keeps the field.",
+        reasoning="Anyone with log access can read it.",
         findings=(stop_page.DesignFinding("security lens", "Critical", "A secret reaches a log"),),
         edits=(stop_page.DesignEdit("is hard to read", "is hard to follow"),))
     return stop_page.DesignChangeSection(**{**fields, **over})
@@ -616,7 +617,8 @@ def test_design_change_sections_come_one_per_change_in_the_order_given_with_thei
 
 
 def test_a_design_change_that_revisits_a_settled_decision_shows_its_quote_and_no_option_list(tmp_path):
-    model = stop_page.PageModel("t", DECISION, (design_change(kind="revisits", quote="The file stays put.", options=()),))
+    model = stop_page.PageModel(
+        "t", DECISION, (design_change(kind="revisits", quote="The file stays put.", options=()),))
 
     tree = build(model, tmp_path)
 

@@ -44,27 +44,28 @@ is never passed on.
 
     write     the operator's confirmation at the confirm stop: gauntlet_settle.write builds the write from the stored
               settlements, the judgement's edits and the spec (the same function that built the confirm message), checks
-              it against the message the log shows was displayed and writes it in one revision-checked write, recorded in
-              the run's write ledger. Outcomes: written (`revision`), open (a design change is open or needs a reason;
-              the confirm stop is asked again), stale (the spec or an edit no longer matches what was shown; the confirm
-              stop is asked again) and refused (what the run holds differs from what was shown, or an edit would leave
-              a decision landing pointing at nothing; the confirm stop is asked again showing what the run holds now). Every refusal carries `reason-code`, `remedy` and,
-              for the design changes it names, `changed`. A write lore rejects fails the step (`spec-write-failed`, exit
-              2) with nothing written and no retry; running the step again resumes through the ledger.
+              it against the message the log shows was displayed and writes it in one revision-checked write, recorded
+              in the run's write ledger. Outcomes: written (`revision`), open (a design change is open or needs a
+              reason; the confirm stop is asked again), stale (the spec or an edit no longer matches what was shown; the
+              confirm stop is asked again) and refused (what the run holds differs from what was shown, or an edit would
+              leave a decision landing pointing at nothing; the confirm stop is asked again showing what the run holds
+              now). Every refusal carries `reason-code`, `remedy` and, for the design changes it names, `changed`. A
+              write lore rejects fails the step (`spec-write-failed`, exit 2) with nothing written and no retry; running
+              the step again resumes through the ledger.
 
     rerun     the operator's re-run answer at the direction stop: the first reviewer the latest collect named as
               failed is run again. Its outcome is that reviewer's step name (one of gauntlet_findings.REVIEWERS), or
               refused (`reason-code` no-failed-reviewer and `remedy`; the stop is asked again, saying so).
 
-    fine-inputs  once the direction is settled (written) or holds (proceeded): gauntlet_fine.prepare writes the fine worker's
-              input (`fine-inputs.json`: the spec as it reads now with the direction edits applied, the fine list's
-              findings, the criteria a class may be proposed for) from the spec and the judge's latest accepted
+    fine-inputs  once the direction is settled (written) or holds (proceeded): gauntlet_fine.prepare writes the fine
+              worker's input (`fine-inputs.json`: the spec as it reads now with the direction edits applied, the fine
+              list's findings, the criteria a class may be proposed for) from the spec and the judge's latest accepted
               attempt. Outcomes: prepared, refused (`reason-code` and `remedy`).
 
     sift      gauntlet_fine.sift over the `fine-draft.json` of the fine step's latest accepted attempt: it decides from
-              each drafted edit and class proposal where it goes. Outcomes: direction (something reaches the design and is
-              sent back as a design change; `returned` names the numbers), fine (`fine-set.json` is written for the fine
-              stop), refused (the draft no longer holds; `reason-code` and `remedy`).
+              each drafted edit and class proposal where it goes. Outcomes: direction (something reaches the design and
+              is sent back as a design change; `returned` names the numbers), fine (`fine-set.json` is written for the
+              fine stop), refused (the draft no longer holds; `reason-code` and `remedy`).
 
 Each step's result is kept in the run directory as `<step>-result.json` (`{step, outcome, fields}`), every
 `key: value` line of the step's output grouped by key. OUTCOMES names, per step, every outcome the adapter can print;
