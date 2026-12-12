@@ -2279,7 +2279,8 @@ def _fix_brief(run: slice_steps.Run, name: str, head: str, folded: list[dict]) -
     for n, f in enumerate(folded, 1):
         where = ", ".join(f["where"]) or "(no location)"
         detail = "" if f["security"] else f"\n{_fenced(str(f.get('what') or ''))}"
-        listed.append(f"{n}. {'Security finding' if f['security'] else f['title']} — {where}{detail}")
+        title = "Security finding" if f["security"] else gap_task.scrubbed(f["title"], 200)
+        listed.append(f"{n}. {title} — {where}{detail}")
     parts = [
         "# Findings fix", DATA_NOTE,
         "This is a fix dispatch for the whole-change review's findings: build the fixes the list names and nothing "
