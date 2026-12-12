@@ -1,36 +1,36 @@
-"""Contract tests binding `gauntlet/SKILL.md`'s wiring of `criterion_gate.py` to the
-gate's actual behavior, and binding `templates/spec.md`'s worked criterion example to
-the gate's actual verdict on it.
+"""Contract tests binding the gauntlet engine's wiring of `criterion_gate.py` and `decisions_gate.py` to the
+gates' actual behavior, and binding `templates/spec.md`'s worked criterion example to the gate's actual verdict
+on it.
 
-These are relationship tests, never prose-presence: each one derives the invocation,
-the exit-code contract, the anchor position, or the worked example directly out of the
-two documents' own text, and then executes the real gate against it. A renamed script,
-a moved anchor, a wrong flag, a divergent exit code, or an edit that teaches a shape the
-gate refuses fails the corresponding test for the same reason the original defect would
-have.
+The gates are run by the gauntlet's prepare step (`gauntlet_prepare.py`) and its landing repoint
+(`gauntlet_writeplan._repoint`, which `gauntlet_accept.py` calls), not by an agent following prose. Each wiring
+test therefore drives that script over a real draft spec in an in-process lore and asserts the observable
+outcome: the refusal and its reason code, the order the gates run in, the carve-out that proceeds, the decision
+lines the reviewers are handed. A renamed script, a moved gate, a wrong exit-code mapping or an edit that teaches
+a shape the gate refuses fails the corresponding test for the same reason the original defect would have.
 """
 
 from __future__ import annotations
 
-import io
 import re
-import shlex
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import pytest
 from _lore_runner import LoreRunner
+from test_gauntlet_prepare import draft, run
 
 CRAFT = Path(__file__).parent.parent / "plugins" / "craft"
-GAUNTLET_SKILL = CRAFT / "skills" / "gauntlet" / "SKILL.md"
 SPEC_TEMPLATE = CRAFT / "templates" / "spec.md"
 GATE = CRAFT / "scripts" / "criterion_gate.py"
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
-def _skill_text() -> str:
-    return GAUNTLET_SKILL.read_text(encoding="utf-8")
+@pytest.fixture
+def lore(tmp_path):
+    return LoreRunner(tmp_path / "lore")
 
 
 def _template_text() -> str:
@@ -39,22 +39,6 @@ def _template_text() -> str:
 
 def _fixture(name: str) -> str:
     return (FIXTURES / name).read_text(encoding="utf-8")
-
-
-def _step(name: str) -> str:
-    """The named `### N. ...` step's body, up to the next `### ` heading."""
-    text = _skill_text()
-    start = text.index(name)
-    rest = text[start + len(name) :]
-    end = re.search(r"\n### \d+\.", rest)
-    return rest[: end.start()] if end else rest
-
-
-def _normalize(text: str) -> str:
-    """Collapse whitespace runs (including a markdown soft line wrap) to a
-    single space, so a phrase check does not depend on where prose happens
-    to wrap in the source file."""
-    return " ".join(text.split())
 
 
 def _run_gate(spec_body: str) -> subprocess.CompletedProcess:
@@ -68,74 +52,59 @@ DUPLICATE_HEADING = _fixture("crit_duplicate_heading.md")
 UNTERMINATED_FENCE = _fixture("crit_unterminated_fence.md")
 UNTERMINATED_HTML_COMMENT = _fixture("crit_unterminated_html_comment.md")
 
-_ZERO_CRITERIA_REASON_CODE = "reason-code: zero-criterion-identifiers"
-_DUPLICATE_HEADING_REASON_CODE = "reason-code: duplicate-acceptance-criteria-heading"
-_UNTERMINATED_REGION_REASON_CODE = "reason-code: unterminated-masked-region"
-_EMPTY_STDIN_REASON_CODE = "reason-code: empty-stdin"
-_NON_UTF8_STDIN_REASON_CODE = "reason-code: non-utf8-stdin"
-
-
 # ---------------------------------------------------------------------------
-# Item 1 — the documented invocation, executed as written, exits 0/non-zero
+# The criterion gate, run by the prepare step over a real draft spec
 # ---------------------------------------------------------------------------
 
-
-def _documented_invocation() -> str:
-    step1 = _step("### 1. Resolve and read the spec")
-    m = re.search(r"```sh\n(.+?)\n```", step1, re.DOTALL)
-    assert m, "gauntlet/SKILL.md step 1 must show a fenced shell invocation of the criterion gate"
-    command = m.group(1).strip()
-    assert "criterion_gate.py" in command, command
-    return command
+DECISIONS_LANDED = "\n## Decisions\n\n- **D1.** Keep it. → AC1\n"
 
 
-def _run_documented_invocation(spec_body: str, tmp_path: Path) -> subprocess.CompletedProcess:
-    """Build and execute the exact invocation step 1 documents, with `lore` stubbed
-    to emit `spec_body` on stdout.
-    """
-    spec_file = tmp_path / "spec_body.md"
-    spec_file.write_text(spec_body, encoding="utf-8")
-    command = _documented_invocation().replace("<spec-id>", "spec-x")
-
-    script = f"lore() {{ cat {shlex.quote(str(spec_file))}; }}; CLAUDE_PLUGIN_ROOT={shlex.quote(str(CRAFT))}; {command}"
-    return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+def _prepared(lore, tmp_path, capsys, body):
+    draft(lore, body)
+    return run(lore, tmp_path, capsys)
 
 
-def test_documented_invocation_exits_0_against_a_conforming_spec(tmp_path):
-    r = _run_documented_invocation(ALL_CLEAN, tmp_path)
-    assert r.returncode == 0, r.stderr + r.stdout
+def test_prepare_proceeds_with_a_spec_whose_criteria_the_gate_certifies(lore, tmp_path, capsys):
+    r = _prepared(lore, tmp_path, capsys, ALL_CLEAN + DECISIONS_LANDED)
+    assert (r.code, r.outcome) == (0, "inputs"), r.err
+    assert r.inputs_path.is_file()
 
 
-def test_documented_invocation_exits_nonzero_against_a_refused_criterion(tmp_path):
-    r = _run_documented_invocation(REFUSED_CODE_LOCATION, tmp_path)
-    assert r.returncode != 0, r.stdout
+def test_prepare_refuses_a_spec_with_a_refused_criterion_and_writes_no_inputs_for_the_reviewers(
+    lore, tmp_path, capsys
+):
+    r = _prepared(lore, tmp_path, capsys, REFUSED_CODE_LOCATION + DECISIONS_LANDED)
+    assert (r.outcome, r.fields["reason-code"]) == ("refused", ["integrity-violation"])
+    assert not r.inputs_path.exists()
 
 
-# ---------------------------------------------------------------------------
-# Item 2 — the document's stated exit-code contract agrees with the gate's
-# ---------------------------------------------------------------------------
+def test_a_spec_with_no_criterion_identifiers_reaches_the_reviewers_through_the_carveout(lore, tmp_path, capsys):
+    r = _prepared(lore, tmp_path, capsys, ZERO_IDENTIFIERS + DECISIONS_LANDED)
+    assert (r.outcome, r.code) == ("inputs", 0), r.err
+    assert any("criterion-content bars were not applied" in note for note in r.inputs["notes"])
 
 
-def _documented_exit0_code() -> int:
-    step1 = _step("### 1. Resolve and read the spec")
-    m = re.search(r"Exit (\d+) certifies", step1)
-    assert m, "gauntlet/SKILL.md step 1 must state, as 'Exit N certifies', which exit code certifies a clean spec"
-    return int(m.group(1))
+@pytest.mark.parametrize(
+    "fixture, code",
+    [
+        (DUPLICATE_HEADING, "duplicate-acceptance-criteria-heading"),
+        (UNTERMINATED_FENCE, "unterminated-masked-region"),
+        (UNTERMINATED_HTML_COMMENT, "unterminated-masked-region"),
+    ],
+    ids=["duplicate-heading", "unterminated-fence", "unterminated-html-comment"],
+)
+def test_every_exit_2_reason_of_the_gate_other_than_the_carveout_refuses_the_run_with_its_own_code(
+    fixture, code, lore, tmp_path, capsys
+):
+    r = _prepared(lore, tmp_path, capsys, fixture + DECISIONS_LANDED)
+    assert (r.outcome, r.fields["reason-code"]) == ("refused", [code])
+    assert not r.inputs_path.exists()
 
 
-def _documented_exit1_code() -> int:
-    step1 = _normalize(_step("### 1. Resolve and read the spec"))
-    m = re.search(r"exit (\d+) \(integrity violation", step1)
-    assert m, (
-        "gauntlet/SKILL.md step 1 must state, as 'exit N (integrity "
-        "violation', which exit code is the integrity-violation refusal"
-    )
-    return int(m.group(1))
-
-
-# ---------------------------------------------------------------------------
-# Item 3 — the gate is anchored before the pass-dispatch step, by document order
-# ---------------------------------------------------------------------------
+def test_the_criterion_gate_refuses_before_the_decisions_check_is_reached(lore, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(decisions_gate, "DECISIONS_LIST_CUTOFF", None)
+    r = _prepared(lore, tmp_path, capsys, REFUSED_CODE_LOCATION)
+    assert r.fields["reason-code"] == ["integrity-violation"]
 
 
 # ---------------------------------------------------------------------------
@@ -218,91 +187,17 @@ def test_templates_verification_bar_worked_conformant_criterion_certifies():
 
 
 # ---------------------------------------------------------------------------
-# Item 5 — the legacy carve-out composes with the refusal, both directions —
-# both directions derived from the document's own wiring text, not hardcoded
-# in the test, so a wiring edit that widened or lost the discrimination fails.
+# The decision check and the landing repoint, run by the engine. The check
+# runs inside prepare and its lines reach the reviewers; the repoint runs
+# inside the accept step's write and its moves reach the operator.
 # ---------------------------------------------------------------------------
 
+SCRIPTS = CRAFT / "scripts"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
 
-def _documented_carveout_code() -> str:
-    step1 = _normalize(_step("### 1. Resolve and read the spec"))
-    m = re.search(
-        r"\*\*Exit 2 with `(reason-code: [\w-]+)` is the one non-zero exit "
-        r"that proceeds\*\*",
-        step1,
-    )
-    assert m, (
-        "gauntlet/SKILL.md step 1 must name, in one bolded sentence, which "
-        "single reason-code is the carve-out that proceeds"
-    )
-    return m.group(1)
-
-
-def _documented_blocking_codes() -> set[str]:
-    step1 = _step("### 1. Resolve and read the spec")
-    idx = step1.index("Every other non-zero exit refuses the run")
-    tail = step1[idx:]
-    codes = set(re.findall(r"reason-code: [\w-]+", tail))
-    assert codes, "gauntlet/SKILL.md step 1 must name, in the refusal paragraph, the reason-codes that block dispatch"
-    return codes
-
-
-def test_zero_identifier_spec_reaches_dispatch_via_the_carveout():
-    carveout = _documented_carveout_code()
-    r = _run_gate(ZERO_IDENTIFIERS)
-    assert r.returncode == 2
-    assert carveout in r.stderr
-
-
-def test_refused_criterion_spec_does_not_reach_dispatch():
-    carveout = _documented_carveout_code()
-    r = _run_gate(REFUSED_CODE_LOCATION)
-    assert r.returncode == 1
-    assert carveout not in r.stderr
-
-
-# ---------------------------------------------------------------------------
-# Item 6 — every non-carve-out exit-2 reason blocks dispatch, one test each.
-# "Wiring coded as exit 2 proceeds" would pass item 5 (the carve-out case
-# alone) but fail here, because each of these is a *different* exit-2 reason
-# that the carve-out's own reason-code test does not exercise.
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Item 7 — the unapplied-bars report is pinned to the carve-out path
-# ---------------------------------------------------------------------------
-
-
-def _carveout_clause() -> str:
-    """The paragraph in step 1 that declares the carve-out reason-code — scoped
-    to that declaring clause, not the whole document, per
-    `lesson/scope-a-declaration-test-to-the-declaring-clause-not-to-the-whole-file`.
-    """
-    step1 = _step("### 1. Resolve and read the spec")
-    idx = step1.index(_ZERO_CRITERIA_REASON_CODE)
-    # the clause runs from the start of its paragraph to the next blank line
-    para_start = step1.rfind("\n\n", 0, idx) + 2
-    para_end = step1.find("\n\n", idx)
-    if para_end == -1:
-        para_end = len(step1)
-    return step1[para_start:para_end]
-
-
-# ---------------------------------------------------------------------------
-# Item 8 — the decision check and the landing repoint, wired as the skill
-# documents them. Each invocation is extracted from the skill's own fenced
-# block and executed; the exit code the skill documents for the refusal is
-# compared with what the script returns. The sentences that ask the operator
-# for a map file or a rejection are prose with no runner route and are not
-# asserted here.
-# ---------------------------------------------------------------------------
-
-DECISIONS_GATE = CRAFT / "scripts" / "decisions_gate.py"
-if str(CRAFT / "scripts") not in sys.path:
-    sys.path.insert(0, str(CRAFT / "scripts"))
-
-import decisions_gate as dg  # noqa: E402
+import decisions_gate  # noqa: E402
+import gauntlet_writeplan as gw  # noqa: E402
 
 _SPEC_TOP = """\
 # Spec
@@ -321,93 +216,39 @@ def _spec_with(decisions: str | None) -> str:
     return body
 
 
-def _fenced_block_with(step: str, needle: str) -> str:
-    for m in re.finditer(r"```sh\n(.+?)\n```", step, re.DOTALL):
-        if needle in m.group(1):
-            return m.group(1).strip()
-    raise AssertionError(f"the skill step must show a fenced shell invocation of {needle}")
+def test_decision_check_passes_a_spec_whose_decisions_all_land(lore, tmp_path, capsys):
+    r = _prepared(lore, tmp_path, capsys, _spec_with("- **D1.** Keep it. → AC1\n- **D2.** Show it. → AC2\n"))
+    assert (r.outcome, r.inputs["decision_lines"]) == ("inputs", ["decisions-check: ok"])
 
 
-def _documented_decision_check() -> str:
-    return _fenced_block_with(_step("### 1. Resolve and read the spec"), "decisions_gate.py check")
+def test_decision_check_hands_the_reviewers_a_critical_for_a_decision_with_no_landing(lore, tmp_path, capsys):
+    r = _prepared(lore, tmp_path, capsys, _spec_with("- **D1.** Keep it. → AC1\n- **D2.** Settled, nowhere.\n"))
+    assert (r.outcome, r.inputs["decision_lines"]) == ("inputs", ["decision-finding: Critical D2 no-landing -"])
 
 
-def _documented_repoint() -> str:
-    return _fenced_block_with(_step("### 5. Recommend, then accept"), "decisions_gate.py repoint")
-
-
-def _documented_args(command: str, subcommand: str) -> list[str]:
-    """The arguments the skill passes to the gate, from the subcommand on."""
-    return shlex.split(command.split("decisions_gate.py", 1)[1])
-
-
-def _real_envelope(tmp_path: Path, body: str) -> Path:
-    """`lore record show --json` of a spec really stored through lore, written to a file."""
-    runner = LoreRunner(tmp_path / "lore", vaults=("trailhead",))
-    made = runner(["record", "create", "--kind", "spec", "--title", "Wired", "--vault", "trailhead"], body)
-    assert made.returncode == 0, made.stderr
-    shown = runner(["record", "show", "spec/wired", "--vault", "trailhead", "--json"])
-    assert shown.returncode == 0, shown.stderr
-    out = tmp_path / "envelope.json"
-    out.write_text(shown.stdout, encoding="utf-8")
-    return out
-
-
-def _run_documented_decision_check(envelope: Path) -> subprocess.CompletedProcess:
-    command = _documented_decision_check().replace("<spec-id>", "spec/wired").replace("<vault>", "trailhead")
-    script = f"lore() {{ cat {shlex.quote(str(envelope))}; }}; CLAUDE_PLUGIN_ROOT={shlex.quote(str(CRAFT))}; {command}"
-    return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
-
-
-def test_documented_decision_check_passes_a_spec_whose_decisions_all_land(tmp_path):
-    envelope = _real_envelope(tmp_path, _spec_with("- **D1.** Keep it. → AC1\n- **D2.** Show it. → AC2\n"))
-    r = _run_documented_decision_check(envelope)
-    assert (r.returncode, r.stdout.strip()) == (0, "decisions-check: ok"), r.stderr + r.stdout
-
-
-def test_documented_decision_check_reports_a_critical_for_a_decision_with_no_landing(tmp_path):
-    envelope = _real_envelope(tmp_path, _spec_with("- **D1.** Keep it. → AC1\n- **D2.** Settled, nowhere.\n"))
-    r = _run_documented_decision_check(envelope)
-    assert r.returncode == 0, r.stderr
-    assert r.stdout.strip() == "decision-finding: Critical D2 no-landing -"
-
-
-def _run_documented_check_in_process(envelope: Path, monkeypatch, capsys, cutoff):
-    monkeypatch.setattr(dg, "DECISIONS_LIST_CUTOFF", cutoff)
-    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(envelope.read_bytes()), encoding="utf-8"))
-    code = dg.main(_documented_args(_documented_decision_check(), "check"))
-    captured = capsys.readouterr()
-    return code, captured.out.strip(), captured.err
-
-
-def test_documented_decision_check_skips_a_spec_with_no_list_that_predates_the_cutoff(tmp_path, monkeypatch, capsys):
-    envelope = _real_envelope(tmp_path, _spec_with(None))
+def test_decision_check_skips_a_spec_with_no_list_that_predates_the_cutoff(lore, tmp_path, capsys, monkeypatch):
     cutoff = datetime.now(timezone.utc) + timedelta(days=30)
-    code, out, _ = _run_documented_check_in_process(envelope, monkeypatch, capsys, cutoff)
-    assert (code, out) == (
-        0,
-        f"decisions-check: skipped spec-predates-decision-list cutoff={cutoff.date().isoformat()}",
-    )
+    monkeypatch.setattr(decisions_gate, "DECISIONS_LIST_CUTOFF", cutoff)
+    r = _prepared(lore, tmp_path, capsys, _spec_with(None))
+    assert r.inputs["decision_lines"] == [
+        f"decisions-check: skipped spec-predates-decision-list cutoff={cutoff.date().isoformat()}"
+    ]
 
 
-def test_documented_decision_check_reports_a_missing_list_for_a_spec_created_after_the_cutoff(
-    tmp_path, monkeypatch, capsys
+def test_decision_check_reports_a_missing_list_for_a_spec_created_after_the_cutoff(
+    lore, tmp_path, capsys, monkeypatch
 ):
-    envelope = _real_envelope(tmp_path, _spec_with(None))
-    cutoff = datetime.now(timezone.utc) - timedelta(days=30)
-    code, out, _ = _run_documented_check_in_process(envelope, monkeypatch, capsys, cutoff)
-    assert (code, out) == (0, "decision-finding: Critical - missing-list -")
+    monkeypatch.setattr(decisions_gate, "DECISIONS_LIST_CUTOFF", datetime.now(timezone.utc) - timedelta(days=30))
+    r = _prepared(lore, tmp_path, capsys, _spec_with(None))
+    assert r.inputs["decision_lines"] == ["decision-finding: Critical - missing-list -"]
 
 
-def test_documented_decision_check_refuses_with_the_documented_code_while_the_cutoff_is_unset(
-    tmp_path, monkeypatch, capsys
+def test_decision_check_refuses_the_run_with_its_own_code_while_the_cutoff_is_unset(
+    lore, tmp_path, capsys, monkeypatch
 ):
-    skill_codes = set(re.findall(r"reason-code: ([\w-]+)", _normalize(_step("### 1. Resolve and read the spec"))))
-    envelope = _real_envelope(tmp_path, _spec_with(None))
-    code, _, err = _run_documented_check_in_process(envelope, monkeypatch, capsys, None)
-    emitted = re.search(r"reason-code: ([\w-]+)", err).group(1)
-    assert code == 2
-    assert emitted in skill_codes, (emitted, skill_codes)
+    monkeypatch.setattr(decisions_gate, "DECISIONS_LIST_CUTOFF", None)
+    r = _prepared(lore, tmp_path, capsys, _spec_with(None))
+    assert (r.outcome, r.fields["reason-code"]) == ("refused", ["decisions-cutoff-unset"])
 
 
 _AC1_BULLET = "- **AC1.** A client gets a response. *Verified by: automated assertion.*\n"
@@ -424,35 +265,16 @@ def _spec_edited(decisions: str, removing: str | None = None) -> str:
     return body + "\n## Decisions\n\n" + decisions
 
 
-def _run_documented_repoint(tmp_path: Path, original: str, edited: str):
-    files = {"original-body-file": original, "edited-body-file": edited}
-    for name, text in files.items():
-        (tmp_path / name).write_text(text, encoding="utf-8")
-    out = tmp_path / "repointed-body-file"
-    command = _documented_repoint()
-    for name in (*files, "repointed-body-file"):
-        command = command.replace(f"<{name}>", str(tmp_path / name))
-    argv = [sys.executable, str(DECISIONS_GATE), *_documented_args(command, "repoint")]
-    return subprocess.run(argv, capture_output=True, text=True), out
-
-
-def test_documented_repoint_rewrites_a_renumbered_landing_and_prints_the_rewrite(tmp_path):
+def test_repoint_rewrites_a_renumbered_landing_and_reports_the_move():
     decisions = "- **D1.** Show it. → AC2\n"
-    r, out = _run_documented_repoint(tmp_path, _spec_with(decisions), _spec_edited(decisions, removing="AC1"))
-    assert r.returncode == 0, r.stderr
-    assert r.stdout.strip() == "repoint-rewrite: D1 | AC2 | AC1 | AC2 -> AC1"
-    assert "- **D1.** Show it. → AC1\n" in out.read_text(encoding="utf-8")
+    body, moves, problems = gw._repoint(_spec_with(decisions), _spec_edited(decisions, removing="AC1"))
+    assert (moves, problems) == (["D1: AC2 -> AC1"], [])
+    assert "- **D1.** Show it. → AC1\n" in body
 
 
-def test_documented_repoint_refuses_with_the_documented_exit_and_writes_nothing_when_a_landing_would_dangle(
-    tmp_path,
-):
+def test_repoint_refuses_an_edit_that_would_leave_a_landing_pointing_at_nothing_and_rewrites_nothing():
     decisions = "- **D1.** Show it. → AC2\n"
-    r, out = _run_documented_repoint(tmp_path, _spec_with(decisions), _spec_edited(decisions, removing="AC2"))
-    tail = _normalize(_step("### 5. Recommend, then accept"))
-    documented = re.search(r"Exit (\d+) with `reason-code: ([\w-]+)`", tail)
-    assert documented, "the accepted tail must state the repoint refusal as 'Exit N with `reason-code: <code>`'"
-    assert r.returncode == int(documented.group(1))
-    assert f"reason-code: {documented.group(2)}" in r.stderr
-    assert not out.exists()
-    assert r.stdout == ""
+    edited = _spec_edited(decisions, removing="AC2")
+    body, moves, problems = gw._repoint(_spec_with(decisions), edited)
+    assert (body, moves) == (edited, [])
+    assert len(problems) == 1 and "landing of D1" in problems[0] and "pointing at nothing" in problems[0]

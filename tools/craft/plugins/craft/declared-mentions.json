@@ -46,10 +46,6 @@
     "skills/plan/SKILL.md",
     "skills/slice/SKILL.md"
   ],
-  "skills/gauntlet/SKILL.md": [
-    "skills/_shared/refine.md",
-    "skills/receiving-code-review/SKILL.md"
-  ],
   "skills/gauntlet/calibration.md": [
     "agents/consistency-auditor.md",
     "skills/gauntlet/SKILL.md"

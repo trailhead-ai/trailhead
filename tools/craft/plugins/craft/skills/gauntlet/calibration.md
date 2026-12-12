@@ -1,7 +1,8 @@
 # Gauntlet calibration — provenance and tuning notes
 
-Reference for `gauntlet/SKILL.md`. This document is provenance and tuning notes held from the pilot
-runs that established this protocol, consulted after a run rather than applied during one.
+Reference for `gauntlet/SKILL.md`, which drives the review as a run-engine ritual (the passes are the workers
+named in `steps.json`). This document is provenance and tuning notes held from the pilot runs that established
+the protocol, consulted after a run rather than applied during one.
 
 ## Two independent failure axes
 
@@ -31,10 +32,10 @@ shaped to avoid:
 - **The adjudicator is a reviewer, not a router.** Consolidation, spot-verification, and the single
   recommendation built out of them are the job. Thirty findings forwarded verbatim is a failed
   adjudication.
-- **The compound-criterion Critical bar (step 4, item 5) has no standing gate.** CI runs `ruff` and
+- **The compound-criterion Critical bar has no standing gate.** CI runs `ruff` and
   `pytest`, which say nothing about whether this bar, or the consistency-auditor check it depends
   on, still detects a compound criterion. The consistency-auditor check is measured: the
   `consistency-auditor-*` eval cases dispatch the auditor on a compound and an inseparable
   criterion, and the push gate runs them on an edit to `agents/consistency-auditor.md`. This bar is
-  not: rating the finding Critical at adjudication needs a full gauntlet run, which no runner case
+  not: rating the finding Critical in a review needs a full gauntlet run, which no runner case
   makes, so an edit to it is unmeasured. `tools/craft/MANUAL-EVAL.md` holds the logged results.

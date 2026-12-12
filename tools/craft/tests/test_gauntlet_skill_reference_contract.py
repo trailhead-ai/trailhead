@@ -124,15 +124,30 @@ def gate(*paths: Path) -> subprocess.CompletedProcess:
     )
 
 
-@pytest.mark.parametrize("name", sorted(gauntlet_local_targets(_skill_text())))
+def _pointers() -> list[tuple[str, str]]:
+    """(document, gauntlet-local pointer) for `SKILL.md` and for every reference document beside it."""
+    documents = [SKILL_MD, *reference_documents()]
+    return sorted(
+        (doc.name, name)
+        for doc in documents
+        for name in gauntlet_local_targets(doc.read_text(encoding="utf-8"))
+    )
+
+
+@pytest.mark.parametrize("document,name", _pointers(), ids=lambda v: v)
 # inert-gate: allow pointer integrity; a target that is not there cannot be loaded
-def test_every_gauntlet_local_pointer_resolves(name):
+def test_every_gauntlet_local_pointer_resolves(document, name):
     """A count of pointers is not evidence the pointee is there — assert the
     target's existence directly rather than relying on another gate.
     """
     assert (GAUNTLET / name).is_file(), (
-        f"SKILL.md names {name!r} but {GAUNTLET / name} does not exist"
+        f"{document} names {name!r} but {GAUNTLET / name} does not exist"
     )
+
+
+def test_skill_md_stays_within_the_line_bar():
+    lines = len(_skill_text().splitlines())
+    assert lines <= LINE_LIMIT, f"SKILL.md is {lines} lines; the guidance is {LINE_LIMIT}"
 
 
 @pytest.mark.parametrize(
@@ -145,3 +160,91 @@ def test_toc_gate_is_clean_for_long_reference_documents(path):
     assert result.returncode == 0, (
         f"{path.name}'s contents block no longer matches its headings:\n{result.stderr}"
     )
+
+
+# -- the session loop the skill documents, against the real engine -------------------------------------------------
+
+import json  # noqa: E402
+
+from test_gauntlet_prepare import draft  # noqa: E402
+from test_gauntlet_steps import STEP_FILE, gauntlet_world, lore, walk  # noqa: E402,F401
+from test_run_engine import AGENTS, _printed_action_kinds, run_engine  # noqa: E402
+from test_run_dir import env_for  # noqa: E402,F401
+
+SCRIPTS = REPO_ROOT / "plugins" / "craft" / "scripts"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+import steps  # noqa: E402
+
+_FENCED = re.compile(r"```[a-z]*\n(.*?)```", re.DOTALL)
+_ENGINE_CALL = re.compile(r"run_engine\.py (\w+)([^\n]*)")
+_FLAG_VALUE = re.compile(r"(--[a-z][a-z-]*) (<[^>]*>|\S+)")
+
+
+def documented_engine_flags(subcommand: str, needle: str = "") -> list[tuple[str, str]]:
+    """The (flag, value) pairs of the `run_engine.py <subcommand>` call the skill spells out in a fenced block
+    (the first whose text holds `needle`)."""
+    for block in _FENCED.findall(_skill_text()):
+        for sub, tail in _ENGINE_CALL.findall(block):
+            if sub == subcommand and needle in tail:
+                return _FLAG_VALUE.findall(tail)
+    raise AssertionError(f"SKILL.md shows no fenced `run_engine.py {subcommand}` call")
+
+
+def runnable(subcommand: str, needle: str = "", **values: str) -> list[str]:
+    """The documented call's arguments with every placeholder value replaced from `values` (keyed by flag name
+    without dashes), and the `--steps` pair left out (the test world adds its own)."""
+    argv: list[str] = []
+    for flag, value in documented_engine_flags(subcommand, needle):
+        if flag == "--steps":
+            continue
+        if value.startswith("<"):
+            value = values[flag.removeprefix("--")]
+        argv += [flag, value]
+    return argv
+
+
+# inert-gate: allow code-vs-document consistency check
+def test_the_gauntlet_skill_names_every_action_kind_the_engine_emits_and_every_answer_kind_its_asks_accept():
+    doc = steps.load_steps(STEP_FILE, agents_dir=AGENTS, harness_names=[])
+    answer_kinds = {k for s in doc["steps"].values() if s["kind"] == "ask" for k in run_engine.answer_kinds(s)}
+    wanted = _printed_action_kinds() | answer_kinds
+
+    assert wanted >= {"worker", "workers", "ask", "park", "end", "adopt", "approve", "redirect", "reply", "stop"}
+    missing = sorted(kind for kind in wanted if f"`{kind}`" not in _skill_text())
+    assert not missing, f"gauntlet/SKILL.md never names {missing}"
+
+
+def test_a_question_at_a_stop_is_a_one_off_and_the_same_stop_is_shown_again(gauntlet_world, lore, tmp_path):  # noqa: F811
+    world = gauntlet_world
+    draft(lore)
+    stop, _ = walk(world, at_ask="direction")
+    shown = Path(stop["message_file"]).read_text(encoding="utf-8")
+    brief = tmp_path / "question.md"
+    brief.write_text("What does the first design change mean for AC2?\n", encoding="utf-8")
+
+    started = world.engine("oneoff", *runnable("oneoff", file=str(brief)), steps=False)
+    assert started.code == 0, started.err
+    assert (started.json["action"], started.json["agent"]) == ("worker", "oneoff-worker")
+    assert Path(started.json["inputs"]["brief"]).read_text(encoding="utf-8") == brief.read_text(encoding="utf-8")
+
+    finished = world.engine("returned", *runnable("returned", "--branch oneoff", **{"worker-id": "w9"}))
+    assert finished.code == 0, finished.err
+
+    again = world.next().json
+    assert (again["action"], again["step"]) == ("ask", "direction")
+    assert Path(again["message_file"]).read_text(encoding="utf-8") == shown
+    assert json.loads(json.dumps(again["answer_kinds"])) == stop["answer_kinds"]
+
+
+def test_resume_hands_a_gauntlet_run_to_the_skill_whose_loop_runs_the_engine(gauntlet_world, lore):  # noqa: F811
+    world = gauntlet_world
+    draft(lore)
+    walk(world, at_ask="direction")
+
+    resumed = world.engine("resume", steps=False)
+
+    assert resumed.code == 0, resumed.err
+    skill = Path(resumed.json["steps_file"]).parent / "SKILL.md"
+    assert skill == SKILL_MD
+    assert "next" in {sub for block in _FENCED.findall(_skill_text()) for sub, _ in _ENGINE_CALL.findall(block)}
