@@ -702,7 +702,7 @@ def test_on_linux_a_listener_on_a_specific_non_loopback_address_leaves_the_port_
         ssh_like.bind(("127.0.0.1", port))
 
 
-def test_on_linux_a_dual_stack_wildcard_listener_is_still_held_by_the_loopback_probes(listener) -> None:
+def test_a_dual_stack_wildcard_listener_is_held_by_the_probes_of_this_host(listener) -> None:
     sock = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
     try:
         sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
@@ -713,19 +713,20 @@ def test_on_linux_a_dual_stack_wildcard_listener_is_still_held_by_the_loopback_p
     sock.listen(1)
     try:
         port = sock.getsockname()[1]
-        holder = attachment.port_holder(port, lsof_runner=lambda argv: "", platform="linux")
+        holder = attachment.port_holder(port, lsof_runner=lambda argv: "", platform=sys.platform)
         assert holder == "a process camp cannot see"
     finally:
         sock.close()
 
 
 @pytest.mark.parametrize("address, family", [("0.0.0.0", socket.AF_INET), ("::", socket.AF_INET6)])
-def test_on_linux_a_wildcard_listener_is_held_without_the_wildcard_probes(listener, address: str, family: int) -> None:
+def test_a_wildcard_listener_is_held_by_the_probes_of_this_host(listener, address: str, family: int) -> None:
     try:
         port = listener(address, family)
     except OSError:
         pytest.skip("no IPv6 on this host")
-    assert attachment.port_holder(port, lsof_runner=lambda argv: "", platform="linux") == "a process camp cannot see"
+    holder = attachment.port_holder(port, lsof_runner=lambda argv: "", platform=sys.platform)
+    assert holder == "a process camp cannot see"
 
 
 def test_a_free_port_is_released_at_once() -> None:
