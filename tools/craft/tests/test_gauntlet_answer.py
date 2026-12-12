@@ -375,6 +375,26 @@ def test_taking_an_option_the_edit_does_not_carry_out_writes_and_shows_no_edit_a
     assert "You take option 2: Drop 1" in result.message
 
 
+@pytest.mark.parametrize("settlement", [{"settlement": "recommend"}, {"settlement": "option", "option": 1}])
+def test_a_change_the_script_made_adds_no_decision_entry_when_followed_as_drafted_but_still_writes_its_edit(
+    settlement,
+):
+    change = {**one(1, [EDIT_A]), "source": "fine", "recommendation": "Make the edit as drafted."}
+
+    result = plan([change], {1: settlement})
+
+    assert EDIT_A["after"] in result.body
+    assert "- **D3." not in result.body
+
+
+def test_a_change_the_script_made_keeps_the_operators_own_words_as_the_decision_entry():
+    change = {**one(1, [EDIT_A]), "source": "fine"}
+
+    result = plan([change], {1: {"settlement": "own-words", "decision": "Do it, but gently"}})
+
+    assert "- **D3.** Do it, but gently" in result.body
+
+
 def test_taking_the_option_the_edit_carries_out_writes_the_edit():
     result = plan([one(1, [EDIT_A])], {1: {"settlement": "option", "option": 1}})
 

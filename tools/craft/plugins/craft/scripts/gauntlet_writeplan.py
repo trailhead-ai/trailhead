@@ -115,11 +115,12 @@ def _wording(words: str) -> str:
 def _decision_words(change: dict, settlement: dict) -> str:
     """What the decisions list holds for an accepted design change: the operator's words, or, for a change that decides
     something the spec left open, the option taken or the recommendation followed. Nothing for a change that revisits
-    a settled decision and was followed as recommended."""
+    a settled decision and was followed as recommended, nor for a change the fine pass made itself: its option and
+    recommendation are the script's wording, not the operator's."""
     kind = settlement["settlement"]
     if kind == "own-words":
         return settlement["decision"]
-    if change.get("kind") != "decides":
+    if change.get("kind") != "decides" or change.get("source") == "fine":
         return ""
     if kind == "option":
         return change["options"][settlement["option"] - 1]["text"]
