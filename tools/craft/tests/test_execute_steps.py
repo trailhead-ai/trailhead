@@ -86,24 +86,25 @@ class World:
         assert code == 0
         self.run = next(ln.split(": ", 1)[1] for ln in out.splitlines() if ln.startswith("run: "))
 
-    def entry(self, spec=PLAN, runner=None):
-        code = execute_steps.main(["--repo", str(self.repo), "--run", self.run, "--step", "entry", "--spec", spec,
-                                   "--vault", str(self.vault)], runner=runner or self.lore, env=self.env)
-        out = self.capsys.readouterr()
-        return code, Entry(out.out), out.err
-
-    def preflight(self, spec=PLAN, camp=None, extra=()):
-        code = execute_steps.main(["--repo", str(self.repo), "--run", self.run, "--step", "preflight", "--spec", spec,
-                                   "--vault", str(self.vault), *extra], runner=self.lore, env=self.env, camp=camp)
-        out = self.capsys.readouterr()
-        return code, Entry(out.out), out.err
-
-    def claim(self, spec=PLAN, camp=None, runner=None, extra=()):
-        code = execute_steps.main(["--repo", str(self.repo), "--run", self.run, "--step", "claim", "--spec", spec,
+    def run_step(self, step, spec=PLAN, runner=None, camp=None, extra=()):
+        """(exit code, stdout, stderr) of the adapter's `step`, run in-process on this world's run."""
+        code = execute_steps.main(["--repo", str(self.repo), "--run", self.run, "--step", step, "--spec", spec,
                                    "--vault", str(self.vault), *extra], runner=runner or self.lore, env=self.env,
                                   camp=camp)
         out = self.capsys.readouterr()
-        return code, Entry(out.out), out.err
+        return code, out.out, out.err
+
+    def entry(self, spec=PLAN, runner=None):
+        code, out, err = self.run_step("entry", spec, runner)
+        return code, Entry(out), err
+
+    def preflight(self, spec=PLAN, camp=None, extra=()):
+        code, out, err = self.run_step("preflight", spec, camp=camp, extra=extra)
+        return code, Entry(out), err
+
+    def claim(self, spec=PLAN, camp=None, runner=None, extra=()):
+        code, out, err = self.run_step("claim", spec, runner, camp, extra)
+        return code, Entry(out), err
 
     def result(self, step="entry"):
         found = list(self.vault.parent.rglob(f"{step}-result.json"))
@@ -2432,10 +2433,9 @@ def test_a_run_closed_twice_writes_nothing_the_second_time_and_keeps_the_report(
     before = lore(["record", "show", "--json", f"task/{PLAN}"]).stdout
     counting = Counting(lore)
 
-    code = execute_steps.main(["--repo", str(world.repo), "--run", world.run, "--step", "close", "--spec", PLAN,
-                               "--vault", str(world.vault)], runner=counting, env=world.env)
+    code, out, _ = world.run_step("close", runner=counting)
 
-    assert code == 0 and world.capsys.readouterr().out.splitlines()[-1] == json.dumps({"outcome": "unshipped"})
+    assert code == 0 and out.splitlines()[-1] == json.dumps({"outcome": "unshipped"})
     assert [c for c in counting.calls if c[:2] == ["record", "update"]] == []
     assert lore(["record", "show", "--json", f"task/{PLAN}"]).stdout == before
     again = json.loads((engine.run_root() / "close-result.json").read_text())
@@ -2542,10 +2542,9 @@ def test_flow_out_run_again_after_phase_five_is_ticked_writes_nothing(world, lor
     assert drive_end(engine)["step"] == "hold"
     counting = Counting(lore)
 
-    code = execute_steps.main(["--repo", str(world.repo), "--run", world.run, "--step", "flow-out", "--spec", PLAN,
-                               "--vault", str(world.vault)], runner=counting, env=world.env)
+    code, out, _ = world.run_step("flow-out", runner=counting)
 
-    assert code == 0 and world.capsys.readouterr().out.splitlines()[-1] == json.dumps({"outcome": "recorded"})
+    assert code == 0 and out.splitlines()[-1] == json.dumps({"outcome": "recorded"})
     assert [c for c in counting.calls if c[:2] == ["record", "update"]] == []
 
 
@@ -2556,10 +2555,8 @@ def test_flow_out_before_every_phase_through_four_is_ticked_is_refused_and_write
     assert world.claim()[1].last == {"outcome": "claimed"}
     before = body_of(lore, PLAN)
 
-    code = execute_steps.main(["--repo", str(world.repo), "--run", world.run, "--step", "flow-out", "--spec", PLAN,
-                               "--vault", str(world.vault)], runner=lore, env=world.env)
+    code, out, _ = world.run_step("flow-out")
 
-    out = world.capsys.readouterr().out
     assert code == 0 and "reason-code: end-phases-unfinished" in out and body_of(lore, PLAN) == before
 
 
@@ -2572,10 +2569,8 @@ def test_an_entry_folded_into_the_parent_after_flow_out_settled_ends_the_run_nam
     revision = json.loads(lore(["record", "show", "--json", SPEC_ID]).stdout)["revision"]
     assert lore(["record", "update", SPEC_ID, "--base", revision], late).returncode == 0
 
-    code = execute_steps.main(["--repo", str(world.repo), "--run", world.run, "--step", "close", "--spec", PLAN,
-                               "--vault", str(world.vault)], runner=lore, env=world.env)
+    code, out, _ = world.run_step("close")
 
-    out = world.capsys.readouterr().out
     assert code == 0 and "close: refused" in out and "reason-code: followups-unsettled" in out and "F2" in out
     assert status_of(lore, PLAN) == "in-progress"
 
@@ -2734,10 +2729,9 @@ def test_a_flow_write_run_again_after_it_finished_writes_nothing(world, lore, tm
     assert drive_end(engine)["step"] == "pause"
     counting = Counting(lore)
 
-    code = execute_steps.main(["--repo", str(world.repo), "--run", world.run, "--step", "flow-write", "--spec", PLAN,
-                               "--vault", str(world.vault)], runner=counting, env=world.env)
+    code, out, _ = world.run_step("flow-write", runner=counting)
 
-    assert code == 0 and world.capsys.readouterr().out.splitlines()[-1] == json.dumps({"outcome": "written"})
+    assert code == 0 and out.splitlines()[-1] == json.dumps({"outcome": "written"})
     assert [c for c in counting.calls if c[:2] in (["record", "update"], ["record", "create"], ["session", "candidate"])] == []
 
 
@@ -3085,25 +3079,14 @@ def test_the_shipped_step_file_gives_pick_the_item_limit_the_adapter_budget_stay
 
 # -- the stop path and the asks' messages -----------------------------------------------------------------------
 
-def run_step(world, step, runner=None):
-    code = execute_steps.main(["--repo", str(world.repo), "--run", world.run, "--step", step, "--spec", PLAN,
-                               "--vault", str(world.vault)], runner=runner or world.lore, env=world.env)
-    out = world.capsys.readouterr()
-    return code, out.out, out.err
-
-
-def record_status(lore, name):
-    return json.loads(lore(["record", "show", "--json", name]).stdout)["sidecar"]["status"]
-
-
 def test_the_block_step_writes_the_parent_blocked_and_leaves_the_built_task_as_it_was(world, lore, tmp_path):
     loop_world(world, lore, tmp_path)
 
-    code, out, err = run_step(world, "block")
+    code, out, err = world.run_step("block")
 
     assert code == 0, err
     assert json.loads(out.splitlines()[-1]) == {"outcome": "blocked"}
-    assert (record_status(lore, f"task/{PLAN}"), record_status(lore, f"task/{kid(1)}")) == ("blocked", "ready")
+    assert (status_of(lore, PLAN), status_of(lore, kid(1))) == ("blocked", "ready")
 
 
 def test_the_block_step_refuses_a_parent_that_is_already_done_and_writes_nothing(world, lore, tmp_path):
@@ -3111,12 +3094,12 @@ def test_the_block_step_refuses_a_parent_that_is_already_done_and_writes_nothing
     for done in (kid(1), kid(2), PLAN):
         assert lore(["record", "update", f"task/{done}", "--status", "done"]).returncode == 0
 
-    code, out, err = run_step(world, "block")
+    code, out, err = world.run_step("block")
 
     assert code == 0, err
     assert json.loads(out.splitlines()[-1]) == {"outcome": "refused"}
     assert "reason-code: record-not-blockable" in out and "remedy: " in out
-    assert record_status(lore, f"task/{PLAN}") == "done"
+    assert status_of(lore, PLAN) == "done"
 
 
 ASK_NAMES = [s["name"] for s in json.loads(STEP_FILE.read_text())["steps"] if s["kind"] == "ask"]
@@ -3127,7 +3110,7 @@ def test_every_ask_step_renders_a_message_that_lists_the_answers_it_accepts_and_
         world, lore, tmp_path, name):
     loop_world(world, lore, tmp_path)
 
-    code, out, err = run_step(world, name)
+    code, out, err = world.run_step(name)
 
     assert code == 0, err
     assert '{"outcome"' not in out
@@ -3139,7 +3122,7 @@ def test_the_target_ask_names_the_members_the_operator_can_choose_from(world, lo
     root, engine = asking_world(world, lore, tmp_path)
     assert engine.next().json["step"] == "target"
 
-    code, out, err = run_step(world, "target")
+    code, out, err = world.run_step("target")
 
     assert code == 0, err
     assert "app" in out and "site" in out
@@ -3154,8 +3137,8 @@ def test_the_concerns_ask_shows_the_executor_concerns_and_the_close_ask_the_reas
         {"step": "close", "outcome": "refused", "fields": {"reason-code": ["secret-scan"],
                                                            "remedy": ["remove the secret from a.py"]}}))
 
-    concerns = run_step(world, "absorb-concerns")[1]
-    closing = run_step(world, "close-ask")[1]
+    concerns = world.run_step("absorb-concerns")[1]
+    closing = world.run_step("close-ask")[1]
 
     assert "The helper duplicates parse_head." in concerns
     assert "secret-scan" in closing and "remove the secret from a.py" in closing
@@ -3165,7 +3148,7 @@ def test_the_round_ask_says_that_confirming_with_a_trigger_finding_standing_tick
         world, lore, tmp_path):
     loop_world(world, lore, tmp_path)
 
-    out = run_step(world, "round-ask")[1]
+    out = world.run_step("round-ask")[1]
 
     assert "trigger finding" in out and "without building the fix" in out
 
@@ -3173,6 +3156,6 @@ def test_the_round_ask_says_that_confirming_with_a_trigger_finding_standing_tick
 def test_the_build_parked_ask_says_to_run_execute_again_on_the_same_parent(world, lore, tmp_path):
     loop_world(world, lore, tmp_path)
 
-    out = run_step(world, "build-parked")[1]
+    out = world.run_step("build-parked")[1]
 
     assert "run execute again on the same parent" in out
