@@ -2311,6 +2311,16 @@ class TestExecuteBuildRoleWrites:
 
         denied(self.write(world, env, role, target), "Write", "write-outside-attempt", role=role)
 
+    @pytest.mark.parametrize("manifest", ['{"name": "app"}', '{"group": "g", "members": []}', "not json"])
+    def test_a_build_role_in_an_ordinary_repository_that_holds_an_unrelated_manifest_may_still_write_its_tree(
+        self, build, manifest
+    ):
+        world, env = build
+        self.begin(world, "build")
+        (world.repo / "manifest.json").write_text(manifest)
+
+        allowed(self.write(world, env, "execute-executor", world.repo / "src" / "new.py"))
+
     @pytest.fixture
     def workspace(self, world, tmp_path):
         """A run opened from a camp workspace root (not a git checkout) of two members, `member` claimed."""
@@ -2388,6 +2398,30 @@ class TestExecuteBuildRoleWrites:
             "write-outside-attempt",
             role="execute-executor",
         )
+
+    @pytest.mark.parametrize("claim", ["none written", "names an unlisted repository"])
+    @pytest.mark.parametrize("where", ["the workspace root", "a member", "a nested path"])
+    def test_a_build_role_at_a_workspace_root_with_no_valid_claim_is_denied_even_under_an_ancestor_repository(
+        self, workspace, claim, where
+    ):
+        world, env, root, member, _ = workspace
+        self.begin(world, "build")
+        (world.tmp / ".git").mkdir()
+        if claim == "none written":
+            (world.root / "claim-result.json").unlink()
+        else:
+            stray = make_repo(world.tmp / "elsewhere")
+            (world.root / "claim-result.json").write_text(
+                json.dumps({"step": "claim", "outcome": "claimed", "fields": {"target": [str(stray)]}})
+            )
+        target = {
+            "the workspace root": root / "stray.txt",
+            "a member": member / "src" / "new.py",
+            "a nested path": root / "deep" / "er" / "new.py",
+        }[where]
+
+        denied(self.call_at(world, env, "execute-executor", target, root), "Write", "write-outside-attempt",
+               role="execute-executor")
 
     @pytest.mark.parametrize("role,step", BUILD_ROLES)
     def test_a_build_role_write_into_its_own_attempt_folder_stays_allowed(self, build, role, step):

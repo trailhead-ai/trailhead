@@ -462,10 +462,11 @@ def _claimed_member(cwd: str, root: Path) -> str | None:
 
 def _tree_write_allowed(real: str, cwd: str, env, lore: _Lore, root: Path) -> bool:
     """Whether a build role (TREE_WRITER_ROLES) may write `real` (a real path): inside the working directory's
-    repository (at a camp workspace root, which is not a checkout, inside the member repository the run claimed),
+    repository (at a camp workspace root, which is not a checkout, inside the member repository the run claimed, and
+    nowhere when it claimed none: the ancestor repository walk is never made from a workspace root),
     outside every run directory of the placement (the parent of this run's directory), outside any vault and
     outside any `.git` folder."""
-    top = _claimed_member(cwd, root) or _repository_root(cwd)
+    top = _claimed_member(cwd, root) if run_dir.workspace_root(cwd) is not None else _repository_root(cwd)
     if top is None or not _within(real, top):
         return False
     if _within(_fold(real), _fold(str(root.parent))) or _touches_a_vault(real.casefold(), _vault_roots(env, lore)):
