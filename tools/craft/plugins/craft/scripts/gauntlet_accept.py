@@ -256,8 +256,8 @@ class _Accept:
     # -- the summary -----------------------------------------------------------------------------------------------
 
     def summary(self, approvals) -> list[str]:
-        changes = gauntlet_render.current_changes(self.root)
         settlements = gw.read_settlements(self.root)
+        changes = [c for c in gauntlet_render.held_changes(self.root) if c["number"] in settlements]
         settled = [_clean(c["heading"]) for c in changes
                    if (settlements.get(c["number"]) or {}).get("settlement") in gw.ACCEPTED]
         reported = [r["reviewer"] for r in self.judge["reports"]]

@@ -37,6 +37,7 @@ if str(SCRIPTS) not in sys.path:
 import criterion_gate  # noqa: E402
 import gap_task  # noqa: E402
 import gauntlet_accept  # noqa: E402
+import gauntlet_fine  # noqa: E402
 import gauntlet_ledger  # noqa: E402
 import ready_flip  # noqa: E402
 from slice_steps import StepFailed  # noqa: E402
@@ -605,3 +606,35 @@ def test_a_new_edit_set_drafted_after_a_refused_aside_write_is_written_on_the_ne
 
     assert outcome == "accepted", fields
     assert second["after"] in spec_body(lore)
+
+
+# -- (10) the summary holds every round's settlements --------------------------------------------------------------------
+
+
+def sift_again(root, tmp_path, name, doc, lore):
+    attempt = tmp_path / name
+    attempt.mkdir()
+    (attempt / gauntlet_fine.DRAFT_FILE).write_text(json.dumps(doc), encoding="utf-8")
+    return gauntlet_fine.sift(root, attempt, runner=lore, vault=VAULT)
+
+
+def test_a_risk_accepted_in_the_first_round_is_in_the_summary_after_the_fine_pass_sent_another_change_back(
+    gauntlet_world, lore, tmp_path
+):
+    root = at_stop(gauntlet_world, lore, drafted(classes=ASIDES))
+    settle_as(root, "accept-risk", "we will live with it")
+    sent_back = edit("Keep the report short.", "Keep the report brief.", "attacker:F1")
+    again = {"gist": "Plainer.", "edits": [sent_back], "classes": []}
+    assert sift_again(root, tmp_path, "a1", again, lore)[0] == "direction"
+    settlements = json.loads((root / "settlements.json").read_text(encoding="utf-8"))["settlements"]
+    (root / "settlements.json").write_text(
+        json.dumps({"settlements": {**settlements, "2": {"settlement": "recommend"}}}), encoding="utf-8")
+    assert sift_again(root, tmp_path, "a2", {"gist": "Plainer.", "edits": [], "classes": ASIDES}, lore)[0] == "fine"
+
+    outcome, fields = accept(root, lore)
+
+    assert outcome == "accepted", fields
+    gauntlet = section(spec_body(lore), "## Gauntlet")
+    assert lines_of(gauntlet, "Accepted as a risk") == [
+        f'- Accepted as a risk: {SETTLED_HEADING} — the operator said: "we will live with it"']
+    assert "Decide a drafted edit that reaches the design" in section(gauntlet, "- Design changes settled")

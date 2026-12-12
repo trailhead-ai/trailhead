@@ -113,6 +113,16 @@ def current_changes(run_root) -> list[dict]:
             from None
 
 
+def held_changes(run_root) -> list[dict]:
+    """Every design change the run has held across its rounds, as `design-changes.json` holds them, in number order."""
+    doc = steps.read_json(Path(run_root) / gauntlet_judge.HELD_FILE, "design-changes-missing")
+    try:
+        return sorted(({**c, "number": int(c["number"])} for c in doc["design_changes"]), key=lambda c: c["number"])
+    except (KeyError, TypeError, ValueError):
+        raise steps.StepFailed("design-changes-unreadable", "design-changes.json does not hold numbered changes") \
+            from None
+
+
 def failed_reviewers(run_root, ritual: str = RITUAL) -> list[str]:
     """The reviewers the latest collect step found had no accepted report, in review order."""
     doc = steps.read_json(Path(run_root) / run_dir.result_file("collect", ritual), "result-missing")
