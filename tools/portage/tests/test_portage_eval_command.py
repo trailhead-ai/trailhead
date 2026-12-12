@@ -180,23 +180,34 @@ class Ws:
 # e??? homes whose owner marker names a process that no longer exists (a live owner, or an unmarked
 # directory, is never touched), so a run killed without cleanup is swept by the next one.
 HOME_LIMIT = 30
-OWNER_MARKER = ".owner"
+HOME_NAME = re.compile(r"e[0-9a-f]{3}")
+OWNER_MARKER = ".portage-eval-test-owner"
+OWNER_MARKER_PREFIX = "portage-eval-test-owner pid="
 OWNER_LOCK = "owner.lock"
+
+
+def _marker_text(pid):
+    return f"{OWNER_MARKER_PREFIX}{pid}\n"
 
 
 def _owner_is_gone(marker):
     try:
-        pid = int(marker.read_text())
-        os.kill(pid, 0)
+        text = marker.read_text()
+        if marker.is_symlink() or not text.startswith(OWNER_MARKER_PREFIX):
+            return False
+        os.kill(int(text[len(OWNER_MARKER_PREFIX):]), 0)
     except (OSError, ValueError) as err:
         return isinstance(err, ProcessLookupError)
     return False
 
 
 def _sweep_dead_homes(base):
-    for marker in base.glob("e???/" + OWNER_MARKER):
-        if _owner_is_gone(marker):
-            shutil.rmtree(marker.parent, ignore_errors=True)
+    if not base.is_dir():
+        return
+    for home in base.iterdir():
+        if (HOME_NAME.fullmatch(home.name) and (home / ".claude").is_dir()
+                and _owner_is_gone(home / OWNER_MARKER)):
+            shutil.rmtree(home, ignore_errors=True)
 
 
 def _short_home(base=None):
@@ -211,7 +222,7 @@ def _short_home(base=None):
             (home / ".claude").mkdir(parents=True)
         except FileExistsError:
             continue
-        (home / OWNER_MARKER).write_text(f"{os.getpid()}\n")
+        (home / OWNER_MARKER).write_text(_marker_text(os.getpid()))
         return home
     pytest.fail(f"no unused throwaway home under {base}")
 
@@ -364,7 +375,7 @@ class TestThrowawayHome:
     def test_a_new_home_is_marked_with_its_owner_and_survives_a_later_call_from_that_owner(
             self, tmp_path, long_base_allowed):
         first = _short_home(tmp_path)
-        assert (first / OWNER_MARKER).read_text().strip() == str(os.getpid())
+        assert (first / OWNER_MARKER).read_text() == _marker_text(os.getpid())
         _short_home(tmp_path)
         assert first.is_dir()
 
@@ -374,17 +385,46 @@ class TestThrowawayHome:
         dead, live, unmarked = tmp_path / "eaaa", tmp_path / "ebbb", tmp_path / "eccc"
         for home in (dead, live, unmarked):
             (home / ".claude").mkdir(parents=True)
-        (dead / OWNER_MARKER).write_text(f"{gone.pid}\n")
-        (live / OWNER_MARKER).write_text(f"{os.getpid()}\n")
+        (dead / OWNER_MARKER).write_text(_marker_text(gone.pid))
+        (live / OWNER_MARKER).write_text(_marker_text(os.getpid()))
         _short_home(tmp_path)
         assert not dead.exists()
         assert live.is_dir() and unmarked.is_dir()
 
+    @pytest.mark.parametrize("name, marker, framed, has_claude, symlinked_marker", [
+        ("etcd", ".owner", False, True, False),
+        ("eabc", ".owner", False, True, False),
+        ("eabc", OWNER_MARKER, False, True, False),
+        ("eabc", OWNER_MARKER, True, False, False),
+        ("ezzz", OWNER_MARKER, True, True, False),
+        ("eabcd", OWNER_MARKER, True, True, False),
+        ("eabc", OWNER_MARKER, True, True, True),
+    ], ids=["generic-owner-file-in-etcd", "generic-owner-file-in-a-home-shaped-name",
+            "marker-without-the-fixed-prefix", "no-claude-child", "non-hex-name", "name-too-long",
+            "symlinked-marker"])
+    def test_a_directory_that_is_not_exactly_a_marked_throwaway_home_is_kept_though_its_owner_is_gone(
+            self, tmp_path, long_base_allowed, name, marker, framed, has_claude, symlinked_marker):
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        kept = tmp_path / name
+        kept.mkdir()
+        if has_claude:
+            (kept / ".claude").mkdir()
+        unframed = "x" * len(OWNER_MARKER_PREFIX) + f"{gone.pid}\n"
+        text = _marker_text(gone.pid) if framed else unframed if marker == OWNER_MARKER else f"{gone.pid}\n"
+        if symlinked_marker:
+            (tmp_path / "elsewhere").write_text(text)
+            (kept / marker).symlink_to(tmp_path / "elsewhere")
+        else:
+            (kept / marker).write_text(text)
+        _short_home(tmp_path)
+        assert kept.is_dir()
+
     def test_a_home_whose_owner_cannot_be_checked_or_whose_marker_is_unreadable_is_kept(
             self, tmp_path, monkeypatch, long_base_allowed):
         denied, garbled = tmp_path / "eaaa", tmp_path / "ebbb"
-        for home, marker in ((denied, "999999\n"), (garbled, "not-a-pid\n")):
-            home.mkdir()
+        for home, marker in ((denied, _marker_text(999999)), (garbled, _marker_text("not-a-pid"))):
+            (home / ".claude").mkdir(parents=True)
             (home / OWNER_MARKER).write_text(marker)
 
         def refuse(pid, sig):
