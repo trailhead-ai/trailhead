@@ -1460,7 +1460,6 @@ PHASE_LINE = re.compile(r"^- \[([ x])\] Phase (\d(?:\.\d)?): ([^—\n]*?)(?: —
 BASE_LINE = re.compile(r"^base: ([0-9a-f]{40})[ \t]*$", re.MULTILINE)
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
 BOUNDARY_SHA = re.compile(r"[0-9a-f]{7,40}")
-GATE_DONE = re.compile(r"head=([0-9a-f]{7,40}) clean=(true|false)")
 GATE_QUEUED = re.compile(r"queued=([0-9]{1,6})")
 SURFACE_LINE = re.compile(r"^\s*(?:[-*]\s*)?Security-surface:[ \t]*(.+?)[ \t]*$", re.IGNORECASE | re.MULTILINE)
 SURFACE_NOTE = re.compile(r"^- (Security-surface \([A-Za-z0-9._-]+\): .+)$", re.MULTILINE)
@@ -1662,7 +1661,9 @@ def _gate_brief(run: slice_steps.Run, target: str) -> None:
         "(CLAUDE.md and the rules it imports) name them. Run each full-suite command exactly once, wrapped as:",
         f"`{_SCRIPT_DIR / 'suite_queue.py'} run --job {job} -- <suite command>`",
         f"The job directory above is fresh and empty; use it for this gate only. The Bash tool's ceiling is 600000 ms. "
-        "When the queue refuses or is unavailable, or CRAFT_SUITE_QUEUE=off is set, run the suite unwrapped and say so.",
+        "CRAFT_SUITE_QUEUE=off still writes the job directory's records. When the queue refuses, report ERROR with its "
+        "reason-code: the engine accepts a gate only on the queue's own exit record for this job directory, never on "
+        "an unwrapped run.",
         "## Working directory", f"{target}. HEAD is {_head(target)}.",
         "## Your report",
         "Outcome PASS, FAIL or ERROR as the shared brief says. The summary carries the suite's result line, then "
@@ -1722,18 +1723,34 @@ def _tally(run: slice_steps.Run, queued: int) -> dict:
     return found
 
 
+def _gate_certificate(run: slice_steps.Run) -> str:
+    """What the suite queue itself recorded for the newest gate job directory, as its `done` line, or `none`: the
+    directory's `exit` record is read by the queue's own reader (a dead run, a regular file you own), so the gate
+    runner's words about its result are never what the engine goes on."""
+    import suite_queue
+
+    jobs = sorted(p for p in (run.root / "gate-jobs").glob("*") if p.is_dir())
+    if not jobs:
+        return "none"
+    try:
+        state = suite_queue._state(jobs[-1])
+    except suite_queue.Refusal:
+        return "none"
+    return state[0] if state else "none"
+
+
 def _gate_check(runner, run: slice_steps.Run, name: str, worker: str) -> tuple[str, dict]:
     target = _target(run)
     folder, _ = _attempt(run, worker, ("PASS",))
-    summary = _summary(folder)
     head = _head(target)
-    done = GATE_DONE.search(summary)
-    queued = GATE_QUEUED.search(summary)
+    queued = GATE_QUEUED.search(_summary(folder))
     tally = _tally(run, int(queued.group(1)) if queued else 0)
-    if not (done and done.group(2) == "true" and head.startswith(done.group(1))):
-        return "stale", {"head": [head], "reported": [done.group(0) if done else "none"],
-                         "remedy": ["the gate did not certify the current HEAD on a clean tree; run it again with a "
-                                    "fresh job directory"]}
+    certificate = _gate_certificate(run)
+    if certificate != f"done 0 head={head} clean=true":
+        return "stale", {"head": [head], "reported": [certificate],
+                         "remedy": ["the suite queue's exit record for the gate does not show a passing run of the "
+                                    "current HEAD on a clean tree; run the gate again with a fresh job directory, "
+                                    "wrapped as the gate brief says"]}
     _save(run, gated_head=head)
     if worker == "gate-fix":
         refused = _tick(runner, name, lambda read: read.body, boundary=head)

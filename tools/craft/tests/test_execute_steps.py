@@ -1617,11 +1617,35 @@ UNREASONED = {"resolutions": [{"id": "f1", "resolution": "kept", "reason": ""}]}
 class Phases:
     """What the stub workers do and report in an end-phase run, by step name."""
 
+    GATE_STEPS = ("gate", "gate-cleanup", "gate-fix")
+
     def __init__(self, repo):
         self.repo, self.reports, self.effects, self.full, self.seen = repo, {}, {}, {}, []
+        self.gate_exit, self.jobs = {}, []
 
     def head(self):
         return git(self.repo, "rev-parse", "HEAD")
+
+    def certify(self, step, run_root):
+        """What the suite queue leaves in a gate's fresh job directory when the suite ends: the `alive` file and the
+        `exit` record. `gate_exit` overrides the record's fields; None leaves no record, as a run that skipped the
+        queue does."""
+        if step not in self.GATE_STEPS or self.gate_exit is None:
+            return
+        job = sorted((run_root / "gate-jobs").iterdir())[-1]
+        self.jobs.append(job.name)
+        overrides = dict(self.gate_exit)
+        as_directory = overrides.pop("directory", False)
+        head = overrides.get("head", self.head())
+        record = {"code": 0, "head": head, "clean": True, "end_head": head, "end_clean": True, "timed_out": False,
+                  **overrides}
+        (job / "alive").write_text("")
+        (job / "alive").chmod(0o600)
+        if as_directory:
+            (job / "exit").mkdir()
+            return
+        (job / "exit").write_text(json.dumps(record))
+        (job / "exit").chmod(0o600)
 
     def report(self, step):
         if step in self.reports:
@@ -1696,6 +1720,7 @@ def drive_end(engine, until=None):
         phases.seen.append(step)
         if step in phases.effects:
             phases.effects[step](phases.repo, action)
+        phases.certify(step, engine.run_root())
         outcome, summary = phases.report(step)
         engine.put_report(action, outcome=outcome, summary=summary)
         if step in phases.full:
@@ -1732,16 +1757,49 @@ def test_a_failing_gate_stops_before_simplify_and_leaves_phase_one_unticked(
     assert phase_lines(lore)["1"][0] is False
 
 
-def test_a_gate_that_certifies_another_head_or_a_dirty_tree_is_stale_and_asks_instead_of_going_on(
-        world, lore, tmp_path):
+@pytest.mark.parametrize("record", [
+    {"head": "a" * 40}, {"clean": False}, {"end_clean": False}, {"code": 1}, {"code": 124, "timed_out": True},
+    {"end_head": "b" * 40}, {"directory": True}, None,
+], ids=["another-head", "dirty-at-start", "dirty-at-end", "failing-code", "timed-out", "head-moved",
+        "record-is-not-a-file", "no-record"])
+def test_a_gate_the_suite_queue_did_not_certify_is_stale_and_asks_whatever_the_runner_reports(
+        world, lore, tmp_path, record):
     engine = end_world(world, lore, tmp_path)
-    engine.phases.reports["gate"] = ("PASS", f"1 passed. head={'a' * 40} clean=true queued=0")
+    engine.phases.gate_exit = record
+    engine.phases.reports["gate"] = ("PASS", f"1 passed. head={git(world.repo, 'rev-parse', 'HEAD')} clean=true queued=0")
 
     action = drive_end(engine)
 
     assert (action["action"], action["step"]) == ("ask", "gate-ask")
     assert kept(engine, "gate-check-result.json")["outcome"] == "stale"
     assert phase_lines(lore)["1"][0] is False
+
+
+def test_a_second_gate_is_judged_by_its_own_fresh_job_directory_and_not_by_the_failed_first_one(
+        world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path)
+    engine.phases.gate_exit = {"code": 1}
+    assert drive_end(engine)["step"] == "gate-ask"
+    engine.phases.gate_exit = {}
+    path = tmp_path / "redirect.txt"
+    path.write_text("run it again\n")
+    assert engine.engine("answer", "--kind", "redirect", "--file", str(path)).code == 0
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("end", "flow-out")
+    assert phase_lines(lore)["1"][0] is True and engine.phases.jobs == ["01", "02"]
+
+
+def test_a_gate_whose_runner_reports_nothing_useful_is_green_when_the_queue_certified_the_current_head(
+        world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path)
+    engine.phases.reports["gate"] = ("PASS", "It passed.")
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("end", "flow-out")
+    assert phase_lines(lore)["1"][0] is True
 
 
 def test_a_green_gate_ticks_phase_one_with_the_boundary_label_and_the_run_keeps_the_gate_tally(
@@ -2420,6 +2478,7 @@ def test_the_loop_and_the_end_phases_run_as_one_engine_run_and_a_review_security
             build_commit(world.repo, task, 3, 20)
         if step in engine.phases.effects:
             engine.phases.effects[step](world.repo, action)
+        engine.phases.certify(step, engine.run_root())
         defaults = {"build": ("DONE", "Built."), "review": ("PASS", "Clean.\nSecurity-surface: src/x.py:3 — new gate")}
         outcome, summary = defaults.get(step) or engine.phases.report(step)
         engine.put_report(action, outcome=outcome, summary=summary)
