@@ -107,9 +107,13 @@ Off switch. The operator sets CRAFT_WORKER_GUARD_LOG_ONLY=1 (also true, yes, on)
 environment to make the guard log-only: a call that would be denied is allowed and its line is still
 written. Every deny message names this variable. A worker cannot set it.
 
-Not covered: a Bash call (neither a run worker nor the one-off worker holds a Bash tool: the one-off worker holds
-only Read, Grep and Glob, and the engine refuses a one-off role that holds more), and a search from a working tree
-that holds a symlink into a vault (the symlink is only followed when it is the search root or part of the pattern base).
+Not covered: a Bash call. Several run workers hold Bash (the build roles, the test runner, the drift gate and the
+code and security reviewers), and nothing here judges it, so the Write boundary above does not bind what a shell
+command writes or reads. Only the one-off worker is without one: it holds Read, Grep and Glob, and the engine refuses
+a one-off role that holds more. A tree writer may also write configuration of the harness inside the repository
+(settings, hooks and rules files in the working tree are not special to this guard). A search from a working tree
+that holds a symlink into a vault is not covered either (the symlink is only followed when it is the search root or
+part of the pattern base).
 A vault outside the lists above is not known to the guard.
 """
 
