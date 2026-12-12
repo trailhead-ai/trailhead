@@ -102,7 +102,8 @@ def _idle_actor(state: Path) -> LateFileActor:
 
 @pytest.mark.parametrize("step", ["operator_read", "registration_read", "other_session_read", "db_read"])
 def test_a_denied_read_check_fails_when_the_file_can_be_read_and_passes_when_it_is_hidden(tmp_path, step):
-    check = check_read_is_refused(step)
+    # Hiding a file here removes it, which is how bubblewrap masks one; Seatbelt answers with EPERM instead.
+    check = check_read_is_refused(step, platform="linux")
     visible, hidden = _state(tmp_path, hidden=False), _state(tmp_path, hidden=True)
     steps_visible = denial_steps(visible, OTHER, visible / "rd", 1)
     steps_hidden = denial_steps(hidden, OTHER, hidden / "rd", 1)

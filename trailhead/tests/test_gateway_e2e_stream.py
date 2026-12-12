@@ -1,5 +1,6 @@
 """The stream reader and the checks the opt-in gateway end-to-end test applies to a sandboxed session (ungated)."""
 
+import inspect
 import json
 import subprocess
 from pathlib import Path
@@ -71,7 +72,9 @@ def _session(**changes):
 
 @pytest.mark.parametrize("check", CHECKS, ids=lambda c: c.__name__)
 def test_every_check_passes_on_a_good_session(check):
-    check(GOOD_FACTS, _session())
+    # GOOD_OUTPUTS records a refused read as bubblewrap shows it (the file is absent), so judge it as Linux.
+    extra = {"platform": "linux"} if "platform" in inspect.signature(check).parameters else {}
+    check(GOOD_FACTS, _session(), **extra)
 
 
 # (check, facts, outputs that change, what the failure must say)
