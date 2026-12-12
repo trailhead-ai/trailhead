@@ -17,6 +17,7 @@ import shlex
 import shutil
 import signal
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -42,7 +43,7 @@ MAPPING = {
 }
 
 STUB = '''#!{python}
-import json, os, subprocess, sys, time
+import fcntl, json, os, subprocess, sys, time
 CTL, FIX = {ctl!r}, {fixtures!r}
 argv = sys.argv
 canary = "--eval-dir" in argv
@@ -62,8 +63,15 @@ mode = flag("canary-mode" if canary else "mode-" + case) or "pass"
 if not canary and flag("hold") is not None:
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     open(os.path.join(CTL, "child.pid"), "w").write(str(child.pid))
+    owner = open(os.path.join(CTL, "owner.lock"), "a")
     while not os.path.exists(os.path.join(CTL, "release")):
-        time.sleep(0.02)
+        try:
+            fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            time.sleep(0.02)
+            continue
+        child.kill()
+        sys.exit(1)
 fixture = {{"pass": "scored_pass", "fail": "scored_fail", "err": "unrunnable_timeout"}}[mode]
 run = json.load(open(os.path.join(FIX, fixture + ".json")))["cases"][0]["arms"]["with"][0]
 doc = json.load(open(os.path.join(FIX, "scored_pass.json")))
@@ -88,6 +96,8 @@ class Ws:
         self.home, self.capsys = home, capsys
         self.ctl = tmp_path / "ctl"
         self.ctl.mkdir()
+        self.owner = open(self.ctl / OWNER_LOCK, "w")
+        fcntl.flock(self.owner, fcntl.LOCK_EX)
         self.repo = tmp_path / "repo"
         plugin = self.repo / "plugins" / "p"
         (plugin / "skills").mkdir(parents=True)
@@ -100,6 +110,18 @@ class Ws:
         self.stub.write_text(STUB.format(python=sys.executable, ctl=str(self.ctl),
                                          fixtures=str(FIXTURES)))
         self.stub.chmod(0o755)
+
+    def disown(self):
+        self.owner.close()
+
+    def started_pids(self, case):
+        return [int(token) for token in (self.ctl / f"case-started-{case}").read_text().split()]
+
+    def runner_pids(self):
+        pids = []
+        for path in sorted(self.ctl.glob("case-started-*")) + sorted(self.ctl.glob("canary-started")):
+            pids += [int(token) for token in path.read_text().split()]
+        return pids
 
     def set(self, name, value=""):
         (self.ctl / name).write_text(value)
@@ -146,14 +168,37 @@ class Ws:
         return json.loads((self.req(request_id) / "results" / f"{case}.json").read_text())
 
 
-# The runner's temp path outside /tmp is limited to 51 characters, so the throwaway HOME must be short:
-# pytest's tmp_path is too long, so it is made under the real ~/.cache and removed (runners killed
-# first) in the fixture's finally.
+# Exemption from Axiom 6 (docs/vision.md section 6): these tests write outside tmp_path, into the real
+# ~/.cache. The worker always runs with strict_tmp, which derives the runner's temp base from HOME and
+# drops XDG_CACHE_HOME; a base under /tmp is refused and the per-call path outside /tmp is capped at
+# 51 characters. pytest's tmp_path and macOS's $TMPDIR are far longer, so the throwaway HOME must be a
+# short path under the real ~/.cache (~/.cache/eXXX). Leftovers are removed two ways: the fixture's
+# finally removes its home after reaping the runners, and each _short_home call first removes sibling
+# e??? homes whose owner marker names a process that no longer exists (a live owner, or an unmarked
+# directory, is never touched), so a run killed without cleanup is swept by the next one.
 HOME_LIMIT = 30
+OWNER_MARKER = ".owner"
+OWNER_LOCK = "owner.lock"
+
+
+def _owner_is_gone(marker):
+    try:
+        pid = int(marker.read_text())
+        os.kill(pid, 0)
+    except (OSError, ValueError) as err:
+        return isinstance(err, ProcessLookupError)
+    return False
+
+
+def _sweep_dead_homes(base):
+    for marker in base.glob("e???/" + OWNER_MARKER):
+        if _owner_is_gone(marker):
+            shutil.rmtree(marker.parent, ignore_errors=True)
 
 
 def _short_home(base=None):
     base = Path.home() / ".cache" if base is None else base
+    _sweep_dead_homes(base)
     for _ in range(64):
         home = base / ("e" + uuid.uuid4().hex[:3])
         if len(str(home)) > HOME_LIMIT:
@@ -163,6 +208,7 @@ def _short_home(base=None):
             (home / ".claude").mkdir(parents=True)
         except FileExistsError:
             continue
+        (home / OWNER_MARKER).write_text(f"{os.getpid()}\n")
         return home
     pytest.fail(f"no unused throwaway home under {base}")
 
@@ -180,12 +226,19 @@ def _reap(ws):
             os.killpg(pgid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
+    runners = ws.runner_pids()
+    for pgid in runners:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(pgid, signal.SIGKILL)
     child = ws.ctl / "child.pid"
     if child.exists():
         try:
             os.kill(int(child.read_text()), signal.SIGKILL)
         except (ProcessLookupError, ValueError):
             pass
+    for pid in runners:
+        with contextlib.suppress(AssertionError):
+            until(lambda: not _alive(pid), 5)
     for pgid in groups:
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
@@ -242,6 +295,43 @@ class TestThrowawayHome:
         assert f"is {len(str(base)) + 5} characters" in str(raised.value)
         assert not base.exists()
 
+    @pytest.fixture
+    def long_base_allowed(self, monkeypatch):
+        monkeypatch.setattr(sys.modules[__name__], "HOME_LIMIT", 10_000)
+
+    def test_a_new_home_is_marked_with_its_owner_and_survives_a_later_call_from_that_owner(
+            self, tmp_path, long_base_allowed):
+        first = _short_home(tmp_path)
+        assert (first / OWNER_MARKER).read_text().strip() == str(os.getpid())
+        _short_home(tmp_path)
+        assert first.is_dir()
+
+    def test_a_call_removes_only_the_homes_whose_owner_has_exited(self, tmp_path, long_base_allowed):
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        dead, live, unmarked = tmp_path / "eaaa", tmp_path / "ebbb", tmp_path / "eccc"
+        for home in (dead, live, unmarked):
+            (home / ".claude").mkdir(parents=True)
+        (dead / OWNER_MARKER).write_text(f"{gone.pid}\n")
+        (live / OWNER_MARKER).write_text(f"{os.getpid()}\n")
+        _short_home(tmp_path)
+        assert not dead.exists()
+        assert live.is_dir() and unmarked.is_dir()
+
+    def test_a_home_whose_owner_cannot_be_checked_or_whose_marker_is_unreadable_is_kept(
+            self, tmp_path, monkeypatch, long_base_allowed):
+        denied, garbled = tmp_path / "eaaa", tmp_path / "ebbb"
+        for home, marker in ((denied, "999999\n"), (garbled, "not-a-pid\n")):
+            home.mkdir()
+            (home / OWNER_MARKER).write_text(marker)
+
+        def refuse(pid, sig):
+            raise PermissionError(pid)
+
+        monkeypatch.setattr(os, "kill", refuse)
+        _short_home(tmp_path)
+        assert denied.is_dir() and garbled.is_dir()
+
     def test_the_home_is_removed_when_the_test_using_it_fails(self, tmp_path, monkeypatch, capsys):
         with pytest.raises(RuntimeError):
             with _workspace(tmp_path, monkeypatch, capsys) as w:
@@ -249,6 +339,83 @@ class TestThrowawayHome:
                 assert home.exists()
                 raise RuntimeError("the test body failed")
         assert not home.exists()
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+@contextlib.contextmanager
+def _kill_runners_afterwards(ws):
+    try:
+        yield
+    finally:
+        for pid in ws.runner_pids():
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(pid, signal.SIGKILL)
+
+
+class TestRunnerReaping:
+    def test_leaving_the_workspace_kills_a_held_runner_that_leads_its_own_group(
+            self, tmp_path, monkeypatch, capsys):
+        with _workspace(tmp_path, monkeypatch, capsys) as w:
+            w.set("hold")
+            w.started("c1")
+            until(lambda: w.count("case-started-c1"))
+            (pid,) = w.started_pids("c1")
+        try:
+            until(lambda: not _alive(pid), 10)
+        finally:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(pid, signal.SIGKILL)
+
+    def test_a_failing_test_body_still_kills_a_held_runner(self, tmp_path, monkeypatch, capsys):
+        pids = []
+        with pytest.raises(RuntimeError):
+            with _workspace(tmp_path, monkeypatch, capsys) as w:
+                w.set("hold")
+                w.started("c1")
+                until(lambda: w.count("case-started-c1"))
+                pids.extend(w.started_pids("c1"))
+                raise RuntimeError("the test body failed")
+        try:
+            until(lambda: not _alive(pids[0]), 10)
+        finally:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(pids[0], signal.SIGKILL)
+
+    def test_a_held_runner_exits_by_itself_when_its_owner_dies_without_teardown(
+            self, ws):
+        holder = subprocess.Popen(
+            [sys.executable, "-c",
+             "import fcntl, sys, time\n"
+             "f = open(sys.argv[1], 'a')\n"
+             "fcntl.flock(f, fcntl.LOCK_EX)\n"
+             "print('locked', flush=True)\n"
+             "time.sleep(300)\n", str(ws.ctl / OWNER_LOCK)],
+            stdout=subprocess.PIPE, text=True)
+        try:
+            ws.disown()
+            assert holder.stdout.readline().strip() == "locked"
+            with _kill_runners_afterwards(ws):
+                ws.set("hold")
+                ws.started("c1")
+                until(lambda: ws.count("case-started-c1"))
+                (pid,) = ws.started_pids("c1")
+                assert _alive(pid)
+                holder.kill()
+                holder.wait()
+                until(lambda: not _alive(pid), 10)
+        finally:
+            holder.kill()
+            holder.wait()
+            holder.stdout.close()
 
 
 class TestStart:
