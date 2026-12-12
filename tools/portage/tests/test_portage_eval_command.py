@@ -61,7 +61,7 @@ open(os.path.join(CTL, "canary-started" if canary else "case-started-" + case), 
     str(os.getpid()) + "\\n")
 mode = flag("canary-mode" if canary else "mode-" + case) or "pass"
 if not canary and flag("hold") is not None:
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", CTL])
     open(os.path.join(CTL, "child.pid"), "w").write(str(child.pid))
     owner = open(os.path.join(CTL, "owner.lock"), "a")
     honours_owner = flag("hold-ignores-owner") is None
@@ -303,12 +303,10 @@ def _reap(ws):
     for pgid in runners:
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(pgid, signal.SIGKILL)
-    child = ws.ctl / "child.pid"
-    if child.exists():
-        try:
-            os.kill(int(child.read_text()), signal.SIGKILL)
-        except (ProcessLookupError, ValueError):
-            pass
+    with contextlib.suppress(OSError, ValueError):
+        helper = int((ws.ctl / "child.pid").read_text())
+        if _alive(helper) and str(ws.ctl) in _command_line(helper):
+            os.kill(helper, signal.SIGKILL)
     for pid in runners:
         with contextlib.suppress(AssertionError):
             until(lambda: not _alive(pid), 5)
@@ -556,6 +554,35 @@ class TestRunnerReaping:
         finally:
             stranger.kill()
             stranger.wait()
+
+    def test_leaving_the_workspace_spares_a_live_unrelated_process_recorded_as_the_held_runners_child(
+            self, tmp_path, monkeypatch, capsys):
+        stranger = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        try:
+            with _workspace(tmp_path, monkeypatch, capsys) as w:
+                (w.ctl / "child.pid").write_text(str(stranger.pid))
+            assert stranger.poll() is None
+        finally:
+            stranger.kill()
+            stranger.wait()
+
+    def test_leaving_the_workspace_kills_the_helper_a_finished_runner_left_behind(
+            self, tmp_path, monkeypatch, capsys):
+        with _workspace(tmp_path, monkeypatch, capsys) as w:
+            w.set("hold")
+            request_id = w.started("c1")
+            until(lambda: (w.ctl / "child.pid").exists())
+            child = int((w.ctl / "child.pid").read_text())
+            w.release()
+            rc, out, _ = w.wait(request_id)
+            assert rc == 0 and "case c1: pass" in out
+            assert _alive(child)
+        try:
+            until(lambda: not _alive(child), 10)
+        finally:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                if str(w.ctl) in _command_line(child):
+                    os.kill(child, signal.SIGKILL)
 
     def test_leaving_the_workspace_kills_the_worker_it_started(self, tmp_path, monkeypatch, capsys):
         with _workspace(tmp_path, monkeypatch, capsys) as w:
