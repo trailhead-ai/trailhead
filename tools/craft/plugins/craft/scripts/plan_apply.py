@@ -80,7 +80,8 @@ The writes, in this order, each skipped when it has already landed:
                    line of the parent stays as it was.
     reopen-entry   one per give-back: the entry goes from `folded into` the parent back to `open` on the spec, with
                    its reason.
-    clear-mark     (unchanged only) the label `craft/plan-council-pending` removed.
+    clear-mark     (unchanged only, and only once the council has recorded a pass) the label
+                   `craft/plan-council-pending` removed; a plan the council never reviewed keeps the mark.
 
 The blocks. `**Answers:**` holds `- Q<n>. <the operator's words>` (plan_approve.read_answers reads it) and
 `**Overrides:**` holds `- D<n>. <the operator's words>` (`read_overrides`), the words of the reply's `Q<n>:` and
@@ -544,7 +545,7 @@ def build_writes(ctx: plan_write.Ctx, cur: Current, plan: dict, route: str) -> l
             plan_write.scope_lines(body, ctx.narrowing, ctx.given_back, ctx.spec), ctx.content)),
         pending=lambda: not plan_write._plan_landed(ctx), landed=lambda: plan_write._plan_landed(ctx)))
     writes += plan_write.reopen_writes(ctx)
-    if route == "unchanged":
+    if route == "unchanged" and plan_council.read_passes(cur.read.body):
         marked = lambda: PENDING_LABEL in ctx.labels()  # noqa: E731
         writes.append(Write(
             f"{key}:clear-mark", "clear-mark", ctx.parent_id, lambda: f"{PENDING_LABEL} is cleared", lambda: parent,

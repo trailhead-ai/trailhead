@@ -2327,6 +2327,22 @@ def test_a_record_name_that_is_not_safe_stops_the_run_before_any_command(world, 
     assert "step-entered" not in kinds(world)
 
 
+@pytest.mark.parametrize("bad", ["bad name;rm", "../up", "-x", "x" * 300, "a\nb"])
+def test_a_lore_hit_with_an_unsafe_record_name_is_refused_before_any_further_command(bad):
+    calls = []
+
+    def runner(argv):
+        calls.append(argv)
+        hits = [{"id": f"vault/task/{bad}"}, {"id": "vault/task/fine-name"}]
+        return SimpleNamespace(returncode=0, stdout=json.dumps({"hits": hits}), stderr="")
+
+    with pytest.raises(run_engine.EngineRefusal) as refused:
+        run_engine.read_records(SPEC, runner=runner, run_id=RUNID)
+
+    assert refused.value.code == "unsafe-record-name"
+    assert [c[0] for c in calls] == ["search"]
+
+
 def test_an_unsafe_task_name_in_the_log_stops_the_run_before_any_command(world):
     world.open()
     path = next((world.vault / "events").glob("*/*.jsonl"))
@@ -2426,6 +2442,35 @@ def test_answer_stores_the_exact_bytes_and_the_event_holds_only_its_path_and_has
     assert event["data"]["akind"] == kind and event["data"]["outcome"] == kind
     assert SECRET not in "".join(p.read_text() for p in world.vault.rglob("*.jsonl"))
     assert world.next().json["step"] == nxt
+
+
+def _plant_answer_file(path, shape):
+    if shape == "over-the-limit":
+        path.write_bytes(b"x" * (run_engine.MAX_INPUT_BYTES + 1))
+    elif shape == "symlink":
+        real = path.parent / "real-words.txt"
+        real.write_text("go ahead\n")
+        path.symlink_to(real)
+    else:
+        os.mkfifo(path)
+
+
+@pytest.mark.parametrize(
+    "shape,reason",
+    [("over-the-limit", "too-large"), ("symlink", "file-unreadable"), ("fifo", "file-unreadable")],
+)
+def test_an_answer_file_that_is_oversized_a_symlink_or_a_fifo_is_refused_and_nothing_is_stored(
+    world, tmp_path, shape, reason
+):
+    reach_the_ask(world)
+    words = tmp_path / "words.txt"
+    _plant_answer_file(words, shape)
+
+    r = world.engine("answer", "--kind", "confirm", "--file", str(words))
+
+    assert r.code == 2 and r.reason == reason
+    assert world.log("operator-answer") == []
+    assert not (world.run_root() / "answers").exists()
 
 
 def test_answer_routes_by_the_outcome_it_names_and_refuses_one_the_ask_does_not_offer(world, tmp_path):
@@ -3410,6 +3455,15 @@ def test_a_questions_render_that_breaks_a_rule_parks_with_that_rules_code_and_as
     assert not list(world.repo.rglob("questions.json")) and not list(world.vault.rglob("questions.json"))
     world.stub.renders["shower.py"] = json.dumps(GOOD_QUESTIONS)
     assert world.next().json["action"] == "ask"
+
+
+def test_a_questions_render_that_breaks_a_rule_writes_no_ask_file_for_the_operator_to_read(world):
+    _reach_questions_ask(world, json.dumps(_doc_with(message="a\u001b[2Jb")))
+
+    action = world.next().json
+
+    assert action["action"] == "park" and "questions-message-control" in action["message"]
+    assert not list(world.run_root().rglob("ask.md"))
 
 
 @pytest.mark.parametrize(

@@ -791,9 +791,9 @@ def read_records(spec: str, runner=None, run_id: str | None = None) -> dict:
     names = []
     for hit in hits:
         hit_id = hit.get("id") if isinstance(hit, dict) else None
-        parts = hit_id.rsplit("/", 2) if isinstance(hit_id, str) else []
-        if len(parts) == 3 and parts[1] == "task":
-            names.append(parts[2])
+        segs = hit_id.split("/") if isinstance(hit_id, str) else []
+        if len(segs) >= 3 and "task" in segs[1:-1]:
+            names.append("/".join(segs[segs.index("task", 1) + 1 :]))
     for name in names:
         if not events.NAME_RE.fullmatch(name):
             raise EngineRefusal("unsafe-record-name", "a record the spec links to has a name that is not a safe name")
