@@ -213,23 +213,38 @@ def _short_home(base=None):
     pytest.fail(f"no unused throwaway home under {base}")
 
 
-def _command_line(pid):
+def _command_line(pid, proc_root=Path("/proc")):
+    """The argv of ``pid`` joined by spaces, or "" when it cannot be read. Never the environment: runners
+    inherit PORTAGE_EVAL_RUNNER, so an environment match would name every descendant."""
+    if proc_root.is_dir():
+        try:
+            return (proc_root / str(pid) / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+        except OSError:
+            return ""
+    if sys.platform != "darwin":
+        return ""
     try:
-        return Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
-    except OSError:
-        pass
-    import ctypes
-    import ctypes.util
+        import ctypes
+        import ctypes.util
 
-    libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
-    mib = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2: ps is not runnable in the sandbox
-    size = ctypes.c_size_t(0)
-    if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0):
+        libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+        libc.sysctl.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.c_uint, ctypes.c_void_p,
+                                ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t]
+        libc.sysctl.restype = ctypes.c_int
+        mib = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2: ps is not runnable in the sandbox
+        size = ctypes.c_size_t(0)
+        if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0):
+            return ""
+        buf = ctypes.create_string_buffer(size.value)
+        if libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0):
+            return ""
+        raw = buf.raw[:size.value]
+        argc = int.from_bytes(raw[:4], sys.byteorder)
+        rest = raw[4:]
+        rest = rest[rest.index(b"\0"):].lstrip(b"\0")  # skip the executable path and its padding
+        return " ".join(arg.decode(errors="replace") for arg in rest.split(b"\0")[:argc])
+    except (AttributeError, OSError, ValueError, ctypes.ArgumentError):
         return ""
-    buf = ctypes.create_string_buffer(size.value)
-    if libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0):
-        return ""
-    return buf.raw[:size.value].replace(b"\0", b" ").decode(errors="replace")
 
 
 def _own_live_runners(ws):
@@ -374,6 +389,23 @@ def _alive(pid):
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
     except OSError:
         return True
+
+
+class TestCommandLine:
+    def test_a_failed_read_where_proc_exists_names_no_command_line_instead_of_asking_sysctl(
+            self, tmp_path):
+        assert _command_line(os.getpid(), proc_root=tmp_path) == ""
+
+    def test_a_command_line_holds_the_arguments_and_never_the_inherited_environment(self):
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)", "argv-marker-7q"],
+            env={**os.environ, "PORTAGE_EVAL_RUNNER": "env-marker-7q"})
+        try:
+            until(lambda: "argv-marker-7q" in _command_line(child.pid))
+            assert "env-marker-7q" not in _command_line(child.pid)
+        finally:
+            child.kill()
+            child.wait()
 
 
 class TestRunnerReaping:
