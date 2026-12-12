@@ -27,8 +27,9 @@ For a run worker the guard denies:
                           folder of the open run's current worker, or when that folder is or sits under a
                           symlink; except that the roles in TREE_WRITER_ROLES (the execute build roles
                           execute-executor and execute-assumption-prover, and execute-simplifier) may also write inside the working
-                          directory's repository, but never into a run directory of the placement, a vault or
-                          a `.git` folder;
+                          directory's repository (from a camp workspace root, which is not a checkout, the member repository
+                          the run claimed, read from the run's claim result and listed by the workspace manifest),
+                          but never into a run directory of the placement, a vault or a `.git` folder;
     read-outside-scope    a Read, Grep or Glob whose target, search root or pattern base is not under the
                           working directory or that directory's git repository root, under the run directory
                           of the run the worker belongs to (the union of its candidate runs' directories when
@@ -132,6 +133,7 @@ import run_dir  # noqa: E402
 LOG_ONLY_ENV = "CRAFT_WORKER_GUARD_LOG_ONLY"
 DENIALS_FILE = "worker-denials.log"
 WORKER_BRANCH = "worker"
+CLAIM_RESULT_FILE = "claim-result.json"
 TREE_WRITER_ROLES = frozenset({"execute-executor", "execute-assumption-prover", "execute-simplifier"})
 ONEOFF_ROLE = "oneoff-worker"
 WEB_DOMAIN_FILTERS = ("allowed_domains", "blocked_domains")
@@ -435,11 +437,31 @@ def _retired_run_roots(role: str, cwd, env, lore: _Lore, now) -> list:
     return [r[1] for r in started]
 
 
+def _claimed_member(cwd: str, root: Path) -> str | None:
+    """The real path of the repository the run claimed, when `cwd` is a camp workspace root: the `target` of the
+    run's claim result, accepted only when it is a member the workspace manifest lists directly under that root.
+    None when `cwd` is not a workspace root, no claim is written or the claim names anything else."""
+    found = run_dir.workspace_root(cwd)
+    if found is None:
+        return None
+    try:
+        named = json.loads(run_dir.read_regular_text(root / CLAIM_RESULT_FILE))["fields"]["target"][0]
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return None
+    if not isinstance(named, str) or not os.path.isabs(named):
+        return None
+    member = os.path.realpath(named)
+    members = run_dir._member_paths(found[0])
+    listed = members is not None and member in members[1] and Path(member).parent == found[0]
+    return member if listed and os.path.exists(os.path.join(member, ".git")) else None
+
+
 def _tree_write_allowed(real: str, cwd: str, env, lore: _Lore, root: Path) -> bool:
     """Whether a build role (TREE_WRITER_ROLES) may write `real` (a real path): inside the working directory's
-    repository, outside every run directory of the placement (the parent of this run's directory), outside any
-    vault and outside any `.git` folder."""
-    top = _repository_root(cwd)
+    repository (at a camp workspace root, which is not a checkout, inside the member repository the run claimed),
+    outside every run directory of the placement (the parent of this run's directory), outside any vault and
+    outside any `.git` folder."""
+    top = _claimed_member(cwd, root) or _repository_root(cwd)
     if top is None or not _within(real, top):
         return False
     if _within(_fold(real), _fold(str(root.parent))) or _touches_a_vault(real.casefold(), _vault_roots(env, lore)):

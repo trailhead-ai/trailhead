@@ -2311,6 +2311,84 @@ class TestExecuteBuildRoleWrites:
 
         denied(self.write(world, env, role, target), "Write", "write-outside-attempt", role=role)
 
+    @pytest.fixture
+    def workspace(self, world, tmp_path):
+        """A run opened from a camp workspace root (not a git checkout) of two members, `member` claimed."""
+        root = world.tmp / "ws"
+        member, second = make_repo(root / "member"), make_repo(root / "second")
+        manifest = {"group": "grp", "slug": "engine",
+                    "members": [{"worktree_path": str(member)}, {"worktree_path": str(second)}]}
+        (root / "manifest.json").write_text(json.dumps(manifest))
+        world.repo = member
+        world.open_run()
+        world.repo = root
+        claim = {"step": "claim", "outcome": "claimed", "fields": {"target": [str(member)]}}
+        (world.root / "claim-result.json").write_text(json.dumps(claim))
+        env = {"CLAUDE_PLUGIN_ROOT": str(plugin_with_execute_roles(tmp_path))}
+        return world, env, root, member, second
+
+    def call_at(self, world, env, role, target, cwd):
+        payload = world.payload("Write", {"file_path": str(target)}, agent=f"craft:{role}", cwd=cwd)
+        return world.call(payload, env)
+
+    @pytest.mark.parametrize("role,step", BUILD_ROLES)
+    def test_a_build_role_started_at_a_workspace_root_may_write_into_the_claimed_member(
+        self, workspace, role, step
+    ):
+        world, env, root, member, _ = workspace
+        self.begin(world, step)
+
+        allowed(self.call_at(world, env, role, member / "src" / "new.py", root))
+
+    @pytest.mark.parametrize("where", ["a second member", "the workspace root itself", "the claimed member's .git"])
+    @pytest.mark.parametrize("role,step", BUILD_ROLES)
+    def test_a_build_role_started_at_a_workspace_root_may_not_write_beyond_the_claimed_member(
+        self, workspace, role, step, where
+    ):
+        world, env, root, member, second = workspace
+        self.begin(world, step)
+        target = {
+            "a second member": second / "src" / "new.py",
+            "the workspace root itself": root / "stray.txt",
+            "the claimed member's .git": member / ".git" / "hooks" / "pre-commit",
+        }[where]
+
+        denied(self.call_at(world, env, role, target, root), "Write", "write-outside-attempt", role=role)
+
+    @pytest.mark.parametrize("claimed", ["a repository under the root the manifest does not list",
+                                         "a listed repository that is not directly inside the root"])
+    def test_a_build_role_at_a_workspace_root_may_not_write_into_a_claim_that_is_not_a_listed_member(
+        self, workspace, claimed
+    ):
+        world, env, root, _, _ = workspace
+        self.begin(world, "build")
+        stray = make_repo(root / "unlisted" if claimed.startswith("a repository under") else world.tmp / "elsewhere")
+        if not claimed.startswith("a repository under"):
+            manifest = json.loads((root / "manifest.json").read_text())
+            manifest["members"].append({"worktree_path": str(stray)})
+            (root / "manifest.json").write_text(json.dumps(manifest))
+        claim = {"step": "claim", "outcome": "claimed", "fields": {"target": [str(stray)]}}
+        (world.root / "claim-result.json").write_text(json.dumps(claim))
+
+        denied(
+            self.call_at(world, env, "execute-executor", stray / "src" / "new.py", root),
+            "Write",
+            "write-outside-attempt",
+            role="execute-executor",
+        )
+
+    def test_a_build_role_at_a_workspace_root_with_no_claim_written_is_denied_every_member(self, workspace):
+        world, env, root, member, _ = workspace
+        self.begin(world, "build")
+        (world.root / "claim-result.json").unlink()
+
+        denied(
+            self.call_at(world, env, "execute-executor", member / "src" / "new.py", root),
+            "Write",
+            "write-outside-attempt",
+            role="execute-executor",
+        )
+
     @pytest.mark.parametrize("role,step", BUILD_ROLES)
     def test_a_build_role_write_into_its_own_attempt_folder_stays_allowed(self, build, role, step):
         world, env = build
