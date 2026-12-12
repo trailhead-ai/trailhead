@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Execute steps: the one script every script step of the execute step file names.
 
-    execute_steps.py --repo R --run RUNID --step entry|preflight --spec PARENT [--vault V] [--base REF]
+    execute_steps.py --repo R --run RUNID --step entry|preflight|claim --spec PARENT [--vault V] [--base REF]
 
 The run engine runs a script step as `python <script> --repo R --run RUNID --step STEPNAME --spec SPEC [--vault V]`
 and reads the `{"outcome": O}` JSON line that ends the script's stdout. An execute run is keyed on the task name the
@@ -51,16 +51,56 @@ directory is a git work tree: a run is found through `--repo`, and the records t
                 refused     the same fields plus one `reason-code` per distinct finding and a `remedy` line per
                             finding. A branch behind its base is never rebased here.
 
+    claim       cuts the task branch, loads the lessons once for the run and claims the plan before any worker
+                starts. It needs the entry outcome (`ready`, `standalone` or `resume`) and a `clear` preflight in the
+                run directory, else it is a failed step (`entry-missing`, `preflight-missing`, `preflight-not-clear`)
+                and nothing is written. The target repository is the preflight's `target`; a workspace root whose
+                preflight named none (several members and no design doc) returns `needs-target`, which the step file
+                routes to an ask step: the operator's latest `free` answer for that ask, read through the log and
+                checked against its hash, must name one member the workspace manifest lists directly under the root (the
+                preflight has already refused a member whose name is not of safe shape), which is then the run's
+                `target`; any other answer returns `needs-target`
+                again with `reason-code: member-unknown`. Fresh run (the parent carries no `craft/branch` label):
+                validates the branch name (the task's bare name) and the base (`--base`, else the member's own base
+                in camp's report, else `origin/main`) against `^[A-Za-z0-9._/-]+$`, fetches the base's remote,
+                refuses what the cut would clobber (uncommitted tracked edits, a branch of that name locally or on
+                the remote, a detached head on a plan with a `craft/design-doc` label, a design-doc commit that
+                touches other files), cuts `git switch -c <name> <base>`, carries the design-doc commits with
+                `cherry-pick -S` (a failed pick is aborted and the cut undone), then claims the parent in one
+                `lore record update` writing `--status in-progress` and `craft/branch=<name>` together. A failed
+                claim write undoes the cut. Resumed run (`resume`): no write; the record must still carry the
+                `craft/branch` label, the branch must exist and its tree be clean, and the target repository is
+                switched to it. Either way the lessons are loaded after the claim: the executor lessons through
+                `lore search 'kind:lesson label.craft.dispatch-lesson:executor' --limit 20` in its default render,
+                the test-value lessons through `test_value.py lessons load` (it prints a `lessons-loaded:` line only on a zero
+                exit, so an exit without one is recorded as `failed`). A refusal here is an outcome, so the
+                record and the repository are as they were.
+                Outcomes:
+                claimed       fields `target`, `branch`, `base`, then the lesson fields.
+                resumed       fields `target`, `branch`, then the lesson fields.
+                needs-target  fields `members` (the manifest members to choose from), and `reason-code`
+                              `member-unknown` plus a `remedy` after an answer that names none.
+                refused       `reason-code` and `remedy`, plus `target`, `branch` and `base` when known.
+                Lesson fields, carried by `claimed` and `resumed` for the task loop to forward into executor
+                dispatches: `executor-lessons` (`loaded`, `empty` or `error`; a lore error is never recorded as
+                zero), `executor-lessons-count`, `executor-lessons-file` (the verbatim default render, already
+                fenced by lore; absent unless loaded), `test-value-lessons` (the count `lessons load` printed, or
+                `failed` for a non-zero exit), `test-value-reason` (the reason code it printed beside the zero:
+                `off`, `no-origin` or `lore-failed`) and `test-value-lessons-file` (its whole stdout, fenced by the
+                loader; absent when it loaded none).
+
 REASON_CODES names every reason-code a refusal can carry; the step file routes the outcome, and a stop says the
 reason. A script that could not run, or a run opened for another parent, is a failed step: stderr gets
 `execute_steps.py: reason-code: <code>` and the exit is 2.
 
-The script's own stdout is kept in the run directory as JSON (`entry-result.json` or `preflight-result.json`: `{step, outcome, fields}`).
+The script's own stdout is kept in the run directory as JSON (`entry-result.json`, `preflight-result.json` or `claim-result.json`: `{step, outcome, fields}`).
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import os
 import re
@@ -75,16 +115,23 @@ if str(_SCRIPT_DIR) not in sys.path:
 import execute_claim  # noqa: E402
 import followup_gather as gather  # noqa: E402
 import found_work  # noqa: E402
+import gap_task  # noqa: E402
+import plan_steps  # noqa: E402
 import plan_write  # noqa: E402
 import run_dir  # noqa: E402
 import slice_steps  # noqa: E402
 import spec_adapt  # noqa: E402
 import spec_parts as sp  # noqa: E402
+import test_value  # noqa: E402
 from gate_plumbing import Refusal  # noqa: E402
 from slice_steps import StepFailed  # noqa: E402
 
 PROG = "execute_steps.py"
-OUTCOMES = {"entry": ("refused", "ready", "resume", "standalone"), "preflight": ("refused", "clear")}
+OUTCOMES = {
+    "entry": ("refused", "ready", "resume", "standalone"),
+    "preflight": ("refused", "clear"),
+    "claim": ("refused", "claimed", "resumed", "needs-target"),
+}
 REASON_CODES = {
     "entry": (
         "invalid-argument", "record-unresolved", "sub-plan-root", "ambiguous-parent-edge", "slice-has-no-children",
@@ -95,12 +142,21 @@ REASON_CODES = {
         "invalid-ref", "detached-head", "base-unresolvable", "member-missing", "base-behind", "upstream-gone",
         "design-doc-invalid", "design-doc-missing", "design-doc-untracked", "design-doc-modified", "tree-dirty",
     ),
+    "claim": (
+        "invalid-ref", "fetch-failed", "tree-dirty", "branch-taken", "branch-missing", "branch-label-mismatch",
+        "detached-head", "design-doc-commit-mixed", "cut-failed", "cherry-pick-failed", "claim-write-failed",
+        "member-unknown",
+    ),
 }
-RESULT_FILES = {"entry": "entry-result.json", "preflight": "preflight-result.json"}
+RESULT_FILES = {"entry": "entry-result.json", "preflight": "preflight-result.json", "claim": "claim-result.json"}
 DESIGN_LABEL = "craft/design-doc"
 DEFAULT_BASE = "origin/main"
 SAFE_REF = re.compile(r"^[A-Za-z0-9._/-]+$")
 SAFE_MEMBER = re.compile(r"^[A-Za-z0-9._-]+$")
+TARGET_STEP = "target"
+EXECUTOR_LESSON_QUERY = "kind:lesson label.craft.dispatch-lesson:executor"
+EXECUTOR_LESSON_LIMIT = "20"
+SEARCH_COUNT = re.compile(r"^([0-9]{1,9}) results?$")
 GIT_TIMEOUT = 60
 CAMP_TIMEOUT = 120
 BRANCH_LABEL = "craft/branch"
@@ -135,6 +191,19 @@ PREFLIGHT_REMEDIES = {
     "design-doc-untracked": "commit it by hand (plan's write step owns that commit and a written plan is not re-run)",
     "design-doc-modified": "commit it by hand (plan's write step owns that commit and a written plan is not re-run)",
     "tree-dirty": "inspect the uncommitted edits a half-built task left, then commit or discard them by hand",
+}
+CLAIM_REMEDIES = {
+    "invalid-ref": "fix the branch name or the base by hand, then run execute again",
+    "fetch-failed": "the base's remote could not be fetched; fix the remote, then run execute again",
+    "tree-dirty": "commit or discard the uncommitted edits to tracked files by hand, then run execute again",
+    "branch-taken": "a branch of that name is left from an earlier run; delete or reuse it by hand, then run execute again",
+    "branch-missing": "the craft/branch label names a branch this repository does not have; restore it or fix the "
+                      "label by hand",
+    "branch-label-mismatch": "the craft/branch label does not name this task; fix the label by hand",
+    "detached-head": "check out the branch the design doc was committed on, then run execute again",
+    "cut-failed": "the branch could not be cut from the base; fix the base by hand, then run execute again",
+    "claim-write-failed": "lore could not write the claim; the cut was undone, so run execute again once lore works",
+    "member-unknown": "name one of the listed member repositories",
 }
 CAUTION = "another session may hold this branch, so rebase only once no other session is working on it"
 
@@ -463,6 +532,206 @@ def _preflight(runner, run: slice_steps.Run, name: str, repo: str, env, camp, ba
     return "clear", fields
 
 
+class Cut:
+    """What a refused or failed claim write must undo: the checkout the cut left."""
+
+    def __init__(self, repo: Repo, name: str, prev: str | None, prev_sha: str):
+        self.repo, self.name, self.prev, self.prev_sha = repo, name, prev, prev_sha
+
+    def undo(self) -> None:
+        back = ["switch", "--", self.prev] if self.prev else ["switch", "--detach", self.prev_sha]
+        _git(self.repo.path, back)
+        _git(self.repo.path, ["branch", "-D", self.name])
+
+
+def _claim_refused(code: str, remedy: str | None = None, **fields: str) -> tuple[str, dict]:
+    return "refused", {"reason-code": [code], "remedy": [remedy or CLAIM_REMEDIES[code]],
+                       **{k: [v] for k, v in fields.items()}}
+
+
+def _git_said(done: subprocess.CompletedProcess) -> str:
+    return gap_task.scrubbed((done.stderr or done.stdout or "git gave no message").strip(), 300)
+
+
+def _answered_member(run: slice_steps.Run) -> str | None:
+    """The words of the operator's answer to the latest target ask, read through the log and checked against the
+    hash it recorded; None when no answer follows that ask."""
+    found = run.state.events
+    asks = [e["seq"] for e in found if slice_steps._kind(e) == "ask" and e["step"] == TARGET_STEP]
+    answers = [e for e in found if slice_steps._kind(e) == "operator-answer" and e["step"] == TARGET_STEP
+               and asks and e["seq"] >= max(asks)]
+    if not answers:
+        return None
+    latest = max(answers, key=lambda e: (e["seq"], e.get("attempt", 0)))
+    return plan_steps._stored_file(run, latest, "answerpath", "answersha", "answers").read_text(
+        encoding="utf-8", errors="replace")
+
+
+def _chosen_member(run: slice_steps.Run, repos: list[Repo]) -> tuple[Repo | None, bool]:
+    """(the listed member the operator named, whether an answer was read)."""
+    words = _answered_member(run)
+    if words is None:
+        return None, False
+    name = words.strip()
+    return next((r for r in repos if r.name == name), None), True
+
+
+def _design_doc_path(label: str, root: Path | None) -> str:
+    return label.partition("/")[2] if root is not None else label
+
+
+def _cut(target: Repo, name: str, base: str, doc: str | None) -> tuple[Cut | None, tuple[str, dict] | None]:
+    """Cut the task branch in `target`, carrying the design-doc commits listed for `doc`. (the cut to undo, or None
+    when it was undone or never made; a refusal, when the cut was refused)."""
+    path = target.path
+    if not (SAFE_REF.fullmatch(name) and SAFE_REF.fullmatch(base)):
+        return None, _claim_refused("invalid-ref")
+    remote = _remote_of(target, base)
+    if remote is not None and _git(path, ["fetch", remote, "--quiet"]).returncode != 0:
+        return None, _claim_refused("fetch-failed")
+    if _git(path, ["status", "--porcelain", "--untracked-files=no"]).stdout.strip():
+        return None, _claim_refused("tree-dirty")
+    taken = [f"refs/heads/{name}"] + ([f"refs/remotes/{remote}/{name}"] if remote else [])
+    if any(_git(path, ["show-ref", "--verify", "--quiet", ref]).returncode == 0 for ref in taken):
+        return None, _claim_refused("branch-taken")
+    head = _git(path, ["symbolic-ref", "--short", "HEAD"])
+    prev = head.stdout.strip() if head.returncode == 0 and head.stdout.strip() else None
+    if doc is not None and prev is None:
+        return None, _claim_refused("detached-head")
+    picks: list[str] = []
+    if doc is not None:
+        picks = _git(path, ["log", "--reverse", "--format=%H", f"{base}..{prev}", "--", doc]).stdout.split()
+        for sha in picks:
+            touched = _git(path, ["show", "--name-only", "--format=", sha]).stdout.split()
+            if touched != [doc]:
+                return None, _claim_refused(
+                    "design-doc-commit-mixed",
+                    f"commit {sha[:12]} touches more than the design doc, so carrying it would carry unrelated work "
+                    "onto the task branch; split it by hand, then run execute again")
+    prev_sha = _git(path, ["rev-parse", "HEAD"]).stdout.strip()
+    cut = Cut(target, name, prev, prev_sha)
+    made = _git(path, ["switch", "-c", name, base])
+    if made.returncode != 0:
+        return None, _claim_refused("cut-failed", f"{CLAIM_REMEDIES['cut-failed']} ({_git_said(made)})")
+    if picks:
+        picked = _git(path, ["cherry-pick", "-S", *picks])
+        if picked.returncode != 0:
+            _git(path, ["cherry-pick", "--abort"])
+            cut.undo()
+            return None, _claim_refused(
+                "cherry-pick-failed", f"carrying the design-doc commit onto the branch failed ({_git_said(picked)}); "
+                "the cut was undone")
+    return cut, None
+
+
+def _load_executor_lessons(runner, run: slice_steps.Run) -> dict[str, list[str]]:
+    argv = ["search", EXECUTOR_LESSON_QUERY, "--limit", EXECUTOR_LESSON_LIMIT]
+    try:
+        done = runner(argv)
+    except (OSError, subprocess.TimeoutExpired):
+        return {"executor-lessons": ["error"]}
+    lines = done.stdout.splitlines()
+    count = next((int(m.group(1)) for m in (SEARCH_COUNT.match(ln) for ln in lines[:3]) if m), None)
+    if done.returncode != 0 or count is None:
+        return {"executor-lessons": ["error"]}
+    fields = {"executor-lessons": ["loaded" if count else "empty"], "executor-lessons-count": [str(count)]}
+    if count:
+        path = run.root / "claim-executor-lessons.txt"
+        path.write_text(done.stdout)
+        fields["executor-lessons-file"] = [str(path)]
+    return fields
+
+
+def _load_test_value_lessons(runner, run: slice_steps.Run, target: Path) -> dict[str, list[str]]:
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        test_value.main(["lessons", "load", "--repo", str(target), "--agent-instruction-file",
+                                str(target / "CLAUDE.md")], lore=runner)
+    printed = out.getvalue().splitlines()
+    loaded = printed[-1].removeprefix("lessons-loaded: ") if printed and printed[-1].startswith("lessons-loaded: ") else ""
+    if not loaded.isdigit():
+        return {"test-value-lessons": ["failed"]}
+    fields = {"test-value-lessons": [loaded]}
+    reason = next((ln.removeprefix("reason-code: ") for ln in err.getvalue().splitlines()
+                   if ln.startswith("reason-code: ")), None)
+    if reason:
+        fields["test-value-reason"] = [reason]
+    if int(loaded):
+        path = run.root / "claim-test-value-lessons.txt"
+        path.write_text(out.getvalue())
+        fields["test-value-lessons-file"] = [str(path)]
+    return fields
+
+
+def _claim(runner, run: slice_steps.Run, name: str, repo: str, env, camp, base_arg: str | None):
+    entry = slice_steps.read_json(run.root / RESULT_FILES["entry"], "entry-missing")
+    pre = slice_steps.read_json(run.root / RESULT_FILES["preflight"], "preflight-missing")
+    if not isinstance(entry, dict) or entry.get("outcome") not in ("ready", "resume", "standalone"):
+        raise StepFailed("entry-not-passed", "the entry step did not pass")
+    if not isinstance(pre, dict) or pre.get("outcome") != "clear":
+        raise StepFailed("preflight-not-clear", "the preflight did not come back clear")
+    if base_arg is not None and not SAFE_REF.fullmatch(base_arg):
+        raise StepFailed("invalid-base", "--base fails the safe-value shape")
+    try:
+        read = plan_write._read_parent(runner, name)
+    except Refusal as r:
+        raise StepFailed(r.reason_code, "the record could not be read") from None
+    labels = gather._labels(read.sidecar)
+    resumed = entry["outcome"] == "resume"
+    root, repos, _ = _members(repo, env)
+    named = (pre.get("fields") or {}).get("target") or []
+    if named:
+        target = next((r for r in repos if str(r.path) == named[0]), Repo(Path(named[0]).name, Path(named[0])))
+    else:
+        target, answered = _chosen_member(run, repos)
+        if target is None:
+            fields = {"members": [r.name for r in repos]}
+            if answered:
+                return "needs-target", {**fields, "reason-code": ["member-unknown"],
+                                        "remedy": [CLAIM_REMEDIES["member-unknown"]]}
+            return "needs-target", fields
+    base_fields = {"target": [str(target.path)]}
+
+    def refuse(code: str, remedy: str | None = None, **more: str):
+        outcome, fields = _claim_refused(code, remedy, **more)
+        return outcome, {**base_fields, **fields}
+
+    if resumed:
+        branch = labels.get(BRANCH_LABEL)
+        if read.sidecar.get("status") != "in-progress" or branch != name or not gather._shape_ok(name):
+            return refuse("branch-label-mismatch")
+        if _git(target.path, ["show-ref", "--verify", "--quiet", f"refs/heads/{name}"]).returncode != 0:
+            return refuse("branch-missing", branch=name)
+        if _git(target.path, ["status", "--porcelain", "--untracked-files=no"]).stdout.strip():
+            return refuse("tree-dirty", branch=name)
+        head = _git(target.path, ["symbolic-ref", "--short", "HEAD"]).stdout.strip()
+        if head != name and _git(target.path, ["switch", "--", name]).returncode != 0:
+            return refuse("tree-dirty", branch=name)
+        outcome, fields = "resumed", {**base_fields, "branch": [name]}
+    else:
+        base = base_arg or DEFAULT_BASE
+        if root is not None:
+            reported = _camp_report(camp, root).get(target.name, {}).get("base")
+            base = reported if isinstance(reported, str) else base
+        doc = None
+        label = labels.get(DESIGN_LABEL)
+        if entry["outcome"] == "ready" and label:
+            doc = _design_doc_path(label, root)
+        cut, refusal = _cut(target, name, base, doc)
+        if refusal is not None:
+            outcome, fields = refusal
+            return outcome, {**base_fields, "branch": [name], "base": [base], **fields}
+        written = runner(["record", "update", f"task/{name}", "--vault", read.vault, "--status", "in-progress",
+                          "--label", f"{BRANCH_LABEL}={name}"])
+        if written.returncode != 0:
+            cut.undo()
+            return refuse("claim-write-failed", branch=name, base=base)
+        outcome, fields = "claimed", {**base_fields, "branch": [name], "base": [base]}
+    fields.update(_load_executor_lessons(runner, run))
+    fields.update(_load_test_value_lessons(runner, run, target.path))
+    return outcome, fields
+
+
 def _store(run: slice_steps.Run, step: str, outcome: str, fields: dict) -> None:
     sp.write_json_atomically(str(run.root / RESULT_FILES[step]), {"step": step, "outcome": outcome, "fields": fields})
 
@@ -482,6 +751,8 @@ def main(argv: list[str], *, runner=None, env=None, git=None, now=None, hostname
             raise StepFailed("spec-mismatch", "the run was opened for a different parent")
         elif a.step == "preflight":
             outcome, fields = _preflight(runner, run, name, a.repo, env, camp, a.base)
+        elif a.step == "claim":
+            outcome, fields = _claim(runner, run, name, a.repo, env, camp, a.base)
         else:
             outcome, fields = _entry(runner, name)
         _store(run, a.step, outcome, fields)
