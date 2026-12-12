@@ -386,6 +386,8 @@ class _Accept:
         if not self.aside_present(body, entries):
             try:
                 set_aside._refuse_unfit_text(entries)
+                self.ledger.intent(ASIDE, revision, set_aside._with_entries(body, [
+                    e for e in entries if not self.aside_present(body, [e])], ASIDE_WORDS))
                 set_aside.set_aside_in_spec(self.runner, self.vault, self.spec, entries, ASIDE_WORDS)
             except Refusal as refusal:
                 raise self.refused(refusal) from None
@@ -394,8 +396,9 @@ class _Accept:
     def write_approvals(self, approvals: dict[str, str]) -> None:
         if not approvals or self.ledger.has_landed(APPROVALS):
             return
-        _, body, _ = self.read()
+        _, body, revision = self.read()
         if not self.approvals_present(body, approvals):
+            self.ledger.intent(APPROVALS, revision, human_only._with_approvals(body, self.approval_lines(approvals)))
             reply = self.root / REPLY_FILE
             reply.write_text(self.words, encoding="utf-8")
             args = argparse.Namespace(spec=self.spec, vault=self.vault, reply=str(reply),
