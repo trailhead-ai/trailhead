@@ -49,6 +49,12 @@ from gate_plumbing import Refusal  # noqa: E402
 from slice_steps import StepFailed  # noqa: E402
 
 WRITE = "direction"
+
+
+def write_name(recorded: str) -> str:
+    """The ledger name of the direction write built over the revision the direction stop recorded: each round of the
+    direction is its own write, so a landing of an earlier round never answers for the one being built now."""
+    return f"{WRITE}@{recorded}"
 REMEDIES = {
     "design-changes-open": "settle each open design change in your own words, or say to leave it open, then confirm",
     "stale-spec": "nothing was written; stop here and start the review again over the spec as it reads now",
@@ -92,10 +98,11 @@ def _reread(runner, spec: str, vault: str) -> tuple[str, str]:
 def write(run_root, *, view: dict, vault: str, shown: str, runner, ledger=None):
     ledger = ledger or gauntlet_ledger.Ledger(run_root)
     spec_id = f"spec/{view['spec']}"
-    state = ledger.decide(WRITE, view["body"], view["revision"])
+    name = write_name(view["recorded"])
+    state = ledger.decide(name, view["body"], view["revision"])
     if state == gauntlet_ledger.LANDED:
-        if not ledger.is_recorded_landed(WRITE, view["body"]):
-            ledger.landed(WRITE, view["revision"], view["body"])
+        if not ledger.is_recorded_landed(name, view["body"]):
+            ledger.landed(name, view["revision"], view["body"])
         return "written", {"revision": [view["revision"]]}
     if state == gauntlet_ledger.STALE:
         return _outcome("spec-changed-after-write-began")
@@ -111,7 +118,7 @@ def write(run_root, *, view: dict, vault: str, shown: str, runner, ledger=None):
         return _outcome("write-blocked", plan.blocked)
     if plan.body == view["body"]:
         return "written", {"revision": [view["revision"]]}
-    ledger.intent(WRITE, view["revision"], plan.body)
+    ledger.intent(name, view["revision"], plan.body)
     done = sw.write_record(runner, sw.update_argv(spec_id, vault, view["revision"]), plan.body)
     if done is None or done.returncode != 0:
         try:
@@ -124,5 +131,5 @@ def write(run_root, *, view: dict, vault: str, shown: str, runner, ledger=None):
                 return _outcome("spec-changed-after-write-began")
             raise StepFailed("spec-write-failed", "the spec was not written: 0 of 1 writes landed")
     revision = _reread(runner, view["spec"], vault)[1]
-    ledger.landed(WRITE, revision, plan.body)
+    ledger.landed(name, revision, plan.body)
     return "written", {"revision": [revision]}

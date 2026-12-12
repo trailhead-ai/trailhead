@@ -430,8 +430,8 @@ def test_a_ledger_claiming_a_landing_the_spec_does_not_show_is_not_believed_and_
     at_confirm_open(gauntlet_world, lore)
     base = spec_now(lore)["revision"]
     ledger = gauntlet_ledger.Ledger(gauntlet_world.run_root())
-    ledger.intent(gauntlet_settle.WRITE, base, CONFIRMED)
-    ledger.landed(gauntlet_settle.WRITE, "f" * 64, CONFIRMED)
+    ledger.intent(gauntlet_settle.write_name(base), base, CONFIRMED)
+    ledger.landed(gauntlet_settle.write_name(base), "f" * 64, CONFIRMED)
     assert spec_now(lore)["body"] == BODY
 
     code = run_write(gauntlet_world, lore)
@@ -510,3 +510,41 @@ def test_a_ledger_line_cut_short_by_a_crash_is_skipped_and_the_intent_before_it_
 
     assert ledger.decide("direction", "the body", "b" * 64) == gauntlet_ledger.LANDED
     assert ledger.decide("direction", "another", "a" * 64) == gauntlet_ledger.FRESH
+
+
+# -- a second round of the direction is written on its own ---------------------------------------------------------
+
+ROUND_TWO_EDIT = {"before": "First thing works.", "after": "First thing works twice."}
+ROUND_TWO_DECISION = "Make the first thing run twice"
+
+
+def play_fine(world, edit):
+    """Play the fine drafter's report for the worker the run waits on: one edit that reaches the design."""
+    worker = next_action(world)
+    assert (worker["action"], worker["step"]) == ("worker", "fine"), worker
+    draft = {"gist": "Rewords.", "classes": [],
+             "edits": [{**edit, "findings": ["builder:F1"], "touches": "wording"}]}
+    (Path(worker["inputs"]["attempt_dir"]) / "fine-draft.json").write_text(json.dumps(draft), encoding="utf-8")
+    world.put_report(worker, outcome="drafted", files=["fine-draft.json"])
+    assert world.returned().json["verdict"] == "valid"
+
+
+def test_a_second_round_of_the_direction_writes_its_own_edits_and_decision_after_the_first_round_landed(
+    gauntlet_world, lore
+):
+    confirm = at_confirm(gauntlet_world, lore)
+    assert approve(gauntlet_world, confirm)["step"] == "fine"
+    play_fine(gauntlet_world, ROUND_TWO_EDIT)
+    stop = next_action(gauntlet_world)
+    assert (stop["action"], stop["step"]) == ("ask", "direction")
+    answer_ask(gauntlet_world, stop, "reply", f"For the third: {ROUND_TWO_DECISION}.")
+    read_as(gauntlet_world, reading({"change": 3, "settlement": "own-words", "decision": ROUND_TWO_DECISION}))
+    again = next_action(gauntlet_world)
+    assert (again["action"], again["step"]) == ("ask", "confirm")
+
+    end = approve(gauntlet_world, again)
+
+    assert (end["action"], end["step"]) == ("worker", "fine")
+    body = spec_now(lore)["body"]
+    assert ROUND_TWO_EDIT["after"] in body and f"**D2.** {ROUND_TWO_DECISION}" in body
+    assert len(updates(lore)) == 2
