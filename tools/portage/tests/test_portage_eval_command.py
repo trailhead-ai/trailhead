@@ -17,6 +17,7 @@ import shlex
 import shutil
 import signal
 import stat
+import subprocess
 import sys
 import tempfile
 import time
@@ -42,7 +43,7 @@ MAPPING = {
 }
 
 STUB = '''#!{python}
-import json, os, subprocess, sys, time
+import fcntl, json, os, subprocess, sys, time
 CTL, FIX = {ctl!r}, {fixtures!r}
 argv = sys.argv
 canary = "--eval-dir" in argv
@@ -60,9 +61,19 @@ open(os.path.join(CTL, "canary-started" if canary else "case-started-" + case), 
     str(os.getpid()) + "\\n")
 mode = flag("canary-mode" if canary else "mode-" + case) or "pass"
 if not canary and flag("hold") is not None:
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", CTL])
     open(os.path.join(CTL, "child.pid"), "w").write(str(child.pid))
+    owner = open(os.path.join(CTL, "owner.lock"), "a")
+    honours_owner = flag("hold-ignores-owner") is None
     while not os.path.exists(os.path.join(CTL, "release")):
+        if honours_owner:
+            try:
+                fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                time.sleep(0.02)
+                continue
+            child.kill()
+            sys.exit(1)
         time.sleep(0.02)
 fixture = {{"pass": "scored_pass", "fail": "scored_fail", "err": "unrunnable_timeout"}}[mode]
 run = json.load(open(os.path.join(FIX, fixture + ".json")))["cases"][0]["arms"]["with"][0]
@@ -88,6 +99,8 @@ class Ws:
         self.home, self.capsys = home, capsys
         self.ctl = tmp_path / "ctl"
         self.ctl.mkdir()
+        self.owner = open(self.ctl / OWNER_LOCK, "w")
+        fcntl.flock(self.owner, fcntl.LOCK_EX)
         self.repo = tmp_path / "repo"
         plugin = self.repo / "plugins" / "p"
         (plugin / "skills").mkdir(parents=True)
@@ -100,6 +113,18 @@ class Ws:
         self.stub.write_text(STUB.format(python=sys.executable, ctl=str(self.ctl),
                                          fixtures=str(FIXTURES)))
         self.stub.chmod(0o755)
+
+    def disown(self):
+        self.owner.close()
+
+    def started_pids(self, case):
+        return [int(token) for token in (self.ctl / f"case-started-{case}").read_text().split()]
+
+    def runner_pids(self):
+        pids = []
+        for path in sorted(self.ctl.glob("case-started-*")) + sorted(self.ctl.glob("canary-started")):
+            pids += [int(token) for token in path.read_text().split()]
+        return pids
 
     def set(self, name, value=""):
         (self.ctl / name).write_text(value)
@@ -146,14 +171,48 @@ class Ws:
         return json.loads((self.req(request_id) / "results" / f"{case}.json").read_text())
 
 
-# The runner's temp path outside /tmp is limited to 51 characters, so the throwaway HOME must be short:
-# pytest's tmp_path is too long, so it is made under the real ~/.cache and removed (runners killed
-# first) in the fixture's finally.
+# Exemption from Axiom 6 (docs/vision.md section 6): these tests write outside tmp_path, into the real
+# ~/.cache. The worker always runs with strict_tmp, which derives the runner's temp base from HOME and
+# drops XDG_CACHE_HOME; a base under /tmp is refused and the per-call path outside /tmp is capped at
+# 51 characters. pytest's tmp_path and macOS's $TMPDIR are far longer, so the throwaway HOME must be a
+# short path under the real ~/.cache (~/.cache/eXXX). Leftovers are removed two ways: the fixture's
+# finally removes its home after reaping the runners, and each _short_home call first removes sibling
+# e??? homes whose owner marker names a process that no longer exists (a live owner, or an unmarked
+# directory, is never touched), so a run killed without cleanup is swept by the next one.
 HOME_LIMIT = 30
+HOME_NAME = re.compile(r"e[0-9a-f]{3}")
+OWNER_MARKER = ".portage-eval-test-owner"
+OWNER_MARKER_PREFIX = "portage-eval-test-owner pid="
+OWNER_LOCK = "owner.lock"
+
+
+def _marker_text(pid):
+    return f"{OWNER_MARKER_PREFIX}{pid}\n"
+
+
+def _owner_is_gone(marker):
+    try:
+        text = marker.read_text()
+        if marker.is_symlink() or not text.startswith(OWNER_MARKER_PREFIX):
+            return False
+        os.kill(int(text[len(OWNER_MARKER_PREFIX):]), 0)
+    except (OSError, ValueError) as err:
+        return isinstance(err, ProcessLookupError)
+    return False
+
+
+def _sweep_dead_homes(base):
+    if not base.is_dir():
+        return
+    for home in base.iterdir():
+        if (HOME_NAME.fullmatch(home.name) and (home / ".claude").is_dir()
+                and _owner_is_gone(home / OWNER_MARKER)):
+            shutil.rmtree(home, ignore_errors=True)
 
 
 def _short_home(base=None):
     base = Path.home() / ".cache" if base is None else base
+    _sweep_dead_homes(base)
     for _ in range(64):
         home = base / ("e" + uuid.uuid4().hex[:3])
         if len(str(home)) > HOME_LIMIT:
@@ -163,8 +222,67 @@ def _short_home(base=None):
             (home / ".claude").mkdir(parents=True)
         except FileExistsError:
             continue
+        (home / OWNER_MARKER).write_text(_marker_text(os.getpid()))
         return home
     pytest.fail(f"no unused throwaway home under {base}")
+
+
+def _command_line(pid, proc_root=Path("/proc")):
+    """The argv of ``pid`` joined by spaces, or "" when it cannot be read. Never the environment: runners
+    inherit PORTAGE_EVAL_RUNNER, so an environment match would name every descendant."""
+    if proc_root.is_dir():
+        try:
+            return (proc_root / str(pid) / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+        except OSError:
+            return ""
+    if sys.platform != "darwin":
+        return ""
+    try:
+        import ctypes
+        import ctypes.util
+
+        libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+        libc.sysctl.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.c_uint, ctypes.c_void_p,
+                                ctypes.POINTER(ctypes.c_size_t), ctypes.c_void_p, ctypes.c_size_t]
+        libc.sysctl.restype = ctypes.c_int
+        mib = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2: ps is not runnable in the sandbox
+        size = ctypes.c_size_t(0)
+        if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0):
+            return ""
+        buf = ctypes.create_string_buffer(size.value)
+        if libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0):
+            return ""
+        raw = buf.raw[:size.value]
+        argc = int.from_bytes(raw[:4], sys.byteorder)
+        rest = raw[4:]
+        rest = rest[rest.index(b"\0"):].lstrip(b"\0")  # skip the executable path and its padding
+        return " ".join(arg.decode(errors="replace") for arg in rest.split(b"\0")[:argc])
+    except (AttributeError, OSError, ValueError, ctypes.ArgumentError):
+        return ""
+
+
+def _own_live_runners(ws):
+    return [pid for pid in ws.runner_pids() if str(ws.stub) in _command_line(pid)]
+
+
+def _is_worker_group(pgid, request_dir):
+    """True only for a live group leader that is this request's worker: its argv carries the request
+    directory (the worker is started as ``python -c <bootstrap> <roots> <request dir> <lock>``). A pid
+    read from worker.pid is otherwise untrusted: it may be 0, 1, this process, or since reused."""
+    return (pgid > 1 and pgid not in (os.getpid(), os.getpgrp()) and _alive(pgid)
+            and str(request_dir) in _command_line(pgid))
+
+
+def _kill_worker_group(pgid, request_dir):
+    if _is_worker_group(pgid, request_dir):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(pgid, signal.SIGKILL)
+
+
+def _kill_runner_group(ws, pid):
+    if _alive(pid) and str(ws.stub) in _command_line(pid):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(pid, signal.SIGKILL)
 
 
 def _reap(ws):
@@ -172,20 +290,26 @@ def _reap(ws):
     if ws.eval_root.exists():
         for pidfile in ws.eval_root.glob("*/worker.pid"):
             try:
-                groups.append(int(pidfile.read_text()))
+                pgid = int(pidfile.read_text())
             except (ValueError, OSError):
-                pass
+                continue
+            if _is_worker_group(pgid, pidfile.parent):
+                groups.append(pgid)
     for pgid in groups:
-        try:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(pgid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
-    child = ws.ctl / "child.pid"
-    if child.exists():
-        try:
-            os.kill(int(child.read_text()), signal.SIGKILL)
-        except (ProcessLookupError, ValueError):
-            pass
+    ws.disown()
+    runners = _own_live_runners(ws)
+    for pgid in runners:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(pgid, signal.SIGKILL)
+    with contextlib.suppress(OSError, ValueError):
+        helper = int((ws.ctl / "child.pid").read_text())
+        if _alive(helper) and str(ws.ctl) in _command_line(helper):
+            os.kill(helper, signal.SIGKILL)
+    for pid in runners:
+        with contextlib.suppress(AssertionError):
+            until(lambda: not _alive(pid), 5)
     for pgid in groups:
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
@@ -242,6 +366,72 @@ class TestThrowawayHome:
         assert f"is {len(str(base)) + 5} characters" in str(raised.value)
         assert not base.exists()
 
+    @pytest.fixture
+    def long_base_allowed(self, monkeypatch):
+        monkeypatch.setattr(sys.modules[__name__], "HOME_LIMIT", 10_000)
+
+    def test_a_new_home_is_marked_with_its_owner_and_survives_a_later_call_from_that_owner(
+            self, tmp_path, long_base_allowed):
+        first = _short_home(tmp_path)
+        assert (first / OWNER_MARKER).read_text() == _marker_text(os.getpid())
+        _short_home(tmp_path)
+        assert first.is_dir()
+
+    def test_a_call_removes_only_the_homes_whose_owner_has_exited(self, tmp_path, long_base_allowed):
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        dead, live, unmarked = tmp_path / "eaaa", tmp_path / "ebbb", tmp_path / "eccc"
+        for home in (dead, live, unmarked):
+            (home / ".claude").mkdir(parents=True)
+        (dead / OWNER_MARKER).write_text(_marker_text(gone.pid))
+        (live / OWNER_MARKER).write_text(_marker_text(os.getpid()))
+        _short_home(tmp_path)
+        assert not dead.exists()
+        assert live.is_dir() and unmarked.is_dir()
+
+    @pytest.mark.parametrize("name, marker, framed, has_claude, symlinked_marker", [
+        ("etcd", ".owner", False, True, False),
+        ("eabc", ".owner", False, True, False),
+        ("eabc", OWNER_MARKER, False, True, False),
+        ("eabc", OWNER_MARKER, True, False, False),
+        ("ezzz", OWNER_MARKER, True, True, False),
+        ("eabcd", OWNER_MARKER, True, True, False),
+        ("eabc", OWNER_MARKER, True, True, True),
+    ], ids=["generic-owner-file-in-etcd", "generic-owner-file-in-a-home-shaped-name",
+            "marker-without-the-fixed-prefix", "no-claude-child", "non-hex-name", "name-too-long",
+            "symlinked-marker"])
+    def test_a_directory_that_is_not_exactly_a_marked_throwaway_home_is_kept_though_its_owner_is_gone(
+            self, tmp_path, long_base_allowed, name, marker, framed, has_claude, symlinked_marker):
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        kept = tmp_path / name
+        kept.mkdir()
+        if has_claude:
+            (kept / ".claude").mkdir()
+        unframed = "x" * len(OWNER_MARKER_PREFIX) + f"{gone.pid}\n"
+        text = _marker_text(gone.pid) if framed else unframed if marker == OWNER_MARKER else f"{gone.pid}\n"
+        if symlinked_marker:
+            (tmp_path / "elsewhere").write_text(text)
+            (kept / marker).symlink_to(tmp_path / "elsewhere")
+        else:
+            (kept / marker).write_text(text)
+        _short_home(tmp_path)
+        assert kept.is_dir()
+
+    def test_a_home_whose_owner_cannot_be_checked_or_whose_marker_is_unreadable_is_kept(
+            self, tmp_path, monkeypatch, long_base_allowed):
+        denied, garbled = tmp_path / "eaaa", tmp_path / "ebbb"
+        for home, marker in ((denied, _marker_text(999999)), (garbled, _marker_text("not-a-pid"))):
+            (home / ".claude").mkdir(parents=True)
+            (home / OWNER_MARKER).write_text(marker)
+
+        def refuse(pid, sig):
+            raise PermissionError(pid)
+
+        monkeypatch.setattr(os, "kill", refuse)
+        _short_home(tmp_path)
+        assert denied.is_dir() and garbled.is_dir()
+
     def test_the_home_is_removed_when_the_test_using_it_fails(self, tmp_path, monkeypatch, capsys):
         with pytest.raises(RuntimeError):
             with _workspace(tmp_path, monkeypatch, capsys) as w:
@@ -249,6 +439,190 @@ class TestThrowawayHome:
                 assert home.exists()
                 raise RuntimeError("the test body failed")
         assert not home.exists()
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return True
+
+
+class TestCommandLine:
+    def test_a_failed_read_where_proc_exists_names_no_command_line_instead_of_asking_sysctl(
+            self, tmp_path):
+        assert _command_line(os.getpid(), proc_root=tmp_path) == ""
+
+    def test_a_command_line_holds_the_arguments_and_never_the_inherited_environment(self):
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)", "argv-marker-7q"],
+            env={**os.environ, "PORTAGE_EVAL_RUNNER": "env-marker-7q"})
+        try:
+            until(lambda: "argv-marker-7q" in _command_line(child.pid))
+            assert "env-marker-7q" not in _command_line(child.pid)
+        finally:
+            child.kill()
+            child.wait()
+
+
+class TestRunnerReaping:
+    def test_a_live_process_that_belongs_to_another_user_counts_as_alive(self):
+        assert _alive(1)
+
+    def test_the_cleanup_signals_a_live_group_that_runs_the_workspace_stub_and_spares_any_other(
+            self, ws):
+        ours = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", str(ws.stub)],
+                                start_new_session=True)
+        stranger = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        try:
+            until(lambda: str(ws.stub) in _command_line(ours.pid))
+            _kill_runner_group(ws, stranger.pid)
+            _kill_runner_group(ws, ours.pid)
+            until(lambda: ours.poll() is not None, 10)
+            assert stranger.poll() is None
+        finally:
+            for proc in (ours, stranger):
+                proc.kill()
+                proc.wait()
+
+    def test_leaving_the_workspace_kills_a_held_runner_that_leads_its_own_group(
+            self, tmp_path, monkeypatch, capsys):
+        with _workspace(tmp_path, monkeypatch, capsys) as w:
+            w.set("hold")
+            w.started("c1")
+            until(lambda: w.count("case-started-c1"))
+            (pid,) = w.started_pids("c1")
+        try:
+            until(lambda: not _alive(pid), 10)
+        finally:
+            _kill_runner_group(w, pid)
+
+    def test_leaving_the_workspace_kills_a_held_runner_that_ignores_the_owner_lock(
+            self, tmp_path, monkeypatch, capsys):
+        with _workspace(tmp_path, monkeypatch, capsys) as w:
+            w.set("hold")
+            w.set("hold-ignores-owner")
+            w.started("c1")
+            until(lambda: w.count("case-started-c1"))
+            (pid,) = w.started_pids("c1")
+            assert _alive(pid)
+        try:
+            until(lambda: not _alive(pid), 10)
+        finally:
+            _kill_runner_group(w, pid)
+
+    def test_a_failing_test_body_still_kills_a_held_runner(self, tmp_path, monkeypatch, capsys):
+        pids = []
+        with pytest.raises(RuntimeError):
+            with _workspace(tmp_path, monkeypatch, capsys) as w:
+                w.set("hold")
+                w.started("c1")
+                until(lambda: w.count("case-started-c1"))
+                pids.extend(w.started_pids("c1"))
+                raise RuntimeError("the test body failed")
+        try:
+            until(lambda: not _alive(pids[0]), 10)
+        finally:
+            _kill_runner_group(w, pids[0])
+
+    def test_leaving_the_workspace_spares_a_live_unrelated_group_leader_whose_pid_a_dead_runner_left_behind(
+            self, tmp_path, monkeypatch, capsys):
+        stranger = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        try:
+            with _workspace(tmp_path, monkeypatch, capsys) as w:
+                (w.ctl / "case-started-c1").write_text(f"{stranger.pid}\n")
+            assert stranger.poll() is None
+        finally:
+            stranger.kill()
+            stranger.wait()
+
+    def test_leaving_the_workspace_spares_a_live_unrelated_group_leader_recorded_as_a_worker_pid(
+            self, tmp_path, monkeypatch, capsys):
+        stranger = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        try:
+            with _workspace(tmp_path, monkeypatch, capsys) as w:
+                request = w.eval_root / "local-strangerpid1"
+                request.mkdir(parents=True)
+                (request / "worker.pid").write_text(f"{stranger.pid}\n")
+            assert stranger.poll() is None
+        finally:
+            stranger.kill()
+            stranger.wait()
+
+    def test_leaving_the_workspace_spares_a_live_unrelated_process_recorded_as_the_held_runners_child(
+            self, tmp_path, monkeypatch, capsys):
+        stranger = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        try:
+            with _workspace(tmp_path, monkeypatch, capsys) as w:
+                (w.ctl / "child.pid").write_text(str(stranger.pid))
+            assert stranger.poll() is None
+        finally:
+            stranger.kill()
+            stranger.wait()
+
+    def test_leaving_the_workspace_kills_the_helper_a_finished_runner_left_behind(
+            self, tmp_path, monkeypatch, capsys):
+        with _workspace(tmp_path, monkeypatch, capsys) as w:
+            w.set("hold")
+            request_id = w.started("c1")
+            until(lambda: (w.ctl / "child.pid").exists())
+            child = int((w.ctl / "child.pid").read_text())
+            w.release()
+            rc, out, _ = w.wait(request_id)
+            assert rc == 0 and "case c1: pass" in out
+            assert _alive(child)
+        try:
+            until(lambda: not _alive(child), 10)
+        finally:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                if str(w.ctl) in _command_line(child):
+                    os.kill(child, signal.SIGKILL)
+
+    def test_leaving_the_workspace_kills_the_worker_it_started(self, tmp_path, monkeypatch, capsys):
+        with _workspace(tmp_path, monkeypatch, capsys) as w:
+            w.set("hold")
+            w.set("hold-ignores-owner")
+            request_id = w.started("c1")
+            until(lambda: w.count("case-started-c1"))
+            worker = w.worker_pid(request_id)
+            os.kill(worker, signal.SIGSTOP)
+            assert _alive(worker)
+        try:
+            assert not _alive(worker)
+        finally:
+            _kill_worker_group(worker, w.req(request_id))
+
+    def test_a_held_runner_exits_by_itself_when_its_owner_dies_without_teardown(
+            self, ws):
+        holder = subprocess.Popen(
+            [sys.executable, "-c",
+             "import fcntl, sys, time\n"
+             "f = open(sys.argv[1], 'a')\n"
+             "fcntl.flock(f, fcntl.LOCK_EX)\n"
+             "print('locked', flush=True)\n"
+             "time.sleep(300)\n", str(ws.ctl / OWNER_LOCK)],
+            stdout=subprocess.PIPE, text=True)
+        try:
+            ws.disown()
+            assert holder.stdout.readline().strip() == "locked"
+            ws.set("hold")
+            ws.started("c1")
+            until(lambda: ws.count("case-started-c1"))
+            (pid,) = ws.started_pids("c1")
+            assert _alive(pid)
+            holder.kill()
+            holder.wait()
+            until(lambda: not _alive(pid), 10)
+        finally:
+            holder.kill()
+            holder.wait()
+            holder.stdout.close()
 
 
 class TestStart:
@@ -934,7 +1308,7 @@ class TestInterruptedWorker:
         ws.set("hold")
         request_id = ws.started("c1")
         until(lambda: ws.count("case-started-c1") and (ws.ctl / "child.pid").exists())
-        runner_pid = int((ws.ctl / "case-started-c1").read_text().split()[0])
+        runner_pid = ws.started_pids("c1")[0]
         child_pid = int((ws.ctl / "child.pid").read_text())
         os.kill(ws.worker_pid(request_id), signal.SIGTERM)
         until(lambda: not _alive(runner_pid) and not _alive(child_pid))
@@ -943,22 +1317,9 @@ class TestInterruptedWorker:
 
 
 def shutil_which_dead_pid():
-    import subprocess
-
     p = subprocess.Popen([sys.executable, "-c", "pass"])
     p.wait()
     return p.pid
-
-
-def _alive(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    try:
-        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
-    except OSError:
-        return True
 
 
 class TestRequestInterface:
@@ -1251,8 +1612,6 @@ class TestPinnedShimEndToEnd:
         return resolve_shim_dir(env=env) / "portage-eval"
 
     def _run(self, shim, ws, *argv, marker=False):
-        import subprocess
-
         env = {"HOME": str(ws.home), "PATH": "/usr/bin:/bin"}
         if marker:
             env["SANDBOX_RUNTIME"] = "1"
@@ -1456,8 +1815,6 @@ GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 
 
 def _git(repo, *args):
-    import subprocess
-
     return subprocess.run(
         ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
          *args], cwd=repo, check=True, capture_output=True, text=True,
