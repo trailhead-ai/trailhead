@@ -2087,7 +2087,8 @@ def test_a_finding_decided_folded_gets_one_fix_dispatch_then_a_gate_then_one_re_
     action = drive_end(engine)
 
     seen = engine.phases.seen
-    assert seen[seen.index("correctness"):] == ["correctness", "security", "fix", "gate-fix", "recheck-correctness"]
+    assert seen[seen.index("correctness"):] == ["correctness", "security", "fix", "gate-fix", "recheck-correctness",
+                                              "recheck-security"]
     assert len(engine.briefs) == 1
     assert "Wrong value in feature" in engine.briefs[0] and "Missing guard in feature" in engine.briefs[0]
     assert (action["action"], action["step"]) == ("end", "flow-out")
@@ -2106,7 +2107,8 @@ def test_a_finding_decided_deferred_writes_the_spec_follow_up_entry_while_a_fold
     action = drive_end(engine)
 
     seen = engine.phases.seen
-    assert seen[seen.index("correctness"):] == ["correctness", "security", "fix", "gate-fix", "recheck-correctness"]
+    assert seen[seen.index("correctness"):] == ["correctness", "security", "fix", "gate-fix", "recheck-correctness",
+                                              "recheck-security"]
     assert "Wrong value in feature" in spec_text(lore).split("## Follow-ups", 1)[1]
     assert "Wrong value in feature" not in engine.briefs[0] and "Missing guard in feature" in engine.briefs[0]
     assert (action["action"], action["step"]) == ("end", "flow-out")
@@ -2150,6 +2152,33 @@ def test_a_security_or_important_finding_recommended_away_asks_even_beside_a_fin
     assert kept(engine, "round-check-result.json")["fields"]["needs-operator"] == [shown]
     assert "fix" not in engine.phases.seen and flagged["title"] not in spec_text(lore)
     assert not phase_lines(lore)["3"][0]
+
+
+def test_a_fix_that_changes_code_the_first_round_left_unaudited_gets_the_security_audit_in_the_re_review(
+        world, lore, tmp_path):
+    engine = finding_world(world, lore, tmp_path, work=(("docs/readme.txt", "plain words\n"),))
+    reviewed(engine, "correctness", "FIX_FIRST", finding(where=["docs/readme.txt:1"]))
+
+    action = drive_end(engine)
+
+    seen = engine.phases.seen
+    assert "security" not in seen[:seen.index("fix")]
+    assert seen[seen.index("fix"):] == ["fix", "gate-fix", "recheck-correctness", "recheck-security"]
+    assert "src/feature.py" in kept(engine, "security-brief.md")
+    assert (action["action"], action["step"]) == ("end", "flow-out")
+    assert phase_lines(lore)["4"][0]
+
+
+def test_a_fix_that_changes_only_documentation_after_a_clear_audit_dispatches_no_second_audit(
+        world, lore, tmp_path):
+    engine = finding_world(world, lore, tmp_path)
+    engine.phases.effects["fix"] = lambda repo, action: commit_file(repo, "docs/readme.txt", "better words\n")
+    reviewed(engine, "correctness", "FIX_FIRST", finding(where=["docs/readme.txt:1"]))
+
+    drive_end(engine)
+
+    assert "security" in engine.phases.seen
+    assert "recheck-security" not in engine.phases.seen and "recheck-correctness" in engine.phases.seen
 
 
 def test_a_finding_that_stands_after_the_one_re_review_asks_and_ticks_neither_phase(world, lore, tmp_path):

@@ -202,10 +202,11 @@ directory is a git work tree: a run is found through `--repo`, and the records t
     fix-gate-check    the gate-check for `gate-fix`: `green` moves the phase-boundary label to the gated head without a
                       tick, so a resume starts again at Phase 3; `stale` is an ask.
     recheck-prepare   the one re-review round: rewrites the correctness and security briefs for the post-fix HEAD and
-                      names the first reviewer to run again, only the reviewers that reported (`correctness`, or
-                      `security` when only the audit reported). recheck-security-prepare says `run` or `skip` for the
-                      audit. recheck-check settles Phases 3 and 4 when every re-run reviewer is clean and otherwise
-                      returns `findings` for an ask: it never decides a finding or dispatches a second fix.
+                      names the first reviewer to run again: the reviewers that reported, and the audit as well when the
+                      security trigger fires on the fix commits (`correctness`, or `security` when only the audit
+                      runs). recheck-security-prepare says `run` or `skip` for the audit. recheck-check settles Phases
+                      3 and 4 when every re-run reviewer is clean and otherwise returns `findings` for an ask: it never
+                      decides a finding or dispatches a second fix.
     flow-brief        writes `flow-out-brief.md` in the run directory for the flow-out worker (`flow-out-record`, role
                       execute-flow-out): the tasks built, the prover findings, the test-value outcome and kept rows, the
                       numbered Measurement rows, the covered criteria and the files and areas the diff touched. Outcomes
@@ -395,7 +396,7 @@ REASON_CODES = {
     "round-accept": ("phase-write-failed",),
     "fix-check": ("tree-dirty",),
     "fix-gate-check": ("phase-write-failed",),
-    "recheck-prepare": (),
+    "recheck-prepare": ("diff-failed",),
     "recheck-security-prepare": (),
     "recheck-check": ("phase-write-failed",),
     "flow-brief": ("end-phases-unfinished", "brief-write-failed"),
@@ -2293,9 +2294,17 @@ def _fix_check(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
 
 def _recheck_prepare(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
     st = _state(run)
-    head = _head(_target(run))
-    _write_briefs(run, name, _read(runner, name), st.get("security_reasons") or [], head, st["pre_fix"])
-    return ("correctness" if st["reported"]["correctness"] else "security"), {"head": [head]}
+    target = _target(run)
+    head = _head(target)
+    task = _read(runner, name)
+    fixed, failed = _security_trigger(target, st["pre_fix"], task.body)
+    if failed:
+        return _end_refused("diff-failed")
+    reasons = [*(st.get("security_reasons") or []), *(f"the fix commits: {w}" for w in fixed)]
+    reported = {**st["reported"], "security": st["reported"]["security"] or bool(fixed)}
+    _save(run, reported=reported, security_reasons=reasons)
+    _write_briefs(run, name, task, reasons, head, st["pre_fix"])
+    return ("correctness" if reported["correctness"] else "security"), {"head": [head]}
 
 
 def _recheck_security_prepare(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
