@@ -13,8 +13,9 @@ The settlement of a design change is one of: recommend (follow the recommendatio
 operator named), own-words (settle in the operator's words, which the decisions list then holds), accept-risk, dispute,
 leave (the operator said to leave it open), needs-reason (a pushback that gave no reason) and, for a design change the
 answer did not mention, nothing. recommend, option and own-words are the accepted ones: their edits are applied and
-shown. An option that is not the recommended one carries none of the change's edits: they are neither applied nor shown, and the
-decisions entry names the option taken. A design change with no settlement or a needs-reason one is open and blocks confirmation; leave does not.
+shown. An option that is not the recommended one carries none of the change's edits: they are neither applied nor
+shown, and the decisions entry names the option taken. A design change with no settlement or a needs-reason one is
+open and blocks confirmation; leave does not.
 
 The message shows, per design change, what was understood (with the operator's own words quoted) and, for each accepted
 design change, the exact before and after of every edit and the exact decisions entry it adds, each in full inside a
