@@ -2923,16 +2923,11 @@ def test_a_planted_secret_in_the_diff_stops_the_close_before_the_parent_goes_don
     assert status_of(lore, PLAN) == "in-progress" and not phase_lines(lore)["6"][0]
 
 
-def test_a_scan_that_cannot_read_the_history_is_not_a_clean_scan(world, lore, tmp_path, monkeypatch):
+def test_a_scan_that_cannot_read_the_history_is_not_a_clean_scan(world, lore, tmp_path):
     engine = flow_world(world, lore, tmp_path)
-    real = execute_steps._git
-
-    def failing(repo, args):
-        if args[:1] == ["log"]:
-            return subprocess.CompletedProcess(args, 128, "", "fatal: broken")
-        return real(repo, args)
-
-    monkeypatch.setattr(execute_steps, "_git", failing)
+    ref = Path(world.repo) / ".git" / "refs" / "remotes" / "origin" / PLAN
+    ref.parent.mkdir(parents=True, exist_ok=True)
+    ref.write_text("a" * 40 + "\n")
 
     action = drive_end(engine)
 
@@ -2981,42 +2976,43 @@ def test_a_finding_the_worker_did_not_classify_refuses_naming_it(world, lore, tm
     assert fields["reason-code"] == ["measurement-unclassified"] and "M1" in fields["remedy"][0]
 
 
-def stub_lessons_write(monkeypatch, replies):
-    seen = []
-    real = execute_steps._tv
-
-    def fake(argv, stdin="", lore=None):
-        if argv[:2] == ["lessons", "write"]:
-            seen.append({"argv": argv, "kept": Path(argv[argv.index("--kept") + 1]).read_text() if "--kept" in argv else None})
-            return replies[len(seen) - 1]
-        return real(argv, stdin, lore)
-
-    monkeypatch.setattr(execute_steps, "_tv", fake)
-    return seen
-
-
 FINDINGS_SECTION = "\n## Test-Value Findings\n\n"
 
 
-def test_the_test_value_properties_the_worker_kept_reach_lessons_write_as_the_kept_file(
-        world, lore, tmp_path, monkeypatch):
-    seen = stub_lessons_write(monkeypatch, [(0, "lessons-written: 1\n", "")])
-    kept_rows = [{"row": 1, "property": "Each seam keeps its own smoke."}]
-    engine = flow_world(world, lore, tmp_path, flow_doc(kept=kept_rows),
-                        body=BODY + "\n**Covers:** AC1\n" + FLOW_OPEN + FINDINGS_SECTION)
+KEPT_ROW = ("| tests/unit/test_a.py::test_one | reviewer | redundant | delete | high | kept | pins the retry behaviour |")
+FINDINGS_WITH_KEPT_ROW = (
+    "\n## Test-Value Findings\n\n| Test | Source | Category | Verdict | Confidence | Resolution | Reason |\n"
+    "|---|---|---|---|---|---|---|\n" + KEPT_ROW + "\n"
+    "| tests/unit/test_a.py::test_two | reviewer | redundant | delete | high | collapsed | same assertion |\n"
+    "| tests/unit/test_a.py::test_three | reviewer | redundant | delete | high | collapsed | same assertion |\n\n")
+
+
+def kept_world(world, lore, tmp_path, kept):
+    engine = flow_world(world, lore, tmp_path, flow_doc(kept=kept),
+                        body=BODY + "\n**Covers:** AC1\n" + FLOW_OPEN + FINDINGS_WITH_KEPT_ROW)
+    git(world.repo, "remote", "set-url", "origin", "git@github.com:acme/widgets.git")
+    return engine
+
+
+def kept_lessons(lore):
+    return [(argv, stdin) for argv, stdin in calls_of(lore, "record", "create")
+            if "craft/test-value-lesson=kept" in argv]
+
+
+def test_the_test_value_properties_the_worker_kept_become_a_kept_lesson(world, lore, tmp_path):
+    engine = kept_world(world, lore, tmp_path, [{"row": 1, "property": "Each seam keeps its own smoke."}])
 
     drive_end(engine)
 
-    assert len(seen) == 1 and json.loads(seen[0]["kept"]) == kept_rows
-    assert "test-value-written 1" in body_of(lore, PLAN)
-
-
-def test_a_kept_selection_lessons_write_refuses_is_retried_once_without_it(world, lore, tmp_path, monkeypatch):
-    seen = stub_lessons_write(monkeypatch, [(1, "", "reason-code: invalid-kept\n"), (0, "lessons-written: 2\n", "")])
-    engine = flow_world(world, lore, tmp_path, flow_doc(kept=[{"row": 7, "property": "Each seam keeps a smoke."}]),
-                        body=BODY + "\n**Covers:** AC1\n" + FLOW_OPEN + FINDINGS_SECTION)
-
-    drive_end(engine)
-
-    assert [s["kept"] is None for s in seen] == [False, True]
+    (_, body), = kept_lessons(lore)
+    assert "Each seam keeps its own smoke." in body
     assert "test-value-written 2" in body_of(lore, PLAN)
+
+
+def test_a_kept_selection_lessons_write_refuses_is_retried_once_without_it(world, lore, tmp_path):
+    engine = kept_world(world, lore, tmp_path, [{"row": 7, "property": "Each seam keeps a smoke."}])
+
+    drive_end(engine)
+
+    assert kept_lessons(lore) == []
+    assert "test-value-written 1" in body_of(lore, PLAN)
