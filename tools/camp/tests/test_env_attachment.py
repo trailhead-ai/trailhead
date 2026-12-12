@@ -1152,7 +1152,8 @@ def test_the_relay_gets_a_scratch_environment_and_imports_camp_only_from_its_own
     assert seen["env"]["PYTHONHOME"] == f"{sys.base_prefix}:{sys.base_exec_prefix}"
     assert seen["env"]["HOME"] == os.environ["HOME"]
     assert not {"PYTHONSTARTUP", "CAMP_TEST_SECRET_TOKEN", "GITHUB_TOKEN", "CAMP_ENV_TAG_NAMESPACE"} & set(seen["env"])
-    allowed = {"PYTHONPATH", "PYTHONSAFEPATH", "PYTHONHOME", "PATH", "HOME", "LC_CTYPE", "PYTHONNOUSERSITE"}
+    allowed = {"PYTHONPATH", "PYTHONSAFEPATH", "PYTHONHOME", "PATH", "HOME", "LC_CTYPE", "PYTHONNOUSERSITE",
+               "__CF_USER_TEXT_ENCODING"}  # macOS adds it when it execs the interpreter
     assert set(seen["env"]) <= allowed
 
 
