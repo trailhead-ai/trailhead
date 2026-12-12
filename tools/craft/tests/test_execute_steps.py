@@ -501,6 +501,28 @@ def test_a_base_that_does_not_resolve_stops_with_its_own_reason_code(world, lore
     assert pre.fields["repo"] == ["repo base-unresolvable"]
 
 
+def test_a_base_that_starts_with_a_dash_is_refused_before_any_git_command_could_read_it_as_an_option(world, lore):
+    plan(lore)
+    world.open()
+
+    code, out, err = world.run_step("preflight", PLAN, extra=("--base=--orphan",))
+
+    assert code != 0 and "reason-code: invalid-base" in err, (out, err)
+
+
+def test_a_checked_out_branch_that_starts_with_a_dash_is_refused_as_an_invalid_ref(world, lore, tmp_path):
+    plan(lore)
+    with_origin(tmp_path, world.repo)
+    git(world.repo, "update-ref", "refs/heads/-dash", "HEAD")
+    git(world.repo, "symbolic-ref", "HEAD", "refs/heads/-dash")
+    world.open()
+
+    rc, pre, err = world.preflight()
+
+    assert (rc, pre.last) == (0, {"outcome": "refused"}), err
+    assert pre.fields["reason-code"] == ["invalid-ref"]
+
+
 def test_a_branch_name_outside_the_safe_shape_is_refused_and_never_substituted(world, lore, tmp_path):
     plan(lore)
     with_origin(tmp_path, world.repo)

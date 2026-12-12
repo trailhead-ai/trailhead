@@ -411,7 +411,7 @@ REASON_CODES = {
 RESULT_FILES = {step: f"{step}-result.json" for step in OUTCOMES}
 DESIGN_LABEL = "craft/design-doc"
 DEFAULT_BASE = "origin/main"
-SAFE_REF = re.compile(r"^[A-Za-z0-9._/-]+$")
+SAFE_REF = re.compile(r"^[A-Za-z0-9._/][A-Za-z0-9._/-]*$")
 SAFE_MEMBER = re.compile(r"^[A-Za-z0-9._-]+$")
 TARGET_STEP = "target"
 EXECUTOR_LESSON_QUERY = "kind:lesson label.craft.dispatch-lesson:executor"
@@ -915,7 +915,7 @@ def _cut(target: Repo, name: str, base: str, doc: str | None) -> tuple[Cut | Non
                     "onto the task branch; split it by hand, then run execute again")
     prev_sha = _git(path, ["rev-parse", "HEAD"]).stdout.strip()
     cut = Cut(target, name, prev, prev_sha)
-    made = _git(path, ["switch", "-c", name, base])
+    made = _git(path, ["switch", "-c", name, "--", base])
     if made.returncode != 0:
         return None, _claim_refused("cut-failed", f"{CLAIM_REMEDIES['cut-failed']} ({_git_said(made)})")
     if picks:
@@ -1680,7 +1680,7 @@ def _end_begin(runner, run: slice_steps.Run, name: str, base_arg: str | None) ->
     base = (BASE_LINE.search(read.body) or [None, None])[1]
     if base is None:
         ref = (_stored(run, "claim").get("base") or [base_arg or DEFAULT_BASE])[0]
-        found = _git(target, ["merge-base", "HEAD", ref]) if SAFE_REF.fullmatch(ref) else None
+        found = _git(target, ["merge-base", "--", "HEAD", ref]) if SAFE_REF.fullmatch(ref) else None
         if found is None or found.returncode != 0 or not FULL_SHA.fullmatch(found.stdout.strip()):
             return _end_refused("base-unresolvable")
         base = found.stdout.strip()
