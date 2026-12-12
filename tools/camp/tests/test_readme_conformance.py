@@ -641,6 +641,7 @@ def test_the_creation_flag_comparison_goes_red_when_the_readme_list_and_declarat
     assert _readme_forwarded_creation_flags(extra) == declared | {"--bogus"}
 
 
+@pytest.mark.needs_process_table
 def test_every_documented_teardown_host_form_hands_the_far_side_an_argv_its_parsers_accept(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:

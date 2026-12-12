@@ -545,6 +545,7 @@ class TestInstalledShimOnItsOwnState:
             on_start=on_start,
         )
 
+    @pytest.mark.needs_unix_socket
     def test_a_credential_planted_as_a_link_under_a_folder_the_session_names_is_never_read(
         self, trusted_checkout, tmp_path, request
     ):
@@ -579,6 +580,7 @@ class TestInstalledShimOnItsOwnState:
 
         assert [q.headers["authorization"] for q in tokens] == [basic_auth(CLIENT_ID, CLIENT_SECRET)]
 
+    @pytest.mark.needs_unix_socket
     def test_a_session_with_no_credential_registers_on_demand_through_the_installed_shim_with_a_scrubbed_env(
         self, trusted_checkout, tmp_path, request
     ):

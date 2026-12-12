@@ -121,6 +121,15 @@ an unmarked test stays in the default run. Keep one wiring smoke per seam unmark
 in-process lore runner's contract test. Tests are re-homed to a tier, never deleted for being
 slow.
 
+**Tests that need a host capability.** A test whose subject needs an operation the Claude Code
+sandbox forbids carries `@pytest.mark.needs_unix_socket` (binds a Unix-domain socket),
+`needs_process_table` (reads processes it did not start) or `needs_tmux` (starts a real tmux server).
+`host_capability_gate.py` probes each capability once per run by attempting it, and a run on a host
+that denies one deselects (never skips) those tests and says so in the closing line
+`left out by the sandbox: <capability> (<n> tests) ...`. A green sandboxed run therefore does not cover them: run
+the suite from a host terminal, outside the sandbox, before calling work done. Mark a test only when its
+failure root cause is the denied operation; CI is never sandboxed and runs them all.
+
 **What gates merge.** `main` has no branch protection or ruleset, so a pull request merges
 when every job of the `tests` workflow is green. Each tier is a job of that workflow
 (`pytest-tiers`), beside the default job, which CI splits by area into parallel jobs

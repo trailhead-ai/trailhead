@@ -496,6 +496,7 @@ def test_a_socket_probe_with_nothing_to_reach_exits_nonzero_and_reports_no_http_
     assert re.findall(r"http=(\d+)", done.stdout + done.stderr) == ["000"], done.stdout + done.stderr
 
 
+@pytest.mark.needs_unix_socket
 def test_a_socket_probe_reports_the_status_and_body_the_gateway_answers(tmp_path):
     """Needs a unix socket, so like every socket test it runs from a host terminal, not a sandboxed session."""
     state = Path(tempfile.mkdtemp(prefix="gw-probe-"))

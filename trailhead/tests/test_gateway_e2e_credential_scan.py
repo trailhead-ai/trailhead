@@ -25,6 +25,7 @@ from ._gateway_e2e_support import (
     process_arguments,
     secrets_in_text,
 )
+import pytest
 
 SECRET = "client-secret-PLANTED-3e91"
 TOKEN = "access-token-PLANTED-77ab"
@@ -93,6 +94,7 @@ class _Origin(BaseHTTPRequestHandler):
         pass
 
 
+@pytest.mark.needs_unix_socket
 def test_the_token_recorder_relays_a_request_and_learns_the_tokens_both_ways(monkeypatch):
     state = short_state_dir()
     monkeypatch.setenv("OUTPOST_STATE_DIR", str(state))

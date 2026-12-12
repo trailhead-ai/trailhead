@@ -79,6 +79,7 @@ def _run(launcher, tmp_path, state, argv=("run", "list"), *, seed=True, extra_en
     )
 
 
+@pytest.mark.needs_unix_socket
 class TestRunList:
     def test_prints_the_stub_s_runs_as_a_table(self, launcher, tmp_path, state):
         with StubOutpost(state, workspace="trailhead/ws", runs=RUNS):
@@ -144,6 +145,7 @@ class TestFailurePaths:
         assert r.proc.stdout == ""
         assert r.proc.stderr.splitlines() == [text]
 
+    @pytest.mark.needs_unix_socket
     def test_no_harness_ancestor_says_it_is_running_in_the_sandbox(self, tmp_path, state):
         import subprocess
         import sys
@@ -160,6 +162,7 @@ class TestFailurePaths:
         assert proc.stdout == ""
         assert proc.stderr.strip() == SANDBOX_LINE
 
+    @pytest.mark.needs_unix_socket
     @pytest.mark.skipif(os.geteuid() == 0, reason="root reads mode-000 files")
     def test_unreadable_credential_file_says_it_is_running_in_the_sandbox(self, launcher, tmp_path, state):
         def seed(key):
@@ -170,6 +173,7 @@ class TestFailurePaths:
             assert stub.requests == []
         self._fails_with(r, SANDBOX_LINE)
 
+    @pytest.mark.needs_unix_socket
     def test_a_credential_file_that_is_a_symlink_is_refused_naming_it_and_no_request_is_sent(
         self, launcher, tmp_path, state
     ):
@@ -191,6 +195,7 @@ class TestFailurePaths:
         (line,) = r.proc.stderr.splitlines()
         assert str(links[0]) in line and "symbolic link" in line
 
+    @pytest.mark.needs_unix_socket
     @pytest.mark.parametrize("mode", [0o644, 0o640, 0o660, 0o400, 0o700])
     def test_a_credential_file_whose_mode_is_not_0600_is_refused_naming_it_and_no_request_is_sent(
         self, launcher, tmp_path, state, mode
@@ -208,6 +213,7 @@ class TestFailurePaths:
         (line,) = r.proc.stderr.splitlines()
         assert str(paths[0]) in line and f"mode {mode:04o}" in line and "0600" in line
 
+    @pytest.mark.needs_unix_socket
     def test_a_credential_file_that_is_not_a_regular_file_is_refused_and_no_request_is_sent(
         self, launcher, tmp_path, state
     ):
@@ -236,30 +242,35 @@ class TestFailurePaths:
         monkeypatch.setenv("OUTPOST_STATE_DIR", str(state))
         assert command._read_credential("k1") == ("the-id", "the-secret")
 
+    @pytest.mark.needs_unix_socket
     def test_credential_missing_refusal_is_named_by_its_reason_code(self, launcher, tmp_path, state):
         body = {"reason": "credential_missing", "message": "No credential was presented."}
         with StubOutpost(state, runs_reply=(401, body)):
             r = _run(launcher, tmp_path, state)
         self._fails_with(r, "outpost-gateway: credential_missing: No credential was presented.")
 
+    @pytest.mark.needs_unix_socket
     def test_credential_unrecognised_refusal_is_named_by_its_reason_code(self, launcher, tmp_path, state):
         body = {"reason": "credential_unrecognised", "message": "The token is not recognised."}
         with StubOutpost(state, runs_reply=(401, body)):
             r = _run(launcher, tmp_path, state)
         self._fails_with(r, "outpost-gateway: credential_unrecognised: The token is not recognised.")
 
+    @pytest.mark.needs_unix_socket
     def test_403_refusal_is_named_by_its_reason_code(self, launcher, tmp_path, state):
         body = {"reason": "workspace_missing", "message": "No workspace.", "kind": "operator"}
         with StubOutpost(state, runs_reply=(403, body)):
             r = _run(launcher, tmp_path, state)
         self._fails_with(r, "outpost-gateway: workspace_missing: No workspace.")
 
+    @pytest.mark.needs_unix_socket
     def test_token_exchange_refusal_is_named_by_its_error_code(self, launcher, tmp_path, state):
         with StubOutpost(state, client_secret="not-the-seeded-secret") as stub:
             r = _run(launcher, tmp_path, state)
             assert [q.path for q in stub.requests] == ["/broker/token"]
         self._fails_with(r, "outpost-gateway: Outpost refused the credential: invalid_client")
 
+    @pytest.mark.needs_unix_socket
     def test_token_exchange_refusal_prints_the_reason_code_and_its_next_step(self, launcher, tmp_path, state):
         refusal = {
             "error": "invalid_client",
@@ -297,6 +308,7 @@ class TestHygiene:
         ),
     }
 
+    @pytest.mark.needs_unix_socket
     @pytest.mark.parametrize("name", sorted(SCENARIOS))
     def test_secret_and_token_never_appear_in_output_or_environment(self, name, launcher, tmp_path, state):
         spec = dict(self.SCENARIOS[name])
@@ -325,6 +337,7 @@ class TestHygiene:
             assert all(secret not in k for k in r.env_after)
         assert "AssertionError" not in r.proc.stderr, "the command started a subprocess"
 
+    @pytest.mark.needs_unix_socket
     def test_a_reply_of_the_wrong_shape_is_reported_as_unreadable(self, launcher, tmp_path, state):
         with StubOutpost(state, runs_reply=(200, {"workspace": 7, "runs": "x"})):
             r = _run(launcher, tmp_path, state)
@@ -332,6 +345,7 @@ class TestHygiene:
         assert r.proc.stderr.strip() == "outpost-gateway: Outpost answered with a reply this command cannot read"
 
 
+@pytest.mark.needs_unix_socket
 class TestRedirects:
     CANNOT_READ = "outpost-gateway: Outpost answered with a reply this command cannot read"
 
@@ -353,6 +367,7 @@ class TestRedirects:
             assert secret not in r.proc.stderr
 
 
+@pytest.mark.needs_unix_socket
 class TestIgnoresCallerInput:
     def _decoy(self, state, key):
         write_credential(state, key, client_id="decoy-id", client_secret="decoy-secret")
@@ -583,6 +598,7 @@ def uploaded(stub):
 
 
 class TestRunStart:
+    @pytest.mark.needs_unix_socket
     def test_upload_holds_the_working_tree_and_only_it(self, cli, repo):
         with StubOutpost() as stub:
             rc, _, err = cli("run", "start", "build", cwd=repo)
@@ -597,6 +613,7 @@ class TestRunStart:
         assert not any(n.startswith("nested") for n in names)
         assert not any(n.startswith(".git/") for n in names)
 
+    @pytest.mark.needs_unix_socket
     def test_a_symlink_is_sent_as_a_link_with_no_content(self, cli, repo):
         with StubOutpost() as stub:
             cli("run", "start", "build", cwd=repo)
@@ -605,6 +622,7 @@ class TestRunStart:
         assert member.linkname == "/etc/passwd"
         assert member.size == 0
 
+    @pytest.mark.needs_unix_socket
     def test_the_user_exec_bit_is_kept(self, cli, repo):
         with StubOutpost() as stub:
             cli("run", "start", "build", cwd=repo)
@@ -612,6 +630,7 @@ class TestRunStart:
         assert tar.getmember("script.sh").mode & 0o100
         assert not tar.getmember("tracked.txt").mode & 0o100
 
+    @pytest.mark.needs_unix_socket
     def test_from_a_subfolder_the_upload_is_rooted_at_the_top_level(self, cli, repo):
         with StubOutpost() as stub:
             rc, _, err = cli("run", "start", "build", cwd=repo / "sub")
@@ -619,6 +638,7 @@ class TestRunStart:
         assert rc == 0, err
         assert {"tracked.txt", "sub/inner.txt", WORKFLOW} <= names
 
+    @pytest.mark.needs_unix_socket
     def test_a_top_level_that_is_a_symlink_out_of_the_workspace_is_refused_before_anything_is_sent(
         self, cli, workspace, tmp_path, hermetic_git_env
     ):
@@ -636,6 +656,7 @@ class TestRunStart:
         assert out == ""
         assert err == "outpost-gateway: the working tree is not inside this session's workspace; nothing was uploaded\n"
 
+    @pytest.mark.needs_unix_socket
     def test_a_workspace_whose_name_is_a_prefix_of_the_trees_workspace_does_not_contain_it(
         self, cli, workspace, tmp_path, hermetic_git_env
     ):
@@ -652,6 +673,7 @@ class TestRunStart:
         assert rc == 2
         assert "not inside this session's workspace" in err
 
+    @pytest.mark.needs_unix_socket
     def test_a_tree_in_the_workspace_reached_through_a_symlink_from_elsewhere_is_uploaded(
         self, cli, repo, tmp_path
     ):
@@ -663,6 +685,7 @@ class TestRunStart:
         assert rc == 0, err
         assert "tracked.txt" in names
 
+    @pytest.mark.needs_unix_socket
     def test_a_workspace_that_is_itself_the_repository_is_uploaded(self, cli, workspace, hermetic_git_env):
         (workspace / ".github" / "workflows").mkdir(parents=True)
         (workspace / WORKFLOW).write_text(CI_YML)
@@ -673,6 +696,7 @@ class TestRunStart:
         assert rc == 0, err
         assert WORKFLOW in names
 
+    @pytest.mark.needs_unix_socket
     def test_a_harness_that_is_in_no_camp_workspace_is_told_so_and_nothing_is_sent(
         self, cli, repo, harness_folder, tmp_path
     ):
@@ -683,6 +707,7 @@ class TestRunStart:
         assert rc == 2
         assert err == f"outpost-gateway: {register.NO_GATEWAY_OUTSIDE_WORKSPACE}\n"
 
+    @pytest.mark.needs_unix_socket
     def test_a_process_with_no_harness_is_told_it_is_in_the_sandbox_and_nothing_is_sent(
         self, cli, repo, harness_folder
     ):
@@ -693,6 +718,7 @@ class TestRunStart:
         assert rc == 2
         assert err == f"{command.SANDBOXED}\n"
 
+    @pytest.mark.needs_unix_socket
     def test_outside_a_git_work_tree_it_is_refused_before_anything_is_sent(self, cli, tmp_path):
         bare = tmp_path / "plain"
         bare.mkdir()
@@ -703,6 +729,7 @@ class TestRunStart:
         assert out == ""
         assert err == "outpost-gateway: this folder is not inside a git work tree\n"
 
+    @pytest.mark.needs_unix_socket
     def test_prints_only_the_id_and_returns_without_following_the_run(self, cli, repo):
         with StubOutpost() as stub:
             rc, out, err = cli("run", "start", "build", cwd=repo)
@@ -711,6 +738,7 @@ class TestRunStart:
         assert out == "7\n"
         assert paths == ["/broker/token", "/gateway/runs"]
 
+    @pytest.mark.needs_unix_socket
     def test_the_request_names_the_workflow_and_job_and_carries_the_bearer_token(self, cli, repo):
         with StubOutpost(token="t-123") as stub:
             cli("run", "start", "test", cwd=repo)
@@ -719,6 +747,7 @@ class TestRunStart:
         assert post.headers["authorization"] == "Bearer t-123"
         assert post.headers["content-length"] == str(len(post.raw))
 
+    @pytest.mark.needs_unix_socket
     def test_the_matrix_combination_chosen_goes_to_stderr(self, cli, repo):
         reply = (202, {"id": 9, "state": "queued", "matrix": {"os": "linux", "node": "20"}, "not_run": 0})
         with StubOutpost(start_reply=reply):
@@ -726,23 +755,27 @@ class TestRunStart:
         assert (rc, out) == (0, "9\n")
         assert err == "outpost-gateway: matrix combination: os=linux, node=20\n"
 
+    @pytest.mark.needs_unix_socket
     def test_other_combinations_not_run_are_counted_on_stderr(self, cli, repo):
         reply = (202, {"id": 9, "state": "queued", "matrix": {"os": "linux"}, "not_run": 3})
         with StubOutpost(start_reply=reply):
             _, _, err = cli("run", "start", "build", cwd=repo)
         assert "3 other matrix combinations not run" in err
 
+    @pytest.mark.needs_unix_socket
     def test_a_single_other_combination_is_still_reported(self, cli, repo):
         reply = (202, {"id": 9, "state": "queued", "matrix": {"os": "linux"}, "not_run": 1})
         with StubOutpost(start_reply=reply):
             _, _, err = cli("run", "start", "build", cwd=repo)
         assert "1 other matrix combinations not run" in err
 
+    @pytest.mark.needs_unix_socket
     def test_no_note_without_a_matrix(self, cli, repo):
         with StubOutpost():
             _, _, err = cli("run", "start", "build", cwd=repo)
         assert err == ""
 
+    @pytest.mark.needs_unix_socket
     def test_the_only_workflow_defining_the_job_is_the_default(self, cli, repo):
         (repo / ".github" / "workflows" / "lint.yaml").write_text(LINT_YML)
         with StubOutpost() as stub:
@@ -750,6 +783,7 @@ class TestRunStart:
             post = start_request(stub)
         assert "workflow=.github%2Fworkflows%2Flint.yaml&job=lint" in post.path
 
+    @pytest.mark.needs_unix_socket
     def test_several_workflows_defining_the_job_are_refused(self, cli, repo):
         (repo / ".github" / "workflows" / "lint.yml").write_text(LINT_YML.replace("lint:", "build:"))
         with StubOutpost() as stub:
@@ -760,6 +794,7 @@ class TestRunStart:
         assert ".github/workflows/ci.yml" in err and ".github/workflows/lint.yml" in err
         assert "--workflow" in err
 
+    @pytest.mark.needs_unix_socket
     def test_no_workflow_defining_the_job_is_refused(self, cli, repo):
         with StubOutpost() as stub:
             rc, _, err = cli("run", "start", "deploy", cwd=repo)
@@ -767,6 +802,7 @@ class TestRunStart:
         assert rc == 2
         assert "no workflow under .github/workflows/ defines job deploy" in err
 
+    @pytest.mark.needs_unix_socket
     def test_an_explicit_workflow_is_sent_as_given(self, cli, repo):
         (repo / ".github" / "workflows" / "lint.yml").write_text(LINT_YML.replace("lint:", "build:"))
         with StubOutpost() as stub:
@@ -775,6 +811,7 @@ class TestRunStart:
         assert rc == 0, err
         assert "workflow=.github%2Fworkflows%2Flint.yml" in post.path
 
+    @pytest.mark.needs_unix_socket
     @pytest.mark.parametrize(
         "status, body",
         [
@@ -790,6 +827,7 @@ class TestRunStart:
         assert out == ""
         assert err == f"outpost-gateway: {body['reason']}: {body['message']}\n"
 
+    @pytest.mark.needs_unix_socket
     def test_a_start_reply_without_an_integer_id_is_refused(self, cli, repo):
         with StubOutpost(start_reply=(202, {"id": "7; rm", "state": "queued"})):
             rc, out, err = cli("run", "start", "build", cwd=repo)
@@ -801,6 +839,7 @@ class TestRunStart:
         assert rc == 2
         assert f"Outpost is unreachable at {gateway_socket_path(state)}" in err
 
+    @pytest.mark.needs_unix_socket
     def test_a_scratch_folder_reached_through_a_symlink_is_refused_before_anything_is_sent(
         self, cli, repo, scratch_home, tmp_path
     ):
@@ -813,6 +852,7 @@ class TestRunStart:
         assert (rc, out) == (2, "")
         assert len(err.splitlines()) == 1 and "symlink" in err
 
+    @pytest.mark.needs_unix_socket
     def test_the_session_s_git_config_does_not_shape_the_upload(self, cli, repo, tmp_path):
         excludes = tmp_path / "excludes"
         excludes.write_text("untracked.txt\n")
@@ -830,6 +870,7 @@ class TestRunWatch:
     def _watch(self, cli, stub, *flags):
         return cli("run", "watch", "7", *flags)
 
+    @pytest.mark.needs_unix_socket
     def test_a_completed_run_replays_its_whole_log(self, cli):
         with StubOutpost(view=view(), log_steps=self.LOG) as stub:
             rc, out, err = self._watch(cli, stub)
@@ -838,6 +879,7 @@ class TestRunWatch:
         assert follow.path == "/gateway/runs/7/log?follow=1"
         assert follow.headers["authorization"] == f"Bearer {TOKEN}"
 
+    @pytest.mark.needs_unix_socket
     def test_lines_are_printed_as_the_stream_delivers_them(self, cli, monkeypatch):
         first_printed = threading.Event()
 
@@ -855,6 +897,7 @@ class TestRunWatch:
         assert rc == 0
         assert tap.getvalue() == "first line\nsecond line\n"
 
+    @pytest.mark.needs_unix_socket
     @pytest.mark.parametrize(
         "name, stub_kwargs, code, stderr_has",
         [
@@ -880,16 +923,19 @@ class TestRunWatch:
         assert rc == 2
         assert "Outpost is unreachable" in err
 
+    @pytest.mark.needs_unix_socket
     def test_without_the_flag_a_failed_run_still_exits_0_once_complete(self, cli):
         with StubOutpost(view=view(result="failure", exit_code=1), log_steps=self.LOG) as stub:
             rc, _, _ = self._watch(cli, stub)
         assert rc == 0
 
+    @pytest.mark.needs_unix_socket
     def test_without_the_flag_a_dropped_stream_exits_2(self, cli):
         with StubOutpost(view=view(state="in_progress", result=None), log_steps=self.LOG) as stub:
             rc, _, _ = self._watch(cli, stub)
         assert rc == 2
 
+    @pytest.mark.needs_unix_socket
     @pytest.mark.parametrize(
         "bad",
         [dict(state="finished", result=None), dict(result="passed"), dict(result=None), dict(reason=5)],
@@ -901,6 +947,7 @@ class TestRunWatch:
         assert rc == 2
         assert "cannot read" in err
 
+    @pytest.mark.needs_unix_socket
     def test_an_unknown_run_prints_no_run_in_this_workspace(self, cli):
         with StubOutpost(view_reply=NOT_FOUND) as stub:
             stub.log_steps = []
@@ -908,6 +955,7 @@ class TestRunWatch:
         assert (rc, out) == (2, "")
         assert err == "outpost-gateway: no run 99 in this workspace\n"
 
+    @pytest.mark.needs_unix_socket
     @pytest.mark.parametrize("flags", [("--exit-status",), ()], ids=["with-flag", "without-flag"])
     def test_a_connection_cut_mid_chunk_is_a_dropped_stream(self, flags, cli):
         with StubOutpost(view=view(), log_steps=["one\n", Cut()], log_chunked=True) as stub:
@@ -916,6 +964,7 @@ class TestRunWatch:
         assert out == "one\n"
         assert "was dropped" in err
 
+    @pytest.mark.needs_unix_socket
     def test_a_quiet_running_job_is_followed_without_repeating_output(self, cli, monkeypatch):
         monkeypatch.setattr(outpost_http, "IDLE_TIMEOUT_SECONDS", 0.3)
         running = view(state="in_progress", result=None, exit_code=None)
@@ -929,6 +978,7 @@ class TestRunWatch:
         assert rc == 1, err
         assert len(follows) == 2
 
+    @pytest.mark.needs_unix_socket
     def test_a_quiet_stream_whose_view_cannot_be_read_exits_2(self, cli, monkeypatch):
         monkeypatch.setattr(outpost_http, "IDLE_TIMEOUT_SECONDS", 0.3)
         refused = (500, {"reason": "boom", "message": "no"})
@@ -936,6 +986,7 @@ class TestRunWatch:
             rc, out, _ = self._watch(cli, stub, "--exit-status")
         assert (rc, out) == (2, "one\n")
 
+    @pytest.mark.needs_unix_socket
     def test_a_quiet_stream_of_a_completed_run_is_not_reopened(self, cli, monkeypatch):
         monkeypatch.setattr(outpost_http, "IDLE_TIMEOUT_SECONDS", 0.3)
         with StubOutpost(
@@ -946,12 +997,14 @@ class TestRunWatch:
         assert (rc, out) == (1, "one\n")
         assert len(follows) == 1
 
+    @pytest.mark.needs_unix_socket
     def test_a_non_numeric_id_is_a_usage_error(self, cli):
         with StubOutpost(), pytest.raises(SystemExit) as stop:
             cli("run", "watch", "abc")
         assert stop.value.code == 2
 
 
+@pytest.mark.needs_unix_socket
 class TestRunView:
     def test_a_cancelled_run_is_shown(self, cli):
         with StubOutpost(view=view(result="cancelled", exit_code=None)):
@@ -1017,6 +1070,7 @@ class TestRunView:
         assert "cannot read" in err
 
 
+@pytest.mark.needs_unix_socket
 class TestRunWatchCancelled:
     CANCELLED = "outpost-gateway: run 7 was cancelled\n"
 
@@ -1064,6 +1118,7 @@ class TestRunWatchCancelled:
         assert named and int(named.group(1)) == rc
 
 
+@pytest.mark.needs_unix_socket
 class TestRunViewLog:
     def _log(self, cli, stub):
         return cli("run", "view", "7", "--log")
@@ -1138,6 +1193,7 @@ class TestRunCancel:
     def _cancel(self, cli, stub):
         return cli("run", "cancel", "7")
 
+    @pytest.mark.needs_unix_socket
     def test_a_queued_run_completes_cancelled_at_once(self, cli):
         with StubOutpost() as stub:
             rc, out, err = self._cancel(cli, stub)
@@ -1152,12 +1208,14 @@ class TestRunCancel:
             "cancel requested; run 7 will complete as cancelled",
         ]
 
+    @pytest.mark.needs_unix_socket
     def test_a_cancel_the_route_answers_late_is_still_a_success(self, cli):
         with StubOutpost(cancel_delay=3.5) as stub:
             rc, out, err = self._cancel(cli, stub)
         assert rc == 0, err
         assert "cancel requested; run 7 will complete as cancelled" in out
 
+    @pytest.mark.needs_unix_socket
     def test_a_running_run_is_still_in_progress_with_no_result_yet(self, cli):
         with StubOutpost(cancel_reply=(202, {"id": 7, "state": "in_progress", "result": None})) as stub:
             rc, out, _ = self._cancel(cli, stub)
@@ -1165,6 +1223,7 @@ class TestRunCancel:
         assert out.splitlines()[1:3] == ["state:    in_progress", "result:   -"]
         assert "will complete as cancelled" in out
 
+    @pytest.mark.needs_unix_socket
     @pytest.mark.parametrize(
         "reply, shown",
         [
@@ -1198,6 +1257,7 @@ class TestRunCancel:
         assert (rc, out) == (2, "")
         assert err == f"outpost-gateway: {shown}\n"
 
+    @pytest.mark.needs_unix_socket
     @pytest.mark.parametrize(
         "body",
         [
@@ -1219,12 +1279,14 @@ class TestRunCancel:
         assert rc == 2
         assert "Outpost is unreachable" in err
 
+    @pytest.mark.needs_unix_socket
     def test_a_non_numeric_id_is_a_usage_error(self, cli):
         with StubOutpost(), pytest.raises(SystemExit) as stop:
             cli("run", "cancel", "abc")
         assert stop.value.code == 2
 
 
+@pytest.mark.needs_unix_socket
 class TestRunListRefusals:
     def test_a_state_outside_the_known_values_is_refused_not_listed(self, cli):
         bad = [{**RUNS[1], "state": "finished"}]
@@ -1256,6 +1318,7 @@ class TestRunListRefusals:
         assert (rc, err) == (2, "outpost-gateway: runs_not_configured: runs are not configured on this host\n")
 
 
+@pytest.mark.needs_unix_socket
 class TestHygieneAcrossVerbs:
     @pytest.mark.parametrize(
         "argv, stub_kwargs",
@@ -1295,6 +1358,7 @@ class TestHygieneAcrossVerbs:
 class TestRegistersOnDemand:
     LIST = ("run", "list")
 
+    @pytest.mark.needs_unix_socket
     def test_a_session_with_no_credential_registers_itself_then_makes_the_call(self, unregistered, state):
         with StubOutpost(state, runs=RUNS, on_register=lambda key: write_credential(state, key)) as stub:
             rc, out, err = unregistered(*self.LIST)
@@ -1307,6 +1371,7 @@ class TestRegistersOnDemand:
         assert json.loads(registered.body) == {"pid": HARNESS[0], "start_time": HARNESS[1]}
         assert registered.headers["authorization"] == "Bearer registration-authority-SEEDED-7d4e"
 
+    @pytest.mark.needs_unix_socket
     def test_a_malformed_credential_file_is_registered_over(self, unregistered, state):
         def rewrite(key):
             write_credential(state, key)
@@ -1316,6 +1381,7 @@ class TestRegistersOnDemand:
             rc, out, err = unregistered(*self.LIST)
         assert rc == 0, err
 
+    @pytest.mark.needs_unix_socket
     def test_a_session_that_already_has_a_credential_does_not_register_again(self, unregistered, state):
         write_credential(state, HARNESS_KEY)
         with StubOutpost(state, runs=RUNS) as stub:
@@ -1324,6 +1390,7 @@ class TestRegistersOnDemand:
         assert rc == 0, err
         assert paths == ["/broker/token", "/gateway/runs"]
 
+    @pytest.mark.needs_unix_socket
     @pytest.mark.parametrize(
         "status, reason",
         [
@@ -1345,6 +1412,7 @@ class TestRegistersOnDemand:
         assert err == f"outpost-gateway: this session is not registered: {reason}: {message}\n"
         assert paths == ["/gateway/sessions"]
 
+    @pytest.mark.needs_unix_socket
     def test_a_reason_and_next_step_carrying_control_characters_are_printed_cleaned(self, unregistered):
         body = {"reason": "process_mismatch", "message": "Try\x1b[2J again\x07\x9b."}
         with StubOutpost(register_reply=(409, body)):
@@ -1352,6 +1420,7 @@ class TestRegistersOnDemand:
         assert rc == 2
         assert err == "outpost-gateway: this session is not registered: process_mismatch: Try[2J again.\n"
 
+    @pytest.mark.needs_unix_socket
     def test_a_reason_the_command_does_not_know_is_not_echoed(self, unregistered):
         with StubOutpost(register_reply=(409, {"reason": "who\x1b[31mknows", "message": "m"})):
             rc, _, err = unregistered(*self.LIST)
@@ -1359,6 +1428,7 @@ class TestRegistersOnDemand:
         assert err.startswith("outpost-gateway: this session is not registered: unexpected_reply")
         assert "who" not in err
 
+    @pytest.mark.needs_unix_socket
     def test_a_missing_registration_authority_says_the_session_is_not_registered_and_sends_nothing(self, unregistered):
         with StubOutpost() as stub:
             rc, _, err = unregistered(*self.LIST, authority=False)
@@ -1367,6 +1437,7 @@ class TestRegistersOnDemand:
         assert err.startswith("outpost-gateway: this session is not registered: authority_missing: ")
         assert len(err.splitlines()) == 1
 
+    @pytest.mark.needs_unix_socket
     def test_a_session_outside_any_camp_workspace_is_told_such_sessions_have_no_gateway(self, unregistered):
         refusal = {"reason": "not_in_workspace", "message": "The process was not started in a camp workspace."}
         with StubOutpost(register_reply=(422, refusal)):
@@ -1382,6 +1453,7 @@ class TestRegistersOnDemand:
         assert (rc, out) == (2, "")
         assert err == f"outpost-gateway: Outpost is unreachable at {gateway_socket_path(state)}; is it running?\n"
 
+    @pytest.mark.needs_unix_socket
     def test_registering_but_getting_no_credential_file_is_reported(self, unregistered):
         with StubOutpost():
             rc, _, err = unregistered(*self.LIST)
@@ -1389,6 +1461,7 @@ class TestRegistersOnDemand:
         assert err == "outpost-gateway: this session registered but Outpost left it no gateway credential\n"
 
 
+@pytest.mark.needs_unix_socket
 class TestDocketWorkspaces:
     ARGV = ("docket", "workspaces")
 
@@ -1443,6 +1516,7 @@ class TestDocketWorkspaces:
         assert elapsed < 5.0
 
 
+@pytest.mark.needs_unix_socket
 def test_a_caller_that_hangs_up_before_a_held_answer_leaves_nothing_on_stderr(state, capfd):
     import time
 
@@ -1463,6 +1537,7 @@ def test_a_caller_that_hangs_up_before_a_held_answer_leaves_nothing_on_stderr(st
     assert capfd.readouterr().err == ""
 
 
+@pytest.mark.needs_unix_socket
 class TestWorkspaceNew:
     ARGV = ("workspace", "new", "--group", "grp-a", "--slug", "fresh")
     REFUSALS = (
@@ -1598,6 +1673,7 @@ class TestWorkspaceNew:
         )
 
 
+@pytest.mark.needs_unix_socket
 class TestReachingOutpost:
     def test_an_outpost_that_accepts_and_never_answers_is_unreachable_in_under_five_seconds(self, state, cli):
         import time
@@ -1644,6 +1720,7 @@ class TestSocketFailures:
         assert (rc, out) == (2, "")
         assert err == f"outpost-gateway: Outpost is unreachable at {gateway_socket_path(state)}; is it running?\n"
 
+    @pytest.mark.needs_unix_socket
     def test_a_socket_that_refuses_connections_says_outpost_is_not_running(self, state, cli):
         stale_socket(state)
         rc, out, err = cli("run", "list")
@@ -1675,6 +1752,7 @@ class TestSocketFailures:
 class TestReplyTimeout:
     """What an unanswered call is called depends on whether the request got out."""
 
+    @pytest.mark.needs_unix_socket
     def test_a_request_sent_to_an_outpost_that_never_answers_raises_reply_timed_out(self, state, monkeypatch):
         monkeypatch.setenv("OUTPOST_STATE_DIR", str(state))
         with silent_socket(state):
@@ -1688,6 +1766,7 @@ class TestReplyTimeout:
         assert not isinstance(raised.value, outpost_http.ReplyTimedOut)
 
 
+@pytest.mark.needs_unix_socket
 class TestReachBudgetAndTheTar:
     def test_a_slow_tar_build_does_not_spend_the_budget_for_reaching_outpost(self, cli, repo, monkeypatch):
         import time
@@ -1718,6 +1797,7 @@ class TestReachBudgetAndTheTar:
         assert elapsed < 3.0
 
 
+@pytest.mark.needs_unix_socket
 class TestExpiredToken:
     def test_a_token_refused_as_expired_is_exchanged_again_once_and_the_call_made_again(self, cli):
         with StubOutpost(runs=RUNS, token_uses=0) as stub:
@@ -1759,6 +1839,7 @@ class TestExpiredToken:
         assert exchanges == 2
 
 
+@pytest.mark.needs_unix_socket
 class TestReplacedToken:
     """Outpost keeps a few live tokens per client, so a parallel call can evict this one."""
 
@@ -1788,6 +1869,7 @@ class TestReplacedToken:
         assert exchanges == 1
 
 
+@pytest.mark.needs_unix_socket
 class TestServerTextIsCleaned:
     def test_a_log_viewed_whole_reaches_stdout_with_no_control_sequence_and_keeps_newlines_and_tabs(self, cli):
         log = "ok \x1b[31mred\x1b[0m\x1b]0;title\x07\tafter tab\r\nsecond \u009b31m line\x00\x7f\n"
@@ -1822,6 +1904,7 @@ class TestServerTextIsCleaned:
 
 
 class TestCancelTimeout:
+    @pytest.mark.needs_unix_socket
     def test_a_cancel_that_sent_its_request_and_got_no_answer_says_it_was_requested_not_that_outpost_is_unreachable(
         self, cli, monkeypatch
     ):
@@ -1840,6 +1923,7 @@ class TestCancelTimeout:
         assert f"Outpost is unreachable at {gateway_socket_path(state)}" in err
 
 
+@pytest.mark.needs_unix_socket
 class TestTheSessionCommandHasNoTokenVerb:
     """``outpost-gateway`` runs outside the sandbox, so what it prints reaches the session's transcript."""
 
@@ -1859,6 +1943,7 @@ class TestAuthHeader:
 
     ARGV = ()
 
+    @pytest.mark.needs_unix_socket
     def test_prints_only_the_authorization_header_for_the_session_s_token(self, header):
         with StubOutpost():
             rc, out, err = header()
@@ -1867,6 +1952,7 @@ class TestAuthHeader:
         assert out.count("\n") == 1
         assert CLIENT_SECRET not in out + err and CLIENT_ID not in out
 
+    @pytest.mark.needs_unix_socket
     def test_a_session_with_no_credential_registers_itself_and_prints_the_header_it_got(
         self, header_unregistered, state
     ):
@@ -1877,6 +1963,7 @@ class TestAuthHeader:
         assert json.loads(out) == {"Authorization": f"Bearer {TOKEN}"}
         assert paths == ["/gateway/sessions", "/broker/token"]
 
+    @pytest.mark.needs_unix_socket
     def test_a_credential_written_after_a_run_with_none_is_used_by_the_next_run(self, header_unregistered, state):
         with StubOutpost(state):
             first = header_unregistered(authority=False)
@@ -1885,6 +1972,7 @@ class TestAuthHeader:
         assert (first[0], json.loads(first[1])) == (0, {})
         assert (second[0], json.loads(second[1])) == (0, {"Authorization": f"Bearer {TOKEN}"})
 
+    @pytest.mark.needs_unix_socket
     @pytest.mark.parametrize(
         "stub_kwargs, authority, says",
         [
@@ -1913,6 +2001,7 @@ class TestAuthHeader:
         assert (rc, json.loads(out)) == (0, {})
         assert f"Outpost is unreachable at {gateway_socket_path(state)}" in err
 
+    @pytest.mark.needs_unix_socket
     def test_an_outpost_that_accepts_and_never_answers_gives_up_within_the_reach_budget(self, state, header):
         import time
 
@@ -1924,6 +2013,7 @@ class TestAuthHeader:
         assert "Outpost is unreachable" in err
         assert elapsed < 5.0
 
+    @pytest.mark.needs_unix_socket
     def test_the_reach_budget_ends_with_the_helper_so_a_later_call_is_not_cut_off_by_it(self, header, monkeypatch):
         import time
 
@@ -1935,6 +2025,7 @@ class TestAuthHeader:
         assert rc == 0, err
         assert later.status == 404
 
+    @pytest.mark.needs_unix_socket
     def test_the_header_reaches_a_real_process_through_the_entry_point_with_nothing_in_its_arguments(
         self, launcher, tmp_path, state
     ):

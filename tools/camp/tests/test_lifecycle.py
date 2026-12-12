@@ -1933,6 +1933,7 @@ class TestRemoveGuardRefusesOnADroppedStore:
         assert "flaky" in str(excinfo.value)
         assert "not absolute" in str(excinfo.value)
 
+    @pytest.mark.needs_process_table
     def test_camp_remove_itself_is_not_stopped_by_a_store_it_cannot_bind(
         self, monkeypatch, tmp_path, capsys
     ):

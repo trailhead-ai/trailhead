@@ -1,0 +1,172 @@
+"""Leave out the tests whose capability the host denies, and say so.
+
+Some tests need an operation the Claude Code sandbox (macOS Seatbelt) forbids. Each such test
+carries the marker of the capability it needs:
+
+- `needs_unix_socket`: the test binds or listens on a Unix-domain socket.
+- `needs_process_table`: the test, or the code it runs, reads processes it did not start.
+- `needs_tmux`: the test starts a real tmux server.
+
+A capability is probed once per test-run process, by attempting the operation for real (never by
+reading an environment variable), and only when a collected test needs it. A test that needs a
+missing capability is deselected, not skipped, so CI's skipped-count ceiling is untouched and CI,
+which is never sandboxed, runs everything. A test is marked only when its failure root cause is the
+capability being denied; a denial raised inside a test body is never converted into a skip.
+
+The run's closing line names each missing capability and how many tests it left out, so a green
+sandboxed run does not read as full coverage. Under pytest-xdist the workers collect and deselect;
+each reports its counts through `workeroutput` and the controller prints the line from them. The
+root `conftest.py` imports the collection and controller hooks (`tier_closing_line` writes the
+closing line); the tool configs (`tools/craft`, `tools/lore`, `tools/camp`), which resolve their
+own rootdir, load this module with `-p`.
+
+`PROBES` maps a capability to a zero-argument callable answering "is it available?". It is the seam
+a test replaces to vary the answer.
+"""
+
+from __future__ import annotations
+
+import shutil
+import socket
+import subprocess
+import tempfile
+from collections.abc import Callable, Mapping, MutableMapping
+from pathlib import Path
+
+import pytest
+
+CLOSING_PREFIX = "left out by the sandbox: "
+_MARKER_PREFIX = "needs_"
+_COUNTS_KEY = "host_capability_left_out"
+_STASH = pytest.StashKey[dict]()
+_PROBE_TIMEOUT = 10
+
+
+def probe_unix_socket(
+    *, tmp_root: Path | None = None, socket_factory: Callable[..., socket.socket] = socket.socket
+) -> bool:
+    """True when a Unix-domain socket can be bound and listened on in a fresh temp directory."""
+    with tempfile.TemporaryDirectory(prefix="hcg-", dir=tmp_root) as scratch:
+        sock = socket_factory(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.bind(str(Path(scratch) / "s"))
+            sock.listen(1)
+        except PermissionError:
+            return False
+        finally:
+            sock.close()
+    return True
+
+
+def probe_process_table(*, runner: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> bool:
+    """True when `ps -axo pid=` lists processes (exit 0)."""
+    try:
+        done = runner(["ps", "-axo", "pid="], capture_output=True, text=True, timeout=_PROBE_TIMEOUT)
+    except (FileNotFoundError, PermissionError):
+        return False
+    return done.returncode == 0
+
+
+def probe_tmux(
+    *,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    which: Callable[[str], str | None] = shutil.which,
+    tmp_root: Path | None = None,
+) -> bool:
+    """True when a throwaway tmux server starts on its own socket in a fresh temp directory.
+
+    The operator's default tmux server is never touched. With tmux not installed the answer is True:
+    the tests that need it are left to the guard that already handles a missing tmux.
+    """
+    tmux = which("tmux")
+    if tmux is None:
+        return True
+    with tempfile.TemporaryDirectory(prefix="hcg-", dir=tmp_root) as scratch:
+        sock = str(Path(scratch) / "p")
+        try:
+            started = runner(
+                [tmux, "-S", sock, "new-session", "-d"], capture_output=True, text=True, timeout=_PROBE_TIMEOUT
+            )
+            return started.returncode == 0
+        finally:
+            runner([tmux, "-S", sock, "kill-server"], capture_output=True, text=True, timeout=_PROBE_TIMEOUT)
+
+
+PROBES: dict[str, Callable[[], bool]] = {
+    "unix_socket": probe_unix_socket,
+    "process_table": probe_process_table,
+    "tmux": probe_tmux,
+}
+_RESULTS: dict[str, bool] = {}
+
+
+def is_available(
+    name: str,
+    probes: Mapping[str, Callable[[], bool]] | None = None,
+    cache: MutableMapping[str, bool] | None = None,
+) -> bool:
+    """The capability's probe answer, computed once per cache (the process's by default)."""
+    probes = PROBES if probes is None else probes
+    cache = _RESULTS if cache is None else cache
+    if name not in cache:
+        cache[name] = bool(probes[name]())
+    return cache[name]
+
+
+def _needed(item: pytest.Item) -> list[str]:
+    names = {m.name[len(_MARKER_PREFIX):] for m in item.iter_markers() if m.name.startswith(_MARKER_PREFIX)}
+    return sorted(n for n in names if n in PROBES)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config, items):
+    kept, left_out = [], []
+    per_capability: dict[str, int] = {}
+    for item in items:
+        missing = [name for name in _needed(item) if not is_available(name)]
+        if missing:
+            left_out.append(item)
+            for name in missing:
+                per_capability[name] = per_capability.get(name, 0) + 1
+        else:
+            kept.append(item)
+    if not left_out:
+        return
+    config.hook.pytest_deselected(items=left_out)
+    items[:] = kept
+    report = {"total": len(left_out), "per_capability": per_capability}
+    config.stash[_STASH] = report
+    if hasattr(config, "workeroutput"):
+        config.workeroutput[_COUNTS_KEY] = report
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    report = getattr(node, "workeroutput", {}).get(_COUNTS_KEY)
+    config = node.config
+    if report and report["total"] >= config.stash.get(_STASH, {"total": 0})["total"]:
+        config.stash[_STASH] = report
+
+
+def _plural(n: int) -> str:
+    return f"{n} test" if n == 1 else f"{n} tests"
+
+
+def closing_line(report: Mapping | None) -> str | None:
+    if not report:
+        return None
+    named = ", ".join(f"{name} ({_plural(n)})" for name, n in sorted(report["per_capability"].items()))
+    return (
+        f"{CLOSING_PREFIX}{named} — {_plural(report['total'])} left out; the sandbox denies what they need, "
+        "so they run only from a host terminal (outside the sandbox)"
+    )
+
+
+def write_closing_line(config) -> None:
+    """Print the closing line when this run left tests out. `tier_closing_line` calls it, ahead of its own
+    line, so the tiers line stays the last line of the run."""
+    if hasattr(config, "workerinput"):
+        return
+    line = closing_line(config.stash.get(_STASH, None))
+    if line:
+        config.get_terminal_writer().line(line)

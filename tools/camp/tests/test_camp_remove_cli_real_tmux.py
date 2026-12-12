@@ -42,6 +42,7 @@ def _pane_pid(sock: str, session: str) -> int:
     return int(listed.stdout.split()[0])
 
 
+@pytest.mark.needs_tmux
 @pytest.mark.skipif(_REAL_TMUX is None, reason="no tmux binary on PATH (captured at import time)")
 def test_camp_rm_stops_the_real_session_and_removes_the_workspace(
     real_tmux_socket: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

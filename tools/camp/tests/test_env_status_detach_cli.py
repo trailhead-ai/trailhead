@@ -90,6 +90,7 @@ def alive(pid: int) -> bool:
 # --- status ---------------------------------------------------------------------------------------
 
 
+@pytest.mark.needs_process_table
 def test_status_from_another_directory_names_the_attachment_and_its_ports(rig: AttachRig, tmp_path: Path) -> None:
     env = attached_rig(rig)
     assert rig.attach("perseus/levr/main").returncode == 0
@@ -104,6 +105,7 @@ def test_status_from_another_directory_names_the_attachment_and_its_ports(rig: A
     assert result.stderr == ""
 
 
+@pytest.mark.needs_process_table
 def test_status_reads_the_live_forward_not_a_record_of_the_attach(rig: AttachRig) -> None:
     env = attached_rig(rig)
     assert rig.attach("perseus/levr/main").returncode == 0
@@ -118,6 +120,7 @@ def test_status_reads_the_live_forward_not_a_record_of_the_attach(rig: AttachRig
     assert result.stdout == "nothing attached\n"
 
 
+@pytest.mark.needs_process_table
 def test_status_with_nothing_attached_says_so_and_exits_0(rig: AttachRig) -> None:
     result = rig.camp("env", "status")
 
@@ -126,6 +129,7 @@ def test_status_with_nothing_attached_says_so_and_exits_0(rig: AttachRig) -> Non
     assert result.stderr == ""
 
 
+@pytest.mark.needs_process_table
 def test_status_lists_each_attachment_on_its_own_line(rig: AttachRig) -> None:
     env = attached_rig(rig)
     assert rig.attach("perseus/levr/main").returncode == 0
@@ -139,6 +143,7 @@ def test_status_lists_each_attachment_on_its_own_line(rig: AttachRig) -> None:
     assert any(line.startswith("attached: perseus/levr/other on ports ") for line in lines)
 
 
+@pytest.mark.needs_process_table
 def test_status_says_so_on_stderr_and_exits_1_when_the_process_table_cannot_be_read(rig: AttachRig) -> None:
     rig.break_ps_after(0)
 
@@ -153,6 +158,7 @@ def test_status_says_so_on_stderr_and_exits_1_when_the_process_table_cannot_be_r
 # --- detach ---------------------------------------------------------------------------------------
 
 
+@pytest.mark.needs_process_table
 def test_detach_ends_the_forward_and_frees_its_ports(rig: AttachRig) -> None:
     env = attached_rig(rig)
     assert rig.attach("perseus/levr/main").returncode == 0
@@ -166,6 +172,7 @@ def test_detach_ends_the_forward_and_frees_its_ports(rig: AttachRig) -> None:
     assert all(port_is_free(p) for p in env.standard_ports)
 
 
+@pytest.mark.needs_process_table
 def test_detach_with_nothing_attached_says_so_and_exits_0(rig: AttachRig) -> None:
     result = rig.camp("env", "detach")
 
@@ -174,6 +181,7 @@ def test_detach_with_nothing_attached_says_so_and_exits_0(rig: AttachRig) -> Non
     assert result.stderr == ""
 
 
+@pytest.mark.needs_process_table
 def test_detach_frees_every_port_of_a_forward_that_ignores_sigterm(rig: AttachRig) -> None:
     env = attached_rig(rig)
     rig.configure(ignore_term=True)
@@ -189,6 +197,7 @@ def test_detach_frees_every_port_of_a_forward_that_ignores_sigterm(rig: AttachRi
     assert all(port_is_free(p) for p in env.standard_ports)
 
 
+@pytest.mark.needs_process_table
 def test_detach_names_a_port_a_foreign_listener_still_holds_and_exits_1(rig: AttachRig) -> None:
     env = attached_rig(rig)
     assert rig.attach("perseus/levr/main").returncode == 0
@@ -215,6 +224,7 @@ def test_detach_names_a_port_a_foreign_listener_still_holds_and_exits_1(rig: Att
     assert rig.tagged_pids() == []
 
 
+@pytest.mark.needs_process_table
 def test_detach_waits_for_a_port_that_frees_within_three_seconds(rig: AttachRig) -> None:
     env = attached_rig(rig)
     assert rig.attach("perseus/levr/main").returncode == 0
@@ -239,6 +249,7 @@ def test_detach_waits_for_a_port_that_frees_within_three_seconds(rig: AttachRig)
     assert result.stdout == f"detached perseus/levr/main; ports {ports_of(env)} are free\n"
 
 
+@pytest.mark.needs_process_table
 def test_detach_ends_and_reports_every_attachment(rig: AttachRig) -> None:
     env = attached_rig(rig)
     assert rig.attach("perseus/levr/main").returncode == 0
@@ -287,6 +298,7 @@ def test_detach_reports_detached_when_nothing_survives(monkeypatch, capsys) -> N
     assert out == "detached perseus/levr/main; ports 8080 are free\n"
 
 
+@pytest.mark.needs_process_table
 def test_detach_exits_1_when_a_forward_cannot_be_ended(rig: AttachRig) -> None:
     attached_rig(rig)
     assert rig.attach("perseus/levr/main").returncode == 0
@@ -302,6 +314,7 @@ def test_detach_exits_1_when_a_forward_cannot_be_ended(rig: AttachRig) -> None:
     assert len(rig.tagged_pids()) == 1
 
 
+@pytest.mark.needs_process_table
 def test_detach_does_not_claim_nothing_was_signalled_when_the_table_fails_after_the_signal(rig: AttachRig) -> None:
     attached_rig(rig)
     assert rig.attach("perseus/levr/main").returncode == 0
@@ -317,6 +330,7 @@ def test_detach_does_not_claim_nothing_was_signalled_when_the_table_fails_after_
     )
 
 
+@pytest.mark.needs_process_table
 def test_detach_says_so_and_exits_1_when_the_process_table_cannot_be_read(rig: AttachRig) -> None:
     rig.break_ps_after(0)
 
@@ -327,6 +341,7 @@ def test_detach_says_so_and_exits_1_when_the_process_table_cannot_be_read(rig: A
     assert result.stderr.startswith("camp env: cannot tell what is attached: ps exited ")
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize("verb", ["status", "detach"])
 def test_status_and_detach_take_no_argument(rig: AttachRig, verb: str) -> None:
     result = rig.camp("env", verb, "extra")
@@ -362,6 +377,7 @@ def start_lookalike(rig: AttachRig, procs: list, kind: str) -> subprocess.Popen:
 LOOKALIKES = ["other-namespace", "mentions-tag", "no-dash-n"]
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize("kind", LOOKALIKES)
 def test_status_does_not_report_a_lookalike(rig: AttachRig, procs: list, kind: str) -> None:
     start_lookalike(rig, procs, kind)
@@ -371,6 +387,7 @@ def test_status_does_not_report_a_lookalike(rig: AttachRig, procs: list, kind: s
     assert result.stdout == "nothing attached\n"
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize("kind", LOOKALIKES)
 def test_detach_does_not_end_a_lookalike(rig: AttachRig, procs: list, kind: str) -> None:
     lookalike = start_lookalike(rig, procs, kind)
@@ -383,6 +400,7 @@ def test_detach_does_not_end_a_lookalike(rig: AttachRig, procs: list, kind: str)
     assert lookalike.poll() is None
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize("kind", LOOKALIKES)
 def test_ls_does_not_report_a_lookalike(rig: AttachRig, procs: list, kind: str) -> None:
     start_lookalike(rig, procs, kind)
@@ -393,6 +411,7 @@ def test_ls_does_not_report_a_lookalike(rig: AttachRig, procs: list, kind: str) 
     assert result.stdout == "this machine\n  no environments\n"
 
 
+@pytest.mark.needs_process_table
 def test_detach_ends_the_namespaces_forward_and_leaves_another_namespaces_alone(rig: AttachRig, procs: list) -> None:
     attached_rig(rig)
     assert rig.attach("perseus/levr/main").returncode == 0
@@ -408,6 +427,7 @@ def test_detach_ends_the_namespaces_forward_and_leaves_another_namespaces_alone(
 # --- ls -------------------------------------------------------------------------------------------
 
 
+@pytest.mark.needs_process_table
 def test_ls_leads_with_the_attached_line_when_attached(rig: AttachRig) -> None:
     env = attached_rig(rig)
     before = rig.camp("env", "ls")
@@ -421,6 +441,7 @@ def test_ls_leads_with_the_attached_line_when_attached(rig: AttachRig) -> None:
     assert "attached:" not in before.stdout
 
 
+@pytest.mark.needs_process_table
 def test_ls_warns_on_stderr_and_still_lists_when_the_process_table_cannot_be_read(rig: AttachRig) -> None:
     attached_rig(rig)
     rig.break_ps_after(0)
@@ -436,6 +457,7 @@ def test_ls_warns_on_stderr_and_still_lists_when_the_process_table_cannot_be_rea
 # --- wiring ---------------------------------------------------------------------------------------
 
 
+@pytest.mark.needs_process_table
 def test_an_attachment_made_by_a_camp_copy_at_another_path_is_found_and_ended(  # inert-gate: allow seam smoke
     rig: AttachRig, tmp_path: Path
 ) -> None:
@@ -461,6 +483,7 @@ def test_an_attachment_made_by_a_camp_copy_at_another_path_is_found_and_ended(  
     assert all(port_is_free(p) for p in env.standard_ports)
 
 
+@pytest.mark.needs_process_table
 def test_detach_after_real_traffic_leaves_the_ports_free_and_attach_works_again_at_once(rig: AttachRig) -> None:
     env = attached_rig(rig)
     assert rig.attach("perseus/levr/main").returncode == 0
@@ -492,6 +515,7 @@ def local_status_line(env) -> str:
     return f"attached: local/{env.group}/{env.name} on ports {ports_of(env)}; its health was not checked\n"
 
 
+@pytest.mark.needs_process_table
 def test_status_from_another_directory_names_a_relay_as_local_group_name(rig: AttachRig, tmp_path: Path) -> None:
     env = local_rig(rig)
     assert rig.attach("local/main").returncode == 0
@@ -504,6 +528,7 @@ def test_status_from_another_directory_names_a_relay_as_local_group_name(rig: At
     assert result.stdout == local_status_line(env)
 
 
+@pytest.mark.needs_process_table
 def test_detach_ends_a_relay_and_its_ports_bind_free(rig: AttachRig) -> None:
     env = local_rig(rig)
     assert rig.attach("local/main").returncode == 0
@@ -518,6 +543,7 @@ def test_detach_ends_a_relay_and_its_ports_bind_free(rig: AttachRig) -> None:
     assert all(port_is_free(p) for p in env.standard_ports)
 
 
+@pytest.mark.needs_process_table
 def test_a_relay_made_by_a_camp_copy_at_a_path_with_a_space_is_found_by_status_and_ended_by_detach(
     rig: AttachRig, tmp_path: Path
 ) -> None:
@@ -541,6 +567,7 @@ def test_a_relay_made_by_a_camp_copy_at_a_path_with_a_space_is_found_by_status_a
     assert all(port_is_free(p) for p in env.standard_ports)
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize("kind", ["relay", "forward"])
 def test_after_a_detach_status_and_detach_say_nothing_attached_for_either_kind(rig: AttachRig, kind: str) -> None:
     if kind == "relay":
@@ -594,6 +621,7 @@ def attached_shown(target: str) -> str:
     return "local/levr/main" if target.startswith("local/") else target
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize("target, sig", DEATHS)
 def test_status_says_nothing_attached_once_the_forward_or_relay_has_died(
     rig: AttachRig, target: str, sig: int
@@ -607,6 +635,7 @@ def test_status_says_nothing_attached_once_the_forward_or_relay_has_died(
     assert result.stdout == "nothing attached\n"
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize("target, sig", DEATHS)
 def test_ls_prints_no_attached_line_once_the_forward_or_relay_has_died(
     rig: AttachRig, target: str, sig: int
@@ -621,6 +650,7 @@ def test_ls_prints_no_attached_line_once_the_forward_or_relay_has_died(
     assert attached_lines(result.stdout) == []
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize("target, sig", DEATHS)
 def test_a_fresh_attach_of_the_same_target_needs_no_detach_and_holds_the_standard_ports(
     rig: AttachRig, target: str, sig: int
@@ -642,6 +672,7 @@ def test_a_fresh_attach_of_the_same_target_needs_no_detach_and_holds_the_standar
     )
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize("target", KINDS)
 def test_with_the_forward_or_relay_alive_the_same_second_attach_is_refused(rig: AttachRig, target: str) -> None:
     env, pid = attach_serving(rig, target)

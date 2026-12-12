@@ -264,6 +264,7 @@ def test_a_socket_the_operating_system_denies_us_is_not_reachable_and_nothing_go
     assert s.tcp_posts == []
 
 
+@pytest.mark.needs_unix_socket
 def test_start_goes_over_outposts_socket_with_the_bearer_and_nothing_goes_to_tcp(tmp_path, stub):
     # Host-only: binding a unix socket is refused inside the sandbox.
     state = short_state_dir()

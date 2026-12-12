@@ -40,6 +40,7 @@ _LSOF = shutil.which("lsof")
 
 pytestmark = [
     pytest.mark.real_home,
+    pytest.mark.needs_tmux,
     pytest.mark.skipif(_REAL_TMUX is None, reason="no tmux binary on PATH (captured at import time)"),
     pytest.mark.skipif(_LSOF is None, reason="no lsof on PATH"),
 ]

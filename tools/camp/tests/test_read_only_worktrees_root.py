@@ -256,6 +256,7 @@ def _tree(path: Path):
     )
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize("argv", WORKS.values(), ids=WORKS.keys())
 def test_a_reachable_subcommand_works_with_a_read_only_root(sc, argv):
     root, sibling, record = _with_a_sibling_workspace(sc)
