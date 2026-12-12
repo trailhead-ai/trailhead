@@ -975,6 +975,7 @@ class World:
             lore,
         )
         self.doc = PROPOSE_CONFIRM_BUILD
+        self.agents_dir = AGENTS
         self.run = None
         self.printed = {}
 
@@ -1006,7 +1007,7 @@ class World:
             argv += ["--steps", str(self.stepfile)]
         argv += list(args)
         kw.setdefault("seams", self.stub.seams())
-        kw.setdefault("agents_dir", AGENTS)
+        kw.setdefault("agents_dir", self.agents_dir)
         code = run_engine.main(argv, harness_reader=lambda: [], env=self.env, runner=self.lore, **kw)
         c = self.capsys.readouterr()
         return Out(code, c.out, c.err)
@@ -2002,6 +2003,119 @@ def test_a_loop_script_returning_two_items_then_none_runs_the_body_twice_and_mov
         ("item", "ac2"),
         ("none", None),
     ]
+
+
+EXECUTE_BUILD_ROLES = ("execute-assumption-prover", "execute-executor")
+EXECUTE_LOOP = {
+    "ritual": "execute",
+    "steps": [
+        {"name": "pick", "kind": "script", "script": "pick.py", "outcomes": {"item": "prove", "none": "wrap"}},
+        {
+            "name": "prove",
+            "kind": "worker",
+            "agent": "execute-assumption-prover",
+            "procedure": ["agents/execute-assumption-prover.md"],
+            "outcomes": {"DONE": "build", "BLOCKED": "need-help"},
+            "success": ["DONE"],
+        },
+        {
+            "name": "build",
+            "kind": "worker",
+            "agent": "execute-executor",
+            "procedure": ["agents/execute-executor.md"],
+            "outcomes": {
+                "DONE": "absorb",
+                "DONE_WITH_CONCERNS": "absorb",
+                "NEEDS_CONTEXT": "need-help",
+                "BLOCKED": "need-help",
+            },
+            "success": ["DONE", "DONE_WITH_CONCERNS"],
+        },
+        {"name": "absorb", "kind": "script", "script": "absorb.py", "outcomes": {"absorbed": "pick"}},
+        {"name": "need-help", "kind": "ask", "outcomes": {"confirm": "pick", "redirect": "build", "stop": "wrap"}},
+        {"name": "wrap", "kind": "end"},
+    ],
+}
+
+
+@pytest.fixture
+def execute_world(world, tmp_path):
+    """A world whose agents directory holds the two shell-holding build roles a ritual's loop names."""
+    plugin = tmp_path / "execute-plugin"
+    (plugin / "agents").mkdir(parents=True)
+    for role in EXECUTE_BUILD_ROLES:
+        (plugin / "agents" / f"{role}.md").write_text(
+            f"---\nname: {role}\ntools: Read, Grep, Glob, Write, Edit, Bash\n---\nbody\n"
+        )
+    world.agents_dir = plugin / "agents"
+    world.use(EXECUTE_LOOP)
+    world.stub.scripts["absorb.py"] = [{"outcome": "absorbed"}]
+    return world
+
+
+def _run_worker(world, action, outcome="DONE", worker_id="w1"):
+    world.put_report(action, outcome=outcome)
+    assert world.returned(worker_id=worker_id).json["verdict"] == "valid"
+    return world.next().json
+
+
+def test_a_loop_of_the_two_execute_build_roles_runs_both_for_each_item_and_leaves_on_none(execute_world):
+    world = execute_world
+    world.stub.scripts["pick.py"] = [{"outcome": "item", "item": "t1"}, {"outcome": "item", "item": "t2"}, {"outcome": "none"}]
+    world.open()
+    seen = []
+
+    action = world.next().json
+    while action["action"] == "worker":
+        seen.append((action["step"], action["agent"], action["inputs"]["item"]))
+        action = _run_worker(world, action, worker_id=f"w{len(seen)}")
+
+    assert seen == [
+        ("prove", "execute-assumption-prover", "t1"),
+        ("build", "execute-executor", "t1"),
+        ("prove", "execute-assumption-prover", "t2"),
+        ("build", "execute-executor", "t2"),
+    ]
+    assert action["action"] == "end" and action["step"] == "wrap"
+    assert [c[0] for c in world.stub.script_calls] == ["pick.py", "absorb.py", "pick.py", "absorb.py", "pick.py"]
+
+
+@pytest.mark.parametrize(
+    "outcome, reaches",
+    [
+        ("DONE", ("script", "absorb")),
+        ("DONE_WITH_CONCERNS", ("script", "absorb")),
+        ("NEEDS_CONTEXT", ("ask", "need-help")),
+        ("BLOCKED", ("ask", "need-help")),
+    ],
+)
+def test_an_execute_executor_outcome_is_routed_to_the_step_the_file_names(execute_world, outcome, reaches):
+    world = execute_world
+    world.stub.scripts["pick.py"] = [{"outcome": "item", "item": "t1"}, {"outcome": "none"}]
+    world.open()
+    action = _run_worker(world, world.next().json)
+    assert (action["action"], action["step"]) == ("worker", "build")
+
+    action = _run_worker(world, action, outcome=outcome, worker_id="w2")
+
+    kind, step = reaches
+    if kind == "script":
+        assert [c[0] for c in world.stub.script_calls] == ["pick.py", "absorb.py", "pick.py"]
+        assert action["action"] == "end"
+    else:
+        assert (action["action"], action["step"]) == (kind, step)
+        assert [c[0] for c in world.stub.script_calls] == ["pick.py"]
+
+
+def test_a_second_failed_attempt_of_execute_executor_parks_second_failure_and_blocks_the_parent(execute_world):
+    hist = shape_worker_started("build", "need-help", "DONE", "BLOCKED").started("build", 1, 1, role="execute-executor")
+    hist.verdict("build", 1, 1, "failed", "report-missing").retried("build", 1, 2)
+    hist.started("build", 1, 2, model="opus", role="execute-executor").verdict("build", 1, 2, "failed", "report-missing")
+    doc = steps.validate_steps(EXECUTE_LOOP, agents_dir=execute_world.agents_dir, harness_names=[])
+
+    action = run_engine.next_action(hist.evs, doc)
+
+    assert (action["action"], action["reason"], action["step"]) == ("park", "second-failure", "build")
 
 
 def _self_loop_with_limit(limit):

@@ -25,7 +25,10 @@ For a run worker the guard denies:
                           an unprotected gap;
     write-outside-attempt a Write, Edit, MultiEdit or NotebookEdit whose target is not inside the attempt
                           folder of the open run's current worker, or when that folder is or sits under a
-                          symlink;
+                          symlink; except that the roles in TREE_WRITER_ROLES (the execute build roles
+                          execute-executor and execute-assumption-prover) may also write inside the working
+                          directory's repository, but never into a run directory of the placement, a vault or
+                          a `.git` folder;
     read-outside-scope    a Read, Grep or Glob whose target, search root or pattern base is not under the
                           working directory or that directory's git repository root, under the run directory
                           of the run the worker belongs to (the union of its candidate runs' directories when
@@ -129,6 +132,7 @@ import run_dir  # noqa: E402
 LOG_ONLY_ENV = "CRAFT_WORKER_GUARD_LOG_ONLY"
 DENIALS_FILE = "worker-denials.log"
 WORKER_BRANCH = "worker"
+TREE_WRITER_ROLES = frozenset({"execute-executor", "execute-assumption-prover"})
 ONEOFF_ROLE = "oneoff-worker"
 WEB_DOMAIN_FILTERS = ("allowed_domains", "blocked_domains")
 ONEOFF_BRANCH = "oneoff"
@@ -431,7 +435,21 @@ def _retired_run_roots(role: str, cwd, env, lore: _Lore, now) -> list:
     return [r[1] for r in started]
 
 
-def _write_rule(role: str, tool: str, tool_input, cwd: str, env, root: Path, state, steps: list[dict]) -> str | None:
+def _tree_write_allowed(real: str, cwd: str, env, lore: _Lore, root: Path) -> bool:
+    """Whether a build role (TREE_WRITER_ROLES) may write `real` (a real path): inside the working directory's
+    repository, outside every run directory of the placement (the parent of this run's directory), outside any
+    vault and outside any `.git` folder."""
+    top = _repository_root(cwd)
+    if top is None or not _within(real, top):
+        return False
+    if _within(_fold(real), _fold(str(root.parent))) or _touches_a_vault(real.casefold(), _vault_roots(env, lore)):
+        return False
+    return not any(part.casefold() == ".git" for part in Path(os.path.relpath(real, top)).parts)
+
+
+def _write_rule(
+    role: str, tool: str, tool_input, cwd: str, env, root: Path, state, steps: list[dict], lore: _Lore
+) -> str | None:
     target = _absolute(_text(tool_input.get(WRITE_TOOLS[tool])), cwd, env)
     if not _is_current_worker(state, role, steps):
         return "no-current-worker"
@@ -442,6 +460,8 @@ def _write_rule(role: str, tool: str, tool_input, cwd: str, env, root: Path, sta
         attempt = os.path.realpath(root.joinpath(*parts))
         if attempt == os.path.join(os.path.realpath(root), *parts) and _within(real, attempt):
             return None
+    if role in TREE_WRITER_ROLES and _tree_write_allowed(real, cwd, env, lore, root):
+        return None
     for branch in state.branches:
         if branch not in mine:
             folder = run_dir._attempt_parts(state, branch, 1)[:3]
@@ -827,10 +847,10 @@ def _judge(role, tool, tool_input, cwd, env, lore, steps, root, state, run_rule,
         raise _Deny("unresolvable")
     _text(tool_input.get(WRITE_TOOLS[tool]))
     if run_rule == "ambiguous-run":
-        placed = [c for c in candidates if _write_rule(role, tool, tool_input, cwd, env, c[0], c[1], steps) is None]
+        placed = [c for c in candidates if _write_rule(role, tool, tool_input, cwd, env, c[0], c[1], steps, lore) is None]
         if len(placed) != 1:
             return run_rule
         return "unresolvable" if placed[0][2] else None
     if run_rule:
         return run_rule
-    return _write_rule(role, tool, tool_input, cwd, env, root, state, steps)
+    return _write_rule(role, tool, tool_input, cwd, env, root, state, steps, lore)
