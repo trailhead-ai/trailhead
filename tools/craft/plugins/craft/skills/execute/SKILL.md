@@ -10,8 +10,9 @@ description: >
   "implement this", "run the plan", "work the tasks", "start the tasks", "go" (following plan approval),
   "ship it", or resumes a plan with unfinished tasks. Also triggers as the natural
   handoff after `/planning` when the user approves the written plan, and when the user hands over a
-  standalone (childless, parentless) task record to run — `ready` to dispatch straight away, `open`
-  and execute refines it inline first.
+  standalone (childless, parentless) task record to run — `ready` to dispatch straight away. An
+  `open` standalone task is refused on an attended run and is refined first with `/craft:refine`;
+  only an `--unattended` run refines it inline.
   DO NOT TRIGGER when: there is neither a plan nor a task record to execute yet (use `/planning`
   or `planner` first), the plan has ≤2 tasks with no unknowns and small scope (just build it
   yourself), or the user is debugging rather than executing.
