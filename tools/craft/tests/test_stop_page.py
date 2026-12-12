@@ -360,6 +360,18 @@ def test_a_credential_in_a_design_changes_reasoning_edits_and_findings_never_rea
     assert TOKEN not in text and text.count("[redacted]") == 4
 
 
+def test_the_wording_fingerprint_line_of_the_decision_stays_readable_while_other_long_hex_values_are_redacted(tmp_path):
+    fingerprint = "0123456789abcdef" * 4
+    decision = stop_page.Decision((f"  Wording fingerprint: {fingerprint}", f"- Human-only: sense {fingerprint}"),
+                                  ("- accept",))
+
+    tree = build(stop_page.PageModel("Review", decision, ()), tmp_path)
+
+    items = [e["text"] for e in tree.with_class("decision-items")]
+    assert f"Wording fingerprint: {fingerprint}" in items[0]
+    assert fingerprint not in items[0].split("Human-only")[1] and "Human-only: sense [redacted]" in items[0]
+
+
 def test_the_page_is_self_contained(tmp_path):
     tree = build(full_model(), tmp_path)
     assert not [e for e in tree.elements if "src" in e["attrs"]]

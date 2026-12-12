@@ -408,10 +408,20 @@ def _detail(section) -> str:
     raise TypeError(f"unknown section: {type(section).__name__}")
 
 
+_FINGERPRINT_ITEM = re.compile(r"\s*Wording fingerprint: [0-9a-f]{64}")
+
+
+def _item(value) -> str:
+    """A decision item as HTML-safe text. The one item that is only a wording fingerprint, which the stop's script
+    computed and the operator needs to read as it is, skips the credential scrub; every other item keeps it."""
+    text = _plain(value)
+    return html.escape(text, quote=True) if _FINGERPRINT_ITEM.fullmatch(text) else _text(text)
+
+
 def _decision(decision: Decision) -> str:
     parts = ['<section class="decision"><h2>Decision</h2>']
     if decision.items:
-        parts.append(_list("ul", [_text(i) for i in decision.items], "decision-items"))
+        parts.append(_list("ul", [_item(i) for i in decision.items], "decision-items"))
     if decision.choices:
         parts.append("<h3>Choices</h3>" + _list("ul", [_text(c) for c in decision.choices], "choices"))
     parts.append("</section>")
