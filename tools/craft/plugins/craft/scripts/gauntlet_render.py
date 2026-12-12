@@ -59,7 +59,7 @@ PROG = "gauntlet_render.py"
 STOP_STEPS = ("direction", "confirm")
 RITUAL = "gauntlet"
 ANCHOR_FILE = "direction-stop.json"
-ANSWER_STEPS = ("go", "rerun", "settle")
+ANSWER_STEPS = ("go", "rerun", "settle", "write")
 HEAD_CHANGES = "Design changes"
 HEAD_HOLDS = "The direction holds"
 HEAD_FAILED = "A reviewer did not report"
@@ -140,7 +140,12 @@ def _notice(run: steps.Run) -> list[str]:
         return []
     stored = _read(run.root / run_dir.result_file(came, RITUAL), "result-missing")
     fields = stored.get("fields", {})
-    if came == "settle":
+    affected = ""
+    if came == "write":
+        word = "confirmation"
+        if fields.get("changed"):
+            affected = f" Affected: {', '.join(plain(c) for c in fields['changed'])}."
+    elif came == "settle":
         if not fields.get("reason-code"):
             return []
         word = "answer"
@@ -150,7 +155,7 @@ def _notice(run: steps.Run) -> list[str]:
         word = "go" if came == "go" else "re-run"
     code = (fields.get("reason-code") or ["refused"])[0]
     remedy = (fields.get("remedy") or [""])[0]
-    return [f"Your {word} was not accepted ({plain(code)}). Nothing was changed. {plain(remedy)}".strip()]
+    return [f"Your {word} was not accepted ({plain(code)}). Nothing was changed. {plain(remedy)}{affected}".strip()]
 
 
 def read_view(run: steps.Run, runner) -> dict:

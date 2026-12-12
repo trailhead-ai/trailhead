@@ -58,10 +58,12 @@ def spec_now(lore) -> dict:
     return json.loads(lore(["record", "show", "--json", f"spec/{SPEC}"]).stdout)
 
 
-def lines_of(body: str) -> list[str]:
-    """The non-blank lines of a spec body: what the edits and the decision entry change, whatever blank lines the
-    decisions list is laid out with."""
-    return [line for line in body.split("\n") if line.strip()]
+def notice_of(message: str) -> str:
+    """The "What just happened" section of a confirm message, without its heading; empty when it has none."""
+    head = f"## {gw.HEAD_NOTICE}\n\n"
+    if head not in message:
+        return ""
+    return message.split(head, 1)[1].split("\n## ", 1)[0].strip()
 
 
 def updates(lore) -> list:
@@ -111,7 +113,7 @@ def test_a_confirmed_run_writes_exactly_the_edits_and_the_decision_the_message_s
     assert (end["action"], end["step"]) == ("end", "unbuilt")
     for text in (EDIT_FIRST["before"], EDIT_FIRST["after"], EDIT_THIRD["after"], f"- **D1.** {DECISION} → AC3"):
         assert text in shown
-    assert lines_of(spec_now(lore)["body"]) == lines_of(CONFIRMED)
+    assert spec_now(lore)["body"] == CONFIRMED
     assert len(updates(lore)) == 1
 
 
@@ -127,7 +129,7 @@ def test_a_confirmation_at_a_stop_that_opened_with_a_notice_still_writes_what_wa
     end = approve(gauntlet_world, again)
 
     assert (end["action"], end["step"]) == ("end", "unbuilt")
-    assert lines_of(spec_now(lore)["body"]) == lines_of(CONFIRMED)
+    assert spec_now(lore)["body"] == CONFIRMED
 
 
 # -- (2), (8) files that changed after the message was displayed -------------------------------------------------
@@ -225,6 +227,40 @@ def test_a_spec_or_an_edit_that_no_longer_matches_what_was_shown_returns_to_the_
     assert result["fields"].get("changed", []) == named
     assert spec_now(lore) == seen
     assert len(updates(lore)) == updates_before
+    notice = notice_of(message_of(again))
+    assert "was not accepted" in notice
+    assert ("Affected: " + ", ".join(named) + ".") in notice if named else "Affected" not in notice
+    for number in {"design change 1", "design change 2"} - set(named):
+        assert number not in notice
+
+
+def test_a_decisions_list_that_already_has_entries_gets_the_new_entry_after_them_and_nothing_else_changes(
+    gauntlet_world, lore, monkeypatch
+):
+    earlier = "- **D1.** Third thing stays → AC3"
+    held = BODY.replace("None settled in this brainstorm.", f"{earlier}\n\n## Notes\n\nTail.")
+    monkeypatch.setattr(test_gauntlet_render, "BODY", held)
+    confirm = at_confirm(gauntlet_world, lore)
+
+    approve(gauntlet_world, confirm)
+
+    expected = (held.replace(EDIT_FIRST["before"], EDIT_FIRST["after"]).replace(EDIT_THIRD["before"], EDIT_THIRD["after"])
+                .replace(earlier, f"{earlier}\n- **D2.** {DECISION} → AC3"))
+    assert spec_now(lore)["body"] == expected
+
+
+def test_an_empty_decisions_list_followed_by_another_section_gets_the_entry_and_keeps_the_blank_line_before_it(
+    gauntlet_world, lore, monkeypatch
+):
+    held = BODY.replace("None settled in this brainstorm.\n", "") + "## Notes\n\nTail.\n"
+    monkeypatch.setattr(test_gauntlet_render, "BODY", held)
+    confirm = at_confirm(gauntlet_world, lore)
+
+    approve(gauntlet_world, confirm)
+
+    expected = (held.replace(EDIT_FIRST["before"], EDIT_FIRST["after"]).replace(EDIT_THIRD["before"], EDIT_THIRD["after"])
+                .replace("## Decisions\n\n", f"## Decisions\n\n- **D1.** {DECISION} → AC3\n\n"))
+    assert spec_now(lore)["body"] == expected
 
 
 # -- (4) a failed write leaves the spec as it was and is not retried ---------------------------------------------------
@@ -350,13 +386,13 @@ def test_a_crash_after_the_write_landed_and_before_the_ledger_records_it_is_not_
     monkeypatch.setattr(gauntlet_ledger.Ledger, "landed", crash)
     with pytest.raises(RuntimeError):
         run_write(gauntlet_world, lore)
-    assert lines_of(spec_now(lore)["body"]) == lines_of(CONFIRMED)
+    assert spec_now(lore)["body"] == CONFIRMED
     monkeypatch.setattr(gauntlet_ledger.Ledger, "landed", real)
 
     code = run_write(gauntlet_world, lore)
 
     assert code == 0 and write_result(gauntlet_world)["outcome"] == "written"
-    assert lines_of(spec_now(lore)["body"]) == lines_of(CONFIRMED)
+    assert spec_now(lore)["body"] == CONFIRMED
     assert len(updates(lore)) == 1
 
 
@@ -369,7 +405,7 @@ def test_a_crash_before_the_write_is_made_once_on_the_re_run_and_gives_the_one_r
     code = run_write(gauntlet_world, lore)
 
     assert code == 0 and write_result(gauntlet_world)["outcome"] == "written"
-    assert lines_of(spec_now(lore)["body"]) == lines_of(CONFIRMED)
+    assert spec_now(lore)["body"] == CONFIRMED
     assert len(updates(lore)) == 2
 
 
@@ -384,7 +420,7 @@ def test_a_re_run_after_a_completed_write_writes_nothing_and_returns_the_same_ou
 
     assert write_result(gauntlet_world) == first and first["outcome"] == "written"
     assert ledger.read_text(encoding="utf-8") == recorded
-    assert len(updates(lore)) == 1 and lines_of(spec_now(lore)["body"]) == lines_of(CONFIRMED)
+    assert len(updates(lore)) == 1 and spec_now(lore)["body"] == CONFIRMED
 
 
 def test_a_ledger_claiming_a_landing_the_spec_does_not_show_is_not_believed_and_the_write_is_made(
@@ -399,7 +435,7 @@ def test_a_ledger_claiming_a_landing_the_spec_does_not_show_is_not_believed_and_
 
     code = run_write(gauntlet_world, lore)
 
-    assert code == 0 and lines_of(spec_now(lore)["body"]) == lines_of(CONFIRMED)
+    assert code == 0 and spec_now(lore)["body"] == CONFIRMED
     assert len(updates(lore)) == 1
 
 
@@ -418,6 +454,9 @@ def test_a_spec_changed_by_someone_else_after_the_write_began_is_the_stale_outco
     result = write_result(gauntlet_world)
     assert (result["outcome"], result["fields"]["reason-code"]) == ("stale", ["spec-changed-after-write-began"])
     assert spec_now(lore) == theirs and len(updates(lore)) == 1 + 1
+    again = next_action(gauntlet_world)
+    assert (again["action"], again["step"]) == ("ask", "confirm")
+    assert "was not accepted (spec-changed-after-write-began)" in notice_of(message_of(again))
 
 
 # -- the approval is refused while a design change is open or needs a reason -------------------------------------------
@@ -458,7 +497,7 @@ def test_a_write_that_landed_but_reported_a_failure_is_decided_by_reading_the_sp
     code = run_write(gauntlet_world, lore)
 
     assert code == 0 and write_result(gauntlet_world)["outcome"] == "written"
-    assert lines_of(spec_now(lore)["body"]) == lines_of(CONFIRMED)
+    assert spec_now(lore)["body"] == CONFIRMED
     assert len(updates(lore)) == 1
 
 

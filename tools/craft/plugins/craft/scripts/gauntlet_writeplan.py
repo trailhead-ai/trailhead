@@ -186,13 +186,16 @@ def _add_entries(body: str, entries: list[str]) -> str:
     start, end = located
     kept = [i for i in range(start + 1, end) if lines[i].strip() != NONE_SETTLED]
     content = [i for i in kept if lines[i].strip()]
-    at = (content[-1] + 1) if content else end
     out = lines[:start + 1]
-    if not content:
-        out.append("")
-    out += [lines[i] for i in kept if i < at]
-    out += entries
-    out += [lines[i] for i in kept if i >= at]
+    if content:
+        at = content[-1] + 1
+        out += [lines[i] for i in kept if i < at] + entries + [lines[i] for i in kept if i >= at]
+    else:
+        tail = [lines[i] for i in kept]
+        tail = tail[1:] if tail and not tail[0].strip() else tail
+        if not tail and end < len(lines):
+            tail = [""]
+        out += ["", *entries, *tail]
     out += lines[end:]
     return "\n".join(out)
 
