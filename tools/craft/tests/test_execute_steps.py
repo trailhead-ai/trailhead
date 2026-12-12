@@ -14,6 +14,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -3121,6 +3122,23 @@ KEY_SHAPES = {
     "github token": "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8" + "\n",
     "private key block": "-----BEGIN RSA " + "PRIVATE KEY-----\n",
     "url with a password": "u = 'https://deploy:" + LITERAL + "@host.example/x'\n",
+    "annotated literal": f'API_KEY: str = "{LITERAL}"\n',
+    "annotated literal with a bare Final": f'password: Final = "{LITERAL}"\n',
+    "subscripted environment assignment": f'os.environ["DB_PASSWORD"] = "{LITERAL}"\n',
+    "quoted bearer value": '{"Authorization": "Bearer ' + "abcdefghijklmnop1234" + '"}\n',
+    "quoted basic value": '{"Authorization": "Basic ' + "dXNlcjpwYXNzd29yZDEyMw==" + '"}\n',
+    "unquoted environment value with symbols": "DB_PASSWORD=" + "Pr0d$Passw0rd!2024xxxx" + "\n",
+    "key named pwd": f'pwd = "{LITERAL}"\n',
+    "key named pass": f'pass = "{LITERAL}"\n',
+    "key named passwd": f'passwd = "{LITERAL}"\n',
+    "key named credentials": f'credentials = "{LITERAL}"\n',
+    "key named auth": f'auth = "{LITERAL}"\n',
+    "key named secret_key": f'secret_key = "{LITERAL}"\n',
+    "key named api_key": f'api_key = "{LITERAL}"\n',
+    "pgp private key block": "-----BEGIN PGP " + "PRIVATE KEY BLOCK-----\n",
+    "slack webhook url": "https://hooks.slack.com/services/" + "T01234567/B01234567/abcdefghijklmnopqrstuvwx\n",
+    "azure account key": "AccountName=store;AccountKey=" + "abcdEFGH1234abcdEFGH1234abcdEFGH1234abcdEFGH1234==" + "\n",
+    "url with a password and no user": "r = 'redis://:" + LITERAL + "@cache.example:6379'\n",
 }
 
 
@@ -3137,6 +3155,11 @@ ORDINARY = {
     "the word bearer": "The bearer of the badge signs in at the desk.\n",
     "a variable named for a secret": "password = read_password(path)\ntoken = get_token()\n",
     "an environment lookup": 'api_key = os.environ["API_KEY"]\n',
+    "an annotation with no literal": "token: str\npassword: Final\napi_key: str = get_key()\n",
+    "a lockfile hash": '"integrity": "sha512-' + "AbCdEf0123456789" * 5 + '=="\n',
+    "a lockfile resolved url": '"resolved": "https://registry.example/x/-/x-1.0.0.tgz#' + "0123456789abcdef" * 2 + '"\n',
+    "a name that merely ends in pass": 'bypass = "abcdefgh12345678"\ncompass = "north-by-12345678"\n',
+    "an author field": 'author = "Tom Duffield Esquire"\nauthors: list[str]\n',
 }
 
 
@@ -3145,6 +3168,31 @@ def test_the_close_scan_lets_ordinary_code_and_prose_through(tmp_path, hermetic_
     repo = scan_repo(tmp_path, hermetic_git_env, {"src/a.py": ORDINARY[what]})
 
     assert execute_steps._secret_scan(str(repo), "feature") == ([], False)
+
+
+def test_a_megabyte_line_of_repeated_key_names_is_scanned_in_bounded_time_and_found_clean():
+    line = "token=" * 175_000
+    started = time.monotonic()
+
+    verdict = execute_steps._credential_shaped(line)
+
+    assert verdict is False and time.monotonic() - started < 2
+
+
+def test_the_scan_of_a_line_longer_than_the_cap_still_reads_the_front_of_the_line():
+    line = f'password = "{LITERAL}" ' + "x" * 1_000_000
+
+    assert execute_steps._credential_shaped(line) is True
+
+
+def test_a_credential_in_a_commit_message_is_named(tmp_path, hermetic_git_env):
+    repo = scan_repo(tmp_path, hermetic_git_env, {"src/a.py": "x = 1\n"})
+    (repo / "src" / "a.py").write_text("x = 2\n")
+    git(repo, "commit", "-qam", f'rotate\n\npassword = "{LITERAL}"')
+
+    files, failed = execute_steps._secret_scan(str(repo), "feature")
+
+    assert failed is False and len(files) == 1 and files[0].startswith("commit message ")
 
 
 def test_an_added_line_that_begins_with_two_pluses_is_scanned_as_content_not_taken_for_a_file_header(

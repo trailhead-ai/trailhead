@@ -3043,24 +3043,32 @@ def _report_lines(runner, run, name, phases, body, claim, gate_note, state_field
     return [gap_task.scrubbed(ln, 600) if ln else "" for ln in [*head, *lines, *tail]]
 
 
+SCAN_LINE_CAP = 16384
 SCAN_KEY_ASSIGNMENT = re.compile(
-    r"(?i)(?:secret|token|passwd|password|passphrase|api[_-]?key|private[_-]?key)[A-Za-z0-9_-]{0,40}['\"]?\s*[=:]\s*"
-    r"(?:(['\"])(?=[^'\"\s]*\d|[^'\"\s]{16})[^'\"\s]{8,}\1|(?=[A-Za-z0-9_+/.=-]{20,}(?:\s|$))(?=\S*\d)\S+)")
+    r"(?i)(?:(?:secret|token|passwd|password|passphrase|credential|api[_-]?key|private[_-]?key)[A-Za-z0-9_-]{0,40}|"
+    r"(?<![A-Za-z])(?:pwd|pass|auth))['\"]?\]?\s*(?::\s*[A-Za-z_][\w.\[\], |]{0,40}\s*=|[=:])\s*"
+    r"(?:(['\"])(?=[^'\"\s]*\d|[^'\"\s]{16})[^'\"\s]{8,200}\1|"
+    r"(?=[A-Za-z0-9_+/.=$!#@%^&*~-]{16,512}(?:\s|$))(?=\S{0,512}\d)\S{16,512})")
 SCAN_KEY_FORMATS = re.compile(
-    r"\b(?:AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,}|"
-    r"glpat-[A-Za-z0-9_-]{20}|xox[baprs]-[A-Za-z0-9-]{10,}|(?:sk|rk)_live_[A-Za-z0-9]{8,}|AIza[0-9A-Za-z_-]{35}|"
-    r"sk-[A-Za-z0-9_-]{32,}|npm_[A-Za-z0-9]{36}|whsec_[A-Za-z0-9]{24,}|"
-    r"eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*)")
+    r"\b(?:AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,255}|"
+    r"glpat-[A-Za-z0-9_-]{20}|xox[baprs]-[A-Za-z0-9-]{10,100}|(?:sk|rk)_live_[A-Za-z0-9]{8,99}|AIza[0-9A-Za-z_-]{35}|"
+    r"sk-[A-Za-z0-9_-]{32,256}|npm_[A-Za-z0-9]{36}|whsec_[A-Za-z0-9]{24,99}|"
+    r"eyJ[A-Za-z0-9_-]{8,1024}\.eyJ[A-Za-z0-9_-]{8,1024}\.[A-Za-z0-9_-]{0,1024})")
 SCAN_OTHER = re.compile(
-    r"-----BEGIN [A-Z ]*PRIVATE KEY-----|[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@|"
-    r"(?i:authorization['\"]?\s*[=:]\s*(?:basic|bearer)\s+[A-Za-z0-9._~+/=-]{16,})")
+    r"-----BEGIN [A-Z ]{0,20}PRIVATE KEY(?: BLOCK)?-----|"
+    r"(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,20}://[^/\s:@]{0,128}:[^/\s@]{1,256}@|"
+    r"hooks\.slack\.com/services/T[A-Za-z0-9]{1,32}/B[A-Za-z0-9]{1,32}/[A-Za-z0-9]{16,64}|"
+    r"(?:AccountKey|SharedAccessKey)=[A-Za-z0-9+/]{20,200}|"
+    r"(?i:authorization['\"]?\s*[=:]\s*['\"]?(?:basic|bearer)\s+[A-Za-z0-9._~+/=-]{16,512})")
 SCAN_HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 
 
 def _credential_shaped(text: str) -> bool:
     """Whether an added line carries a credential: a literal value assigned to a secret-named key, a known key
     format, a private-key block, a URL with a password or a basic or bearer authorization header. A type annotation,
-    a commit id or the word `bearer` alone is not one."""
+    a commit id or the word `bearer` alone is not one. Only the first SCAN_LINE_CAP characters of a line are read and
+    every pattern's repeats are bounded, so a hostile line costs time linear in the cap."""
+    text = text[:SCAN_LINE_CAP]
     return bool(SCAN_KEY_ASSIGNMENT.search(text) or SCAN_KEY_FORMATS.search(text) or SCAN_OTHER.search(text))
 
 
@@ -3091,20 +3099,25 @@ def _added_lines(diff: str):
 
 
 def _secret_scan(target: str, branch: str) -> tuple[list[str], bool]:
-    """(the files whose added lines hold a credential, whether the scan could not run) over the commits the push
-    would send, merge commits' own changes (each against every parent) and files git is told not to diff included.
+    """(the files whose added lines hold a credential, and the commit messages that hold one as `commit message
+    <id>`; whether the scan could not run) over the commits the push would send, merge commits' own changes (each against every parent) and files git is told not to diff included.
     Fail-closed: a log that errors is never a clean scan."""
     upstream = f"refs/remotes/origin/{branch}"
     has = _git(target, ["rev-parse", "--verify", "--quiet", upstream]).returncode == 0
-    flags = ["-p", "-m", "--text", "--no-textconv", "--no-ext-diff", "--no-color", "--format="]
-    args = ["log", f"origin/{branch}..HEAD", *flags] if has else ["log", "HEAD", "--not", "--remotes=origin", *flags]
-    done = _git(target, args)
-    if done.returncode != 0:
+    flags = ["-p", "-m", "--text", "--no-textconv", "--no-ext-diff", "--no-color"]
+    span = [f"origin/{branch}..HEAD"] if has else ["HEAD", "--not", "--remotes=origin"]
+    done = _git(target, ["log", *span, *flags, "--format="])
+    messages = _git(target, ["log", *span, "--no-color", "--format=%x1e%h%x1f%B"])
+    if done.returncode != 0 or messages.returncode != 0:
         return [], True
     files: list[str] = []
     for path, text in _added_lines(done.stdout):
         if _credential_shaped(text) and path not in files:
             files.append(path)
+    for entry in messages.stdout.split("\x1e")[1:]:
+        short, _, message = entry.partition("\x1f")
+        if any(_credential_shaped(line) for line in message.split("\n")):
+            files.append(f"commit message {short.strip()}")
     return files, False
 
 
