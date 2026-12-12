@@ -30,6 +30,7 @@ if str(SCRIPTS) not in sys.path:
 import execute_steps  # noqa: E402
 import followup_gather as gather  # noqa: E402
 import run_dir  # noqa: E402
+import test_value  # noqa: E402
 
 PLAN = "build-the-thing"
 BODY = "**Value claim:** you can build the thing.\n"
@@ -1068,11 +1069,13 @@ class ClaimScripts(Stub):
     def __init__(self, lore, env, camp, budget=None):
         super().__init__()
         self.lore, self.env, self.camp, self.budget = lore, env, camp, budget
-        self.root, self.files = None, {}
+        self.root, self.files, self.tv_runner = None, {}, None
 
     def script(self, path, args):
         out, err = io.StringIO(), io.StringIO()
         extra = {} if self.budget is None else {"budget": self.budget}
+        if self.tv_runner is not None:
+            extra["tv_runner"] = self.tv_runner
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = execute_steps.main(list(args), runner=self.lore, env=self.env, camp=self.camp, **extra)
         if self.root is not None:
@@ -1481,7 +1484,7 @@ def test_every_worker_step_the_loop_declares_loads_through_the_step_file_loader_
     doc = steps.validate_steps(loop_doc(), agents_dir=AGENTS, harness_names=[])
 
     for name, shape in execute_steps.WORKER_STEPS.items():
-        if name in END_ROUTES:
+        if name in END_ROUTES or name == "flow-out-record":
             continue
         step = doc["steps"][name]
         assert (step["agent"], step["tools"], step["inputs"]) == (shape["agent"], list(shape["tools"]), None)
@@ -1618,6 +1621,28 @@ class Phases:
                 "recheck-security": ("CLEAR", "Fine.")}[step]
 
 
+CATALOGUE_TEXT = b"# A test pins behaviour no other test pins\n\nThe catalogue.\n"
+
+
+def catalogue_runner(argv, cwd, *rest):
+    """test_value's git runner, except that the catalogue read answers a fixed text instead of running the host's
+    `trailhead core show`, which reaches the user's real lore state."""
+    if argv[1:] == test_value.CATALOGUE_COMMAND[1:]:
+        return 0, CATALOGUE_TEXT
+    return test_value.git_runner(argv, cwd, *rest)
+
+
+@pytest.fixture(autouse=True)
+def trailhead_that_always_fails(tmp_path, monkeypatch):
+    """A `trailhead` on the PATH that exits 1, so a catalogue read that is not answered by the injected runner fails
+    the same way on every host."""
+    shim = tmp_path / "shim-bin"
+    shim.mkdir()
+    (shim / "trailhead").write_text("#!/bin/sh\nexit 1\n")
+    (shim / "trailhead").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{shim}:/usr/bin:/bin")
+
+
 def end_world(world, lore, tmp_path, kids=("done", "done"), body=BODY, work=(("src/feature.py", "x = 1\n"),),
               standalone=False, claude=None, spec=None):
     if standalone:
@@ -1641,6 +1666,7 @@ def end_engine(world, lore, tmp_path, doc):
     engine.use(doc)
     engine.run = world.run
     scripts.root = engine.run_root()
+    scripts.tv_runner = catalogue_runner
     engine.phases = Phases(world.repo)
     return engine
 
@@ -2601,3 +2627,396 @@ def test_an_entry_folded_into_the_parent_after_flow_out_settled_ends_the_run_nam
     out = world.capsys.readouterr().out
     assert code == 0 and "close: refused" in out and "reason-code: followups-unsettled" in out and "F2" in out
     assert status_of(lore, PLAN) == "in-progress"
+
+
+# -- flow-out on the engine: a worker's file, the script that writes it, the discharge ask and the secret scan ------
+
+FLOW_TOOLS = ["Read", "Grep", "Glob", "Write"]
+FLOW_ROUTES = {"DONE": "flow-write", "NEEDS_CONTEXT": "flow-ask", "BLOCKED": "flow-ask"}
+FLOW_OPEN = ("\n## Flow-out\n\n- [ ] Touched area/subsystem profiles updated with what changed\n"
+             "- [ ] Prover-validated assumptions captured as session candidates (durable at flush)\n"
+             "- [ ] New decisions / lessons / follow-ups surfaced during the build recorded\n")
+SECRET = "sk_live_" + "a1b2c3d4e5f6"
+OBSERVED_AC1 = {"criterion": "AC1", "method": "automated-assertion", "evidence": "tests/test_x.py::test_one"}
+
+
+def flow_steps(after="ended", pause=False):
+    def script(name, outcomes):
+        return {"name": name, "kind": "script", "script": "execute_steps.py", "outcomes": outcomes}
+
+    steps = []
+    for step in end_steps():
+        if step["name"] == "flow-out":
+            continue
+        if "outcomes" in step:
+            step = {**step, "outcomes": {k: "flow-brief" if v == "flow-out" else v for k, v in step["outcomes"].items()}}
+        steps.append(step)
+    steps += [
+        script("flow-brief", {"ready": "flow-out-record", "settled": "flow-out", "refused": "stopped"}),
+        {"name": "flow-out-record", "kind": "worker", "agent": "execute-flow-out",
+         "procedure": ["agents/execute-flow-out.md"], "tools": FLOW_TOOLS, "outcomes": FLOW_ROUTES,
+         "success": ["DONE"]},
+        script("flow-write", {"written": "flow-out", "discharge": "discharge-ask", "refused": "stopped"}),
+        {"name": "discharge-ask", "kind": "ask", "outcomes": {"free": "flow-discharge", "stop": "stopped"}},
+        script("flow-discharge", {"written": "flow-out", "discharge": "discharge-ask", "refused": "stopped"}),
+        {"name": "flow-ask", "kind": "ask", "outcomes": {"redirect": "flow-brief", "stop": "stopped"}},
+        script("flow-out", {"recorded": "pause" if pause else "close", "refused": "stopped"}),
+        script("close", {"unshipped": after, "refused": "stopped"}),
+        {"name": after, "kind": "end"} if after == "ended"
+        else {"name": after, "kind": "ask", "outcomes": {"stop": "stopped"}},
+    ]
+    if pause:
+        steps.append({"name": "pause", "kind": "ask", "outcomes": {"confirm": "close", "stop": "stopped"}})
+    return steps
+
+
+def flow_doc(**more):
+    return {"areas": [], "assumptions": [], "decisions": [], "lessons": [], "measurement": [], "kept": [],
+            "observations": [OBSERVED_AC1], **more}
+
+
+def flow_world(world, lore, tmp_path, doc=None, after="ended", pause=False, covers="AC1", **kwargs):
+    kwargs.setdefault("body", BODY + (f"\n**Covers:** {covers}\n" if covers else "") + FLOW_OPEN)
+    engine = end_world(world, lore, tmp_path, **kwargs)
+    engine.use({"ritual": "execute", "steps": flow_steps(after, pause)})
+    engine.flow_doc = flow_doc() if doc is None else doc
+    engine.phases.reports["flow-out-record"] = ("DONE", "Recorded.")
+    engine.phases.effects["flow-out-record"] = lambda repo, action: (
+        Path(action["inputs"]["attempt_dir"]) / "flow-out.json").write_text(json.dumps(engine.flow_doc))
+    return engine
+
+
+def flow_item_lines(lore):
+    return [ln for ln in body_of(lore, PLAN).splitlines() if re.match(r"^- \[[ x]\] (Touched|Prover|New decisions)", ln)]
+
+
+def seed_area(lore, name="widgets"):
+    assert lore(["record", "create", "--kind", "area", "--title", name], f"# {name}\n\nWhat it is.\n").returncode == 0
+
+
+def calls_of(lore, *prefix):
+    return [(argv, stdin) for argv, stdin in lore.calls if argv[:len(prefix)] == list(prefix)]
+
+
+def test_the_flow_out_worker_step_loads_through_the_step_file_loader_with_the_four_tools_and_its_real_agent_file():
+    import steps
+
+    doc = steps.validate_steps({"ritual": "execute", "steps": flow_steps()}, agents_dir=AGENTS, harness_names=[])
+
+    shape = execute_steps.WORKER_STEPS["flow-out-record"]
+    step = doc["steps"]["flow-out-record"]
+    assert (step["agent"], step["procedure"], step["tools"]) == (shape["agent"], shape["procedure"], FLOW_TOOLS)
+    assert shape["success"] == ("DONE",) and sorted(shape["tools"]) == sorted(FLOW_TOOLS)
+    assert sorted(step["tools"]) == sorted(steps.agent_tools(AGENTS / "execute-flow-out.md"))
+
+
+def test_a_run_with_a_flow_out_file_and_no_checklist_or_observation_seeded_reaches_the_close_unshipped(
+        world, lore, tmp_path):
+    seed_area(lore)
+    doc = flow_doc(areas=[{"area": "widgets", "update": "Session store writes atomically."}],
+                   assumptions=[{"text": "The vault takes one write at a time."}],
+                   decisions=[{"text": "Chose atomic rename over locking."}],
+                   lessons=[{"title": "State the scoped test command in the brief", "body": "The executor guessed it."}])
+    engine = flow_world(world, lore, tmp_path, doc)
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("end", "ended")
+    assert kept(engine, "close-result.json")["outcome"] == "unshipped"
+    assert status_of(lore, PLAN) == "done"
+    body = body_of(lore, PLAN)
+    assert all(ln.startswith("- [x] ") for ln in flow_item_lines(lore)) and len(flow_item_lines(lore)) == 3
+    assert "- **AC1** — automated-assertion — tests/test_x.py::test_one" in body
+
+
+def test_each_flow_out_item_is_written_through_the_same_lore_command_the_attended_phase_uses(world, lore, tmp_path):
+    seed_area(lore)
+    doc = flow_doc(areas=[{"area": "widgets", "update": "Session store writes atomically."}],
+                   assumptions=[{"text": "The vault takes one write at a time."}],
+                   decisions=[{"text": "Chose atomic rename over locking."}],
+                   lessons=[{"title": "State the scoped test command in the brief", "body": "The executor guessed it."}])
+    engine = flow_world(world, lore, tmp_path, doc)
+
+    drive_end(engine)
+
+    area = json.loads(lore(["record", "show", "--json", "area/widgets"]).stdout)["body"]
+    assert "- Session store writes atomically." in area
+    candidates = {argv[argv.index("--kind") + 1]: (argv, stdin) for argv, stdin in calls_of(lore, "session", "candidate")}
+    assert set(candidates) == {"assumption", "decision"}
+    assert all(argv[argv.index("--phase") + 1] == "Build" for argv, _ in candidates.values())
+    assert "The vault takes one write at a time." in candidates["assumption"][1]
+    assert "Chose atomic rename over locking." in candidates["decision"][1]
+    lesson_argv, lesson_body = calls_of(lore, "record", "create", "--kind", "lesson")[0]
+    assert lesson_argv[lesson_argv.index("--title") + 1] == "State the scoped test command in the brief"
+    assert "craft/dispatch-lesson=executor" in lesson_argv and "The executor guessed it." in lesson_body
+
+
+def test_a_missing_observation_for_one_covered_criterion_refuses_naming_it_and_writes_and_ticks_nothing(
+        world, lore, tmp_path):
+    seed_area(lore)
+    doc = flow_doc(areas=[{"area": "widgets", "update": "Session store writes atomically."}])
+    engine = flow_world(world, lore, tmp_path, doc, covers="AC1, AC2")
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("end", "stopped")
+    fields = kept(engine, "flow-write-result.json")["fields"]
+    assert fields["reason-code"] == ["observation-missing"] and "AC2" in fields["remedy"][0]
+    assert "AC1" not in fields["remedy"][0]
+    assert "## Criterion observations" not in body_of(lore, PLAN)
+    assert all(ln.startswith("- [ ] ") for ln in flow_item_lines(lore))
+    assert calls_of(lore, "session", "candidate") == [] and calls_of(lore, "record", "create", "--kind", "lesson") == []
+    assert "Session store" not in json.loads(lore(["record", "show", "--json", "area/widgets"]).stdout)["body"]
+
+
+@pytest.mark.parametrize("missing, ticked", [
+    ("areas", ["- [ ] Touched", "- [x] Prover", "- [x] New decisions"]),
+    ("assumptions", ["- [x] Touched", "- [ ] Prover", "- [x] New decisions"]),
+    ("decisions", ["- [x] Touched", "- [x] Prover", "- [ ] New decisions"]),
+    ("lessons", ["- [x] Touched", "- [x] Prover", "- [ ] New decisions"]),
+])
+def test_a_checklist_item_whose_worker_section_is_missing_stays_open_and_the_step_refuses_naming_it(
+        world, lore, tmp_path, missing, ticked):
+    doc = flow_doc()
+    del doc[missing]
+    engine = flow_world(world, lore, tmp_path, doc)
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("end", "stopped")
+    fields = kept(engine, "flow-write-result.json")["fields"]
+    assert fields["reason-code"] == ["flow-out-items-open"]
+    open_item = next(t for t in ticked if t.startswith("- [ ]")).removeprefix("- [ ] ")
+    assert open_item in fields["remedy"][0]
+    assert [ln[:len(t)] for ln, t in zip(flow_item_lines(lore), ticked)] == ticked
+
+
+def test_a_flow_write_run_again_after_it_finished_writes_nothing(world, lore, tmp_path):
+    seed_area(lore)
+    doc = flow_doc(areas=[{"area": "widgets", "update": "Session store writes atomically."}],
+                   assumptions=[{"text": "The vault takes one write at a time."}],
+                   decisions=[{"text": "Chose atomic rename over locking."}],
+                   lessons=[{"title": "State the scoped test command", "body": "The executor guessed it."}])
+    engine = flow_world(world, lore, tmp_path, doc, pause=True)
+    assert drive_end(engine)["step"] == "pause"
+    counting = Counting(lore)
+
+    code = execute_steps.main(["--repo", str(world.repo), "--run", world.run, "--step", "flow-write", "--spec", PLAN,
+                               "--vault", str(world.vault)], runner=counting, env=world.env)
+
+    assert code == 0 and world.capsys.readouterr().out.splitlines()[-1] == json.dumps({"outcome": "written"})
+    assert [c for c in counting.calls if c[:2] in (["record", "update"], ["record", "create"], ["session", "candidate"])] == []
+
+
+@pytest.mark.parametrize("where", ["areas", "observations", "assumptions", "decisions", "lessons"])
+def test_a_value_carrying_a_credential_pattern_is_written_scrubbed(world, lore, tmp_path, where):
+    seed_area(lore)
+    leak = f"token {SECRET} was pasted"
+    doc = flow_doc(areas=[{"area": "widgets", "update": "Session store writes atomically."}],
+                   assumptions=[{"text": "The vault takes one write at a time."}],
+                   decisions=[{"text": "Chose atomic rename."}],
+                   lessons=[{"title": "State the scoped test command", "body": "The executor guessed it."}])
+    if where == "areas":
+        doc["areas"][0]["update"] = leak
+    elif where == "observations":
+        doc["observations"] = [{**OBSERVED_AC1, "evidence": leak}]
+    elif where == "lessons":
+        doc["lessons"][0]["body"] = leak
+    else:
+        doc[where][0]["text"] = leak
+    engine = flow_world(world, lore, tmp_path, doc)
+
+    drive_end(engine)
+
+    written = [stdin or "" for argv, stdin in lore.calls if argv[:2] in (["record", "update"], ["record", "create"],
+                                                                         ["session", "candidate"])]
+    assert written and not any(SECRET in w or "a1b2c3d4e5f6" in w for w in written)
+    assert any("[redacted]" in w for w in written)
+    assert status_of(lore, PLAN) == "done"
+
+
+def test_a_manual_check_observation_reaches_the_discharge_ask_and_the_parent_is_not_done(world, lore, tmp_path):
+    manual = {"criterion": "AC1", "method": "manual-check", "evidence": "the banner shows 3",
+              "check": "the banner shows 3", "how": "open the app", "changed_behaviour": True}
+    engine = flow_world(world, lore, tmp_path, flow_doc(observations=[manual]))
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("ask", "discharge-ask")
+    stored = kept(engine, "flow-write-result.json")
+    assert (stored["outcome"], stored["fields"]["criteria"]) == ("discharge", ["AC1"])
+    assert "- **AC1** — manual-check — the banner shows 3" in body_of(lore, PLAN)
+    assert status_of(lore, PLAN) == "in-progress" and "## Operator attestations" not in body_of(lore, PLAN)
+
+
+MANUAL = {"criterion": "AC1", "method": "manual-check", "evidence": "the banner shows 3",
+          "check": "the banner shows 3", "how": "open the app", "changed_behaviour": True}
+
+
+def discharge_world(world, lore, tmp_path):
+    seed_spec(lore, SPEC, spec_body({"AC1": "The banner shows 3. *Verified by: manual check.*"}))
+    engine = flow_world(world, lore, tmp_path, flow_doc(observations=[MANUAL]), spec=SPEC_ID)
+    assert drive_end(engine)["step"] == "discharge-ask"
+    return engine
+
+
+def reply(engine, tmp_path, words):
+    answer(engine, tmp_path, words)
+    return drive_end(engine)
+
+
+def test_a_yes_answer_records_the_operators_words_as_the_attestation_and_the_close_goes_through(
+        world, lore, tmp_path):
+    engine = discharge_world(world, lore, tmp_path)
+
+    action = reply(engine, tmp_path, "AC1: yes — I opened the app and the banner showed 3\n")
+
+    assert (action["action"], action["step"]) == ("end", "ended") and status_of(lore, PLAN) == "done"
+    assert "- **AC1** — I opened the app and the banner showed 3" in body_of(lore, PLAN).split("## Operator attestations")[1]
+
+
+def test_a_not_yet_answer_goes_through_pending_check_and_the_close_goes_through_with_a_waiting_entry(
+        world, lore, tmp_path):
+    engine = discharge_world(world, lore, tmp_path)
+
+    action = reply(engine, tmp_path, "AC1: not yet\n")
+
+    assert (action["action"], action["step"]) == ("end", "ended") and status_of(lore, PLAN) == "done"
+    body = body_of(lore, PLAN)
+    assert "**Partially covers:** AC1" in body and "- **AC1** — pending-check — waiting entry on spec/the-spec" in body
+    assert "the banner shows 3" in spec_text(lore).split("## Waiting")[1]
+    assert "## Operator attestations" not in body
+
+
+def test_a_failed_answer_saves_nothing_and_the_run_stops_with_the_parent_open(world, lore, tmp_path):
+    engine = discharge_world(world, lore, tmp_path)
+    before = (body_of(lore, PLAN), spec_text(lore))
+
+    action = reply(engine, tmp_path, "AC1: failed — the banner showed 2\n")
+
+    assert (action["action"], action["step"]) == ("end", "stopped")
+    assert kept(engine, "flow-discharge-result.json")["fields"]["reason-code"] == ["discharge-failed"]
+    assert (body_of(lore, PLAN), spec_text(lore)) == before and status_of(lore, PLAN) == "in-progress"
+
+
+def test_an_answer_that_leaves_a_criterion_out_asks_again_and_writes_nothing(world, lore, tmp_path):
+    engine = discharge_world(world, lore, tmp_path)
+    before = (body_of(lore, PLAN), spec_text(lore))
+
+    action = reply(engine, tmp_path, "AC9: yes\n")
+
+    assert (action["action"], action["step"]) == ("ask", "discharge-ask")
+    assert kept(engine, "flow-discharge-result.json")["fields"]["reason-code"] == ["answer-incomplete"]
+    assert (body_of(lore, PLAN), spec_text(lore)) == before
+
+
+def test_a_planted_secret_in_the_diff_stops_the_close_before_the_parent_goes_done_and_is_not_echoed(
+        world, lore, tmp_path):
+    work = (("src/feature.py", "x = 1\n"), ("src/config.py", f'api_key = "{SECRET}"\n'))
+    engine = flow_world(world, lore, tmp_path, work=work)
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("end", "stopped")
+    fields = kept(engine, "close-result.json")["fields"]
+    assert fields["reason-code"] == ["secret-scan"] and "src/config.py" in fields["remedy"][0]
+    assert SECRET not in action["message"] and "a1b2c3d4e5f6" not in json.dumps(fields)
+    assert status_of(lore, PLAN) == "in-progress" and not phase_lines(lore)["6"][0]
+
+
+def test_a_scan_that_cannot_read_the_history_is_not_a_clean_scan(world, lore, tmp_path, monkeypatch):
+    engine = flow_world(world, lore, tmp_path)
+    real = execute_steps._git
+
+    def failing(repo, args):
+        if args[:1] == ["log"]:
+            return subprocess.CompletedProcess(args, 128, "", "fatal: broken")
+        return real(repo, args)
+
+    monkeypatch.setattr(execute_steps, "_git", failing)
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("end", "stopped")
+    assert kept(engine, "close-result.json")["fields"]["reason-code"] == ["secret-scan-failed"]
+    assert status_of(lore, PLAN) == "in-progress"
+
+
+def test_the_flow_out_brief_names_the_covered_criteria_the_changed_files_the_areas_and_the_tasks_built(
+        world, lore, tmp_path):
+    seed_area(lore, "widgets")
+    engine = flow_world(world, lore, tmp_path)
+    action = drive_end(engine, until="flow-out-record")
+
+    brief = kept(engine, "flow-out-brief.md")
+
+    assert action["step"] == "flow-out-record"
+    assert "AC1" in brief and "src/feature.py" in brief and "widgets" in brief and PLAN in brief
+
+
+def test_a_correctness_finding_is_listed_in_the_brief_and_the_tally_carries_the_class_the_worker_gave(
+        world, lore, tmp_path):
+    seed_spec(lore, SPEC, spec_body({"AC1": "First works. *Verified by: automated assertion.*"}))
+    engine = flow_world(world, lore, tmp_path, flow_doc(measurement=[
+        {"id": "M1", "class": "cross-task", "section": "Task 2: the loader"}]), spec=SPEC_ID)
+    engine.phases.effects["fix"] = lambda repo, action: commit_file(repo, "src/feature.py", "x = 2\n")
+    reviewed(engine, "correctness", "FIX_FIRST", finding(severity="Important"))
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("end", "ended")
+    assert "M1" in kept(engine, "flow-out-brief.md") and "Wrong value in feature" in kept(engine, "flow-out-brief.md")
+    tally = body_of(lore, PLAN).split("## Measurement tally")[1]
+    assert "cross-task" in tally and "Task 2: the loader" in tally and "not classified" not in tally
+
+
+def test_a_finding_the_worker_did_not_classify_refuses_naming_it(world, lore, tmp_path):
+    seed_spec(lore, SPEC, spec_body({"AC1": "First works. *Verified by: automated assertion.*"}))
+    engine = flow_world(world, lore, tmp_path, flow_doc(), spec=SPEC_ID)
+    engine.phases.effects["fix"] = lambda repo, action: commit_file(repo, "src/feature.py", "x = 2\n")
+    reviewed(engine, "correctness", "FIX_FIRST", finding(severity="Important"))
+
+    drive_end(engine)
+
+    fields = kept(engine, "flow-write-result.json")["fields"]
+    assert fields["reason-code"] == ["measurement-unclassified"] and "M1" in fields["remedy"][0]
+
+
+def stub_lessons_write(monkeypatch, replies):
+    seen = []
+    real = execute_steps._tv
+
+    def fake(argv, stdin="", lore=None):
+        if argv[:2] == ["lessons", "write"]:
+            seen.append({"argv": argv, "kept": Path(argv[argv.index("--kept") + 1]).read_text() if "--kept" in argv else None})
+            return replies[len(seen) - 1]
+        return real(argv, stdin, lore)
+
+    monkeypatch.setattr(execute_steps, "_tv", fake)
+    return seen
+
+
+FINDINGS_SECTION = "\n## Test-Value Findings\n\n"
+
+
+def test_the_test_value_properties_the_worker_kept_reach_lessons_write_as_the_kept_file(
+        world, lore, tmp_path, monkeypatch):
+    seen = stub_lessons_write(monkeypatch, [(0, "lessons-written: 1\n", "")])
+    kept_rows = [{"row": 1, "property": "Each seam keeps its own smoke."}]
+    engine = flow_world(world, lore, tmp_path, flow_doc(kept=kept_rows),
+                        body=BODY + "\n**Covers:** AC1\n" + FLOW_OPEN + FINDINGS_SECTION)
+
+    drive_end(engine)
+
+    assert len(seen) == 1 and json.loads(seen[0]["kept"]) == kept_rows
+    assert "test-value-written 1" in body_of(lore, PLAN)
+
+
+def test_a_kept_selection_lessons_write_refuses_is_retried_once_without_it(world, lore, tmp_path, monkeypatch):
+    seen = stub_lessons_write(monkeypatch, [(1, "", "reason-code: invalid-kept\n"), (0, "lessons-written: 2\n", "")])
+    engine = flow_world(world, lore, tmp_path, flow_doc(kept=[{"row": 7, "property": "Each seam keeps a smoke."}]),
+                        body=BODY + "\n**Covers:** AC1\n" + FLOW_OPEN + FINDINGS_SECTION)
+
+    drive_end(engine)
+
+    assert [s["kept"] is None for s in seen] == [False, True]
+    assert "test-value-written 2" in body_of(lore, PLAN)

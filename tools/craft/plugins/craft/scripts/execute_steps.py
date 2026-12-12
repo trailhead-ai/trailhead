@@ -198,6 +198,19 @@ directory is a git work tree: a run is found through `--repo`, and the records t
                       `security` when only the audit reported). recheck-security-prepare says `run` or `skip` for the
                       audit. recheck-check settles Phases 3 and 4 when every re-run reviewer is clean and otherwise
                       returns `findings` for an ask: it never decides a finding or dispatches a second fix.
+    flow-brief        writes `flow-out-brief.md` in the run directory for the flow-out worker (`flow-out-record`, role
+                      execute-flow-out): the tasks built, the prover findings, the test-value outcome and kept rows, the
+                      numbered Measurement rows, the covered criteria and the files and areas the diff touched. Outcomes
+                      `ready`, `settled` (everything already written and ticked), `refused`.
+    flow-write        validates the worker's `flow-out.json` before any write (areas the vault lists, one observation per
+                      covered criterion, a class for every Measurement row), then writes the area-profile updates, session
+                      candidates and lessons once each (a token per item in `flow-out-state.json`), the criterion
+                      observations, and ticks each Flow-out item whose worker section is present. Every value is scrubbed
+                      of credential-shaped text. Items still open refuse (`flow-out-items-open`). A manual-check criterion
+                      with no attestation returns `discharge` (field `criteria`) for the `discharge-ask`; outcomes
+                      `written`, `discharge`, `refused`. flow-discharge reads the operator's answer
+                      (`ACn: yes <words>` | `not yet` | `failed <what>`): yes records the attestation, not yet goes through
+                      pending_check, failed stops with the parent open.
     flow-out          records what the build found, once Phases 1 to 4 are ticked (else `end-phases-unfinished`): settles each
                       spec follow-up entry still folded into the parent (`done` when a done child names it, otherwise back
                       to `open`; a settle that fails is listed in field `entries-failed` and does not hold the run), writes
@@ -208,7 +221,8 @@ directory is a git work tree: a run is found through `--repo`, and the records t
     close             the close gates, then the one write that sets the parent `done`: every child terminal, every Flow-out
                       item ticked, every enumerated state with a `## State` section in the `craft/design-doc` file (the
                       label fails closed), the criterion observations through observation_gate.py, and no entry still
-                      folded into the parent. A failing gate is `refused` with its reason-code and a remedy naming what is
+                      folded into the parent, and the pre-push secret scan of the commits not yet pushed (a hit or an unreadable history refuses
+                      `secret-scan` / `secret-scan-failed`, naming files only). A failing gate is `refused` with its reason-code and a remedy naming what is
                       missing, and writes nothing. The write carries Phase 6, the run-total row and the Measurement tally
                       in its diff and the branch and phase-boundary labels; the gate job directories of the run are removed
                       after it. The outcome is `unshipped`: fields `parent` (task/<name>), `branch`, `head` and `report`
@@ -250,6 +264,7 @@ import followup_gather as gather  # noqa: E402
 import found_work  # noqa: E402
 import gap_task  # noqa: E402
 import handed_out  # noqa: E402
+import pending_check  # noqa: E402
 import plan_steps  # noqa: E402
 import plan_write  # noqa: E402
 import run_dir  # noqa: E402
@@ -288,12 +303,16 @@ OUTCOMES = {
     "recheck-prepare": ("correctness", "security", "refused"),
     "recheck-security-prepare": ("run", "skip", "refused"),
     "recheck-check": ("settled", "findings", "refused"),
+    "flow-brief": ("ready", "settled", "refused"),
+    "flow-write": ("written", "discharge", "refused"),
+    "flow-discharge": ("written", "discharge", "refused"),
     "flow-out": ("recorded", "refused"),
     "close": ("unshipped", "refused"),
 }
 PASS_BUDGET = 30
 PICK_ITEM_LIMIT = 100
 BUILD_TOOLS = ["Bash", "Read", "Write", "Edit", "Monitor", "TaskStop"]
+FLOW_TOOLS = ["Read", "Grep", "Glob", "Write"]
 WORKER_STEPS = {
     "prove": {"agent": "execute-assumption-prover", "procedure": ["agents/assumption-prover.md"],
               "tools": BUILD_TOOLS, "success": ("VALIDATED",)},
@@ -323,6 +342,8 @@ WORKER_STEPS = {
                             "tools": ["Read", "Grep", "Glob", "Bash"], "success": ("SHIP",)},
     "recheck-security": {"agent": "execute-security-auditor", "procedure": ["agents/security-auditor.md"],
                          "tools": ["Read", "Grep", "Glob", "Bash"], "success": ("CLEAR",)},
+    "flow-out-record": {"agent": "execute-flow-out", "procedure": ["agents/execute-flow-out.md"],
+                        "tools": FLOW_TOOLS, "success": ("DONE",)},
 }
 REASON_CODES = {
     "entry": (
@@ -360,8 +381,12 @@ REASON_CODES = {
     "recheck-prepare": (),
     "recheck-security-prepare": (),
     "recheck-check": ("phase-write-failed",),
+    "flow-brief": ("end-phases-unfinished", "brief-write-failed"),
+    "flow-write": ("end-phases-unfinished", "flow-out-invalid", "observation-missing", "measurement-unclassified",
+                   "area-unresolved", "flow-write-failed", "flow-out-items-open"),
+    "flow-discharge": ("answer-incomplete", "discharge-failed", "pending-check-failed", "flow-write-failed"),
     "flow-out": ("end-phases-unfinished", "phase-write-failed"),
-    "close": ("not-closable", "end-phases-unfinished", "children-unfinished", "flow-out-unticked", "state-coverage",
+    "close": ("secret-scan", "secret-scan-failed", "not-closable", "end-phases-unfinished", "children-unfinished", "flow-out-unticked", "state-coverage",
               "design-doc-label", "observation-gate", "followups-unsettled", "close-write-failed"),
 }
 RESULT_FILES = {step: f"{step}-result.json" for step in OUTCOMES}
@@ -769,18 +794,22 @@ def _git_said(done: subprocess.CompletedProcess) -> str:
     return gap_task.scrubbed((done.stderr or done.stdout or "git gave no message").strip(), 300)
 
 
-def _answered_member(run: slice_steps.Run) -> str | None:
-    """The words of the operator's answer to the latest target ask, read through the log and checked against the
+def _answered(run: slice_steps.Run, step: str) -> str | None:
+    """The words of the operator's answer to the latest ask at `step`, read through the log and checked against the
     hash it recorded; None when no answer follows that ask."""
     found = run.state.events
-    asks = [e["seq"] for e in found if slice_steps._kind(e) == "ask" and e["step"] == TARGET_STEP]
-    answers = [e for e in found if slice_steps._kind(e) == "operator-answer" and e["step"] == TARGET_STEP
+    asks = [e["seq"] for e in found if slice_steps._kind(e) == "ask" and e["step"] == step]
+    answers = [e for e in found if slice_steps._kind(e) == "operator-answer" and e["step"] == step
                and asks and e["seq"] >= max(asks)]
     if not answers:
         return None
     latest = max(answers, key=lambda e: (e["seq"], e.get("attempt", 0)))
     return plan_steps._stored_file(run, latest, "answerpath", "answersha", "answers").read_text(
         encoding="utf-8", errors="replace")
+
+
+def _answered_member(run: slice_steps.Run) -> str | None:
+    return _answered(run, TARGET_STEP)
 
 
 def _chosen_member(run: slice_steps.Run, repos: list[Repo]) -> tuple[Repo | None, bool]:
@@ -1390,6 +1419,26 @@ END_REMEDIES = {
                         "the parent, then run execute again: it resumes at the close",
     "followups-unsettled": "settle each entry still folded into the parent (found_work.py entry), then run execute "
                            "again: it resumes at the close",
+    "secret-scan": "rotate the credential and rewrite the commits that added it, then run execute again: it resumes "
+                   "at the close",
+    "secret-scan-failed": "git could not list the commits the push would send, so they were not scanned; fix the "
+                          "repository, then run execute again: it resumes at the close",
+    "flow-out-invalid": "the flow-out worker's file is missing or malformed; run the flow-out step again",
+    "observation-missing": "the flow-out worker recorded no observation for the criterion named; run the flow-out "
+                           "step again",
+    "measurement-unclassified": "the flow-out worker classified no Measurement row named; run the flow-out step again",
+    "area-unresolved": "the flow-out worker named an area profile the vault does not list; run the flow-out step again",
+    "flow-write-failed": "lore could not write a flow-out item; fix the cause, then run the flow-out step again: it "
+                         "writes nothing twice",
+    "flow-out-items-open": "the flow-out worker's file left a checklist item undone; run the flow-out step again",
+    "brief-write-failed": "the flow-out brief could not be written to the run directory; fix the cause, then run "
+                          "execute again",
+    "answer-incomplete": "answer every criterion named, one line each: `ACn: yes <your words>`, `ACn: not yet` or "
+                         "`ACn: failed <what failed>`",
+    "discharge-failed": "a check failed, so nothing was saved and the parent stays open; fix the behaviour, then "
+                        "run execute again",
+    "pending-check-failed": "the check could not be put on the check list; nothing on the parent was changed past "
+                            "what the reason-code names; fix the cause, then answer again",
     "close-write-failed": "lore could not write the close twice; fix the cause, then run execute again: it resumes at "
                           "the close",
 }
@@ -1714,10 +1763,12 @@ def _simplify_check(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]
     return refused or ("reverted", {"guard": [why], "head": [pre], "paths": paths, **flagged})
 
 
-def _tv(argv: list[str], stdin: str = "", lore=None) -> tuple[int, str, str]:
+def _tv(argv: list[str], stdin: str = "", lore=None, runner=None) -> tuple[int, str, str]:
+    """`runner` is test_value's git/catalogue seam (argv, cwd -> (returncode, stdout bytes)); None keeps its default."""
     out, err = io.StringIO(), io.StringIO()
+    extra = {} if runner is None else {"runner": runner}
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        code = test_value.main(argv, stdin=stdin, lore=lore or found_work.lore_runner)
+        code = test_value.main(argv, stdin=stdin, lore=lore or found_work.lore_runner, **extra)
     return code, out.getvalue(), err.getvalue()
 
 
@@ -1793,7 +1844,7 @@ def _tv_plain(runner, run: slice_steps.Run, name: str, note: str):
     return _tick(runner, name, edit, boundary=_head(_target(run)))
 
 
-def _tv_prepare(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
+def _tv_prepare(runner, run: slice_steps.Run, name: str, tv_runner=None) -> tuple[str, dict]:
     target, st, tdir = _target(run), _state(run), run.root / TV_DIR
     shutil.rmtree(tdir, ignore_errors=True)
     tdir.mkdir()
@@ -1810,7 +1861,7 @@ def _tv_prepare(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
         refused = _tv_tick(runner, run, name, "off", code=code)
         return refused or ("settled", {"state": ["off"], **({"reason-code": [code]} if code else {})})
     made = _tv(["review-inputs", "--base", st["base"], "--head", "HEAD", "--changed", str(tdir / "changed.txt"),
-                "--out", str(tdir / "review"), "--repo", target])
+                "--out", str(tdir / "review"), "--repo", target], runner=tv_runner)
     paths = made[1].splitlines()
     if made[0] != 0 or len(paths) < 2:
         code = _reason(made[2]) or "script-error"
@@ -2255,8 +2306,14 @@ def _write_lessons(runner, run: slice_steps.Run, read, name: str, target: str) -
         return "none"
     record = run.root / "flow-out-record.md"
     record.write_text(read.body, encoding="utf-8")
-    code, out, err = _tv(["lessons", "write", "--record", str(record), "--task", f"task/{name}", "--vault",
-                          read.vault, "--repo", target], lore=runner)
+    argv = ["lessons", "write", "--record", str(record), "--task", f"task/{name}", "--vault", read.vault, "--repo",
+            target]
+    kept_file = run.root / FLOW_KEPT
+    code, out, err = 1, "", ""
+    if kept_file.is_file() and json.loads(kept_file.read_text(encoding="utf-8")):
+        code, out, err = _tv([*argv, "--kept", str(kept_file)], lore=runner)
+    if code != 0:
+        code, out, err = _tv(argv, lore=runner)
     printed = next((ln.removeprefix("lessons-written: ") for ln in out.splitlines()
                     if ln.startswith("lessons-written: ")), "")
     if code != 0 or not printed:
@@ -2274,6 +2331,404 @@ def _carry(body: str, text: str) -> str:
         return _insert_end(body, [text])
     lines[found] = text
     return "\n".join(lines) + "\n"
+
+
+FLOW_BRIEF = "flow-out-brief.md"
+FLOW_FILE = "flow-out.json"
+FLOW_STATE = "flow-out-state.json"
+FLOW_KEPT = "flow-out-kept.json"
+FLOW_ENTRIES = "flow-out-entries.json"
+DISCHARGE_STEP = "discharge-ask"
+OBSERVATIONS_HEADING = "## Criterion observations"
+ATTESTATIONS_HEADING = "## Operator attestations"
+METHODS = ("automated-assertion", "design-doc-review", "manual-check")
+CHECKLIST = (("area/subsystem profiles", ("areas",)), ("session candidates", ("assumptions",)),
+             ("decisions / lessons", ("decisions", "lessons")))
+LIST_KEYS = ("areas", "assumptions", "decisions", "lessons", "observations", "measurement", "kept")
+FIELD_LINE = re.compile(r"^\*\*(Covers|Partially covers):\*\*\s*(.*)$", re.IGNORECASE | re.MULTILINE)
+CRITERION = re.compile(r"AC[0-9]+")
+AREA_LINE = re.compile(r"^  ([a-z0-9][a-z0-9._-]*)", re.MULTILINE)
+ANSWER_LINE = re.compile(r"^\s*(AC[0-9]+)\s*:\s*(yes|not yet|failed)\b[\s:—-]*(.*)$", re.IGNORECASE)
+FLOW_LIMIT = 300
+
+
+def _flow_refused(code: str, detail: str) -> tuple[str, dict]:
+    return "refused", {"reason-code": [code], "remedy": [f"{detail} {END_REMEDIES[code]}"]}
+
+
+def _flow_state(run: slice_steps.Run) -> dict:
+    try:
+        found = json.loads((run.root / FLOW_STATE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def _flow_save(run: slice_steps.Run, state: dict) -> None:
+    sp.write_json_atomically(str(run.root / FLOW_STATE), state)
+
+
+def _section_lines(body: str, heading: str) -> list[str]:
+    lines = body.split("\n")
+    start = next((i for i, ln in enumerate(lines) if ln.strip() == heading), None)
+    if start is None:
+        return []
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    return lines[start + 1:end]
+
+
+def _append_lines(body: str, heading: str, add: list[str]) -> str:
+    lines = body.rstrip("\n").split("\n") if body else []
+    start = next((i for i, ln in enumerate(lines) if ln.strip() == heading), None)
+    if start is None:
+        return "\n".join([*lines, "", heading, "", *add]) + "\n"
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    at = end
+    while at - 1 > start and not lines[at - 1].strip():
+        at -= 1
+    return "\n".join([*lines[:at], *add, *lines[at:]]) + "\n"
+
+
+def _criteria_of(body: str) -> tuple[list[str], list[str]]:
+    found = {"covers": [], "partially covers": []}
+    for label, value in FIELD_LINE.findall(body):
+        found[label.lower()] += CRITERION.findall(value)
+    return found["covers"], found["partially covers"]
+
+
+def _observed(body: str) -> dict[str, str]:
+    found = {}
+    for ln in _section_lines(body, OBSERVATIONS_HEADING):
+        m = re.match(r"^-\s+\*\*(AC[0-9]+)\*\*\s*—\s*([a-z-]+)\s*—", ln)
+        if m:
+            found[m.group(1)] = m.group(2)
+    return found
+
+
+def _attested(body: str) -> set[str]:
+    return {m.group(1) for ln in _section_lines(body, ATTESTATIONS_HEADING)
+            if (m := re.match(r"^-\s+\*\*(AC[0-9]+)\*\*\s*—\s*\S", ln))}
+
+
+def _unattested(body: str) -> list[str]:
+    done = _attested(body)
+    return [c for c, method in _observed(body).items() if method == "manual-check" and c not in done]
+
+
+def _severe(run: slice_steps.Run) -> list[tuple[str, dict]]:
+    found = []
+    for step in ("correctness", "recheck-correctness"):
+        attempt = slice_steps.latest_attempt(run, step)
+        found += [(step, f) for f in (_findings_of(attempt[0]) or [] if attempt else [])
+                  if str(f.get("severity", "")).lower() in SEVERE]
+    return found
+
+
+def _unknown_lines(body: str) -> list[str]:
+    found, inside = [], False
+    for line in body.splitlines():
+        if line.strip() == UNKNOWNS_LABEL:
+            inside = True
+        elif inside and not line.startswith("- "):
+            inside = bool(line.strip()) and not line.startswith("**") and not line.startswith("#")
+        elif inside and line.startswith("- [x] "):
+            found.append(line.removeprefix("- [x] "))
+    return found
+
+
+def _area_names(runner) -> list[str]:
+    done = runner(["areas"])
+    return AREA_LINE.findall(done.stdout or "") if done.returncode == 0 else []
+
+
+def _metric_rows(body: str) -> list[list[str]]:
+    rows = []
+    for ln in body.splitlines():
+        cells = [c.strip() for c in ln.strip().strip("|").split("|")] if ln.startswith("|") else []
+        if len(cells) == len(METRICS_COLUMNS) and cells[2].isdigit():
+            rows.append(cells)
+    return rows
+
+
+def _flow_brief(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
+    target, st = _target(run), _state(run)
+    read = _read(runner, name)
+    phases = _phases(read.body)
+    if not all(phases.get(k, (False, ""))[0] for k in ("1", "2", "2.5", "3", "4")):
+        return _end_refused("end-phases-unfinished")
+    if _flow_state(run).get("complete") and not _unticked(read.body):
+        return "settled", {}
+    covers, partial = _criteria_of(read.body)
+    observed = _observed(read.body)
+    try:
+        findings = [[*r] for r in test_value._section_rows(read.body)]
+    except Exception:
+        findings = []
+    changed = _git_out(target, ["diff", "--name-only", st["base"], "HEAD"]).splitlines()
+    tasks = [f"- {r[0]}: band {r[1]}, {r[2]} dispatches, status {r[3]}, drift-gate {r[4]}" for r in _metric_rows(read.body)]
+    severe = [f"- M{i}: {f['severity']} ({step}): {gap_task.scrubbed(f['title'], 160)} at "
+              f"{gap_task.scrubbed(', '.join(map(str, f.get('where', []))), 160)}"
+              for i, (step, f) in enumerate(_severe(run), 1)]
+    rows = [f"- row {i}: {gap_task.scrubbed(r[0], 160)} — {r[3]}/{r[5]}: {gap_task.scrubbed(r[6], 200)}"
+            for i, r in enumerate(findings, 1) if r[5] == "kept"]
+    parts = [
+        f"# Flow-out brief: task/{name}", DATA_NOTE,
+        "## Tasks built", "\n".join(tasks) or "none",
+        "## Prover findings (unknowns the prover validated)",
+        "\n".join(f"- {gap_task.scrubbed(u, 300)}" for u in _unknown_lines(read.body)) or "none",
+        "## Test-value outcome", f"Phase 2.5: {gap_task.scrubbed(phases['2.5'][1], 200) or 'ticked'}",
+        "Kept rows (name a property in `kept` only when it is a property of the repository):",
+        "\n".join(rows) or "none",
+        "## Measurement rows (classify each as `local` or `cross-task`, with its plan section)",
+        "\n".join(severe) or "none",
+        "## Criteria", f"Covered (one observation each): {', '.join(covers) or 'none'}",
+        f"Partially covered (no observation): {', '.join(partial) or 'none'}",
+        f"Already observed: {', '.join(sorted(observed)) or 'none'}",
+        "## Areas",
+        "Files the change touched:", "\n".join(f"- {gap_task.scrubbed(f, 200)}" for f in changed) or "none",
+        "Area profiles the vault lists (name only these):", _fenced("\n".join(_area_names(runner)) or "none"),
+        "## Your file", f"Write `{FLOW_FILE}` in your attempt folder as your instructions describe.",
+    ]
+    try:
+        (run.root / FLOW_BRIEF).write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+    except OSError:
+        return _flow_refused("brief-write-failed", "")
+    return "ready", {"criteria": covers or ["none"], "measurement": [str(len(severe))]}
+
+
+def _text(value, limit: int = FLOW_LIMIT) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = gap_task.scrubbed(value, limit)
+    return cleaned if cleaned.strip() else None
+
+
+def _flow_doc(folder: Path) -> dict | None:
+    try:
+        found = json.loads(run_dir.read_regular_text(folder / FLOW_FILE))
+    except (OSError, ValueError):
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def _flow_items(doc: dict, covers: list[str], observed: dict, areas: list[str], severe: int):
+    """(the checked and scrubbed items, a refusal) of the worker's file: nothing is written before this passes."""
+    bad = ("flow-out-invalid", "a section of the worker's file is malformed.")
+    out: dict = {}
+    for key in LIST_KEYS:
+        value = doc.get(key)
+        if value is not None and not (isinstance(value, list) and all(isinstance(v, dict) for v in value)):
+            return None, bad
+    for key, fields in (("areas", ("area", "update")), ("assumptions", ("text",)), ("decisions", ("text",)),
+                        ("lessons", ("title", "body"))):
+        if key not in doc:
+            continue
+        items = []
+        for entry in doc[key]:
+            got = {f: _text(entry.get(f), 4000 if f == "body" else FLOW_LIMIT) for f in fields}
+            if None in got.values():
+                return None, bad
+            items.append(got)
+        out[key] = items
+    unknown = [a["area"] for a in out.get("areas", []) if a["area"] not in areas]
+    if unknown:
+        return None, ("area-unresolved", f"Area profiles not in the vault: {', '.join(unknown)}.")
+    given: dict[str, dict] = {}
+    for entry in doc.get("observations") or []:
+        crit, method, evidence = entry.get("criterion"), entry.get("method"), _text(entry.get("evidence"))
+        if crit not in covers or method not in METHODS or evidence is None:
+            return None, bad
+        item = {"criterion": crit, "method": method, "evidence": evidence}
+        if method == "manual-check":
+            check, how = _text(entry.get("check")), _text(entry.get("how"))
+            if check is None or how is None or not isinstance(entry.get("changed_behaviour"), bool):
+                return None, bad
+            item.update(check=check, how=how, changed_behaviour=entry["changed_behaviour"])
+        given[crit] = item
+    missing = [c for c in covers if c not in observed and c not in given]
+    if missing:
+        return None, ("observation-missing", f"No observation for: {', '.join(missing)}.")
+    out["observations"] = [given[c] for c in covers if c in given and c not in observed]
+    classes = {}
+    for entry in doc.get("measurement") or []:
+        cls, section = entry.get("class"), _text(entry.get("section"), 160)
+        if entry.get("id") is None or cls not in ("local", "cross-task") or section is None:
+            return None, bad
+        classes[str(entry["id"])] = {"class": cls, "section": section}
+    unclassified = [f"M{i}" for i in range(1, severe + 1) if f"M{i}" not in classes]
+    if unclassified:
+        return None, ("measurement-unclassified", f"Not classified: {', '.join(unclassified)}.")
+    out["measurement"] = classes
+    kept = []
+    for entry in doc.get("kept") or []:
+        prop = _text(entry.get("property"), 200)
+        if not isinstance(entry.get("row"), int) or isinstance(entry.get("row"), bool) or prop is None:
+            return None, bad
+        kept.append({"row": entry["row"], "property": prop})
+    out["kept"] = kept
+    return out, None
+
+
+def _once(state: dict, kind: str, item) -> str:
+    return hashlib.sha256(json.dumps([kind, item], sort_keys=True).encode()).hexdigest()
+
+
+def _write_area(runner, item: dict) -> bool:
+    shown = runner(["record", "show", "--json", f"area/{item['area']}"])
+    if shown.returncode != 0:
+        return False
+    old = json.loads(shown.stdout)["body"]
+    new = old.rstrip("\n") + f"\n- {item['update']}\n"
+    done = runner(["record", "update", f"area/{item['area']}", "--diff"], _diff(old, new))
+    return done.returncode == 0
+
+
+def _write_candidate(runner, kind: str, item: dict) -> bool:
+    import criterion_gate
+
+    done = runner(["session", "candidate", "--kind", kind, "--phase", "Build"],
+                  criterion_gate.scrub_credential_shaped(item["text"]) + "\n")
+    return done.returncode == 0
+
+
+def _write_lesson(runner, read, item: dict) -> bool:
+    import criterion_gate
+
+    title = re.sub(r"['`$\n]", "", item["title"]).strip()[:120] or "dispatch lesson"
+    argv = ["record", "create", "--kind", "lesson", "--vault", read.vault, "--title", title, "--label",
+            "craft/dispatch-lesson=executor"]
+    subsystem = gather._labels(read.sidecar).get("craft/subsystems")
+    if isinstance(subsystem, str) and SAFE_REF.fullmatch(subsystem):
+        argv += ["--label", f"craft/subsystems={subsystem}"]
+    return runner(argv, criterion_gate.scrub_credential_shaped(item["body"]) + "\n").returncode == 0
+
+
+def _ticked_items(body: str, satisfied: set[str]) -> str:
+    lines = body.split("\n")
+    start = next((i for i, ln in enumerate(lines) if FLOW_OUT_HEADING.match(ln)), None)
+    if start is None:
+        return body
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    for i in range(start + 1, end):
+        m = UNTICKED_ITEM.match(lines[i])
+        if m and any(phrase in m.group(1) and all(k in satisfied for k in keys) for phrase, keys in CHECKLIST):
+            lines[i] = lines[i].replace("- [ ] ", "- [x] ", 1)
+    return "\n".join(lines)
+
+
+def _flow_write(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
+    read = _read(runner, name)
+    if read.sidecar.get("status") == "done":
+        return "written", {}
+    phases = _phases(read.body)
+    if not all(phases.get(k, (False, ""))[0] for k in ("1", "2", "2.5", "3", "4")):
+        return _end_refused("end-phases-unfinished")
+    folder, _ = _attempt(run, "flow-out-record", ("DONE",))
+    doc = _flow_doc(folder)
+    if doc is None:
+        return _flow_refused("flow-out-invalid", "The worker's file is missing or not a JSON object.")
+    covers, _partial = _criteria_of(read.body)
+    items, refusal = _flow_items(doc, covers, _observed(read.body), _area_names(runner), len(_severe(run)))
+    if refusal:
+        return _flow_refused(*refusal)
+    state = _flow_state(run)
+    done = set(state.get("done", []))
+    manual = {o["criterion"]: {k: o[k] for k in ("check", "how", "changed_behaviour")}
+              for o in items["observations"] if o["method"] == "manual-check"}
+    state = {**state, "measurement": items["measurement"], "manual": {**state.get("manual", {}), **manual}}
+    sp.write_json_atomically(str(run.root / FLOW_KEPT), items["kept"])
+    writers = (("areas", lambda i: _write_area(runner, i)),
+               ("assumptions", lambda i: _write_candidate(runner, "assumption", i)),
+               ("decisions", lambda i: _write_candidate(runner, "decision", i)),
+               ("lessons", lambda i: _write_lesson(runner, read, i)))
+    for key, write in writers:
+        for item in items.get(key, []):
+            token = _once(state, key, item)
+            if token in done:
+                continue
+            if not write(item):
+                _flow_save(run, {**state, "done": sorted(done)})
+                return _flow_refused("flow-write-failed", f"A {key} write failed.")
+            done.add(token)
+    state["done"] = sorted(done)
+    _flow_save(run, state)
+    satisfied = {k for k in ("areas", "assumptions", "decisions", "lessons") if k in doc}
+    lines = [f"- **{o['criterion']}** — {o['method']} — {o['evidence']}" for o in items["observations"]]
+
+    def edit(body: str) -> str:
+        body = _append_lines(body, OBSERVATIONS_HEADING, lines) if lines else body
+        return _ticked_items(body, satisfied)
+
+    fresh = _read(runner, name)
+    refused = _write_body(runner, fresh.vault, name, fresh.body, edit(fresh.body), "flow-write-failed")
+    if refused:
+        return refused
+    final = _read(runner, name)
+    open_items = _unticked(final.body)
+    if open_items:
+        return _flow_refused("flow-out-items-open", f"Flow-out items still open: {'; '.join(open_items)}.")
+    waiting = _unattested(final.body)
+    if waiting:
+        return "discharge", {"criteria": waiting}
+    _flow_save(run, {**state, "complete": True})
+    return "written", {}
+
+
+def _pending(runner, spec: str, name: str, vault: str, entries: Path | None) -> str | None:
+    """None when pending_check.py wrote (when `entries` is given) and verified, else the reason-code it printed."""
+    base = ["--spec", spec, "--parent", name, "--vault", vault]
+    for argv in ([[*base, "--entries", str(entries)]] if entries else []) + [["verify", *base]]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = pending_check.main(argv, runner=runner)
+        if code != 0:
+            return next((ln.removeprefix("pending_check.py: reason-code: ") for ln in err.getvalue().splitlines()
+                         if "reason-code: " in ln), "unrecognised")
+    return None
+
+
+def _flow_discharge(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
+    read = _read(runner, name)
+    waiting = _unattested(read.body)
+    if not waiting:
+        return "written", {}
+    words = _answered(run, DISCHARGE_STEP)
+    answers: dict[str, tuple[str, str]] = {}
+    for ln in (words or "").splitlines():
+        m = ANSWER_LINE.match(ln)
+        if m:
+            answers[m.group(1).upper()] = (m.group(2).lower(), m.group(3).strip())
+    asked = {"criteria": waiting}
+    missing = [c for c in waiting if c not in answers or (answers[c][0] == "yes" and not _text(answers[c][1]))]
+    if missing:
+        return "discharge", {**asked, "reason-code": ["answer-incomplete"],
+                             "remedy": [f"No usable answer for {', '.join(missing)}. {END_REMEDIES['answer-incomplete']}"]}
+    failed = [c for c in waiting if answers[c][0] == "failed"]
+    if failed:
+        said = "; ".join(f"{c}: {_text(answers[c][1]) or 'no description'}" for c in failed)
+        return _flow_refused("discharge-failed", f"The check failed for {said}. Nothing was saved.")
+    notyet = [c for c in waiting if answers[c][0] == "not yet"]
+    state = _flow_state(run)
+    if notyet:
+        spec = (_spec_of(read) or "").removeprefix("spec/")
+        drafts = state.get("manual", {})
+        if not spec or not SAFE_REF.fullmatch(spec) or any(c not in drafts for c in notyet):
+            return _flow_refused("pending-check-failed", "The slice names no spec or the drafted check is missing.")
+        entries = run.root / FLOW_ENTRIES
+        entries.write_text(json.dumps([{"criterion": c, **drafts[c]} for c in notyet]), encoding="utf-8")
+        code = _pending(runner, spec, name, read.vault, entries)
+        if code:
+            return _flow_refused("pending-check-failed", f"pending_check.py refused ({code}).")
+    lines = [f"- **{c}** — {_text(answers[c][1], 600)}" for c in waiting if answers[c][0] == "yes"]
+    if lines:
+        fresh = _read(runner, name)
+        refused = _write_body(runner, fresh.vault, name, fresh.body,
+                              _append_lines(fresh.body, ATTESTATIONS_HEADING, lines), "flow-write-failed")
+        if refused:
+            return refused
+    _flow_save(run, {**state, "complete": True})
+    return "written", {"discharged": [c for c in waiting if answers[c][0] == "yes"],
+                       "pending": notyet}
 
 
 def _flow_out(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
@@ -2480,13 +2935,13 @@ def _metrics(body: str, run: slice_steps.Run, clock, claim: dict, written: str) 
 
 
 def _findings_tally(run: slice_steps.Run) -> list[str]:
+    classes = _flow_state(run).get("measurement", {})
     lines = []
-    for step in ("correctness", "recheck-correctness"):
-        found = slice_steps.latest_attempt(run, step)
-        for f in (_findings_of(found[0]) or []) if found else []:
-            if str(f.get("severity", "")).lower() in SEVERE:
-                lines.append(f"- {f['severity']} ({step}): {gap_task.scrubbed(f['title'], 120)} — local or "
-                             "cross-task and plan section: not classified by the engine")
+    for i, (step, f) in enumerate(_severe(run), 1):
+        got = classes.get(f"M{i}")
+        words = (f"{'local-to-one-task' if got['class'] == 'local' else 'cross-task'}; plan section: {got['section']}"
+                 if got else "local or cross-task and plan section: not classified by the engine")
+        lines.append(f"- {f['severity']} ({step}): {gap_task.scrubbed(f['title'], 120)} — {words}")
     return lines or ["- no Critical or Important correctness finding was reported"]
 
 
@@ -2533,6 +2988,28 @@ def _spec_of_body(runner, name: str) -> str | None:
     return _spec_of(_read(runner, name))
 
 
+def _secret_scan(target: str, branch: str) -> tuple[list[str], bool]:
+    """(the files whose added lines hold credential-shaped text, whether the scan could not run) over the commits the
+    push would send. Fail-closed: a log that errors is never a clean scan."""
+    import criterion_gate
+
+    upstream = f"refs/remotes/origin/{branch}"
+    has = _git(target, ["rev-parse", "--verify", "--quiet", upstream]).returncode == 0
+    args = ["log", f"origin/{branch}..HEAD", "-p", "--no-color"] if has else \
+        ["log", "HEAD", "--not", "--remotes=origin", "-p", "--no-color"]
+    done = _git(target, args)
+    if done.returncode != 0:
+        return [], True
+    files, current = [], ""
+    for line in done.stdout.splitlines():
+        if line.startswith("+++ "):
+            current = line[4:].removeprefix("b/")
+        elif line.startswith("+") and criterion_gate.scrub_credential_shaped(line[1:]) != line[1:] \
+                and current not in files:
+            files.append(current)
+    return files, False
+
+
 def _close(runner, run: slice_steps.Run, name: str, clock) -> tuple[str, dict]:
     target = _target(run)
     read = _read(runner, name)
@@ -2560,6 +3037,11 @@ def _close(runner, run: slice_steps.Run, name: str, clock) -> tuple[str, dict]:
     refusal = refusal or _followups_gate(runner, read, name, spec, noted)
     if refusal:
         return refusal
+    leaked, failed = _secret_scan(target, name)
+    if failed:
+        return _close_refused("secret-scan-failed", "")
+    if leaked:
+        return _close_refused("secret-scan", f"Credential-shaped text was added in: {', '.join(leaked)}.")
     claim = _stored(run, "claim")
     carry = next((ln for ln in read.body.splitlines() if ln.startswith(CARRY_PREFIX)), "")
     written = (re.search(r"test-value-written (\S+)", carry) or [None, "none"])[1]
@@ -2585,30 +3067,33 @@ def _close(runner, run: slice_steps.Run, name: str, clock) -> tuple[str, dict]:
 
 
 FLOW_STEPS = {
+    "flow-brief": lambda runner, run, name, now: _flow_brief(runner, run, name),
+    "flow-write": lambda runner, run, name, now: _flow_write(runner, run, name),
+    "flow-discharge": lambda runner, run, name, now: _flow_discharge(runner, run, name),
     "flow-out": lambda runner, run, name, now: _flow_out(runner, run, name),
     "close": lambda runner, run, name, now: _close(runner, run, name, _clock(now)),
 }
 
 
 END_STEPS = {
-    "end-begin": lambda runner, run, name, base: _end_begin(runner, run, name, base),
-    "gate-check": lambda runner, run, name, base: _gate_check(runner, run, name, "gate"),
-    "simplify-prepare": lambda runner, run, name, base: _simplify_prepare(runner, run, name),
-    "simplify-check": lambda runner, run, name, base: _simplify_check(runner, run, name),
-    "tv-prepare": lambda runner, run, name, base: _tv_prepare(runner, run, name),
-    "tv-findings": lambda runner, run, name, base: _tv_findings(runner, run, name),
-    "tv-resolutions": lambda runner, run, name, base: _tv_resolutions(runner, run, name),
-    "cleanup-prepare": lambda runner, run, name, base: _cleanup_prepare(runner, run, name),
-    "cleanup-check": lambda runner, run, name, base: _gate_check(runner, run, name, "gate-cleanup"),
-    "round-prepare": lambda runner, run, name, base: _round_prepare(runner, run, name),
-    "security-prepare": lambda runner, run, name, base: _security_prepare(runner, run, name),
-    "round-check": lambda runner, run, name, base: _round_check(runner, run, name),
-    "round-accept": lambda runner, run, name, base: _round_accept(runner, run, name),
-    "fix-check": lambda runner, run, name, base: _fix_check(runner, run, name),
-    "fix-gate-check": lambda runner, run, name, base: _gate_check(runner, run, name, "gate-fix"),
-    "recheck-prepare": lambda runner, run, name, base: _recheck_prepare(runner, run, name),
-    "recheck-security-prepare": lambda runner, run, name, base: _recheck_security_prepare(runner, run, name),
-    "recheck-check": lambda runner, run, name, base: _round_check(runner, run, name, rechecked=True),
+    "end-begin": lambda runner, run, name, base, tv=None: _end_begin(runner, run, name, base),
+    "gate-check": lambda runner, run, name, base, tv=None: _gate_check(runner, run, name, "gate"),
+    "simplify-prepare": lambda runner, run, name, base, tv=None: _simplify_prepare(runner, run, name),
+    "simplify-check": lambda runner, run, name, base, tv=None: _simplify_check(runner, run, name),
+    "tv-prepare": lambda runner, run, name, base, tv=None: _tv_prepare(runner, run, name, tv),
+    "tv-findings": lambda runner, run, name, base, tv=None: _tv_findings(runner, run, name),
+    "tv-resolutions": lambda runner, run, name, base, tv=None: _tv_resolutions(runner, run, name),
+    "cleanup-prepare": lambda runner, run, name, base, tv=None: _cleanup_prepare(runner, run, name),
+    "cleanup-check": lambda runner, run, name, base, tv=None: _gate_check(runner, run, name, "gate-cleanup"),
+    "round-prepare": lambda runner, run, name, base, tv=None: _round_prepare(runner, run, name),
+    "security-prepare": lambda runner, run, name, base, tv=None: _security_prepare(runner, run, name),
+    "round-check": lambda runner, run, name, base, tv=None: _round_check(runner, run, name),
+    "round-accept": lambda runner, run, name, base, tv=None: _round_accept(runner, run, name),
+    "fix-check": lambda runner, run, name, base, tv=None: _fix_check(runner, run, name),
+    "fix-gate-check": lambda runner, run, name, base, tv=None: _gate_check(runner, run, name, "gate-fix"),
+    "recheck-prepare": lambda runner, run, name, base, tv=None: _recheck_prepare(runner, run, name),
+    "recheck-security-prepare": lambda runner, run, name, base, tv=None: _recheck_security_prepare(runner, run, name),
+    "recheck-check": lambda runner, run, name, base, tv=None: _round_check(runner, run, name, rechecked=True),
 }
 
 
@@ -2630,7 +3115,7 @@ def _store(run: slice_steps.Run, step: str, outcome: str, fields: dict) -> None:
 
 
 def main(argv: list[str], *, runner=None, env=None, git=None, now=None, hostname=None, camp=None,
-         budget=None) -> int:
+         budget=None, tv_runner=None) -> int:
     runner = runner or found_work.lore_runner
     camp = camp or _camp
     env = os.environ if env is None else env
@@ -2652,7 +3137,7 @@ def main(argv: list[str], *, runner=None, env=None, git=None, now=None, hostname
         elif a.step in FLOW_STEPS:
             outcome, fields = FLOW_STEPS[a.step](runner, run, name, now)
         elif a.step in END_STEPS:
-            outcome, fields = END_STEPS[a.step](runner, run, name, a.base)
+            outcome, fields = END_STEPS[a.step](runner, run, name, a.base, tv_runner)
         else:
             outcome, fields = _entry(runner, name)
         _store(run, a.step, outcome, fields)
