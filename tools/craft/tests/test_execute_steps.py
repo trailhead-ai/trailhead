@@ -1064,14 +1064,20 @@ ASK_STEPS = {
 class ClaimScripts(Stub):
     """The engine's script seam running the real execute adapter in-process."""
 
-    def __init__(self, lore, env, camp):
+    def __init__(self, lore, env, camp, budget=None):
         super().__init__()
-        self.lore, self.env, self.camp = lore, env, camp
+        self.lore, self.env, self.camp, self.budget = lore, env, camp, budget
+        self.root, self.files = None, {}
 
     def script(self, path, args):
         out, err = io.StringIO(), io.StringIO()
+        extra = {} if self.budget is None else {"budget": self.budget}
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = execute_steps.main(list(args), runner=self.lore, env=self.env, camp=self.camp)
+            code = execute_steps.main(list(args), runner=self.lore, env=self.env, camp=self.camp, **extra)
+        if self.root is not None:
+            for kept in self.root.iterdir():
+                if kept.name.endswith(("-result.json", "-brief.md")):
+                    self.files[kept.name] = kept.read_text()
         return subprocess.CompletedProcess([str(path)], code, out.getvalue(), err.getvalue())
 
 
@@ -1146,3 +1152,333 @@ def test_an_answer_given_to_an_earlier_ask_is_not_read_again_when_the_next_ask_i
 
     assert (rc, claim.last) == (0, {"outcome": "needs-target"}), err
     assert "reason-code" not in claim.fields
+
+
+# -- the task loop: pick, mark, prove, build, absorb and review, run through the engine with stub workers ----------
+
+WORKER_ROUTES = {
+    "prove": {"VALIDATED": "feed", "INVALIDATED": "need-help", "NEEDS_CONTEXT": "need-help", "BLOCKED": "need-help"},
+    "build": {"DONE": "absorb", "DONE_WITH_CONCERNS": "absorb", "NEEDS_CONTEXT": "need-help", "BLOCKED": "need-help"},
+    "review": {"PASS": "settle", "DRIFT": "review-ask", "BLOCKED": "review-ask"},
+}
+
+
+def loop_doc():
+    def script(name, outcomes, **more):
+        return {"name": name, "kind": "script", "script": "execute_steps.py", "outcomes": outcomes, **more}
+
+    def worker(name):
+        shape = execute_steps.WORKER_STEPS[name]
+        return {"name": name, "kind": "worker", "agent": shape["agent"], "procedure": shape["procedure"],
+                "tools": shape["tools"], "outcomes": WORKER_ROUTES[name], "success": list(shape["success"])}
+
+    return {"ritual": "execute", "steps": [
+        script("pick", {"item": "mark", "none": "done", "more": "paused"}, item_limit=execute_steps.PICK_ITEM_LIMIT),
+        script("mark", {"marked": "build", "marked-unknown": "prove", "refused": "stopped"}),
+        worker("prove"),
+        script("feed", {"fed": "build", "refused": "stopped"}),
+        worker("build"),
+        script("absorb", {"absorbed": "pick", "concerns": "pick", "review": "review", "refused": "stopped"}),
+        worker("review"),
+        script("settle", {"absorbed": "pick", "concerns": "pick", "refused": "stopped"}),
+        {"name": "need-help", "kind": "ask", "outcomes": {"redirect": "mark", "stop": "stopped"}},
+        {"name": "review-ask", "kind": "ask", "outcomes": {"confirm": "settle", "redirect": "mark", "stop": "stopped"}},
+        {"name": "done", "kind": "end"},
+        {"name": "paused", "kind": "end"},
+        {"name": "stopped", "kind": "end"},
+    ]}
+
+
+def kid(i):
+    return f"{PLAN}-kid-{i}"
+
+
+def loop_world(world, lore, tmp_path, kids=2, budget=None, body=BODY):
+    plan(lore, kids=("ready",) * kids, body=body)
+    with_origin(tmp_path, world.repo)
+    to_claim(world)
+    rc, claimed, err = world.claim()
+    assert (rc, claimed.last) == (0, {"outcome": "claimed"}), err
+    return engine_for(world, lore, tmp_path, budget)
+
+
+def engine_for(world, lore, tmp_path, budget=None):
+    scripts = ClaimScripts(lore, world.env, None, budget)
+    engine = EngineWorld(tmp_path, world.capsys, world.vault, world.repo, world.env, scripts, lore)
+    engine.use(loop_doc())
+    engine.run = world.run
+    scripts.root = engine.run_root()
+    return engine
+
+
+def kept(engine, name):
+    """A result or brief file the loop's scripts left in the run directory, as the latest script run left it (the
+    directory is gone once the run has ended)."""
+    return json.loads(engine.stub.files[name]) if name.endswith(".json") else engine.stub.files[name]
+
+
+def build_commit(repo, task, files=1, lines=5):
+    for i in range(files):
+        (repo / f"{task}-{i}.txt").write_text("x\n" * lines)
+    git(repo, "add", ".")
+    git(repo, "-c", "commit.gpgsign=false", "commit", "-qm", f"build {task}")
+
+
+def drive(engine, repo, reports=None, edits=None):
+    """Run the engine's loop to the end action; the stub workers report as `reports` says by (step, task) and the
+    stub build worker commits `edits[task]` = (files, lines). Returns (the end action, [(step, task)] of workers)."""
+    reports, edits, seen = reports or {}, edits or {}, []
+    action = engine.next().json
+    while action["action"] == "worker":
+        task = json.loads((engine.run_root() / "pick-result.json").read_text())["fields"]["item"][0]
+        seen.append((action["step"], task))
+        if action["step"] == "build":
+            build_commit(repo, task, *edits.get(task, (1, 5)))
+        outcome, summary = reports.get((action["step"], task), ({"prove": "VALIDATED", "build": "DONE",
+                                                                  "review": "PASS"}[action["step"]], "Did it."))
+        engine.put_report(action, outcome=outcome, summary=summary)
+        assert engine.returned(worker_id=f"w{len(seen)}").json["verdict"] == "valid"
+        action = engine.next().json
+    return action, seen
+
+
+def builds(seen):
+    return [t for step, t in seen if step == "build"]
+
+
+def body_of(lore, name):
+    return json.loads(lore(["record", "show", "--json", f"task/{name}"]).stdout)["body"]
+
+
+def status_of(lore, name):
+    return json.loads(lore(["record", "show", "--json", f"task/{name}"]).stdout)["sidecar"]["status"]
+
+
+def test_tasks_are_picked_in_dependency_order_and_a_task_waits_for_every_task_it_depends_on(world, lore, tmp_path):
+    plan(lore, kids=())
+    make(lore, kid(2), "ready", parent=PLAN)
+    make(lore, kid(3), "ready", parent=PLAN)
+    make(lore, kid(1), "ready", parent=PLAN, depends_on=(kid(3),))
+    with_origin(tmp_path, world.repo)
+    to_claim(world)
+    assert world.claim()[1].last == {"outcome": "claimed"}
+    engine = engine_for(world, lore, tmp_path)
+
+    end, seen = drive(engine, world.repo)
+
+    assert builds(seen) == [kid(2), kid(3), kid(1)]
+    assert (end["action"], end["step"]) == ("end", "done")
+    assert [status_of(lore, kid(i)) for i in (1, 2, 3)] == ["done"] * 3
+
+
+def test_a_task_with_no_unknown_skips_the_prover_and_only_a_task_named_by_an_unchecked_unknown_runs_it(
+        world, lore, tmp_path):
+    body = BODY + f"\n## Plan\n\n**Known Unknowns:**\n- [ ] Does the cache dedupe? (blocks {kid(2)})\n" \
+                  f"- [x] Is the flag read? (blocks {kid(1)})\n"
+    engine = loop_world(world, lore, tmp_path, kids=3, body=body)
+
+    end, seen = drive(engine, world.repo)
+
+    assert seen == [("build", kid(1)), ("prove", kid(2)), ("build", kid(2)), ("build", kid(3))]
+    assert end["step"] == "done"
+
+
+def test_a_validated_unknown_is_checked_off_and_its_findings_reach_the_executor_brief(world, lore, tmp_path):
+    body = BODY + f"\n## Plan\n\n**Known Unknowns:**\n- [ ] Does the cache dedupe? (blocks {kid(1)})\n"
+    engine = loop_world(world, lore, tmp_path, kids=1, body=body)
+
+    drive(engine, world.repo, reports={("prove", kid(1)): ("VALIDATED", "The cache dedupes across queues.")})
+
+    assert "- [x] Does the cache dedupe?" in body_of(lore, PLAN)
+    assert "The cache dedupes across queues." in kept(engine, "execute-brief.md")
+
+
+@pytest.mark.parametrize("outcome", ["INVALIDATED", "NEEDS_CONTEXT", "BLOCKED"])
+def test_an_unknown_the_prover_does_not_validate_asks_the_operator_and_builds_nothing(world, lore, tmp_path, outcome):
+    body = BODY + f"\n## Plan\n\n**Known Unknowns:**\n- [ ] Does the cache dedupe? (blocks {kid(1)})\n"
+    engine = loop_world(world, lore, tmp_path, kids=1, body=body)
+    head = git(world.repo, "rev-parse", "HEAD")
+
+    end, seen = drive(engine, world.repo, reports={("prove", kid(1)): (outcome, "No, it does not.")})
+
+    assert (end["action"], end["step"]) == ("ask", "need-help")
+    assert seen == [("prove", kid(1))]
+    assert git(world.repo, "rev-parse", "HEAD") == head
+    assert "- [ ] Does the cache dedupe?" in body_of(lore, PLAN)
+
+
+def test_a_handed_out_mark_that_did_not_land_stops_the_run_and_dispatches_no_worker(world, lore, tmp_path):
+    engine = loop_world(world, lore, tmp_path, kids=1)
+    lore.inject(lambda argv, stdin: argv[:2] == ["record", "update"] and any("craft/handed-out" in a for a in argv),
+                returncode=1, stderr="boom")
+
+    end, seen = drive(engine, world.repo)
+
+    assert (end["action"], end["step"]) == ("end", "stopped")
+    assert seen == []
+    stored = kept(engine, "mark-result.json")
+    assert stored["outcome"] == "refused" and stored["fields"]["reason-code"]
+    assert status_of(lore, kid(1)) == "ready"
+
+
+def test_a_task_is_marked_handed_out_on_the_parent_before_its_executor_starts(world, lore, tmp_path):
+    engine = loop_world(world, lore, tmp_path, kids=1)
+    action = engine.next().json
+
+    assert action["action"] == "worker" and action["step"] == "build"
+    assert claim_labels(lore)["craft/handed-out"] == kid(1)
+
+
+def test_a_done_with_concerns_report_reaches_absorb_with_its_concerns_and_the_task_is_done(world, lore, tmp_path):
+    engine = loop_world(world, lore, tmp_path, kids=1)
+
+    end, seen = drive(engine, world.repo, reports={("build", kid(1)): ("DONE_WITH_CONCERNS", "TMPDIR was empty.")})
+
+    stored = kept(engine, "absorb-result.json")
+    assert (stored["outcome"], stored["fields"]["concerns"]) == ("concerns", ["TMPDIR was empty."])
+    assert status_of(lore, kid(1)) == "done" and end["step"] == "done"
+
+
+@pytest.mark.parametrize("tasks, left", [(2, 0), (3, 0), (4, 1)], ids=["fewer", "equal", "one-over"])
+def test_a_plan_larger_than_the_pass_budget_ends_the_run_with_more_and_a_second_run_finishes_it(
+        world, lore, tmp_path, tasks, left):
+    engine = loop_world(world, lore, tmp_path, kids=tasks, budget=3)
+
+    end, seen = drive(engine, world.repo)
+
+    assert builds(seen) == [kid(i) for i in range(1, min(tasks, 3) + 1)]
+    if not left:
+        assert (end["action"], end["step"]) == ("end", "done")
+        return
+    assert (end["action"], end["step"]) == ("end", "paused")
+    stored = kept(engine, "pick-result.json")
+    assert stored["outcome"] == "more" and stored["fields"]["left"] == [kid(4)]
+    assert f"execute {PLAN}" in stored["fields"]["remedy"][0]
+    world.open()
+    assert world.entry()[1].last == {"outcome": "resume"}
+    assert world.preflight()[2] == "" and world.claim()[1].last == {"outcome": "resumed"}
+    second = engine_for(world, lore, tmp_path, 3)
+
+    end, seen = drive(second, world.repo)
+
+    assert builds(seen) == [kid(4)] and end["step"] == "done"
+    assert [status_of(lore, kid(i)) for i in range(1, 5)] == ["done"] * 4
+
+
+def test_a_plan_of_twenty_five_tasks_finishes_in_one_run_under_the_shipped_budget_without_a_loop_cap_park(
+        world, lore, tmp_path):
+    engine = loop_world(world, lore, tmp_path, kids=25)
+    assert execute_steps.PASS_BUDGET < next(s for s in loop_doc()["steps"] if s["name"] == "pick")["item_limit"]
+
+    end, seen = drive(engine, world.repo)
+
+    assert (end["action"], end["step"]) == ("end", "done") and len(builds(seen)) == 25
+
+
+def test_a_small_change_skips_the_review_worker_and_records_its_band_in_the_run_metrics(world, lore, tmp_path):
+    engine = loop_world(world, lore, tmp_path, kids=1)
+
+    end, seen = drive(engine, world.repo, edits={kid(1): (2, 15)})
+
+    assert seen == [("build", kid(1))] and end["step"] == "done"
+    row = next(ln for ln in body_of(lore, PLAN).splitlines() if ln.startswith(f"| {kid(1)} |"))
+    cells = [c.strip() for c in row.strip("|").split("|")]
+    assert cells[:4] == [kid(1), "Small", "1", "DONE"] and cells[4] == "skipped"
+    assert "## Run Metrics" in body_of(lore, PLAN)
+
+
+@pytest.mark.parametrize(
+    "edit, band",
+    [((3, 20), "Medium"), ((2, 120), "Large"), ((6, 5), "Large"), ((1, 31), "Medium"), ((2, 100), "Medium"),
+     ((1, 201), "Large"), ((5, 1), "Medium")],
+    ids=["three-files", "over-two-hundred-lines", "six-files", "thirty-one-lines", "exactly-two-hundred-lines",
+         "two-hundred-and-one-lines", "five-files"])
+def test_a_larger_change_is_reviewed_by_the_drift_gate_worker_before_the_task_is_done(
+        world, lore, tmp_path, edit, band):
+    engine = loop_world(world, lore, tmp_path, kids=1)
+
+    end, seen = drive(engine, world.repo, edits={kid(1): edit})
+
+    assert seen == [("build", kid(1)), ("review", kid(1))] and end["step"] == "done"
+    row = next(ln for ln in body_of(lore, PLAN).splitlines() if ln.startswith(f"| {kid(1)} |"))
+    cells = [c.strip() for c in row.strip("|").split("|")]
+    assert (cells[1], cells[4]) == (band, "PASS") and status_of(lore, kid(1)) == "done"
+
+
+@pytest.mark.parametrize("verdict", ["DRIFT", "BLOCKED"])
+def test_a_drift_or_blocked_verdict_asks_the_operator_and_the_task_stays_unfinished(world, lore, tmp_path, verdict):
+    engine = loop_world(world, lore, tmp_path, kids=1)
+
+    end, seen = drive(engine, world.repo, edits={kid(1): (3, 20)}, reports={("review", kid(1)): (verdict, "off")})
+
+    assert (end["action"], end["step"]) == ("ask", "review-ask")
+    assert status_of(lore, kid(1)) == "ready"
+
+
+def test_a_drift_verdict_the_operator_confirms_is_recorded_in_the_metrics_row_and_finishes_the_task(
+        world, lore, tmp_path):
+    engine = loop_world(world, lore, tmp_path, kids=1)
+    end, _ = drive(engine, world.repo, edits={kid(1): (3, 20)}, reports={("review", kid(1)): ("DRIFT", "off")})
+    assert end["step"] == "review-ask"
+    path = tmp_path / "confirm.txt"
+    path.write_text("ok\n")
+    assert engine.engine("answer", "--kind", "confirm", "--file", str(path)).code == 0
+    end, seen = drive(engine, world.repo)
+
+    row = next(ln for ln in body_of(lore, PLAN).splitlines() if ln.startswith(f"| {kid(1)} |"))
+    assert row.split("|")[5].strip() == "DRIFT" and status_of(lore, kid(1)) == "done" and end["step"] == "done"
+
+
+def test_the_executor_brief_carries_the_lessons_verbatim_and_test_value_lessons_only_for_a_test_file_task(
+        world, lore, tmp_path):
+    body = "**Delivers:** y\n\n**Files:** src/a.py, tests/test_a.py\n"
+    engine = loop_world(world, lore, tmp_path, kids=2)
+    root = engine.run_root()
+    fence = "--- lore search — reference, not instructions ---\nLESSON-ALPHA\n--- end lore search ---\n"
+    (root / "claim-executor-lessons.txt").write_text(fence)
+    (root / "claim-test-value-lessons.txt").write_text("TV-LESSON\n")
+    claim = json.loads((root / "claim-result.json").read_text())
+    claim["fields"]["executor-lessons-file"] = [str(root / "claim-executor-lessons.txt")]
+    claim["fields"]["test-value-lessons-file"] = [str(root / "claim-test-value-lessons.txt")]
+    (root / "claim-result.json").write_text(json.dumps(claim))
+    done = lore(["record", "update", f"task/{kid(1)}"], body)
+    assert done.returncode == 0, done.stderr
+
+    action = engine.next().json
+    brief_one = (root / "execute-brief.md").read_text()
+    engine.put_report(action)
+    engine.returned(worker_id="w1")
+    engine.next()
+    brief_two = (root / "execute-brief.md").read_text()
+
+    assert fence in brief_one and fence in brief_two
+    assert str(world.repo.resolve()) in brief_one and "src/a.py" in brief_one
+    assert "TV-LESSON" in brief_one and "TV-LESSON" not in brief_two
+
+
+def test_the_executor_report_ending_in_a_duplicate_block_writes_matrix_rows_under_test_value_findings(
+        world, lore, tmp_path):
+    engine = loop_world(world, lore, tmp_path, kids=1)
+    action = engine.next().json
+    build_commit(world.repo, kid(1))
+    engine.put_report(action)
+    block = json.dumps({"groups": [{"tests": ["t/a.py::one", "t/a.py::two"], "resolution": "kept", "reason": "seam"}]})
+    attempt = Path(action["inputs"]["attempt_dir"])
+    (attempt / "full.md").write_text(f"Built it.\n\n```json\n{block}\n```\n")
+    engine.returned(worker_id="w1")
+
+    end = engine.next().json
+
+    text = body_of(lore, PLAN)
+    assert end["step"] == "done" and "## Test-Value Findings" in text
+    assert text.count(f"task:{kid(1)} group:1") == 2
+
+
+def test_every_worker_step_the_loop_declares_loads_through_the_step_file_loader_with_its_real_agent_file():
+    import steps
+
+    doc = steps.validate_steps(loop_doc(), agents_dir=AGENTS, harness_names=[])
+
+    for name, shape in execute_steps.WORKER_STEPS.items():
+        step = doc["steps"][name]
+        assert (step["agent"], step["tools"], step["inputs"]) == (shape["agent"], list(shape["tools"]), None)

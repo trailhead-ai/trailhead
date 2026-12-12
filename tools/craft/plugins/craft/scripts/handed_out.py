@@ -26,7 +26,8 @@ and `names: <list>` (empty for a parent with no label). Exit 1 is a refusal, std
 Exit 2 (stderr `handed_out.py: reason-code: ...`) is a script that could not run: `invalid-name` (a name fails the
 safe shape; lore is not called), `invalid-arguments`, `parent-not-found`, `lore-failed`, `lore-too-old`.
 
-Other scripts call `read_handed_out(runner, parent)`, which returns the names or raises `Refusal` (`unreadable-mark`).
+Other scripts call `read_handed_out(runner, parent)`, which returns the names or raises `Refusal` (`unreadable-mark`),
+and `mark_task(runner, parent, task)`, which marks as the command does and raises `Refusal` for each refusal.
 """
 
 from __future__ import annotations
@@ -111,6 +112,12 @@ def _mark(runner, parent: str, task: str) -> tuple[str, list[str]]:
             raise Refusal(f"task/{parent} changed after it was read, so nothing was written", "stale", 1)
         raise Refusal(f"lore could not set the {LABEL} label of task/{parent}", "lore-failed", 2)
     return "marked", names
+
+
+def mark_task(runner, parent: str, task: str) -> tuple[str, list[str]]:
+    """Mark `task` handed out on `parent`: (`marked` or `already-marked`, the names now on the label). Raises
+    `Refusal` for every refusal the command prints and for a script failure, with the reason-code the command gives."""
+    return _mark(runner, _bare(parent), _bare(task))
 
 
 def _parse(argv: list[str]):
