@@ -394,6 +394,8 @@ def _alive(pid):
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
+    except PermissionError:
+        return True
     try:
         return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
     except OSError:
@@ -418,6 +420,9 @@ class TestCommandLine:
 
 
 class TestRunnerReaping:
+    def test_a_live_process_that_belongs_to_another_user_counts_as_alive(self):
+        assert _alive(1)
+
     def test_the_cleanup_signals_a_live_group_that_runs_the_workspace_stub_and_spares_any_other(
             self, ws):
         ours = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", str(ws.stub)],
