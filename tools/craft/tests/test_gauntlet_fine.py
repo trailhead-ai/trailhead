@@ -152,7 +152,7 @@ SENT_BACK = {
     "problem": edit("Operators wait too long for the report.", "Operators wait far too long for the report."),
     "objectives": edit("Reports arrive within one minute.", "Reports arrive within one minute of the request."),
     "non-goals": edit("No new report formats.", "No new report formats or exports."),
-    "decisions": edit("None settled in this brainstorm.", "Reports stay plain text."),
+    "decisions": edit("Redact the value.", "Redact the value and keep the field."),
     "adds-a-criterion": edit(AC3, AC3 + "\n- **AC6.** The report is sorted. *Verified by: automated assertion.*"),
     "removes-a-criterion": edit(AC3 + "\n", ""),
     "changes-a-number-in-a-criterion": edit("The report lists 3 files.", "The report lists 4 files."),

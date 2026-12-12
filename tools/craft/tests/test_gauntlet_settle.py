@@ -548,3 +548,21 @@ def test_a_second_round_of_the_direction_writes_its_own_edits_and_decision_after
     body = spec_now(lore)["body"]
     assert ROUND_TWO_EDIT["after"] in body and f"**D2.** {ROUND_TWO_DECISION}" in body
     assert len(updates(lore)) == 2
+
+
+# -- an open question settled by an option or the recommendation adds a decision --------------------------------------
+
+
+@pytest.mark.parametrize("entry, decision", [
+    ({"change": 1, "settlement": "recommend"}, "Redact the value."),
+    ({"change": 1, "settlement": "option", "option": 2}, "Drop the field"),
+], ids=["recommendation", "option"])
+def test_an_open_question_settled_by_the_recommendation_or_an_option_adds_a_decision_entry(
+    gauntlet_world, lore, entry, decision
+):
+    confirm = at_confirm(gauntlet_world, lore, entries=[entry], changes=[THIRD], words="Go with that.")
+    assert f"- **D1.** {decision}" in message_of(confirm)
+
+    approve(gauntlet_world, confirm)
+
+    assert f"- **D1.** {decision} → AC3" in spec_now(lore)["body"]

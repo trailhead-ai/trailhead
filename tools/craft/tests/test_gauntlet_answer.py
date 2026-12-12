@@ -254,8 +254,13 @@ def applied(body, *edits):
     return body
 
 
+def revisiting(number, edits=()):
+    """A design change that revisits a decision the spec settles: following it adds no decision to the list."""
+    return {**one(number, edits), "kind": "revisits", "quote": "The command retries three times."}
+
+
 RECOMMEND = {"settlement": "recommend"}
-CHANGES = [one(1, [EDIT_A]), one(2, [EDIT_B]), one(3)]
+CHANGES = [revisiting(1, [EDIT_A]), revisiting(2, [EDIT_B]), revisiting(3)]
 
 
 def numbered(text):
@@ -369,7 +374,7 @@ def test_a_credential_in_an_edit_is_redacted_in_the_message_and_in_the_body():
 def test_an_edit_that_reads_as_markdown_stays_unaltered_inside_the_message():
     tricky = {"before": EDIT_A["before"], "after": "# Not a heading here\n2. not an entry\n```\nfenced\n```"}
 
-    result = plan([one(1, [tricky])], {1: RECOMMEND})
+    result = plan([revisiting(1, [tricky])], {1: RECOMMEND})
 
     assert f"\n````\n{tricky['after']}\n````\n" in result.message
     assert numbered(section(result.message, gw.HEAD_UNDERSTOOD)) == ["1"]
@@ -400,8 +405,8 @@ def test_a_decision_in_the_operators_words_is_added_to_the_decisions_list_with_t
     assert decisions_gate.decision_findings(result.body) == []
 
 
-def test_a_recommendation_adds_no_decision_entry():
-    result = plan([one(1, [EDIT_B])], {1: RECOMMEND})
+def test_a_recommendation_on_a_revisited_decision_adds_no_decision_entry():
+    result = plan([revisiting(1, [EDIT_B])], {1: RECOMMEND})
 
     assert [e.key for e in decisions_gate.parse_decisions(result.body)] == ["D1", "D2"]
 
@@ -447,7 +452,7 @@ def test_the_decision_landings_an_edit_moves_are_shown_and_repointed_in_the_body
     renumber = {"before": "- **AC2.** The command retries three times.",
                 "after": "- **AC3.** The command retries three times."}
 
-    result = plan([one(1, [renumber])], {1: RECOMMEND})
+    result = plan([revisiting(1, [renumber])], {1: RECOMMEND})
 
     assert [e.targets for e in decisions_gate.parse_decisions(result.body)] == [["AC1"], ["AC3"]]
     moves = section(result.message, gw.HEAD_MOVES)

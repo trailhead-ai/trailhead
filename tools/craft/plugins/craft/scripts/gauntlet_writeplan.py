@@ -109,6 +109,20 @@ def _wording(words: str) -> str:
     return " ".join(_redact(words).replace(_ARROW, "->").split())
 
 
+def _decision_words(change: dict, settlement: dict) -> str:
+    """What the decisions list holds for an accepted design change: the operator's words, or, for a change that decides
+    something the spec left open, the option taken or the recommendation followed. Nothing for a change that revisits
+    a settled decision and was followed as recommended."""
+    kind = settlement["settlement"]
+    if kind == "own-words":
+        return settlement["decision"]
+    if change.get("kind") != "decides":
+        return ""
+    if kind == "option":
+        return change["options"][settlement["option"] - 1]["text"]
+    return change["recommendation"] if kind == "recommend" else ""
+
+
 def _kind(settlements: dict, number: int) -> str | None:
     return (settlements.get(number) or {}).get("settlement")
 
@@ -248,9 +262,10 @@ def build(*, title, spec, changes, settlements, body, revision, recorded, notice
                 entries = []
                 for change in accepted:
                     n = change["number"]
-                    if _kind(settlements, n) == "own-words":
+                    decided = _decision_words(change, settlements[n])
+                    if decided:
                         entries.append((change, f"- **D{max(existing, default=0) + 1 + len(entries)}.** "
-                                        f"{_wording(settlements[n]['decision'])} {_ARROW} {_landing(edited, change)}"))
+                                        f"{_wording(decided)} {_ARROW} {_landing(edited, change)}"))
                 lines = [e for _, e in entries]
                 final = None if blocked else _add_entries(edited, lines)
                 shown = {c["number"]: e for c, e in entries}
