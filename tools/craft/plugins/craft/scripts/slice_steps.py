@@ -22,7 +22,8 @@ by name and resolve the spec's vault themselves.
               created, adopted, stale, refused.
     finish    runs slice_create.py `finish`. The result comes from where the run stopped: the no-proposal.json of
               the latest propose attempt when the proposer said no-proposal, else the prepare or recheck result.
-              Outcomes: finished, refused.
+              It passes the run's `--repo`, `forge` and `clock` on as prepare does, because certifying a
+              complete result runs the same pull request check. Outcomes: finished, refused.
     rebuild   after the operator confirms at stop-pr-closed: reads the pull request state again and, only when the
               slice parent the stored prepare result names is still a done slice parent of this spec and its pull
               request (the stored repo and number) is still closed without merge, moves the parent to dropped with
@@ -359,14 +360,15 @@ def finish_source(run: Run) -> tuple[str, str]:
     return result, _one_line(reason or result)
 
 
-def _finish(run: Run, runner) -> str:
+def _finish(run: Run, runner, repo: str, forge, clock) -> str:
     result, reason = finish_source(run)
-    argv = ["finish", f"--spec={run.spec}", "--result", result]
+    argv = ["finish", f"--spec={run.spec}", "--result", result, "--repo", repo]
     if result == "stopped":
         path = run.root / FINISH_REASON_FILE
         path.write_text(reason + "\n", encoding="utf-8")
         argv += ["--reason-file", str(path)]
-    outcome, fields = _run_script(slice_create.main, argv, FINISH_OUTCOMES, runner, "slice_create.py")
+    outcome, fields = _run_script(slice_create.main, argv, FINISH_OUTCOMES, runner, "slice_create.py",
+                                 forge=forge, clock=clock)
     _store(run, "finish", outcome, fields)
     return outcome
 
@@ -402,7 +404,7 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
             elif a.step == "create":
                 outcome = _create(run, runner)
             else:
-                outcome = _finish(run, runner)
+                outcome = _finish(run, runner, a.repo, forge, clock)
         except Refusal as r:
             raise StepFailed(r.reason_code, "a slice script refused") from None
     except StepFailed as failed:
