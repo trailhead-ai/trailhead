@@ -494,9 +494,9 @@ def test_a_crash_between_a_write_and_its_record_is_resumed_without_repeating_any
 
     def landed(self, write, revision, body):
         seen.append(write)
-        real(self, write, revision, body)
         if len(seen) == point:
             raise RuntimeError("the process died after the write and before its record")
+        real(self, write, revision, body)
 
     monkeypatch.setattr(gauntlet_ledger.Ledger, "landed", landed)
     with pytest.raises(RuntimeError):
