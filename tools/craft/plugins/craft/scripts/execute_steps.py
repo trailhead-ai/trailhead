@@ -26,7 +26,7 @@ directory is a git work tree: a run is found through `--repo`, and the records t
                             No run log is needed: the records alone say where the build stands. A task a prior run
                             left `in-progress` counts as remaining, and its half-built tree is not judged here.
                 standalone  a childless task with no `parent` edge that may be built as the one unit. Fields
-                            `shape: standalone`, `status` (`open` still needs refining, `ready` is runnable).
+                            `shape: standalone`, `status` (only `ready` is runnable: an `open` task is refused `needs-refine`).
 
     preflight   the workspace preflight, read-only: nothing is fetched into a branch, rebased or committed. `R` is a
                 camp workspace root (a manifest.json listing member checkouts directly inside it) or a repository;
@@ -361,7 +361,7 @@ REASON_CODES = {
     "entry": (
         "invalid-argument", "record-unresolved", "sub-plan-root", "ambiguous-parent-edge", "slice-has-no-children",
         "dependency-unfinished", "push-failed", "plan-awaiting-approval", "plan-council-pending", "blocked",
-        "already-built", "closed", "branch-label-mismatch",
+        "already-built", "closed", "branch-label-mismatch", "needs-refine",
     ),
     "preflight": (
         "invalid-ref", "detached-head", "base-unresolvable", "member-missing", "base-behind", "upstream-gone",
@@ -429,6 +429,7 @@ REMEDIES = {
     "blocked": "clear the block first",
     "already-built": "the slice is already built; the pull request step resumes it, not execute",
     "closed": "the record is already closed",
+    "needs-refine": "refine the task first with /craft:refine task/<name>, then run execute again",
     "branch-label-mismatch": "the craft/branch label does not name this task; fix the label by hand",
 }
 
@@ -548,6 +549,8 @@ def _entry(runner, name: str) -> tuple[str, dict]:
             "end-phases": ["present" if END_PHASES.search(read.body) else "absent"],
         }
     if shape == "standalone":
+        if status == "open":
+            return _refused("needs-refine")
         return "standalone", {"shape": [shape], "status": [str(status)]}
     return "ready", {"shape": [shape], "tasks": [str(tasks)]}
 

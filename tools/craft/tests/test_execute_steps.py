@@ -211,6 +211,10 @@ def seed_standalone_with_unfinished_dependency(lore):
     make(lore, PLAN, "ready", depends_on=("the-dependency",))
 
 
+def seed_open_standalone_task(lore):
+    make(lore, PLAN, "open")
+
+
 def seed_branch_label_for_another_task(lore):
     plan(lore, status="in-progress", labels=("craft/slice-parent=", "craft/branch=some-other-branch"))
 
@@ -229,6 +233,7 @@ REFUSALS = [
     (seed_unclaimed_in_progress_without_children, "slice-has-no-children"),
     (seed_standalone_with_unfinished_dependency, "dependency-unfinished"),
     (seed_branch_label_for_another_task, "branch-label-mismatch"),
+    (seed_open_standalone_task, "needs-refine"),
 ]
 
 
@@ -303,6 +308,19 @@ def test_a_standalone_task_that_can_run_is_the_standalone_outcome(world, lore):
     rc, entry, err = world.entry()
 
     assert (rc, entry.last, entry.fields["shape"]) == (0, {"outcome": "standalone"}, ["standalone"]), err
+
+
+def test_an_open_standalone_task_is_stopped_by_the_engine_before_any_preflight_or_claim(world, lore, tmp_path):
+    make(lore, PLAN, "open")
+    world.open()
+    engine = engine_for(world, lore, tmp_path)
+    engine.use(json.loads(execute_steps.SELF_STEP_FILE.read_text()))
+
+    action = engine.next().json
+
+    assert (action["action"], action["step"]) == ("end", "stopped")
+    assert "needs-refine" in action["message"]
+    assert status_of(lore, PLAN) == "open"
 
 
 def test_a_name_that_fails_the_safe_shape_is_refused_before_any_lore_call(world, lore):
