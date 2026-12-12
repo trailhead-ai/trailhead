@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -1480,5 +1481,667 @@ def test_every_worker_step_the_loop_declares_loads_through_the_step_file_loader_
     doc = steps.validate_steps(loop_doc(), agents_dir=AGENTS, harness_names=[])
 
     for name, shape in execute_steps.WORKER_STEPS.items():
+        if name in END_ROUTES:
+            continue
         step = doc["steps"][name]
         assert (step["agent"], step["tools"], step["inputs"]) == (shape["agent"], list(shape["tools"]), None)
+
+
+# -- the end phases: gate, simplify, test value, correctness and security, run through the engine with stub workers --
+
+END_ROUTES = {
+    "gate": {"PASS": "gate-check", "FAIL": "gate-ask", "ERROR": "gate-ask"},
+    "simplify": {"DONE": "simplify-check", "DONE_WITH_CONCERNS": "simplify-check", "BLOCKED": "simplify-check",
+                 "NEEDS_CONTEXT": "simplify-ask"},
+    "test-value-review": {"REVIEWED": "tv-findings", "NEEDS_CONTEXT": "tv-findings"},
+    "resolve": {"DONE": "tv-resolutions", "DONE_WITH_CONCERNS": "tv-resolutions", "NEEDS_CONTEXT": "tv-resolutions",
+                "BLOCKED": "tv-resolutions"},
+    "gate-cleanup": {"PASS": "cleanup-check", "FAIL": "gate-ask", "ERROR": "gate-ask"},
+    "correctness": {"SHIP": "security-prepare", "FIX_FIRST": "security-prepare", "BLOCK": "security-prepare",
+                    "NEEDS_CONTEXT": "round-ask"},
+    "security": {"CLEAR": "round-check", "FINDINGS": "round-check", "NEEDS_CONTEXT": "round-ask"},
+}
+
+
+def end_steps():
+    def script(name, outcomes):
+        return {"name": name, "kind": "script", "script": "execute_steps.py", "outcomes": outcomes}
+
+    def worker(name):
+        shape = execute_steps.WORKER_STEPS[name]
+        return {"name": name, "kind": "worker", "agent": shape["agent"], "procedure": shape["procedure"],
+                "tools": shape["tools"], "outcomes": END_ROUTES[name], "success": list(shape["success"])}
+
+    return [
+        script("end-begin", {"gate": "gate", "simplify": "simplify-prepare", "test-value": "tv-prepare",
+                             "correctness": "round-prepare", "flow-out": "flow-out", "refused": "stopped"}),
+        worker("gate"),
+        script("gate-check", {"green": "simplify-prepare", "stale": "gate-ask"}),
+        script("simplify-prepare", {"ready": "simplify", "skipped": "tv-prepare", "overflow": "simplify-ask",
+                                    "refused": "stopped"}),
+        worker("simplify"),
+        script("simplify-check", {"changed": "gate", "unchanged": "tv-prepare", "reverted": "tv-prepare",
+                                  "refused": "stopped"}),
+        script("tv-prepare", {"review": "test-value-review", "settled": "cleanup-prepare", "refused": "stopped"}),
+        worker("test-value-review"),
+        script("tv-findings", {"resolve": "resolve", "settled": "cleanup-prepare", "refused": "stopped"}),
+        worker("resolve"),
+        script("tv-resolutions", {"accepted": "cleanup-prepare", "rolled-back": "cleanup-prepare",
+                                  "refused": "stopped"}),
+        script("cleanup-prepare", {"gate": "gate-cleanup", "clear": "round-prepare", "refused": "stopped"}),
+        worker("gate-cleanup"),
+        script("cleanup-check", {"green": "round-prepare", "stale": "gate-ask"}),
+        script("round-prepare", {"review": "correctness", "refused": "stopped"}),
+        worker("correctness"),
+        script("security-prepare", {"run": "security", "skip": "round-check", "refused": "stopped"}),
+        worker("security"),
+        script("round-check", {"settled": "flow-out", "findings": "round-ask", "refused": "stopped"}),
+        script("round-accept", {"settled": "flow-out", "refused": "stopped"}),
+        {"name": "gate-ask", "kind": "ask", "outcomes": {"redirect": "end-begin", "stop": "stopped"}},
+        {"name": "simplify-ask", "kind": "ask", "outcomes": {"confirm": "tv-prepare", "stop": "stopped"}},
+        {"name": "round-ask", "kind": "ask", "outcomes": {"confirm": "round-accept", "redirect": "end-begin",
+                                                          "stop": "stopped"}},
+        {"name": "flow-out", "kind": "end"},
+        {"name": "stopped", "kind": "end"},
+    ]
+
+
+def end_doc():
+    return {"ritual": "execute", "steps": end_steps()}
+
+
+def full_doc():
+    """The task loop followed by the end phases: the loop's `none` leads to the first end step."""
+    loop = [s for s in loop_doc()["steps"] if s["name"] not in ("done", "stopped")]
+    for step in loop:
+        if step["name"] == "pick":
+            step["outcomes"] = {**step["outcomes"], "none": "end-begin"}
+    return {"ritual": "execute", "steps": loop + end_steps()}
+
+
+def commit_file(repo, path, text="x\n"):
+    target = repo / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text)
+    git(repo, "add", ".")
+    git(repo, "-c", "commit.gpgsign=false", "commit", "-qm", f"edit {path}")
+
+
+TEST_FILE = "def test_one():\n    assert 1 + 1 == 2\n\n\ndef test_two():\n    assert 2 + 2 == 4\n"
+FINDING = {"findings": [{"id": "f1", "test": "tests/test_x.py::test_one", "category": "redundant",
+                         "verdict": "collapse", "confidence": "high",
+                         "covering_test": "tests/test_x.py::test_two", "reason": "same call"}]}
+
+
+def fenced(doc):
+    return "```json\n" + json.dumps(doc) + "\n```\n"
+
+
+KEPT = {"resolutions": [{"id": "f1", "resolution": "kept", "reason": "a seam smoke"}]}
+UNREASONED = {"resolutions": [{"id": "f1", "resolution": "kept", "reason": ""}]}
+
+
+class Phases:
+    """What the stub workers do and report in an end-phase run, by step name."""
+
+    def __init__(self, repo):
+        self.repo, self.reports, self.effects, self.full, self.seen = repo, {}, {}, {}, []
+
+    def head(self):
+        return git(self.repo, "rev-parse", "HEAD")
+
+    def report(self, step):
+        if step in self.reports:
+            return self.reports[step]
+        if step in ("gate", "gate-cleanup"):
+            return "PASS", f"1 passed. head={self.head()} clean=true queued=2"
+        return {"simplify": ("DONE", "Simplified."), "test-value-review": ("REVIEWED", "Judged."),
+                "resolve": ("DONE", "Resolved."), "correctness": ("SHIP", "Fine."),
+                "security": ("CLEAR", "Fine.")}[step]
+
+
+def end_world(world, lore, tmp_path, kids=("done", "done"), body=BODY, work=(("src/feature.py", "x = 1\n"),),
+              standalone=False, claude=None):
+    if standalone:
+        make(lore, PLAN, "ready", body=body)
+    else:
+        plan(lore, kids=kids, body=body)
+    with_origin(tmp_path, world.repo)
+    to_claim(world)
+    rc, claimed, err = world.claim()
+    assert (rc, claimed.last) == (0, {"outcome": "claimed"}), err
+    if claude is not None:
+        commit_file(world.repo, "CLAUDE.md", claude)
+    for path, text in work:
+        commit_file(world.repo, path, text)
+    return end_engine(world, lore, tmp_path, end_doc())
+
+
+def end_engine(world, lore, tmp_path, doc):
+    scripts = ClaimScripts(lore, world.env, None)
+    engine = EngineWorld(tmp_path, world.capsys, world.vault, world.repo, world.env, scripts, lore)
+    engine.use(doc)
+    engine.run = world.run
+    scripts.root = engine.run_root()
+    engine.phases = Phases(world.repo)
+    return engine
+
+
+def drive_end(engine, until=None):
+    """Runs the engine to an ask or end action, or until the worker step `until` is next; stub workers report what
+    `engine.phases` says. Returns the action."""
+    phases = engine.phases
+    action = engine.next().json
+    while action["action"] == "worker":
+        step = action["step"]
+        if step == until:
+            return action
+        phases.seen.append(step)
+        if step in phases.effects:
+            phases.effects[step](phases.repo, action)
+        outcome, summary = phases.report(step)
+        engine.put_report(action, outcome=outcome, summary=summary)
+        if step in phases.full:
+            (Path(action["inputs"]["attempt_dir"]) / "full.md").write_text(phases.full[step])
+        assert engine.returned(worker_id=f"w{len(phases.seen)}").json["verdict"] == "valid"
+        action = engine.next().json
+    return action
+
+
+def entered(engine):
+    return [e["step"] for e in engine.log("step-entered")]
+
+
+def phase_lines(lore, name=PLAN):
+    """The `## End Phases` checklist of a record as {phase: (ticked, note)}."""
+    found = {}
+    for ln in body_of(lore, name).splitlines():
+        m = re.match(r"^- \[([ x])\] Phase (\d(?:\.\d)?): [^—]*?(?: — (.*))?$", ln)
+        if m:
+            found[m.group(2)] = (m.group(1) == "x", m.group(3) or "")
+    return found
+
+
+def test_a_failing_gate_stops_before_simplify_and_leaves_phase_one_unticked(
+        world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path)
+    engine.phases.reports["gate"] = ("FAIL", "2 failed. head=abc1234 clean=true queued=0")
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("ask", "gate-ask")
+    assert engine.phases.seen == ["gate"] and "simplify-prepare" not in entered(engine)
+    assert phase_lines(lore)["1"][0] is False
+
+
+def test_a_gate_that_certifies_another_head_or_a_dirty_tree_is_stale_and_asks_instead_of_going_on(
+        world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path)
+    engine.phases.reports["gate"] = ("PASS", f"1 passed. head={'a' * 40} clean=true queued=0")
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("ask", "gate-ask")
+    assert kept(engine, "gate-check-result.json")["outcome"] == "stale"
+    assert phase_lines(lore)["1"][0] is False
+
+
+def test_a_green_gate_ticks_phase_one_with_the_boundary_label_and_the_run_keeps_the_gate_tally(
+        world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path)
+    head = git(world.repo, "rev-parse", "HEAD")
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("end", "flow-out")
+    assert phase_lines(lore)["1"] == (True, f"head {head}")
+    labels = gather._labels(json.loads(lore(["record", "show", "--json", f"task/{PLAN}"]).stdout)["sidecar"])
+    assert labels["craft/phase-boundary"] == head
+    settled = kept(engine, "round-check-result.json")["fields"]
+    assert settled["gates"] == ["1"] and settled["queued-minutes"] == ["2"]
+
+
+def simplifies(path="src/feature.py"):
+    def effect(repo, action):
+        commit_file(repo, path, f"{path}\n")
+    return effect
+
+
+def test_a_simplify_that_changes_files_is_gated_again_before_the_next_phase(world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path)
+    engine.phases.effects["simplify"] = lambda repo, action: (
+        simplifies()(repo, action) if engine.phases.seen.count("simplify") == 1 else None)
+
+    action = drive_end(engine)
+
+    assert engine.phases.seen == ["gate", "simplify", "gate", "simplify", "correctness"]
+    assert (action["action"], action["step"]) == ("end", "flow-out")
+    assert kept(engine, "round-check-result.json")["fields"]["gates"] == ["2"]
+
+
+def test_a_simplify_that_changes_files_on_two_successive_gates_asks_instead_of_parking_on_the_visit_cap(
+        world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path)
+    count = iter(range(100))
+    engine.phases.effects["simplify"] = lambda repo, action: commit_file(repo, "src/feature.py", f"x = {next(count)}\n")
+    base = git(world.repo, "rev-parse", "HEAD")
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("ask", "simplify-ask")
+    assert engine.phases.seen == ["gate", "simplify", "gate", "simplify", "gate"]
+    assert kept(engine, "simplify-prepare-result.json")["outcome"] == "overflow"
+    assert git(world.repo, "rev-parse", "HEAD") != base
+    assert "stopped after 2 changing passes" in phase_lines(lore)["2"][1]
+
+
+def test_a_simplify_commit_outside_the_footprint_is_reverted_and_the_run_goes_on_without_a_second_gate(
+        world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path)
+    before = git(world.repo, "rev-parse", "HEAD")
+    engine.phases.effects["simplify"] = lambda repo, action: commit_file(repo, "elsewhere/new.py")
+
+    action = drive_end(engine)
+
+    assert engine.phases.seen == ["gate", "simplify", "correctness"] and action["step"] == "flow-out"
+    assert git(world.repo, "rev-parse", "HEAD") == before and not (world.repo / "elsewhere").exists()
+    stored = kept(engine, "simplify-check-result.json")
+    assert (stored["outcome"], stored["fields"]["guard"], stored["fields"]["paths"]) == (
+        "reverted", ["violation"], ["elsewhere/new.py"])
+    assert "reverted (violation)" in phase_lines(lore)["2"][1]
+
+
+def test_a_simplifier_that_blocked_leaves_nothing_to_regate_and_its_flag_is_kept(world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path)
+    engine.phases.reports["simplify"] = ("BLOCKED", "Re-green failed; reverted. Flagged: merge the two loaders.")
+
+    action = drive_end(engine)
+
+    assert engine.phases.seen == ["gate", "simplify", "correctness"] and action["step"] == "flow-out"
+    stored = kept(engine, "simplify-check-result.json")
+    assert stored["outcome"] == "unchanged" and "merge the two loaders" in stored["fields"]["flagged"][0]
+
+
+@pytest.mark.parametrize("work, runs", [
+    ((("src/a.py", "x\n"),), False),
+    ((("src/a.py", "x\n" * 400),), True),
+    (tuple((f"src/m{i}.py", "x\n") for i in range(6)), True),
+], ids=["small-leaf-skips", "large-by-lines-runs", "large-by-files-runs"])
+def test_a_standalone_task_simplifies_only_when_a_trigger_fires(world, lore, tmp_path, work, runs):
+    engine = end_world(world, lore, tmp_path, standalone=True, work=work)
+
+    drive_end(engine)
+
+    assert ("simplify" in engine.phases.seen) is runs
+    note = phase_lines(lore)["2"][1]
+    assert runs or "skipped — single leaf, no trigger" in note
+
+
+def test_a_standalone_task_whose_executor_ran_twice_simplifies(world, lore, tmp_path):
+    row = f"\n## Run Metrics\n\n| Task | Band | Dispatches | Status | Drift-Gate | Model | Elapsed |\n" \
+          f"| --- | --- | --- | --- | --- | --- | --- |\n| {PLAN} | Small | 2 | DONE | skipped | sonnet | 1m00s |\n"
+    engine = end_world(world, lore, tmp_path, standalone=True, body=BODY + row, work=(("src/a.py", "x\n"),))
+
+    drive_end(engine)
+
+    assert "simplify" in engine.phases.seen
+
+
+@pytest.mark.parametrize("summary, runs", [
+    ("Done, but the loaders duplicate each other.", True),
+    ("Done; nothing to flag.", False),
+], ids=["concerns-naming-duplication-run", "concerns-naming-nothing-skip"])
+def test_a_standalone_task_whose_build_reported_concerns_about_duplication_simplifies(
+        world, lore, tmp_path, summary, runs):
+    engine = end_world(world, lore, tmp_path, standalone=True, work=(("src/a.py", "x\n"),))
+    shape = execute_steps.WORKER_STEPS["build"]
+    build = {"name": "build", "kind": "worker", "agent": shape["agent"], "procedure": shape["procedure"],
+             "tools": shape["tools"], "success": list(shape["success"]),
+             "outcomes": {"DONE": "end-begin", "DONE_WITH_CONCERNS": "end-begin", "BLOCKED": "stopped",
+                          "NEEDS_NEW_TASK": "stopped", "NEEDS_CONTEXT": "stopped"}}
+    engine.use({"ritual": "execute", "steps": [build, *end_steps()]})
+    engine.phases.reports["build"] = ("DONE_WITH_CONCERNS", summary)
+
+    drive_end(engine)
+
+    assert ("simplify" in engine.phases.seen) is runs
+
+
+CLAUDE_OFF = "# Project\n\n## Test-Value Review\n\noff\n"
+CLAUDE_ON = "# Project\n\n## Test-Value Review\n\non\n"
+TESTED = (("src/feature.py", "x = 1\n"), ("tests/test_x.py", TEST_FILE))
+
+
+@pytest.mark.parametrize("claude, state", [(CLAUDE_OFF, "off"), (CLAUDE_ON, "ran"), (None, "ran")],
+                         ids=["declared-off", "declared-on", "undeclared-reads-as-on"])
+def test_the_test_value_review_is_skipped_with_off_only_when_the_repository_declares_it_off(
+        world, lore, tmp_path, claude, state):
+    engine = end_world(world, lore, tmp_path, work=TESTED, claude=claude)
+    engine.phases.full["test-value-review"] = fenced(FINDING)
+    engine.phases.effects["resolve"] = lambda repo, action: commit_file(repo, "tests/test_x.py", TEST_FILE + "\n")
+    engine.phases.full["resolve"] = fenced(KEPT)
+
+    action = drive_end(engine)
+
+    assert action["step"] == "flow-out"
+    assert ("test-value-review" in engine.phases.seen) is (state != "off")
+    ticked = phase_lines(lore)["2.5"]
+    assert ticked[0] and f"; {state}" in ticked[1]
+    labels = gather._labels(json.loads(lore(["record", "show", "--json", f"task/{PLAN}"]).stdout)["sidecar"])
+    assert labels["craft/test-value"] == ("0" if state == "off" else "1")
+    row = next(ln for ln in body_of(lore, PLAN).splitlines() if "(run total)" in ln)
+    assert f"state={state}" in row
+
+
+def test_a_change_with_no_test_file_dispatches_no_reviewer_and_writes_no_rows(world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path)
+
+    drive_end(engine)
+
+    assert "test-value-review" not in engine.phases.seen
+    assert phase_lines(lore)["2.5"] == (True, phase_lines(lore)["2.5"][1]) and "no tests changed" in \
+        phase_lines(lore)["2.5"][1]
+    assert "(run total)" not in body_of(lore, PLAN)
+
+
+def test_a_reviewer_that_finds_nothing_ticks_phase_two_and_a_half_without_a_resolution_dispatch(
+        world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path, work=TESTED)
+    engine.phases.full["test-value-review"] = '```json\n{"findings": []}\n```\n'
+
+    drive_end(engine)
+
+    assert "resolve" not in engine.phases.seen
+    assert "found-nothing" in phase_lines(lore)["2.5"][1]
+
+
+def test_accepted_resolutions_are_gated_once_more_and_ticked_with_the_reviewer_rows(world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path, work=TESTED)
+    engine.phases.full["test-value-review"] = fenced(FINDING)
+    engine.phases.effects["resolve"] = lambda repo, action: commit_file(repo, "tests/test_x.py", TEST_FILE + "\n")
+    engine.phases.full["resolve"] = fenced(KEPT)
+
+    drive_end(engine)
+
+    assert engine.phases.seen == ["gate", "simplify", "test-value-review", "resolve", "gate-cleanup", "correctness"]
+    assert "ran" in phase_lines(lore)["2.5"][1]
+    text = body_of(lore, PLAN)
+    assert "## Test-Value Findings" in text and "(run total)" in text
+    assert git(world.repo, "log", "-1", "--format=%s") == "edit tests/test_x.py"
+
+
+def failing_resolution(case, engine):
+    def effect(repo, action):
+        commit_file(repo, "tests/test_x.py", TEST_FILE + "\n")
+        if case == "edited-findings":
+            findings = engine.run_root() / "test-value" / "findings.json"
+            findings.write_text(findings.read_text().replace("same call", "changed"))
+        if case == "uncommitted":
+            (repo / "tests" / "test_x.py").write_text(TEST_FILE + "# leftover\n")
+    return effect
+
+
+@pytest.mark.parametrize("case, outcome, reply", [
+    ("refused-resolutions", "DONE", fenced(UNREASONED)),
+    ("blocked", "BLOCKED", "I could not continue."),
+    ("edited-findings", "DONE", fenced(KEPT)),
+    ("uncommitted", "DONE", fenced(KEPT)),
+])
+def test_resolutions_that_are_not_certified_are_rolled_back_to_the_pre_resolution_commit(
+        world, lore, tmp_path, case, outcome, reply):
+    engine = end_world(world, lore, tmp_path, work=TESTED)
+    engine.phases.full["test-value-review"] = fenced(FINDING)
+    engine.phases.effects["resolve"] = failing_resolution(case, engine)
+    engine.phases.reports["resolve"] = (outcome, "Done.")
+    engine.phases.full["resolve"] = reply
+    pre = git(world.repo, "rev-parse", "HEAD")
+
+    action = drive_end(engine)
+
+    assert action["step"] == "flow-out"
+    assert git(world.repo, "rev-parse", "HEAD") == pre and git(world.repo, "status", "--porcelain") == ""
+    assert "gate-cleanup" not in engine.phases.seen
+    assert "rolled-back" in phase_lines(lore)["2.5"][1]
+    assert kept(engine, "tv-resolutions-result.json")["outcome"] == "rolled-back"
+
+
+SECURITY_CASES = [
+    ((("src/session_store.py", "x = 1\n"),), True),
+    ((("src/store.py", "password_token = 1\n"),), True),
+    ((("docs/readme.txt", "plain words\n"),), False),
+]
+
+
+@pytest.mark.parametrize("work, fires", SECURITY_CASES, ids=["path-names-session", "added-line-names-token",
+                                                            "plain-docs-change"])
+def test_the_security_review_runs_only_when_the_change_touches_what_the_phase_names(
+        world, lore, tmp_path, work, fires):
+    engine = end_world(world, lore, tmp_path, work=work)
+
+    drive_end(engine)
+
+    assert ("security" in engine.phases.seen) is fires
+    assert kept(engine, "round-prepare-result.json")["fields"]["security"] == ["fired" if fires else "not-fired"]
+    assert phase_lines(lore)["4"][0] is True
+
+
+def test_a_security_surface_flag_from_a_task_review_fires_the_security_review_on_an_unrelated_change(
+        world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path, work=(("docs/readme.txt", "plain words\n"),))
+    note = "\n## End Phases\n\n- Security-surface (build-the-thing-kid-1): src/x.py:3 — new check\n"
+    assert lore(["record", "update", f"task/{PLAN}"], body_of(lore, PLAN) + note).returncode == 0
+
+    drive_end(engine)
+
+    assert "security" in engine.phases.seen
+    assert "Security-surface flag" in kept(engine, "round-prepare-result.json")["fields"]["reason"][0]
+
+
+def test_a_correctness_or_security_finding_asks_the_operator_and_ticks_neither_phase(world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path, work=(("src/session_store.py", "x = 1\n"),))
+    engine.phases.reports["security"] = ("FINDINGS", "High: path traversal in load().")
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("ask", "round-ask")
+    assert kept(engine, "round-check-result.json")["fields"]["security"] == ["FINDINGS"]
+    assert not phase_lines(lore)["3"][0] and not phase_lines(lore)["4"][0]
+
+
+def test_findings_the_operator_accepts_tick_both_phases_and_end_the_end_phases(world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path)
+    engine.phases.reports["correctness"] = ("FIX_FIRST", "Important: src/feature.py:1 — wrong.")
+    assert drive_end(engine)["step"] == "round-ask"
+    path = tmp_path / "confirm.txt"
+    path.write_text("ok\n")
+    assert engine.engine("answer", "--kind", "confirm", "--file", str(path)).code == 0
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("end", "flow-out")
+    lines = phase_lines(lore)
+    assert lines["3"][0] and lines["4"][0] and "accepted by the operator" in lines["3"][1]
+
+
+def route_cases():
+    return [(step, outcome, target) for step, routes in END_ROUTES.items() for outcome, target in routes.items()]
+
+
+@pytest.mark.parametrize("step, outcome, target", route_cases(), ids=[f"{s}-{o}" for s, o, _ in route_cases()])
+def test_each_report_outcome_an_end_worker_lists_reaches_its_route(world, lore, tmp_path, step, outcome, target):
+    engine = end_world(world, lore, tmp_path, work=(("src/session_store.py", "x = 1\n"), *TESTED[1:]))
+    engine.phases.full["test-value-review"] = fenced(FINDING)
+    engine.phases.effects["resolve"] = lambda repo, action: commit_file(repo, "tests/test_x.py", TEST_FILE + "\n")
+    engine.phases.full["resolve"] = fenced(KEPT)
+    action = drive_end(engine, until=step)
+    assert action["action"] == "worker" and action["step"] == step
+    engine.put_report(action, outcome=outcome, summary=engine.phases.report(step)[1])
+    assert engine.returned(worker_id="wr").json["verdict"] == "valid"
+
+    following = engine.next().json
+
+    assert following["action"] in ("worker", "ask", "end")
+    names = entered(engine)
+    assert names[len(names) - 1 - names[::-1].index(step) + 1] == target
+
+
+def test_the_worker_step_shapes_the_end_phases_declare_load_through_the_step_file_loader():
+    import steps
+
+    doc = steps.validate_steps(end_doc(), agents_dir=AGENTS, harness_names=[])
+
+    for name in END_ROUTES:
+        shape = execute_steps.WORKER_STEPS[name]
+        step = doc["steps"][name]
+        assert (step["agent"], step["tools"], step["inputs"]) == (shape["agent"], list(shape["tools"]), None)
+        assert sorted(step["tools"]) == sorted(steps.agent_tools(AGENTS / f"{shape['agent']}.md"))
+
+
+def settled_through(world, lore, tmp_path, reports):
+    engine = end_world(world, lore, tmp_path)
+    engine.phases.reports.update(reports)
+    return engine, drive_end(engine)
+
+
+def reopen(world, lore, tmp_path):
+    """A second run on the same parent, as the operator's next execute leaves it just before the end phases."""
+    world.open()
+    assert world.entry()[1].last == {"outcome": "resume"}
+    assert world.preflight()[2] == "" and world.claim()[1].last == {"outcome": "resumed"}
+    return end_engine(world, lore, tmp_path, end_doc())
+
+
+def test_a_resumed_run_goes_back_to_the_first_unticked_phase_and_dispatches_no_ticked_phase_again(
+        world, lore, tmp_path):
+    engine, action = settled_through(world, lore, tmp_path, {"correctness": ("NEEDS_CONTEXT", "No intent.")})
+    assert action["step"] == "round-ask" and phase_lines(lore)["2.5"][0]
+    second = reopen(world, lore, tmp_path)
+
+    action = drive_end(second)
+
+    assert second.phases.seen == ["correctness"] and action["step"] == "flow-out"
+    assert kept(second, "end-begin-result.json")["outcome"] == "correctness"
+
+
+def test_a_resumed_run_with_every_phase_ticked_hands_over_to_flow_out_dispatching_nothing(world, lore, tmp_path):
+    settled_through(world, lore, tmp_path, {})
+    second = reopen(world, lore, tmp_path)
+
+    action = drive_end(second)
+
+    assert second.phases.seen == [] and (action["action"], action["step"]) == ("end", "flow-out")
+
+
+def test_a_resumed_run_rolls_an_interrupted_resolution_back_to_the_recorded_commit_before_starting_over(
+        world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path, work=TESTED)
+    recorded = git(world.repo, "rev-parse", "HEAD")
+    commit_file(world.repo, "tests/test_x.py", TEST_FILE + "\n")
+    body = body_of(lore, PLAN)
+    seeded = execute_steps._ensure_end_phases(body, git(world.repo, "merge-base", "HEAD", "origin/main"))
+    seeded = execute_steps._set_phase(seeded, "1", True, "head x")
+    seeded = execute_steps._set_phase(seeded, "2", True, f"pre-simplify {recorded}; no change")
+    seeded = execute_steps._set_phase(seeded, "2.5", False, f"pre-simplify {recorded}; pre-resolution {recorded}")
+    assert lore(["record", "update", f"task/{PLAN}", "--label", f"craft/phase-boundary={recorded}"],
+                None).returncode == 0
+    assert lore(["record", "update", f"task/{PLAN}"], seeded).returncode == 0
+
+    action = engine.next().json
+
+    assert git(world.repo, "rev-parse", "HEAD") == recorded and action["action"] != "park"
+    assert kept(engine, "end-begin-result.json")["outcome"] == "test-value"
+
+
+def test_a_recorded_resolution_commit_that_is_not_in_this_branch_is_refused_and_nothing_is_reset(
+        world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path, work=TESTED)
+    head = git(world.repo, "rev-parse", "HEAD")
+    seeded = execute_steps._ensure_end_phases(body_of(lore, PLAN), git(world.repo, "merge-base", "HEAD", "origin/main"))
+    seeded = execute_steps._set_phase(seeded, "1", True, "head x")
+    seeded = execute_steps._set_phase(seeded, "2", True, f"pre-simplify {head}; no change")
+    seeded = execute_steps._set_phase(seeded, "2.5", False, f"pre-simplify {head}; pre-resolution {'f' * 40}")
+    assert lore(["record", "update", f"task/{PLAN}", "--label", f"craft/phase-boundary={head}"], None).returncode == 0
+    assert lore(["record", "update", f"task/{PLAN}"], seeded).returncode == 0
+
+    action = engine.next().json
+
+    stored = kept(engine, "end-begin-result.json")
+    assert (action["step"], stored["outcome"], stored["fields"]["reason-code"]) == (
+        "stopped", "refused", ["rollback-invalid"])
+    assert git(world.repo, "rev-parse", "HEAD") == head
+
+
+def test_a_recorded_resolution_commit_older_than_the_last_phase_boundary_is_refused_and_nothing_is_reset(
+        world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path, work=TESTED)
+    head = git(world.repo, "rev-parse", "HEAD")
+    older = git(world.repo, "rev-parse", "HEAD~1")
+    seeded = execute_steps._ensure_end_phases(body_of(lore, PLAN), git(world.repo, "merge-base", "HEAD", "origin/main"))
+    seeded = execute_steps._set_phase(seeded, "1", True, "head x")
+    seeded = execute_steps._set_phase(seeded, "2", True, f"pre-simplify {head}; no change")
+    seeded = execute_steps._set_phase(seeded, "2.5", False, f"pre-simplify {head}; pre-resolution {older}")
+    assert lore(["record", "update", f"task/{PLAN}", "--label", f"craft/phase-boundary={head}"], None).returncode == 0
+    assert lore(["record", "update", f"task/{PLAN}"], seeded).returncode == 0
+
+    action = engine.next().json
+
+    stored = kept(engine, "end-begin-result.json")
+    assert (action["step"], stored["outcome"], stored["fields"]["reason-code"]) == (
+        "stopped", "refused", ["rollback-invalid"])
+    assert git(world.repo, "rev-parse", "HEAD") == head
+
+
+def test_commits_after_the_last_phase_boundary_stop_the_resume_instead_of_being_trusted(world, lore, tmp_path):
+    engine, _ = settled_through(world, lore, tmp_path, {})
+    commit_file(world.repo, "src/late.py")
+    second = reopen(world, lore, tmp_path)
+
+    action = drive_end(second)
+
+    stored = kept(second, "end-begin-result.json")
+    assert (action["step"], stored["fields"]["reason-code"]) == ("stopped", ["unsettled-commits"])
+
+
+def test_the_loop_and_the_end_phases_run_as_one_engine_run_and_a_review_security_flag_reaches_the_audit(
+        world, lore, tmp_path):
+    plan(lore, kids=("ready",), body=BODY)
+    with_origin(tmp_path, world.repo)
+    to_claim(world)
+    assert world.claim()[1].last == {"outcome": "claimed"}
+    engine = end_engine(world, lore, tmp_path, full_doc())
+    seen = []
+    action = engine.next().json
+    while action["action"] == "worker":
+        step = action["step"]
+        seen.append(step)
+        if step == "build":
+            task = json.loads((engine.run_root() / "pick-result.json").read_text())["fields"]["item"][0]
+            build_commit(world.repo, task, 3, 20)
+        if step in engine.phases.effects:
+            engine.phases.effects[step](world.repo, action)
+        defaults = {"build": ("DONE", "Built."), "review": ("PASS", "Clean.\nSecurity-surface: src/x.py:3 — new gate")}
+        outcome, summary = defaults.get(step) or engine.phases.report(step)
+        engine.put_report(action, outcome=outcome, summary=summary)
+        assert engine.returned(worker_id=f"w{len(seen)}").json["verdict"] == "valid"
+        action = engine.next().json
+
+    assert seen == ["build", "review", "gate", "simplify", "correctness", "security"]
+    assert (action["action"], action["step"]) == ("end", "flow-out")
+    assert f"Security-surface ({kid(1)}): src/x.py:3 — new gate" in body_of(lore, PLAN)
+
+
+@pytest.mark.parametrize("summary, expected", [
+    ("Built it.\nScoped test command: `pytest tests/test_a.py -q`\n", "pytest tests/test_a.py -q"),
+    ("Built it.\n", "tests/test_a.py"),
+], ids=["named-by-the-executor", "built-from-the-tasks-test-files"])
+def test_the_review_brief_names_the_real_scoped_test_command_the_gate_re_runs(world, lore, tmp_path, summary,
+                                                                              expected):
+    engine = loop_world(world, lore, tmp_path, kids=1)
+    done = lore(["record", "update", f"task/{kid(1)}"], "**Delivers:** y\n\n**Files:** src/a.py, tests/test_a.py\n")
+    assert done.returncode == 0, done.stderr
+
+    drive(engine, world.repo, edits={kid(1): (3, 20)}, reports={("build", kid(1)): ("DONE", summary)})
+
+    brief = kept(engine, "review-brief.md")
+    section = brief.split("## The scoped test command", 1)[1]
+    assert expected in section
