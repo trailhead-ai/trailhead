@@ -255,8 +255,10 @@ def _sift(run: slice_steps.Run, runner) -> str:
 def _fine_reply(run: slice_steps.Run) -> str:
     """Route the operator's reply at the fine stop: a reply of nothing but exact approval lines is an acceptance,
     any other words are asked of the fine drafter again."""
-    outcome = "approval" if human_only.only_approval_lines(_answer_words(run, "no-answer")) else "words"
-    _store(run, "fine-reply", outcome, {})
+    words = _answer_words(run, "no-answer")
+    outcome = "approval" if human_only.only_approval_lines(words) else "words"
+    ignored = sorted(human_only._approved_ids(words)) if outcome == "words" else []
+    _store(run, "fine-reply", outcome, {"approval-lines-not-taken": ignored})
     return outcome
 
 

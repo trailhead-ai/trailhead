@@ -459,6 +459,26 @@ def test_a_reply_that_holds_an_approval_line_and_other_words_is_asked_of_the_dra
     assert "accept" not in seen
 
 
+def test_the_stop_drawn_again_after_a_mixed_reply_says_its_approval_lines_were_not_taken(gauntlet_world, lore):
+    seeded(lore)
+    reply = "approve AC2\nand make the constraints terser"
+
+    action, _ = to_stop(gauntlet_world, draft=drafted(), at_visit=2, answers={"fine-stop": [("reply", reply)]})
+
+    notice = message_of(action).split("## ")[1]
+    assert notice.startswith("What just happened")
+    assert "approve AC2" in notice and "not taken" in notice
+
+
+def test_the_stop_drawn_again_after_a_plain_words_reply_carries_no_approval_notice(gauntlet_world, lore):
+    seeded(lore)
+
+    action, _ = to_stop(gauntlet_world, draft=drafted(), at_visit=2,
+                        answers={"fine-stop": [("reply", "make the constraints terser")]})
+
+    assert "not taken" not in message_of(action)
+
+
 # -- the held numbers: a returned change keeps its number, a new one takes the next free one ---------------------------
 
 

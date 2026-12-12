@@ -329,9 +329,22 @@ def _record_anchor(run: steps.Run, runner) -> None:
                              {"spec": run.spec, "revision": read.revision, "seq": run.state.seq})
 
 
+def _reply_notice(run: steps.Run) -> list[str]:
+    """After a reply of approval lines mixed with other words went to the fine drafter: the lines were not taken."""
+    fields = steps.read_json(run.root / run_dir.result_file("fine-reply", RITUAL), "result-missing").get("fields", {})
+    lines = [f"approve {plain(i)}" for i in fields.get("approval-lines-not-taken", [])]
+    if not lines:
+        return []
+    return [f"Your reply held {', '.join(lines)} among other words, so the approval was not taken and the fine pass "
+            "was drafted again. Send each approval line on its own when you are ready to approve."]
+
+
 def _accept_notice(run: steps.Run) -> list[str]:
     """After the accept step sent the run back to the fine stop: what was not taken and why, as the step stored it."""
-    if steps.last_entered(run, ("accept", "sift")) != "accept":
+    came = steps.last_entered(run, ("accept", "sift", "fine-reply", "direction"))
+    if came == "sift" and steps.last_entered(run, ("fine-reply", "direction", "accept")) == "fine-reply":
+        return _reply_notice(run)
+    if came != "accept":
         return []
     fields = steps.read_json(run.root / run_dir.result_file("accept", RITUAL), "result-missing").get("fields", {})
     code = (fields.get("reason-code") or ["refused"])[0]
