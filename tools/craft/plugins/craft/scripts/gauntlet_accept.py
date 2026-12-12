@@ -4,7 +4,8 @@
     accept(run_root, spec=, vault=, words=, runner=, ledger=None, today=None) -> (outcome, fields)
 
 `words` are the operator's own words at the fine stop. They approve a human-only check only through an exact line
-(`approve ACn`, human_only.py's own reading), so a plain-words reply, a line naming another number and a line for a
+(`approve ACn`, human_only.py's own reading) and only when the words hold nothing but such lines, so a plain-words
+reply, a reply that mixes lines with other words, a line naming another number and a line for a
 criterion reworded since it was shown approve nothing. Nothing is read from the words but those lines.
 
 The writes, in order, each recorded in the run's write ledger (gauntlet_ledger.py) as it lands and skipped on a re-run
@@ -141,7 +142,7 @@ class _Accept:
         self.classes = self.fine["classes"]
         self.edits_name = f"{EDITS}@" + gauntlet_ledger.digest(
             json.dumps({k: self.fine.get(k) for k in ("edits", "classes")}, sort_keys=True))[:16]
-        self.approved = human_only._approved_ids(words)
+        self.approved = human_only._approved_ids(words) if human_only.only_approval_lines(words) else set()
         self.stamp_path = self.root / STAMP_FILE
 
     @staticmethod

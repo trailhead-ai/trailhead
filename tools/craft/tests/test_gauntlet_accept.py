@@ -381,6 +381,16 @@ def test_an_exact_line_after_the_criterion_was_reworded_is_stale_and_approves_no
     assert "*Human-only:" not in spec_body(lore)
 
 
+def test_an_approve_answer_whose_words_mix_an_approval_line_with_other_words_approves_nothing(gauntlet_world, lore):
+    seeded(lore)
+    action, _ = to_stop(gauntlet_world, draft=drafted(classes=[HUMAN, ASIDE_AC4, ASIDE]))
+
+    nxt = answer(gauntlet_world, action, "approve", "approve AC2\nand make the banner brighter")
+
+    assert nxt["step"] == "fine-stop"
+    assert status_of(lore) == "draft" and "approved \u2014" not in spec_body(lore)
+
+
 def test_a_spec_whose_manual_check_has_no_class_and_no_proposal_returns_to_the_fine_stop_naming_it(
     gauntlet_world, lore
 ):
