@@ -254,6 +254,12 @@ def _own_live_runners(ws):
     return [pid for pid in ws.runner_pids() if str(ws.stub) in _command_line(pid)]
 
 
+def _kill_runner_group(ws, pid):
+    if _alive(pid) and str(ws.stub) in _command_line(pid):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(pid, signal.SIGKILL)
+
+
 def _reap(ws):
     groups = []
     if ws.eval_root.exists():
@@ -412,6 +418,22 @@ class TestCommandLine:
 
 
 class TestRunnerReaping:
+    def test_the_cleanup_signals_a_live_group_that_runs_the_workspace_stub_and_spares_any_other(
+            self, ws):
+        ours = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", str(ws.stub)],
+                                start_new_session=True)
+        stranger = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        try:
+            until(lambda: str(ws.stub) in _command_line(ours.pid))
+            _kill_runner_group(ws, stranger.pid)
+            _kill_runner_group(ws, ours.pid)
+            until(lambda: ours.poll() is not None, 10)
+            assert stranger.poll() is None
+        finally:
+            for proc in (ours, stranger):
+                proc.kill()
+                proc.wait()
+
     def test_leaving_the_workspace_kills_a_held_runner_that_leads_its_own_group(
             self, tmp_path, monkeypatch, capsys):
         with _workspace(tmp_path, monkeypatch, capsys) as w:
@@ -422,8 +444,7 @@ class TestRunnerReaping:
         try:
             until(lambda: not _alive(pid), 10)
         finally:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(pid, signal.SIGKILL)
+            _kill_runner_group(w, pid)
 
     def test_leaving_the_workspace_kills_a_held_runner_that_ignores_the_owner_lock(
             self, tmp_path, monkeypatch, capsys):
@@ -437,8 +458,7 @@ class TestRunnerReaping:
         try:
             until(lambda: not _alive(pid), 10)
         finally:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(pid, signal.SIGKILL)
+            _kill_runner_group(w, pid)
 
     def test_a_failing_test_body_still_kills_a_held_runner(self, tmp_path, monkeypatch, capsys):
         pids = []
@@ -452,8 +472,7 @@ class TestRunnerReaping:
         try:
             until(lambda: not _alive(pids[0]), 10)
         finally:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(pids[0], signal.SIGKILL)
+            _kill_runner_group(w, pids[0])
 
     def test_leaving_the_workspace_spares_a_live_unrelated_group_leader_whose_pid_a_dead_runner_left_behind(
             self, tmp_path, monkeypatch, capsys):
