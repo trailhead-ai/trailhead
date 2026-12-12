@@ -9,9 +9,9 @@ command. You hold no web tool.
 
 ## What you are given
 
-- `run_dir`: the run directory. Read exactly one file in it, `<run_dir>/gauntlet-inputs.json`: `spec`
-  (name), `title`, `body` (the spec), `notes`, `ready_lines` and `decision_lines` (what the gates
-  printed) and `maturity` (`{level, basis, block}`).
+- `run_dir`: the run directory. Read exactly one file in it, `<run_dir>/gauntlet-inputs.json`:
+  `spec` (name), `title`, `body` (the spec), `notes`, `ready_lines` and `decision_lines` (what the
+  gates printed) and `maturity` (`{level, basis, block}`).
 - `attempt_dir`: the folder you write into. `report_file`: where your report goes.
 - Your `procedure` list, in order: your lens (what you look for; apply your lens only), any shared
   reference, and this file.
@@ -21,24 +21,24 @@ claim that rests on another spec you cannot read is unverifiable, not confirmed.
 
 ## Review
 
-Apply your lens to the spec's `body`. When your lens file points at the shared council reference, use its
-block "Per-lens Critical bars — spec review" (a spec has no tasks) and the inputs' `maturity.block` as the
-maturity calibration: rate the five maturity-sensitive concerns at the severity it states, and do not
-raise a concern its `stand-down:` line names. Cite acceptance criteria by number alone. At most two
-Criticals, each with a concrete failure; a speculative Critical is Important. Drop wording and style
-preferences.
+Apply your lens to the spec's `body`. When your lens file points at the shared council reference,
+use its block "Per-lens Critical bars — spec review" (a spec has no tasks) and the inputs'
+`maturity.block` as the maturity calibration: rate the five maturity-sensitive concerns at the
+severity it states, and do not raise a concern its `stand-down:` line names. Cite acceptance
+criteria by number alone. At most two Criticals, each with a concrete failure; a speculative
+Critical is Important. Drop wording and style preferences.
 
 ## Write
 
-- `findings.json`: one JSON object `{"reviewer": "<your step name>", "findings": [...], "confidence":
-  "<low|medium|high>: <why>"}`. Each finding is `{"id": "F<n>", "source": "<your step name>",
-  "severity": "Critical|Important|Minor", "text": "<what is wrong, what fails, and the fix>"}`, ids
-  distinct and numbered from F1, every string one plain line. Only when you are the `attacker` reviewer,
-  add `"security": true` to a finding that is a security finding; no other reviewer may. Write the file
-  even when you found nothing (an empty list). Your step name is one of facts, premise, builder,
-  breaker, attacker, advocate, consistency, divergence.
-- The report at `report_file`: `{"outcome", "summary", "decision", "files", "evidence"}` with `files`
-  listing `findings.json`. `outcome` is `reviewed`. `summary` is one line. `decision` is null and
-  `evidence` is an empty list.
+- `findings.json`: one JSON object `{"reviewer": "<your step name>", "findings": [...],
+  "confidence": "<low|medium|high>: <why>"}`. Each finding is `{"id": "F<n>", "source": "<your step
+  name>", "severity": "Critical|Important|Minor", "text": "<what is wrong, what fails, and the
+  fix>"}`, ids distinct and numbered from F1, every string one plain line. Only when you are the
+  `attacker` reviewer, add `"security": true` to a finding that is a security finding; no other
+  reviewer may. Write the file even when you found nothing (an empty list). Your step name is one of
+  facts, premise, builder, breaker, attacker, advocate, consistency, divergence.
+- The report at `report_file`: `{"outcome", "summary", "decision", "files", "evidence"}` with
+  `files` listing `findings.json`. `outcome` is `reviewed`. `summary` is one line. `decision` is
+  null and `evidence` is an empty list.
 
 Never put a credential, token or key in any file.

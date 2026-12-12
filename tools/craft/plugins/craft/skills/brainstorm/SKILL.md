@@ -647,11 +647,12 @@ spec passes before it advances.
 
 **The handoff:**
 
-> "The spec is saved as a lore `spec` record (status `draft`). Next it goes through the gauntlet —
-> a review run in which eight reviewers attack its facts, premises, consistency, and underdetermination.
-> It stops at the design changes they found, in plain words, so you can settle each by its number,
-> and it flips the spec to `ready` once you approve the result. Run `/craft:gauntlet <spec-id>`;
-> if the session ends first, `/craft:resume` takes the run up where it stopped."
+> "The spec is saved as a lore `spec` record (status `draft`). Next it goes through the gauntlet — a
+> review run in which eight reviewers attack its facts, premises, consistency, and
+> underdetermination. It stops at the design changes they found, in plain words, so you can settle
+> each by its number, and it flips the spec to `ready` once you approve the result. Run
+> `/craft:gauntlet <spec-id>`; if the session ends first, `/craft:resume` takes the run up where it
+> stopped."
 
 **Print the handoff command fully formed** — substitute the real record id (e.g. `/craft:gauntlet
 spec/streaming-export`), never a `<placeholder>`, so the user can paste it into a fresh session
@@ -661,9 +662,9 @@ returns to.
 
 **Do not flip the spec to `ready` yourself.** Brainstorm writes the spec at `draft` and stops there;
 the `gauntlet` skill owns the flip — the review run's accept step makes it, once the operator has
-settled every design change and approved the result. That split is deliberate — it makes the review structurally
-unskippable rather than a checklist item to honor, because nothing else in the pipeline advances the
-record.
+settled every design change and approved the result. That split is deliberate — it makes the review
+structurally unskippable rather than a checklist item to honor, because nothing else in the pipeline
+advances the record.
 
 Let the user invoke `/craft:gauntlet` explicitly so it loads cleanly — do not enter it from within
 brainstorm (a skill→skill chain is unreliable).

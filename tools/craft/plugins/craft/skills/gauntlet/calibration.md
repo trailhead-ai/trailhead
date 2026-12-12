@@ -1,8 +1,8 @@
 # Gauntlet calibration — provenance and tuning notes
 
-Reference for `gauntlet/SKILL.md`, which drives the review as a run-engine ritual (the passes are the workers
-named in `steps.json`). This document is provenance and tuning notes held from the pilot runs that established
-the protocol, consulted after a run rather than applied during one.
+Reference for `gauntlet/SKILL.md`, which drives the review as a run-engine ritual (the passes are
+the workers named in `steps.json`). This document is provenance and tuning notes held from the pilot
+runs that established the protocol, consulted after a run rather than applied during one.
 
 ## Two independent failure axes
 
@@ -25,8 +25,8 @@ shaped to avoid:
 - **The premise attack and the divergence probe are the highest-yield passes.** They are also the
   two a naive "just run the council on the spec" version omits. If the budget ever has to shrink,
   these are the last two to go, not the first.
-- **A clean fact pass proves one thing only.** See the section above. Do not let it soften the
-  judge step's weighing of the other seven reviewers' findings.
+- **A clean fact pass proves one thing only.** See the section above. Do not let it soften the judge
+  step's weighing of the other seven reviewers' findings.
 - **Convergence beats confidence.** A finding two blind passes reached independently outranks a
   finding one pass asserted forcefully.
 - **The judge step is a reviewer, not a router.** It groups the reviewers' findings into design
