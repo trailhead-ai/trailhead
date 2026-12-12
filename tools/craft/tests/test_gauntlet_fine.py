@@ -482,6 +482,12 @@ def test_the_stop_drawn_again_after_a_plain_words_reply_carries_no_approval_noti
 # -- the held numbers: a returned change keeps its number, a new one takes the next free one ---------------------------
 
 
+def sift_inputs_over(tmp_path, draft_doc, body):
+    run, attempt = make_run(tmp_path, body)
+    (attempt / gf.DRAFT_FILE).write_text(json.dumps(draft_doc))
+    return run, attempt
+
+
 def sift_inputs(tmp_path, draft_doc, held_settled=None):
     run, attempt = make_run(tmp_path)
     if held_settled is not None:
@@ -509,6 +515,30 @@ def test_a_change_returned_twice_keeps_its_held_number_and_is_open_again_while_a
     final = json.loads((run / "design-changes.json").read_text())
     assert [c["number"] for c in final["design_changes"]] == [1, 2, 3] and final["numbers"] == [3]
     assert json.loads((run / "settlements.json").read_text())["settlements"] == {"1": {"settlement": "recommend"}}
+
+
+TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+
+
+def test_a_credential_in_the_retired_specs_title_or_status_is_redacted_in_the_stop_message():
+    shown = gf.render_stop(title="The spec", spec=SPEC, gist="g", edits=[], classes=[],
+                           supersedes={"id": "spec/old", "title": f"Old {TOKEN}", "status": f"ready {TOKEN}"})
+
+    assert TOKEN not in shown and "Old [redacted]" in shown
+
+
+def test_a_credential_in_a_criterion_a_machine_check_is_proposed_for_is_redacted_in_the_returned_change(
+    tmp_path, lore
+):
+    body = BODY.replace("The banner is easy to read at a glance.", f"The banner shows the key {TOKEN} at a glance.")
+    seeded(lore, body)
+    machine = {"criterion": "AC2", "class": "machine-means", "means": "a colour contrast probe"}
+    run, attempt = sift_inputs_over(tmp_path, draft(classes=[machine]), body)
+
+    assert gf.sift(run, attempt, runner=lore, vault="default")[0] == "direction"
+
+    held = (run / "design-changes.json").read_text(encoding="utf-8")
+    assert TOKEN not in held and "[redacted]" in held
 
 
 # -- a machine check the operator settled is not proposed again ------------------------------------------------------

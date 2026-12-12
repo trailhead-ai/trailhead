@@ -67,6 +67,7 @@ import gauntlet_judge  # noqa: E402
 import spec_parts as sp  # noqa: E402
 import spec_write as sw  # noqa: E402
 import stop_page  # noqa: E402
+from criterion_gate import scrub_credential_shaped  # noqa: E402
 from gate_plumbing import Refusal, safe_keeping_paths  # noqa: E402
 from slice_render import plain  # noqa: E402
 
@@ -388,7 +389,7 @@ _TRAIL = re.compile(r"\s*\*Verified by:.*$", re.S)
 def _criterion_words(line: str) -> str:
     """The criterion's own sentence, without its number or its verification note; empty when a number remains."""
     words = " ".join(_TRAIL.sub("", _LEAD.sub("", line)).split())
-    return "" if _IDENTIFIER.search(words) else words
+    return "" if _IDENTIFIER.search(words) else scrub_credential_shaped(words)
 
 
 def _machine_change(proposal: dict, text: str) -> dict:
@@ -518,7 +519,8 @@ def _predecessor_lines(supersedes) -> list[str]:
     if supersedes.get("title") is None:
         shown = f"- {plain(supersedes['id'])}: could not be read, so its title and status are unknown"
     else:
-        shown = f"- {plain(supersedes['id'])}: {plain(supersedes['title'])} (status: {plain(supersedes['status'])})"
+        title, status = (scrub_credential_shaped(plain(supersedes[k])) for k in ("title", "status"))
+        shown = f"- {plain(supersedes['id'])}: {title} (status: {status})"
     return [shown, "  Accepting this review retires it in favour of this spec."]
 
 
