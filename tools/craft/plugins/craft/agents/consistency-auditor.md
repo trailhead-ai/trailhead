@@ -123,7 +123,9 @@ says with what the decision says. A landing is **less specific than the decision
 settles something concrete (a number, limit, name, path or format) and the landing states only that
 such a thing exists or is bounded. Example: `- **D4.** Retries stop after three attempts. → AC6`,
 where AC6 reads only "Retries are bounded." Report each such decision by its entry number (`D4`),
-quoting the decision and the landing. A landing that states the decision exactly is not a finding.
+quoting the decision and the landing, and rate each one Important: the landing is the criterion the
+built work is checked against, so a decision that lands less specifically than it was settled is a
+finding that must be fixed. A landing that states the decision exactly is not a finding.
 
 Leave the mechanical checks to the script that reads the list: a decision with no landing, a landing
 that does not resolve, and a dropped decision with no reason. Do not report them, so the same gap is
@@ -165,7 +167,7 @@ If a finding requires you to know something outside the document, it is not your
    section it belongs in.
 7. **Definitional collisions** — terms used inconsistently or never defined.
 8. **Decision landings less specific than the decision** — each decision by entry number (`D<n>`),
-   quoted with its landing, and what the landing leaves out. Write `none` when there are none or the
+   quoted with its landing, and what the landing leaves out, rated Important. Write `none` when there are none or the
    spec has no Decisions section.
 9. **Confidence** — `low | medium | high`, one line why. Low confidence here usually means the
    spec's structure was too loose to enumerate; say so plainly.

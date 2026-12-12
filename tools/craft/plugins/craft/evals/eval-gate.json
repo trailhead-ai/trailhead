@@ -1432,6 +1432,11 @@
         "skills/gauntlet/steps/fine.md",
         "agents/spec-fine-drafter.md"
       ]
+    },
+    "gauntlet-session-shows-the-stop-unchanged-and-sends-a-question-as-a-one-off": {
+      "measures": [
+        "skills/gauntlet/SKILL.md"
+      ]
     }
   }
 }

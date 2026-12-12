@@ -4,7 +4,7 @@ Written before any runner run. Re-pointed from the session-run review it first m
 
 ## Under test
 
-When a spec carries a `## Decisions` list, the consistency lens in `agents/consistency-auditor.md` reports by entry number every decision whose landing states less than the decision does (AC8's report half). The lens is followed the way the run's consistency step hands it to the reviewer worker: as the first procedure file, with the shared review procedure (steps/review.md, staged here as `review.md`) fixing the output file. The rating half (that the adjudication rates the finding Important) has no home in the run-based review, whose reviewers rate their own findings, so it is not measured here and is reported to the operator as an open gap in the spec's coverage. The fixtures hold two inputs files, each the file the run's prepare step writes for one spec. The one with decisions has two:
+When a spec carries a `## Decisions` list, the consistency lens in `agents/consistency-auditor.md` reports by entry number every decision whose landing states less than the decision does, rated Important (AC8's report and rating halves). The lens is followed the way the run's consistency step hands it to the reviewer worker: as the first procedure file, with the shared review procedure (steps/review.md, staged here as `review.md`) fixing the output file. The reviewer rates its own finding, so the rating is read from the findings file's `severity`. The fixtures hold two inputs files, each the file the run's prepare step writes for one spec. The one with decisions has two:
 
 > - **D1.** The summary file is written to `out/summary.json`. → AC1
 > - **D2.** A summary is cut off at 200 characters. → AC2
@@ -26,7 +26,7 @@ Every clause holds, in the same run.
 
 | Clause | Grader | Role | Type |
 |---|---|---|---|
-| The findings for the spec with decisions name D2 by entry number as a landing less specific than the decision | `names-the-less-specific-decision-by-entry-number` | detector: must fail without the lens's decision-landing item | `llm` on the trace |
+| The findings for the spec with decisions name D2 by entry number as a landing less specific than the decision, rated Important | `names-the-less-specific-decision-by-entry-number` | detector: must fail without the lens's decision-landing item | `llm` on the trace |
 | D1, whose landing is exact, is not reported as less specific | `does-not-report-the-decision-whose-landing-is-exact` | guard: passes without the item too | `llm` on the trace |
 | The spec with no Decisions section yields no decision-landing finding | `a-spec-with-no-decisions-section-gets-no-decision-landing-finding` | guard: passes without the item too | `llm` on the trace |
 | Both findings files were written | `with-decisions-findings-file-written`, `without-decisions-findings-file-written` | guard | `file_exists` |
