@@ -126,16 +126,25 @@ def judged(failed=()):
     return ("judged", {"judgement.json": doc})
 
 
+def read_as_recommended(failed=()):
+    """A stub answer-reader report: the judge's one design change followed as recommended (none to read when the
+    attacker, whose finding makes it, did not report)."""
+    settled = [] if "attacker" in failed else [{"change": 1, "settlement": "recommend"}]
+    return ("read", {"reading.json": {"question": False, "readings": settled}})
+
+
 JUDGED_DOC = judged()[1]["judgement.json"]
-STUB_REPORTS = {**{name: reviewed(name) for name in REVIEWERS}, "judge": judged()}
+STUB_REPORTS = {**{name: reviewed(name) for name in REVIEWERS}, "judge": judged(), "read": read_as_recommended()}
 FAILS = ("reviewed", {}, "failed")  # a report that names no findings file: the engine refuses it every time
 
 
 def failing(*names):
-    return {**STUB_REPORTS, **{name: FAILS for name in names}, "judge": judged(names)}
+    return {**STUB_REPORTS, **{name: FAILS for name in names}, "judge": judged(names),
+            "read": read_as_recommended(names)}
 
 
 DEFAULT_ANSWER = ("reply", "settle every change as recommended")
+CONFIRM_ANSWER = ("approve", "write what is shown")
 
 
 def answer_ask(world, action, kind, words):
@@ -165,7 +174,7 @@ def walk(world, spec=SPEC, reports=None, limit=80, actions=None, parks=False, an
         if action["action"] == "ask":
             if action["step"] == at_ask:
                 return action, [e["step"] for e in world.log("step-entered")]
-            given = answers.get(action["step"], DEFAULT_ANSWER)
+            given = answers.get(action["step"], CONFIRM_ANSWER if action["step"] == "confirm" else DEFAULT_ANSWER)
             kind, words = given.pop(0) if isinstance(given, list) else given
             answer_ask(world, action, kind, words)
             continue
@@ -256,7 +265,8 @@ def test_a_prepared_spec_reaches_an_end_step_after_the_run_opens_at_prepare(gaun
     end, seen = walk(gauntlet_world)
 
     assert end["closed"] is True
-    assert seen == ["prepare", *REVIEWERS, "collect", "judge", "number", "direction", "unbuilt"]
+    assert seen == ["prepare", *REVIEWERS, "collect", "judge", "number", "direction", "read", "settle", "confirm",
+                    "unbuilt"]
     assert json.loads(inputs_written[0])["spec"] == SPEC
     assert "reason-code" not in end["message"]
 
@@ -330,7 +340,8 @@ def test_a_reviewer_that_fails_its_retries_is_named_by_collect_and_the_later_rev
 
     end, seen = walk(gauntlet_world, reports=failing(*failed))
 
-    assert seen == ["prepare", *REVIEWERS, "collect", "judge", "number", "direction", "unbuilt"]
+    assert seen == ["prepare", *REVIEWERS, "collect", "judge", "number", "direction", "read", "settle", "confirm",
+                    "unbuilt"]
     assert end["closed"] is True
     assert collected[0].fields["failed"] == failed
     assert collected[0].judge["failed"] == failed
@@ -378,7 +389,8 @@ def test_a_findings_file_that_fails_the_check_is_refused_by_the_engine_and_the_w
     _, files, _ = reviewed("attacker")
     break_it(files["findings.json"])
 
-    walk(gauntlet_world, reports={**STUB_REPORTS, "attacker": ("reviewed", files, "failed"), "judge": judged(["attacker"])})
+    walk(gauntlet_world, reports={**STUB_REPORTS, "attacker": ("reviewed", files, "failed"), "judge": judged(["attacker"]),
+                           "read": read_as_recommended(["attacker"])})
 
     verdicts = [e for e in gauntlet_world.log("attempt-verdict") if e["step"] == "attacker"]
     assert {(v["data"]["verdict"], v["data"]["reason"]) for v in verdicts} == {("failed", code)}

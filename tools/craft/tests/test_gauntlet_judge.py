@@ -486,7 +486,7 @@ def test_the_judge_is_handed_only_what_a_reviewer_is_and_no_answer_or_item_from_
     assert set(judge[0]["inputs"]) == set(reviewer["inputs"])
     assert not {"answer_file", "answer_kind", "item", "previous_failure"} & set(judge[0]["inputs"])
     assert end["step"] == "unbuilt"
-    assert seen[-5:] == ["collect", "judge", "number", "direction", "unbuilt"]
+    assert seen[-8:] == ["collect", "judge", "number", "direction", "read", "settle", "confirm", "unbuilt"]
 
 
 @pytest.fixture

@@ -28,6 +28,12 @@ is never passed on.
               holds none). Outcomes: proceeded, refused (`reason-code` design-changes-open and `remedy`; the stop is
               asked again, saying so).
 
+    settle    stores what the answer reader read from the operator's latest words (gauntlet_answer.settle, over the
+              `reading.json` of the read step's latest accepted attempt and the stored answer the log names, which must
+              still hash to the value the log recorded). Its outcome is the stop to ask next: `confirm` once the
+              reading is stored, or the stop the words answered (`direction` or `confirm`) when the reading was a
+              question or was refused (`reason-code` and `remedy`; that stop's notice says so, a question gives none).
+
     rerun     the operator's re-run answer at the direction stop: the first reviewer the latest collect named as
               failed is run again. Its outcome is that reviewer's step name (one of gauntlet_findings.REVIEWERS), or
               refused (`reason-code` no-failed-reviewer and `remedy`; the stop is asked again, saying so).
@@ -53,10 +59,12 @@ if str(_SCRIPT_DIR) not in sys.path:
 import found_work  # noqa: E402
 import gauntlet_findings  # noqa: E402
 import gauntlet_judge  # noqa: E402
+import gauntlet_answer  # noqa: E402
 import gauntlet_prepare  # noqa: E402
 import gauntlet_render  # noqa: E402
 import run_dir  # noqa: E402
 import slice_steps  # noqa: E402
+import plan_steps  # noqa: E402
 import spec_parts as sp  # noqa: E402
 from slice_steps import StepFailed  # noqa: E402
 
@@ -67,6 +75,7 @@ OUTCOMES = {
     "number": ("numbered", "refused"),
     "go": ("proceeded", "refused"),
     "rerun": (*gauntlet_findings.REVIEWERS, "refused"),
+    "settle": ("direction", "confirm"),
 }
 REMEDIES = {
     "design-changes-open": "settle the design changes in your own words, or ask for a failed reviewer to be re-run",
@@ -138,6 +147,22 @@ def _rerun(run: slice_steps.Run) -> str:
     return outcome
 
 
+def _settle(run: slice_steps.Run) -> str:
+    """Store what the answer reader read from the operator's latest words, then route to the stop the words answered
+    (a question or a refusal leaves that stop to be asked again) or, once settled, to the confirm stop."""
+    came = slice_steps.last_entered(run, ("direction", "confirm")) or "direction"
+    answers = [e for e in run.state.events if slice_steps._kind(e) == "operator-answer"]
+    found = slice_steps.latest_attempt(run, "read")
+    if not answers or found is None:
+        raise StepFailed("no-reading", "the run holds no accepted reading of an operator answer")
+    words = plan_steps._stored_file(run, max(answers, key=lambda e: (e["seq"], e.get("attempt", 0))),
+                                    "answerpath", "answersha", "answers")
+    outcome, fields = gauntlet_answer.settle(run.root, found[0], run_dir.read_regular_text(words))
+    routed = {"settled": "confirm", "question": came, "refused": came}[outcome]
+    _store(run, "settle", routed, fields)
+    return routed
+
+
 def _parse(argv: list[str]):
     class _P(argparse.ArgumentParser):
         def error(self, message):
@@ -163,7 +188,8 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
             raise StepFailed("spec-mismatch", "the run was opened for a different spec")
         outcome = (_prepare(run, a.repo, runner, a.vault) if a.step == "prepare"
                    else _collect(run) if a.step == "collect" else _go(run) if a.step == "go"
-                   else _rerun(run) if a.step == "rerun" else _number(run))
+                   else _rerun(run) if a.step == "rerun" else _settle(run) if a.step == "settle"
+                   else _number(run))
     except StepFailed as failed:
         print(f"{PROG}: reason: {failed}", file=sys.stderr)
         print(f"{PROG}: reason-code: {failed.code}", file=sys.stderr)

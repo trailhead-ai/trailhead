@@ -305,7 +305,51 @@
       "outcomes": {
         "approve": "go",
         "redirect": "rerun",
-        "reply": "unbuilt"
+        "reply": "read"
+      }
+    },
+    {
+      "name": "read",
+      "kind": "worker",
+      "agent": "spec-answer-reader",
+      "procedure": [
+        "skills/gauntlet/steps/answer.md"
+      ],
+      "tools": [
+        "Read",
+        "Write"
+      ],
+      "outcomes": {
+        "read": "settle"
+      },
+      "success": [
+        "read"
+      ],
+      "files": {
+        "read": [
+          "reading.json"
+        ]
+      },
+      "file_checks": {
+        "reading.json": "gauntlet_answer"
+      }
+    },
+    {
+      "name": "settle",
+      "kind": "script",
+      "script": "gauntlet_steps.py",
+      "outcomes": {
+        "direction": "direction",
+        "confirm": "confirm"
+      }
+    },
+    {
+      "name": "confirm",
+      "kind": "ask",
+      "render": "gauntlet_render.py",
+      "outcomes": {
+        "approve": "unbuilt",
+        "reply": "read"
       }
     },
     {

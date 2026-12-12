@@ -48,6 +48,7 @@ if str(_SCRIPT_DIR) not in sys.path:
 import found_work  # noqa: E402
 import gauntlet_judge  # noqa: E402
 import gauntlet_prepare  # noqa: E402
+import gauntlet_writeplan  # noqa: E402
 import run_dir  # noqa: E402
 import slice_steps as steps  # noqa: E402
 import spec_parts as sp  # noqa: E402
@@ -55,10 +56,10 @@ import stop_page  # noqa: E402
 from slice_render import RenderError, full_command, plain  # noqa: E402
 
 PROG = "gauntlet_render.py"
-STOP_STEPS = ("direction",)
+STOP_STEPS = ("direction", "confirm")
 RITUAL = "gauntlet"
 ANCHOR_FILE = "direction-stop.json"
-ANSWER_STEPS = ("go", "rerun")
+ANSWER_STEPS = ("go", "rerun", "settle")
 HEAD_CHANGES = "Design changes"
 HEAD_HOLDS = "The direction holds"
 HEAD_FAILED = "A reviewer did not report"
@@ -138,12 +139,17 @@ def _notice(run: steps.Run) -> list[str]:
     if came is None:
         return []
     stored = _read(run.root / run_dir.result_file(came, RITUAL), "result-missing")
-    if stored.get("outcome") != "refused":
-        return []
     fields = stored.get("fields", {})
+    if came == "settle":
+        if not fields.get("reason-code"):
+            return []
+        word = "answer"
+    elif stored.get("outcome") != "refused":
+        return []
+    else:
+        word = "go" if came == "go" else "re-run"
     code = (fields.get("reason-code") or ["refused"])[0]
     remedy = (fields.get("remedy") or [""])[0]
-    word = "go" if came == "go" else "re-run"
     return [f"Your {word} was not accepted ({plain(code)}). Nothing was changed. {plain(remedy)}".strip()]
 
 
@@ -292,6 +298,19 @@ def _record_anchor(run: steps.Run, runner) -> None:
                              {"spec": run.spec, "revision": read.revision, "seq": run.state.seq})
 
 
+def confirm_view(run: steps.Run, runner) -> dict:
+    """What the confirm stop is built from: the run's own files and the spec as it reads now."""
+    anchor = _read(run.root / ANCHOR_FILE, "anchor-missing")
+    read = sp.read_spec(runner, run.spec, None)
+    try:
+        title = _read(run.root / gauntlet_prepare.INPUTS_FILE, "inputs-missing")["title"]
+    except (steps.StepFailed, KeyError):
+        title = run.spec
+    return dict(title=title, spec=run.spec, changes=current_changes(run.root),
+                settlements=gauntlet_writeplan.read_settlements(run.root), body=read.body, revision=read.revision,
+                recorded=anchor["revision"], notice=_notice(run))
+
+
 def _parse(argv: list[str]):
     class _P(argparse.ArgumentParser):
         def error(self, message):
@@ -316,6 +335,10 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
         run = steps.open_run(a.repo, a.run, a.vault, env=env, git=git, now=now, runner=runner, hostname=hostname)
         if run.spec != a.spec.removeprefix("spec/"):
             raise RenderError("the run was opened for a different spec")
+        if a.step == "confirm":
+            text = gauntlet_writeplan.build(**confirm_view(run, runner)).message
+            sys.stdout.write(text)
+            return 0
         view = read_view(run, runner)
         text = render_stop(**view)
         if not a.full:

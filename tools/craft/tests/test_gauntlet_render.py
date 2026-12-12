@@ -616,12 +616,12 @@ def test_a_go_when_the_direction_holds_goes_on_without_writing_to_the_spec(gaunt
     assert json.loads(lore(["record", "show", "--json", f"spec/{SPEC}"]).stdout)["revision"] == revision
 
 
-def test_a_plain_words_reply_at_a_stop_with_design_changes_goes_on(gauntlet_world, lore):
+def test_a_plain_words_reply_at_a_stop_with_design_changes_goes_to_the_answer_reader(gauntlet_world, lore):
     action, _ = at_the_stop(gauntlet_world, lore, [SETTLED, SECURITY])
 
     answer_ask(gauntlet_world, action, "reply", "Take the recommendation for the first and drop the second.")
 
-    assert next_action(gauntlet_world)["step"] == "unbuilt"
+    assert next_action(gauntlet_world)["step"] == "read"
 
 
 # -- a re-run goes back to the failed reviewer only ---------------------------------------------------------

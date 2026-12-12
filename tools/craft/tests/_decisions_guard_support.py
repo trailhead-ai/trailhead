@@ -146,9 +146,19 @@ TABLE: dict[str, Entry] = {
         "checks the judge worker's judgement file against the run directory's judge inputs, which gauntlet_findings "
         "wrote from gauntlet_prepare's inputs and classed above, and numbers its design changes; it reads no record"
     ),
+    "gauntlet_answer.py": _not(
+        "checks the answer reader's reading against the operator's words and the run directory's design changes and "
+        "stores settlements; it reads no record and no spec body"
+    ),
     "gauntlet_render.py": _not(
-        "renders the direction stop from the run directory's design changes and reads only the spec's revision from "
-        "lore, for the staleness anchor; no section of the spec body reaches its output"
+        "renders the direction stop from the run directory's design changes, and the confirm stop through "
+        "gauntlet_writeplan, which reads the whole spec body, Decisions section included, on purpose so the exact "
+        "text to be written is shown; the confirm stop is meant to change when that section changes"
+    ),
+    "gauntlet_writeplan.py": _not(
+        "builds the confirm stop's message and the spec body a write will carry from the whole spec body, Decisions "
+        "section included, on purpose: it parses the decisions list to repoint and extend it, so a changed section "
+        "is meant to change what it builds"
     ),
     "gauntlet_steps.py": _not(
         "runs the gauntlet step file's script steps; the spec reaches it through gauntlet_prepare, classed above"
