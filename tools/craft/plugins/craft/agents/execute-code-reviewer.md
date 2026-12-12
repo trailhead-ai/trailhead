@@ -34,7 +34,9 @@ failed attempt.
 
 Put the whole review in the full report file your dispatch names, and end it with one fenced `json`
 block `{"findings": [{"id", "title", "what", "where": ["path:line"], "found", "security": false,
-"decision", "reason", "trigger"}]}`, one entry per finding and an empty list for none. `decision` is
-your recommended disposition (`folded`, `deferred`, `separate`, `brainstorm` or `dropped`); set
-`trigger` only when the brief's findings format says the escalation rule covers the finding. The run
-reads that block, so a report that leaves it out reports no findings.
+"severity", "decision", "reason", "trigger"}]}`, one entry per finding and an empty list for none.
+`severity` is required: `critical`, `important` or `minor`, and a missing or unknown one counts as
+important. `decision` is your recommended disposition (`folded`, `deferred`, `separate`,
+`brainstorm` or `dropped`); set `trigger` only when the brief's findings format says the escalation
+rule covers the finding. The run reads that block, so a report that leaves it out reports no
+findings.

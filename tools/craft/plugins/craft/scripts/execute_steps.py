@@ -192,9 +192,11 @@ directory is a git work tree: a run is found through `--repo`, and the records t
                       `found_work.py decide --session build` (a document on stdin; a security finding by location only
                       and held; a deferred, separate or brainstorm item carries `check: {"unchecked": "empty-reply"}`,
                       because a script step cannot start the followup-checker and the run has no checker worker: the item
-                      is written unchecked and says so in the log). A finding with a trigger, a security or critical or
-                      important one the reviewer recommends anything but fixing, and every finding when none is to be
-                      fixed (the reviewer withheld its pass and recommends no fix) is not decided and sends the round
+                      is written unchecked and says so in the log). Each finding carries a required `severity` (critical,
+                      important or minor; a missing or unknown one counts as important). A finding with a trigger, any
+                      one the reviewer recommends anything but fixing under a BLOCK verdict, otherwise a security or
+                      critical or important one the reviewer recommends anything but fixing, and every finding when
+                      none is to be fixed (the reviewer withheld its pass and recommends no fix) is not decided and sends the round
                       to an ask once the routine decisions are made. Findings decided `folded` write
                       `execute-brief.md` and return `fix`. round-accept ticks the two lines after the operator accepted.
     fix-check         after the `fix` worker (execute-executor, one dispatch for every folded finding): a clean tree and
@@ -2115,8 +2117,9 @@ def _write_briefs(run: slice_steps.Run, name: str, task, why: list[str], head: s
         *re_review,
         "## Findings format",
         "End your full report with one fenced `json` block `{\"findings\": [{\"id\", \"title\", \"what\", \"where\": "
-        "[\"path:line\"], \"found\", \"security\": false, \"decision\": \"folded|deferred|separate|brainstorm|dropped\", "
-        "\"reason\", \"trigger\"}]}`. `decision` is your recommendation (folded when the finding is about what this "
+        "[\"path:line\"], \"found\", \"security\": false, \"severity\": \"critical|important|minor\", "
+        "\"decision\": \"folded|deferred|separate|brainstorm|dropped\", \"reason\", \"trigger\"}]}`. `severity` is "
+        "required: a missing or unknown one counts as important. `decision` is your recommendation (folded when the finding is about what this "
         "change did or what the spec promises). Set `trigger` only when the fix would change the spec's objectives, "
         "non-goals or acceptance criteria, cannot be undone, or lies outside the allowed actions.",
         "## Security review",
@@ -2134,7 +2137,8 @@ def _write_briefs(run: slice_steps.Run, name: str, task, why: list[str], head: s
             *re_review,
             "## Findings format",
             "End your full report with the same fenced `json` findings block as the correctness brief gives, "
-            "with `security` true and `where` a `path:line` location; give no exploit detail.",
+            "with `security` true, a required `severity` (`critical`, `important` or `minor`; a missing or unknown "
+            "one counts as important) and `where` a `path:line` location; give no exploit detail.",
         ]
         _write_brief(run, SECURITY_BRIEF, audit)
 
@@ -2191,7 +2195,9 @@ def _findings_of(folder: Path) -> list[dict] | None:
         if not (isinstance(title, str) and title.strip() and decision in DECISIONS and isinstance(where, list)
                 and all(isinstance(w, str) for w in where) and isinstance(item.get("security", False), bool)):
             return None
-        out.append({**item, "decision": decision, "security": bool(item.get("security", False))})
+        severity = str(item.get("severity", "")).strip().lower()
+        out.append({**item, "decision": decision, "security": bool(item.get("security", False)),
+                    "severity": severity if severity in SEVERITIES else "important"})
     return out
 
 
@@ -2252,14 +2258,15 @@ def _title_of(f: dict) -> str:
     return "a security finding" if f["security"] else f["title"]
 
 
-def _standing(findings: list[dict]) -> list[dict]:
-    """The findings that are for the operator rather than for a routine decision: one with a trigger; a security or
-    critical or important one the reviewer recommends anything but fixing; and, when no finding is to be fixed at
-    all, every one (a reviewer that withheld its pass and recommends no fix is not settled by its own say-so)."""
+def _standing(findings: list[dict], block: bool = False) -> list[dict]:
+    """The findings that are for the operator rather than for a routine decision: one with a trigger; one the
+    reviewer recommends anything but fixing when the verdict is BLOCK, or when it is a security or critical or
+    important one (a missing or unknown severity counts as important); and, when no finding is to be fixed at all,
+    every one (a reviewer that withheld its pass and recommends no fix is not settled by its own say-so)."""
     if not any(f["decision"] == "folded" for f in findings):
         return list(findings)
     return [f for f in findings if f.get("trigger") or (f["decision"] != "folded" and (
-        f["security"] or str(f.get("severity", "")).lower() in SEVERE))]
+        block or f["security"] or f["severity"] in SEVERE))]
 
 
 def _round_check(runner, run: slice_steps.Run, name: str, rechecked: bool = False) -> tuple[str, dict]:
@@ -2282,7 +2289,7 @@ def _round_check(runner, run: slice_steps.Run, name: str, rechecked: bool = Fals
     if spec is None or any(group is None for group in found):
         return _asked(folder, verdict, audit)
     findings = [f for group in found for f in group]
-    standing = _standing(findings)
+    standing = _standing(findings, block=verdict == "BLOCK")
     folded = []
     for f in (f for f in findings if f not in standing):
         code, why = _decide(runner, _decision_document(name, spec, f))
@@ -2343,6 +2350,7 @@ STATES_HEADING = "## Enumerated states"
 TALLY_HEADING = "## Measurement tally"
 TOTAL_COLUMNS = ("Run total", "Tasks", "Dispatches", "Dispatches/task", "Wall clock", "Lessons", "Retrieval")
 ENTRY_ID = re.compile(r"^F[1-9][0-9]*$")
+SEVERITIES = ("critical", "important", "minor")
 SEVERE = ("critical", "important")
 OBSERVATION_TIMEOUT = 60
 

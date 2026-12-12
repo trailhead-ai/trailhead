@@ -2136,7 +2136,7 @@ SPEC_ID = f"spec/{SPEC}"
 def finding(**more):
     return {"id": "c1", "title": "Wrong value in feature", "what": "x is one where the spec says two",
             "where": ["src/feature.py:1"], "found": "whole-change review", "security": False,
-            "decision": "folded", "reason": "it is about what the slice changed", **more}
+            "severity": "minor", "decision": "folded", "reason": "it is about what the slice changed", **more}
 
 
 def finding_world(world, lore, tmp_path, work=(("src/feature.py", "x = 1\n"),)):
@@ -2259,6 +2259,37 @@ def test_a_fix_that_changes_only_documentation_after_a_clear_audit_still_gets_th
 
     assert "security" in engine.phases.seen
     assert "recheck-security" in engine.phases.seen and "recheck-correctness" in engine.phases.seen
+
+
+@pytest.mark.parametrize("severity", [None, "urgent", "IMPORTANT"], ids=["missing", "unknown", "upper-case-important"])
+def test_a_finding_with_no_known_severity_counts_as_important_so_one_recommended_away_asks_the_operator(
+        world, lore, tmp_path, severity):
+    engine = finding_world(world, lore, tmp_path)
+    odd = finding(id="c2", title="Odd helper name elsewhere", decision="deferred", reason="too broad for the slice",
+                  severity=severity)
+    if severity is None:
+        del odd["severity"]
+    reviewed(engine, "correctness", "FIX_FIRST", finding(), odd)
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("ask", "round-ask")
+    assert kept(engine, "round-check-result.json")["fields"]["needs-operator"] == ["Odd helper name elsewhere"]
+    assert "fix" not in engine.phases.seen
+
+
+@pytest.mark.parametrize("verdict, asks", [("BLOCK", True), ("FIX_FIRST", False)])
+def test_a_minor_finding_recommended_away_asks_the_operator_only_under_a_block_verdict(
+        world, lore, tmp_path, verdict, asks):
+    engine = finding_world(world, lore, tmp_path)
+    reviewed(engine, "correctness", verdict, finding(),
+             finding(id="c2", title="Odd helper name elsewhere", decision="deferred", severity="minor",
+                     reason="too broad for the slice"))
+
+    action = drive_end(engine)
+
+    assert (action["step"] == "round-ask") is asks
+    assert ("fix" in engine.phases.seen) is not asks
 
 
 def test_a_finding_that_stands_after_the_one_re_review_asks_and_ticks_neither_phase(world, lore, tmp_path):
