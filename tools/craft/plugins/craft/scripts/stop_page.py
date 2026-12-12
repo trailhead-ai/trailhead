@@ -6,7 +6,8 @@ site published into the workspace's ``sites/`` tree by the outpost
 publishes nothing.
 
 The page itself is a ``PageModel``: a title, a ``Decision`` (items and choices, also what a terminal
-message is built from) and typed detail sections. ``to_html`` writes it as a self-contained
+message is built from) and typed detail sections. ``DesignChangeSection`` (one spec-review design change: options or the settled quote, the reasoning, the findings
+behind it, its edits before and after) is one more section kind. ``to_html`` writes it as a self-contained
 ``index.html`` with the decision ahead of every detail section; every string is escaped, control and
 bidi characters are dropped, and an empty section is left out.
 
@@ -182,6 +183,42 @@ class NoteSection:
 
 
 @dataclass(frozen=True)
+class DesignOption:
+    label: str
+    cost: str
+    recommended: bool
+
+
+@dataclass(frozen=True)
+class DesignFinding:
+    lens: str
+    severity: str
+    text: str
+
+
+@dataclass(frozen=True)
+class DesignEdit:
+    before: str
+    after: str
+
+
+@dataclass(frozen=True)
+class DesignChangeSection:
+    """One design change of a spec review: `heading` is its numbered title, `number` the number the message shows."""
+
+    heading: str
+    number: int
+    kind: str
+    quote: str
+    options: tuple[DesignOption, ...]
+    recommendation: str
+    reason: str
+    reasoning: str
+    findings: tuple[DesignFinding, ...]
+    edits: tuple[DesignEdit, ...]
+
+
+@dataclass(frozen=True)
 class PageModel:
     title: str
     decision: Decision
@@ -207,6 +244,11 @@ h1{font-size:1.6rem}h2{font-size:1.25rem;margin-top:2rem}
 font-size:.85rem;font-weight:600}
 .disposition{margin:.5rem 0}
 .cost{color:#444}
+.design-change>div{margin:.75rem 0}.design-change h3{font-size:1.05rem;margin:.5rem 0 .25rem}
+.quote{border-left:3px solid #999;margin:.25rem 0;padding-left:.75rem;font-style:italic}
+.edit-before,.edit-after{white-space:pre-wrap;margin:.25rem 0;padding:.25rem .5rem;border-radius:4px}
+.edit-before{background:#fbeaea}.edit-after{background:#eaf6ea}
+@media (prefers-color-scheme:dark){.edit-before{background:#3a2020}.edit-after{background:#1f3320}}
 @media (prefers-color-scheme:dark){body{color:#eee;background:#161616}.decision{background:#14263a}.cost{color:#bbb}}
 """
 
@@ -274,6 +316,55 @@ def _note(section: NoteSection) -> str:
     return '<div class="item note">' + "".join(f"<p>{line}</p>" for line in lines if line) + "</div>"
 
 
+def _design_options(section: DesignChangeSection) -> str:
+    parts = []
+    if section.quote:
+        parts.append(f'<h3>What the spec settles</h3><blockquote class="quote">{_text(section.quote)}</blockquote>')
+    if section.options:
+        rows = "".join(
+            f'<div class="item design-option">{_badge(o.recommended)}<strong>{_text(o.label)}</strong> '
+            f'<span class="cost">{_text(o.cost)}</span></div>' for o in section.options)
+        parts.append(f"<h3>Options</h3>{rows}")
+    return f'<div class="design-options">{"".join(parts)}</div>' if parts else ""
+
+
+def _badge(recommended: bool) -> str:
+    return '<span class="badge">Recommended</span>' if recommended else ""
+
+
+def _design_reasoning(section: DesignChangeSection) -> str:
+    parts = ["<h3>Recommendation</h3>", f"<p>{_text(section.recommendation)}</p>",
+             f"<p>Reason: {_text(section.reason)}</p>"]
+    if section.reasoning:
+        parts += ["<h3>Full reasoning</h3>"] + [f"<p>{line}</p>" for line in
+                                                (x.strip() for x in _text(section.reasoning).splitlines()) if line]
+    return f'<div class="design-reasoning">{"".join(parts)}</div>'
+
+
+def _design_findings(section: DesignChangeSection) -> str:
+    if not section.findings:
+        return ""
+    rows = "".join(
+        f'<div class="item finding"><span class="badge">{_text(f.severity)}</span><strong>{_text(f.lens)}</strong> '
+        f"<span>{_text(f.text)}</span></div>" for f in section.findings)
+    return f'<div class="design-findings"><h3>Findings behind this change</h3>{rows}</div>'
+
+
+def _design_edits(section: DesignChangeSection) -> str:
+    if not section.edits:
+        return ""
+    rows = "".join(
+        f'<div class="item edit"><h4>Before</h4><pre class="edit-before">{_text(e.before)}</pre>'
+        f'<h4>After</h4><pre class="edit-after">{_text(e.after)}</pre></div>' for e in section.edits)
+    return f'<div class="design-edits"><h3>Edits to the spec, before and after</h3>{rows}</div>'
+
+
+def _design_change(section: DesignChangeSection) -> str:
+    inner = (_design_options(section) + _design_reasoning(section) + _design_findings(section)
+             + _design_edits(section))
+    return f'<div class="design-change" data-number="{int(section.number)}">{inner}</div>'
+
+
 _SECTIONS = (
     (CriteriaSection, "criteria", "criteria", _criteria),
     (TasksSection, "tasks", "tasks", _tasks),
@@ -281,6 +372,7 @@ _SECTIONS = (
     (CriticalSection, "criticals", "criticals", _criticals),
     (QuestionsSection, "questions", "questions", _questions),
     (NoteSection, "text", "note", _note),
+    (DesignChangeSection, "heading", "design-change", _design_change),
 )
 
 

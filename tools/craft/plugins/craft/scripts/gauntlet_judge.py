@@ -22,8 +22,8 @@ reviewer numbers its own findings from F1.
 
 The direction test: a finding tagged with any of DIRECTION_TAGS is a design change (any severity), and a finding tagged
 `wording` may not be one; a finding of the attacker lens is always its own design change, alone in it, with non-empty
-`reasoning`, whatever its tag. heading, does, why and quote hold no finding identifier and no criterion number, because
-the direction stop's message names none; a quote that holds one is refused so the judge retries with the criterion in
+`reasoning`, whatever its tag. heading, does, why, quote, recommendation, reason, reasoning and every option's text and cost
+hold no finding identifier and no criterion number, because the direction stop's message names none; a quote that holds one is refused so the judge retries with the criterion in
 its own words. Every finding of every report appears exactly once across the design changes and the fine list.
 
 `check_file(path, run_dir)` returns None when the file holds, or (reason-code, reason), which makes the run engine retry
@@ -71,7 +71,7 @@ MAX_FILE_BYTES = 256 * 1024
 _TOP_KEYS = {"design_changes", "fine"}
 _REQUIRED = {"heading", "kind", "does", "why", "edits", "findings"}
 _OPTIONAL = {"quote", "options", "reasoning", "same_as", "recommendation", "reason"}
-_MESSAGE_FIELDS = ("heading", "does", "why", "quote")
+_MESSAGE_FIELDS = ("heading", "does", "why", "quote", "recommendation", "reason")
 _FINDING_IN_TEXT = re.compile(r"(?<![A-Za-z0-9])F[1-9][0-9]*(?![A-Za-z0-9])", re.I)
 _CRITERION_IN_TEXT = re.compile(
     r"(?<![A-Za-z0-9])AC[ -]?[0-9]+(?![A-Za-z0-9])|(?<![A-Za-z0-9])criteri(?:on|a)\s+#?[0-9]+", re.I
@@ -101,8 +101,9 @@ REMEDIES = {
     "bad-options": "a design change that decides an open item lists at least two options, each with text and cost, "
                    "and marks exactly one recommended",
     "no-recommendation": "give every design change a recommendation and the reason for it",
-    "identifier-in-message": "write heading, does, why and quote with no finding identifier and no criterion number; "
-                             "say what the criterion says in its own words",
+    "identifier-in-message": "write heading, does, why, quote, recommendation, reason, reasoning and the options' text "
+                             "and cost with no finding identifier and no criterion number; say what the criterion "
+                             "says in its own words",
     "edit-not-found": "an edit's before text is copied from the spec exactly and is not empty",
     "edit-ambiguous": "an edit's before text occurs in the spec exactly once; lengthen it until it does",
     "bad-same-as": "same_as names a number held from an earlier round, once; a new design change names none",
@@ -266,6 +267,10 @@ def _change(raw, index: int, body: str, refs: dict[str, str]) -> list[tuple[str,
     _edits(raw["edits"], body)
     if "reasoning" in raw:
         _text(raw["reasoning"], f"{where}'s reasoning", "no-reasoning", MAX_LONG, plain=False)
+        _no_identifier(raw["reasoning"], f"{where}'s reasoning")
+    for n, option in enumerate(raw.get("options") or [], 1):
+        for field in ("text", "cost"):
+            _no_identifier(option[field], f"{where}'s option {n}'s {field}")
     if not isinstance(raw["findings"], list) or not raw["findings"]:
         raise _Bad("bad-type", f"{where}'s findings must be a non-empty list")
     return [_placed(f, refs, where) for f in raw["findings"]]

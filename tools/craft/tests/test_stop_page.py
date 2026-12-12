@@ -238,6 +238,17 @@ def build(model, tmp_path):
 DECISION = stop_page.Decision(items=("Approve the slice",), choices=("go", "revise"))
 
 
+def design_change(number=1, **over):
+    fields = dict(
+        heading=f"{number}. Keep the summary file", number=number, kind="decides", quote="",
+        options=(stop_page.DesignOption("Redact the value", "one extra pass", True),
+                 stop_page.DesignOption("Drop the field", "readers lose it", False)),
+        recommendation="Redact the value.", reason="It keeps the field.", reasoning="Anyone with log access can read it.",
+        findings=(stop_page.DesignFinding("security lens", "Critical", "A secret reaches a log"),),
+        edits=(stop_page.DesignEdit("is hard to read", "is hard to follow"),))
+    return stop_page.DesignChangeSection(**{**fields, **over})
+
+
 def full_model():
     return stop_page.PageModel(
         title="Slice proposal",
@@ -255,11 +266,12 @@ def full_model():
                                                           stop_page.Option("Cloud", "pricey"))),
             )),
             stop_page.NoteSection("Narrowing", "Narrowed to one module"),
+            design_change(),
         ),
     )
 
 
-KINDS = ["criterion", "planned-task", "worker-call", "critical", "parked-question", "note"]
+KINDS = ["criterion", "planned-task", "worker-call", "critical", "parked-question", "note", "design-change"]
 
 
 @pytest.mark.parametrize("model", [full_model(), stop_page.PageModel("Only a decision", DECISION, ())],
@@ -316,6 +328,10 @@ def test_worker_text_appears_as_text_never_as_an_element_or_attribute(tmp_path):
             HOSTILE, (stop_page.ParkedQuestion(HOSTILE, (stop_page.Option(HOSTILE, HOSTILE),)),)
         ),
         stop_page.NoteSection(HOSTILE, HOSTILE),
+        stop_page.DesignChangeSection(
+            HOSTILE, 1, "revisits", HOSTILE, (stop_page.DesignOption(HOSTILE, HOSTILE, True),), HOSTILE, HOSTILE,
+            HOSTILE, (stop_page.DesignFinding(HOSTILE, HOSTILE, HOSTILE),),
+            (stop_page.DesignEdit(HOSTILE, HOSTILE),)),
     ))
     tree = build(model, tmp_path)
     tags = {e["tag"] for e in tree.elements}
@@ -565,3 +581,54 @@ def test_a_note_keeps_each_line_as_its_own_escaped_paragraph(tmp_path):
         if e["tag"] == "p" and any("note" in a["attrs"].get("class", "") for a in e["ancestors"])
     ]
     assert paras == ["first <b>line</b>", "second & line", "third"]
+
+
+def order_of(tree, *classes):
+    return [tree.with_class(c)[0]["index"] for c in classes]
+
+
+def test_a_design_change_section_opens_on_options_and_reasoning_then_findings_then_edits_before_and_after(tmp_path):
+    tree = build(stop_page.PageModel("t", DECISION, (design_change(),)), tmp_path)
+
+    opening, reasoning, findings, edits = order_of(tree, "design-options", "design-reasoning", "design-findings",
+                                                   "design-edits")
+    assert opening < reasoning < findings < edits
+    before, after = order_of(tree, "edit-before", "edit-after")
+    assert edits < before < after
+    assert [o["text"] for o in tree.with_class("design-option")] == [
+        "RecommendedRedact the value one extra pass", "Drop the field readers lose it"]
+    assert tree.with_class("edit-before")[0]["text"] == "is hard to read"
+    assert tree.with_class("edit-after")[0]["text"] == "is hard to follow"
+    assert "Redact the value." in tree.with_class("design-reasoning")[0]["text"]
+    assert "Anyone with log access can read it." in tree.with_class("design-reasoning")[0]["text"]
+    assert "A secret reaches a log" in tree.with_class("design-findings")[0]["text"]
+
+
+def test_design_change_sections_come_one_per_change_in_the_order_given_with_their_numbers(tmp_path):
+    model = stop_page.PageModel("t", DECISION, tuple(design_change(n, heading=f"{n}. Change {n}") for n in (1, 2, 5)))
+
+    tree = build(model, tmp_path)
+
+    sections = tree.with_class("detail-design-change")
+    assert [s["text"].split("Change")[1][:2].strip() for s in sections] == ["1", "2", "5"]
+    assert [d["attrs"]["data-number"] for d in tree.with_class("design-change")] == ["1", "2", "5"]
+    assert all(d["index"] > tree.with_class("decision")[0]["index"] for d in tree.with_class("design-change"))
+
+
+def test_a_design_change_that_revisits_a_settled_decision_shows_its_quote_and_no_option_list(tmp_path):
+    model = stop_page.PageModel("t", DECISION, (design_change(kind="revisits", quote="The file stays put.", options=()),))
+
+    tree = build(model, tmp_path)
+
+    assert tree.with_class("quote")[0]["text"] == "The file stays put."
+    assert not tree.with_class("design-option")
+
+
+def test_a_design_change_with_a_very_long_quoted_decision_still_builds_with_the_quote_whole(tmp_path):
+    quote = "settled words " * 20000
+    model = stop_page.PageModel("t", DECISION, (design_change(kind="revisits", quote=quote, options=()),))
+
+    tree = build(model, tmp_path)
+
+    assert tree.with_class("quote")[0]["text"] == quote
+    assert (tmp_path / "site" / "index.html").stat().st_size > len(quote)

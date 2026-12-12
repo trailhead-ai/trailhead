@@ -24,6 +24,14 @@ is never passed on.
               the run's `design-changes.json`. Outcomes: numbered (`numbers`), refused (no accepted judgement, or it no
               longer holds; `reason-code` and `remedy`).
 
+    go        the operator's go at the direction stop: runs only while no design change is open (the latest numbering
+              holds none). Outcomes: proceeded, refused (`reason-code` design-changes-open and `remedy`; the stop is
+              asked again, saying so).
+
+    rerun     the operator's re-run answer at the direction stop: the first reviewer the latest collect named as
+              failed is run again. Its outcome is that reviewer's step name (one of gauntlet_findings.REVIEWERS), or
+              refused (`reason-code` no-failed-reviewer and `remedy`; the stop is asked again, saying so).
+
 Each step's result is kept in the run directory as `<step>-result.json` (`{step, outcome, fields}`), every
 `key: value` line of the step's output grouped by key. OUTCOMES names, per step, every outcome the adapter can print;
 the step file must route each of them. An unreadable run, or a step run for another spec than the run's, is a
@@ -46,6 +54,7 @@ import found_work  # noqa: E402
 import gauntlet_findings  # noqa: E402
 import gauntlet_judge  # noqa: E402
 import gauntlet_prepare  # noqa: E402
+import gauntlet_render  # noqa: E402
 import run_dir  # noqa: E402
 import slice_steps  # noqa: E402
 import spec_parts as sp  # noqa: E402
@@ -56,6 +65,12 @@ OUTCOMES = {
     "prepare": ("prepared", "refused"),
     "collect": ("collected", "refused"),
     "number": ("numbered", "refused"),
+    "go": ("proceeded", "refused"),
+    "rerun": (*gauntlet_findings.REVIEWERS, "refused"),
+}
+REMEDIES = {
+    "design-changes-open": "settle the design changes in your own words, or ask for a failed reviewer to be re-run",
+    "no-failed-reviewer": "every reviewer reported, so there is nothing to re-run; answer the design changes in words",
 }
 _OUTCOME_OF = {"inputs": "prepared", "refused": "refused"}
 
@@ -105,6 +120,24 @@ def _number(run: slice_steps.Run) -> str:
     return outcome
 
 
+def _refuse(code: str) -> tuple[str, dict]:
+    return "refused", {"reason-code": [code], "remedy": [REMEDIES[code]]}
+
+
+def _go(run: slice_steps.Run) -> str:
+    outcome, fields = ("proceeded", {}) if not gauntlet_render.current_changes(run.root) \
+        else _refuse("design-changes-open")
+    _store(run, "go", outcome, fields)
+    return outcome
+
+
+def _rerun(run: slice_steps.Run) -> str:
+    failed = gauntlet_render.failed_reviewers(run.root, run.state.opened["ritual"])
+    outcome, fields = (failed[0], {"reviewer": [failed[0]]}) if failed else _refuse("no-failed-reviewer")
+    _store(run, "rerun", outcome, fields)
+    return outcome
+
+
 def _parse(argv: list[str]):
     class _P(argparse.ArgumentParser):
         def error(self, message):
@@ -129,7 +162,8 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
         if run.spec != a.spec.removeprefix("spec/"):
             raise StepFailed("spec-mismatch", "the run was opened for a different spec")
         outcome = (_prepare(run, a.repo, runner, a.vault) if a.step == "prepare"
-                   else _collect(run) if a.step == "collect" else _number(run))
+                   else _collect(run) if a.step == "collect" else _go(run) if a.step == "go"
+                   else _rerun(run) if a.step == "rerun" else _number(run))
     except StepFailed as failed:
         print(f"{PROG}: reason: {failed}", file=sys.stderr)
         print(f"{PROG}: reason-code: {failed.code}", file=sys.stderr)

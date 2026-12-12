@@ -252,6 +252,27 @@ def test_message_text_naming_a_finding_identifier_or_a_criterion_number_is_refus
     assert found is not None and found[0] == "identifier-in-message" and field in found[1]
 
 
+SHOWN_TEXTS = {
+    "recommendation": (lambda d, t: d["design_changes"][0].update(recommendation=t), "recommendation"),
+    "reason": (lambda d, t: d["design_changes"][0].update(reason=t), "reason"),
+    "reasoning": (lambda d, t: d["design_changes"][1].update(reasoning=t), "reasoning"),
+    "option-text": (lambda d, t: d["design_changes"][1]["options"][0].update(text=t), "option 1's text"),
+    "option-cost": (lambda d, t: d["design_changes"][1]["options"][1].update(cost=t), "option 2's cost"),
+}
+
+
+@pytest.mark.parametrize("field", SHOWN_TEXTS)
+@pytest.mark.parametrize("text", ["the gap F3 raised", "AC4 says otherwise", "criterion 2 is vague"])
+def test_the_recommendation_reason_reasoning_and_option_texts_the_stop_shows_hold_no_identifier_either(
+    tmp_path, field, text
+):
+    put, named = SHOWN_TEXTS[field]
+
+    found = check(tmp_path, edited(lambda d: put(d, text)))
+
+    assert found is not None and found[0] == "identifier-in-message" and named in found[1]
+
+
 def test_a_quote_that_holds_a_criterion_number_is_refused_so_the_judge_retries_with_the_criterion_in_words(tmp_path):
     quote = "Retries stop after three tries (see AC2)"
     assert quote in BODY
@@ -449,7 +470,7 @@ def test_the_judge_is_one_worker_step_holding_neither_a_shell_nor_the_agent_tool
     assert loaded["collect"]["outcomes"]["collected"] == "judge"
     assert judge["outcomes"] == {"judged": "number"}
     assert judge["file_checks"] == {"judgement.json": "gauntlet_judge"}
-    assert loaded["number"]["outcomes"] == {"numbered": "unbuilt", "refused": "refused"}
+    assert loaded["number"]["outcomes"] == {"numbered": "direction", "refused": "refused"}
     assert set(gauntlet_steps.OUTCOMES["number"]) == {"numbered", "refused"}
 
 
@@ -465,7 +486,7 @@ def test_the_judge_is_handed_only_what_a_reviewer_is_and_no_answer_or_item_from_
     assert set(judge[0]["inputs"]) == set(reviewer["inputs"])
     assert not {"answer_file", "answer_kind", "item", "previous_failure"} & set(judge[0]["inputs"])
     assert end["step"] == "unbuilt"
-    assert seen[-4:] == ["collect", "judge", "number", "unbuilt"]
+    assert seen[-5:] == ["collect", "judge", "number", "direction", "unbuilt"]
 
 
 @pytest.fixture

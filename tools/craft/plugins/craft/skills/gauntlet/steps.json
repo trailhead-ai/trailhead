@@ -294,8 +294,43 @@
       "kind": "script",
       "script": "gauntlet_steps.py",
       "outcomes": {
-        "numbered": "unbuilt",
+        "numbered": "direction",
         "refused": "refused"
+      }
+    },
+    {
+      "name": "direction",
+      "kind": "ask",
+      "render": "gauntlet_render.py",
+      "outcomes": {
+        "approve": "go",
+        "redirect": "rerun",
+        "reply": "unbuilt"
+      }
+    },
+    {
+      "name": "go",
+      "kind": "script",
+      "script": "gauntlet_steps.py",
+      "outcomes": {
+        "proceeded": "unbuilt",
+        "refused": "direction"
+      }
+    },
+    {
+      "name": "rerun",
+      "kind": "script",
+      "script": "gauntlet_steps.py",
+      "outcomes": {
+        "facts": "facts",
+        "premise": "premise",
+        "builder": "builder",
+        "breaker": "breaker",
+        "attacker": "attacker",
+        "advocate": "advocate",
+        "consistency": "consistency",
+        "divergence": "divergence",
+        "refused": "direction"
       }
     },
     {

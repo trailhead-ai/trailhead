@@ -28,6 +28,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 import gauntlet_findings  # noqa: E402
 import gauntlet_prepare  # noqa: E402
+import gauntlet_render  # noqa: E402
 import gauntlet_steps  # noqa: E402
 import run_dir  # noqa: E402
 import steps  # noqa: E402
@@ -47,13 +48,15 @@ class GauntletScripts(Stub):
     def __init__(self, lore, env):
         super().__init__()
         self.lore, self.env = lore, env
+        self.publish: dict = {}
 
     def script(self, path, args):
         name = Path(path).name
         out, err = io.StringIO(), io.StringIO()
-        main = {"gauntlet_steps.py": gauntlet_steps.main}[name]
+        main = {"gauntlet_steps.py": gauntlet_steps.main, "gauntlet_render.py": gauntlet_render.main}[name]
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = main(list(args), runner=self.lore, env=self.env)
+            code = main(list(args), runner=self.lore, env=self.env,
+                        **(self.publish if name == "gauntlet_render.py" else {}))
         return subprocess.CompletedProcess([name], code, out.getvalue(), err.getvalue())
 
 
@@ -132,18 +135,40 @@ def failing(*names):
     return {**STUB_REPORTS, **{name: FAILS for name in names}, "judge": judged(names)}
 
 
-def walk(world, spec=SPEC, reports=None, limit=80, actions=None, parks=False) -> tuple[dict, list[str]]:
+DEFAULT_ANSWER = ("reply", "settle every change as recommended")
+
+
+def answer_ask(world, action, kind, words):
+    """Answer the ask `action` holds with `words` as answer kind `kind`, then let the engine record it."""
+    path = world.tmp_path / f"answer-{action['seq']}.txt"
+    path.write_text(words, encoding="utf-8")
+    done = world.engine("answer", "--kind", kind, "--file", str(path))
+    assert done.code == 0, done.err
+
+
+def walk(world, spec=SPEC, reports=None, limit=80, actions=None, parks=False, answers=None, at_ask=None
+         ) -> tuple[dict, list[str]]:
     """Open a gauntlet run for `spec` and drive it to its end: (the end action, the steps the log shows entered, in order).
     A worker step is answered from `reports` (default: every reviewer reports and the judge judges), step name ->
     (outcome, files[, the verdict the engine should give, default valid]); a step with no report fails the walk.
     Every worker action handed out is appended to `actions` when given; with `parks`, a run that parks ends the walk
-    there, returning the park action."""
+    there, returning the park action. An ask step is answered from `answers`, step name -> (answer kind, words) or a
+    list of them taken in turn (default: DEFAULT_ANSWER); with `at_ask` naming a step, the walk ends at the first ask of
+    that step, returning its ask action with the run still open."""
     reports = STUB_REPORTS if reports is None else reports
+    answers = dict(answers or {})
     open_run(world, spec)
     for _ in range(limit):
         action = world.next().json
         if action["action"] == "end" or (parks and action["action"] == "park"):
             return action, [e["step"] for e in world.log("step-entered")]
+        if action["action"] == "ask":
+            if action["step"] == at_ask:
+                return action, [e["step"] for e in world.log("step-entered")]
+            given = answers.get(action["step"], DEFAULT_ANSWER)
+            kind, words = given.pop(0) if isinstance(given, list) else given
+            answer_ask(world, action, kind, words)
+            continue
         assert action["action"] == "worker" and action["step"] in reports, f"the walk stopped at {action}"
         if actions is not None:
             actions.append(action)
@@ -231,7 +256,7 @@ def test_a_prepared_spec_reaches_an_end_step_after_the_run_opens_at_prepare(gaun
     end, seen = walk(gauntlet_world)
 
     assert end["closed"] is True
-    assert seen == ["prepare", *REVIEWERS, "collect", "judge", "number", "unbuilt"]
+    assert seen == ["prepare", *REVIEWERS, "collect", "judge", "number", "direction", "unbuilt"]
     assert json.loads(inputs_written[0])["spec"] == SPEC
     assert "reason-code" not in end["message"]
 
@@ -305,7 +330,7 @@ def test_a_reviewer_that_fails_its_retries_is_named_by_collect_and_the_later_rev
 
     end, seen = walk(gauntlet_world, reports=failing(*failed))
 
-    assert seen == ["prepare", *REVIEWERS, "collect", "judge", "number", "unbuilt"]
+    assert seen == ["prepare", *REVIEWERS, "collect", "judge", "number", "direction", "unbuilt"]
     assert end["closed"] is True
     assert collected[0].fields["failed"] == failed
     assert collected[0].judge["failed"] == failed
