@@ -135,6 +135,8 @@ class _Accept:
         self.fine = _json(self.root / SET_FILE)
         self.judge = _json(self.root / JUDGE_INPUTS_FILE)
         self.classes = self.fine["classes"]
+        self.edits_name = f"{EDITS}@" + gauntlet_ledger.digest(
+            json.dumps({k: self.fine.get(k) for k in ("edits", "classes")}, sort_keys=True))[:16]
         self.approved = human_only._approved_ids(words)
         self.stamp_path = self.root / STAMP_FILE
 
@@ -290,10 +292,10 @@ class _Accept:
 
     def reconcile(self, body: str, revision: str) -> None:
         """Record a landing whose record a crash lost: the spec is what says a write landed."""
-        if not self.ledger.has_landed(EDITS):
-            state = self.ledger.decide(EDITS, body, revision)
+        if not self.ledger.has_landed(self.edits_name):
+            state = self.ledger.decide(self.edits_name, body, revision)
             if state == gauntlet_ledger.LANDED:
-                self.ledger.landed(EDITS, revision, body)
+                self.ledger.landed(self.edits_name, revision, body)
             elif state == gauntlet_ledger.STALE:
                 raise _Stop("stale", "spec-changed-after-write-began", [NOTHING_WRITTEN])
 
@@ -311,7 +313,7 @@ class _Accept:
         return self.retire()
 
     def write_all(self, body: str, revision: str) -> None:
-        edits_done = self.ledger.has_landed(EDITS)
+        edits_done = self.ledger.has_landed(self.edits_name)
         links: dict[str, str] = {}
         if not edits_done:
             self.edited(body)
@@ -340,7 +342,7 @@ class _Accept:
                 raise StepFailed("ready-gate-unchecked", "the ready gate could not check the spec")
             raise _Stop("refused", "ready-gate-refused", [NOTHING_WRITTEN, *notes, *self.gate_lines(stderr)])
         if not edits_done and projected != body:
-            self.land(EDITS, revision, projected)
+            self.land(self.edits_name, revision, projected)
         self.write_aside(entries)
         self.write_approvals(approvals)
         self.flip()

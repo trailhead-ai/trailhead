@@ -522,7 +522,7 @@ def test_a_criterion_reworded_after_the_fine_edits_landed_is_not_approved_when_t
     def landed(self, write, revision, body):
         seen.append(write)
         real(self, write, revision, body)
-        if write == "fine-edits":
+        if write.startswith("fine-edits"):
             raise RuntimeError("the process died after the fine edits and before the next write")
 
     monkeypatch.setattr(gauntlet_ledger.Ledger, "landed", landed)
@@ -581,3 +581,27 @@ def test_a_lore_write_that_fails_once_is_made_again_by_running_the_step_again_an
     spent = {k: v - before[k] for k, v in writes(lore).items()}
     assert spent == {k: ref_writes[k] + (1 if k == ("gap" if name == "gap-tasks" else "spec") else 0)
                      for k in ref_writes}
+
+
+# -- (9) a new fine set after a refused write is accepted on its own content --------------------------------------------
+
+
+def replace_fine_set(root, **parts):
+    path = root / gauntlet_accept.SET_FILE
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**stored, **parts}), encoding="utf-8")
+
+
+def test_a_new_edit_set_drafted_after_a_refused_aside_write_is_written_on_the_next_accept(gauntlet_world, lore):
+    root = at_stop(gauntlet_world, lore, drafted([EDIT], ASIDES))
+    replace_fine_set(root, classes=[*ASIDES[:2], {**ASIDE, "waits_on": "- the new log viewer"}])
+    outcome, fields = accept(root, lore)
+    assert outcome == "refused", fields
+    assert "Keep the report brief." in spec_body(lore) and status_of(lore) == "draft"
+    second = {"before": "The tool runs on one machine.", "after": "The tool runs on a single machine."}
+    replace_fine_set(root, edits=[{**second, "findings": ["builder:F1"], "touches": "wording"}], classes=ASIDES)
+
+    outcome, fields = accept(root, lore)
+
+    assert outcome == "accepted", fields
+    assert second["after"] in spec_body(lore)
