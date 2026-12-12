@@ -381,8 +381,14 @@ class TestInstallRefusesAnUntrustedPin:
         ["bin/_outpost_gateway.py", "bin/_gateway_register.py", "trailhead/gateway/command.py", "trailhead/gateway"],
     )
     def test_a_group_writable_script_module_or_package_folder_is_refused_naming_it(
-        self, trusted_checkout, tmp_path, relative
+        self, trusted_checkout, tmp_path, relative, monkeypatch
     ):
+        # The refusal must come from the checkout file: pin the interpreter to a stub in tmp_path, since the
+        # host's own (Homebrew's, say) can sit under a folder the user's group writes.
+        interpreter = tmp_path / "python"
+        interpreter.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+        interpreter.chmod(0o755)
+        monkeypatch.setattr("trailhead.pathint.sys.executable", str(interpreter))
         target = trusted_checkout / relative
         target.chmod(target.stat().st_mode | 0o020)
         env = _env(tmp_path)
