@@ -64,14 +64,17 @@ if not canary and flag("hold") is not None:
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     open(os.path.join(CTL, "child.pid"), "w").write(str(child.pid))
     owner = open(os.path.join(CTL, "owner.lock"), "a")
+    honours_owner = flag("hold-ignores-owner") is None
     while not os.path.exists(os.path.join(CTL, "release")):
-        try:
-            fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            time.sleep(0.02)
-            continue
-        child.kill()
-        sys.exit(1)
+        if honours_owner:
+            try:
+                fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                time.sleep(0.02)
+                continue
+            child.kill()
+            sys.exit(1)
+        time.sleep(0.02)
 fixture = {{"pass": "scored_pass", "fail": "scored_fail", "err": "unrunnable_timeout"}}[mode]
 run = json.load(open(os.path.join(FIX, fixture + ".json")))["cases"][0]["arms"]["with"][0]
 doc = json.load(open(os.path.join(FIX, "scored_pass.json")))
@@ -416,6 +419,21 @@ class TestRunnerReaping:
             w.started("c1")
             until(lambda: w.count("case-started-c1"))
             (pid,) = w.started_pids("c1")
+        try:
+            until(lambda: not _alive(pid), 10)
+        finally:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(pid, signal.SIGKILL)
+
+    def test_leaving_the_workspace_kills_a_held_runner_that_ignores_the_owner_lock(
+            self, tmp_path, monkeypatch, capsys):
+        with _workspace(tmp_path, monkeypatch, capsys) as w:
+            w.set("hold")
+            w.set("hold-ignores-owner")
+            w.started("c1")
+            until(lambda: w.count("case-started-c1"))
+            (pid,) = w.started_pids("c1")
+            assert _alive(pid)
         try:
             until(lambda: not _alive(pid), 10)
         finally:
