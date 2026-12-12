@@ -14,6 +14,14 @@ is never passed on.
               for the reviewers. Outcomes: prepared, refused. A refusal's stored result holds `reason-code`,
               `changed` (the gate's detail, when it gave one) and `remedy`, which the engine's end message shows.
 
+    fine-reply  decides where a reply at the fine stop goes: a reply whose words carry an exact approval line
+              (human_only.py's own reading) goes to `accept`, any other words go on to the fine drafter. Outcomes:
+              approval, words.
+
+    accept    runs gauntlet_accept.py over the words of the latest operator answer: the writes that accept the fine
+              stop, in order, each recorded in the run's write ledger. Outcomes: accepted (the run ends), refused or
+              stale (back to the fine stop, with `lines` the stop shows as what just happened).
+
     collect   reads the `findings.json` of each reviewer step's latest accepted attempt (found through the run's log,
               never a path a worker names) and runs gauntlet_findings.py's collect: it writes the judge inputs
               (`judge-inputs.json`) and names the reviewers that reported and those that failed. Outcomes:
@@ -81,10 +89,12 @@ import found_work  # noqa: E402
 import gauntlet_findings  # noqa: E402
 import gauntlet_fine  # noqa: E402
 import gauntlet_judge  # noqa: E402
+import gauntlet_accept  # noqa: E402
 import gauntlet_answer  # noqa: E402
 import gauntlet_prepare  # noqa: E402
 import gauntlet_render  # noqa: E402
 import gauntlet_settle  # noqa: E402
+import human_only  # noqa: E402
 import run_dir  # noqa: E402
 import slice_steps  # noqa: E402
 import plan_steps  # noqa: E402
@@ -103,6 +113,8 @@ OUTCOMES = {
     "write": ("written", "open", "stale", "refused"),
     "fine-inputs": ("prepared", "refused"),
     "sift": ("fine", "direction", "refused"),
+    "fine-reply": ("approval", "words"),
+    "accept": ("accepted", "refused", "stale"),
 }
 REMEDIES = {
     "design-changes-open": "settle the design changes in your own words, or ask for a failed reviewer to be re-run",
@@ -178,16 +190,23 @@ def _settle(run: slice_steps.Run) -> str:
     """Store what the answer reader read from the operator's latest words, then route to the stop the words answered
     (a question or a refusal leaves that stop to be asked again) or, once settled, to the confirm stop."""
     came = slice_steps.last_entered(run, ("direction", "confirm")) or "direction"
-    answers = [e for e in run.state.events if slice_steps._kind(e) == "operator-answer"]
     found = slice_steps.latest_attempt(run, "read")
-    if not answers or found is None:
+    if found is None:
         raise StepFailed("no-reading", "the run holds no accepted reading of an operator answer")
-    words = plan_steps._stored_file(run, max(answers, key=lambda e: (e["seq"], e.get("attempt", 0))),
-                                    "answerpath", "answersha", "answers")
-    outcome, fields = gauntlet_answer.settle(run.root, found[0], run_dir.read_regular_text(words))
+    outcome, fields = gauntlet_answer.settle(run.root, found[0], _answer_words(run, "no-reading"))
     routed = {"settled": "confirm", "question": came, "refused": came}[outcome]
     _store(run, "settle", routed, fields)
     return routed
+
+
+def _answer_words(run: slice_steps.Run, missing: str) -> str:
+    """The words of the operator's latest answer, read through the log (they must still hash to what it recorded)."""
+    answers = [e for e in run.state.events if slice_steps._kind(e) == "operator-answer"]
+    if not answers:
+        raise StepFailed(missing, "the run holds no operator answer")
+    path = plan_steps._stored_file(run, max(answers, key=lambda e: (e["seq"], e.get("attempt", 0))),
+                                   "answerpath", "answersha", "answers")
+    return run_dir.read_regular_text(path)
 
 
 def _shown_confirm(run: slice_steps.Run) -> str:
@@ -231,6 +250,22 @@ def _sift(run: slice_steps.Run, runner) -> str:
     return outcome
 
 
+def _fine_reply(run: slice_steps.Run) -> str:
+    """Route the operator's reply at the fine stop: an exact approval line is an acceptance, plain words are asked of
+    the fine drafter again."""
+    outcome = "approval" if human_only._approved_ids(_answer_words(run, "no-answer")) else "words"
+    _store(run, "fine-reply", outcome, {})
+    return outcome
+
+
+def _accept(run: slice_steps.Run, runner) -> str:
+    outcome, fields = gauntlet_accept.accept(
+        run.root, spec=run.spec, vault=sw.resolve_vault(runner, run.spec, None),
+        words=_answer_words(run, "no-answer"), runner=runner)
+    _store(run, "accept", outcome, fields)
+    return outcome
+
+
 def _parse(argv: list[str]):
     class _P(argparse.ArgumentParser):
         def error(self, message):
@@ -259,6 +294,7 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
                    else _rerun(run) if a.step == "rerun" else _settle(run) if a.step == "settle"
                    else _write(run, runner) if a.step == "write"
                    else _fine_inputs(run, runner) if a.step == "fine-inputs"
+                   else _fine_reply(run) if a.step == "fine-reply" else _accept(run, runner) if a.step == "accept"
                    else _sift(run, runner) if a.step == "sift" else _number(run))
     except StepFailed as failed:
         print(f"{PROG}: reason: {failed}", file=sys.stderr)

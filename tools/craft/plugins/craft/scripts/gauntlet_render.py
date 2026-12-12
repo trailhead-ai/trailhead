@@ -316,12 +316,22 @@ def _record_anchor(run: steps.Run, runner) -> None:
                              {"spec": run.spec, "revision": read.revision, "seq": run.state.seq})
 
 
+def _accept_notice(run: steps.Run) -> list[str]:
+    """After the accept step sent the run back to the fine stop: what was not taken and why, as the step stored it."""
+    if steps.last_entered(run, ("accept", "sift")) != "accept":
+        return []
+    fields = _read(run.root / run_dir.result_file("accept", RITUAL), "result-missing").get("fields", {})
+    code = (fields.get("reason-code") or ["refused"])[0]
+    return [f"Your acceptance was not taken ({plain(code)}).",
+            *(plain(line) for line in fields.get("lines", []))]
+
+
 def fine_view(run: steps.Run) -> dict:
     """What the fine stop is built from: the fine set the sift step wrote."""
     stored = _read(run.root / gauntlet_fine.SET_FILE, "fine-set-missing")
     try:
         return dict(title=stored["title"], spec=run.spec, gist=stored["gist"], edits=stored["edits"],
-                    classes=stored["classes"])
+                    classes=stored["classes"], notice=_accept_notice(run))
     except KeyError:
         raise steps.StepFailed("fine-set-unreadable", "fine-set.json does not hold the fine pass") from None
 

@@ -74,6 +74,10 @@ class Ledger:
         return any(line.get("event") == "landed" and line.get("write") == write and line.get("hash") == digest(body)
                    for line in self._lines())
 
+    def has_landed(self, write: str) -> bool:
+        """Whether the ledger holds a landing for `write`, whatever body it was for."""
+        return any(line.get("event") == "landed" and line.get("write") == write for line in self._lines())
+
     def decide(self, write: str, body: str, revision: str) -> str:
         intents = [line for line in self._lines() if line.get("event") == "intent" and line.get("write") == write]
         if not intents:

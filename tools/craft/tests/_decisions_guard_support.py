@@ -168,6 +168,11 @@ TABLE: dict[str, Entry] = {
         "section included, on purpose: it parses the decisions list to repoint and extend it, so a changed section "
         "is meant to change what it builds"
     ),
+    "gauntlet_accept.py": _not(
+        "writes the fine pass edits, class qualifiers, set-asides, approvals and the ready flip through gauntlet_fine, "
+        "gauntlet_classes, set_aside, human_only and ready_flip, and the repoint of gauntlet_writeplan, which read the "
+        "whole spec body, Decisions section included, on purpose and are classed above; it reads no record of its own"
+    ),
     "gauntlet_ledger.py": _not(
         "records the spec writes a run began and finished as hashes of the bodies and revisions it is handed, and "
         "decides from a body it is handed whether one landed; it reads no record"

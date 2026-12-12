@@ -424,8 +424,27 @@
       "kind": "ask",
       "render": "gauntlet_render.py",
       "outcomes": {
-        "approve": "unbuilt",
-        "reply": "fine"
+        "approve": "accept",
+        "reply": "fine-reply"
+      }
+    },
+    {
+      "name": "fine-reply",
+      "kind": "script",
+      "script": "gauntlet_steps.py",
+      "outcomes": {
+        "approval": "accept",
+        "words": "fine"
+      }
+    },
+    {
+      "name": "accept",
+      "kind": "script",
+      "script": "gauntlet_steps.py",
+      "outcomes": {
+        "accepted": "end",
+        "refused": "fine-stop",
+        "stale": "fine-stop"
       }
     },
     {
@@ -449,7 +468,7 @@
       "kind": "end"
     },
     {
-      "name": "unbuilt",
+      "name": "end",
       "kind": "end"
     }
   ]

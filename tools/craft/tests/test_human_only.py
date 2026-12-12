@@ -131,6 +131,8 @@ def test_a_reply_naming_one_criterion_approves_only_that_one_and_prints_the_othe
         "approve AC7, not AC9",
         "approve AC7 as written",
         "approve AC7. Actually, I do not approve AC7.",
+        "this all looks fine to me, go ahead",
+        "approve AC8",
     ],
 )
 def test_a_reply_with_no_line_that_is_exactly_the_approve_form_writes_nothing(runner, capsys, tmp_path, reply):
@@ -150,6 +152,7 @@ def test_a_reply_with_no_line_that_is_exactly_the_approve_form_writes_nothing(ru
         "AC9? Not yet.\nAPPROVE AC7!",
         "approve AC7,   AC11",
         "approve AC7 and AC11;",
+        "looks right to me\napprove AC7\nAC9 I will not approve",
     ],
 )
 def test_only_a_criterion_on_an_exact_approve_line_is_approved_and_the_rest_are_left(runner, capsys, tmp_path, reply):
@@ -157,6 +160,16 @@ def test_only_a_criterion_on_an_exact_approve_line_is_approved_and_the_rest_are_
     code, out, err = _approve(runner, capsys, tmp_path, "AC7,AC9", reply)
     assert code == 0, err
     assert out.splitlines() == ["approved: AC7", "left unapproved: AC9"]
+
+
+def test_an_exact_line_after_the_criterion_was_reworded_is_refused_as_stale_and_writes_nothing(runner, capsys, tmp_path):
+    _make(runner, _body(BANNER, CHIME))
+    shown = _shown(runner, "AC7,AC9")
+    _replace(runner, _show(runner)["body"].replace("The banner is blue.", "The banner is green."))
+    revision = _show(runner)["revision"]
+    code, out, err = _approve(runner, capsys, tmp_path, "AC7,AC9", "approve AC7", shown=shown)
+    assert code == 1 and "reason-code: stale-criterion" in err
+    assert _show(runner)["revision"] == revision
 
 
 @pytest.mark.parametrize(

@@ -138,9 +138,10 @@ def drafted(edits=(), classes=(), gist="Rewords nothing the review needs."):
     return ("drafted", {"fine-draft.json": {"gist": gist, "edits": list(edits), "classes": list(classes)}})
 
 
+DEFAULT_ASIDE = {"criterion": "AC2", "class": "set-aside", "waits_on": "the outside check of the second thing"}
 JUDGED_DOC = judged()[1]["judgement.json"]
 STUB_REPORTS = {**{name: reviewed(name) for name in REVIEWERS}, "judge": judged(), "read": read_as_recommended(),
-                "fine": drafted()}
+                "fine": drafted(classes=[DEFAULT_ASIDE])}
 FAILS = ("reviewed", {}, "failed")  # a report that names no findings file: the engine refuses it every time
 
 
@@ -278,7 +279,7 @@ def test_a_prepared_spec_reaches_an_end_step_after_the_run_opens_at_prepare(gaun
 
     assert end["closed"] is True
     assert seen == ["prepare", *REVIEWERS, "collect", "judge", "number", "direction", "read", "settle", "confirm",
-                    "write", "fine-inputs", "fine", "sift", "fine-stop", "unbuilt"]
+                    "write", "fine-inputs", "fine", "sift", "fine-stop", "accept", "end"]
     assert json.loads(inputs_written[0])["spec"] == SPEC
     assert "reason-code" not in end["message"]
 
@@ -353,7 +354,7 @@ def test_a_reviewer_that_fails_its_retries_is_named_by_collect_and_the_later_rev
     end, seen = walk(gauntlet_world, reports=failing(*failed))
 
     assert seen == ["prepare", *REVIEWERS, "collect", "judge", "number", "direction", "read", "settle", "confirm",
-                    "write", "fine-inputs", "fine", "sift", "fine-stop", "unbuilt"]
+                    "write", "fine-inputs", "fine", "sift", "fine-stop", "accept", "end"]
     assert end["closed"] is True
     assert collected[0].fields["failed"] == failed
     assert collected[0].judge["failed"] == failed

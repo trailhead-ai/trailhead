@@ -422,7 +422,7 @@ def test_a_plain_words_reply_at_the_fine_stop_starts_the_drafter_again_with_the_
                            answers={"fine-stop": [("reply", "make the constraints terser")]})
 
     fines = [a for a in actions if a["step"] == "fine"]
-    assert seen[-6:] == ["fine", "sift", "fine-stop", "fine", "sift", "fine-stop"]
+    assert seen[-7:] == ["fine", "sift", "fine-stop", "fine-reply", "fine", "sift", "fine-stop"]
     assert [a["inputs"].get("answer_kind") for a in fines] == ["approve", "reply"]
     assert Path(fines[1]["inputs"]["answer_file"]).read_text(encoding="utf-8") == "make the constraints terser"
     assert action["step"] == "fine-stop"

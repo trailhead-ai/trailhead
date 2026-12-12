@@ -79,6 +79,7 @@ JUDGE_INPUTS_FILE = gauntlet_judge.JUDGE_INPUTS_FILE
 SECURITY_LENS = gauntlet_judge.SECURITY_LENS
 DIRECTION_SECTIONS = ("problem", "objectives", "non-goals", "non goals", "nongoals", "decisions")
 OWNED_SECTIONS = ("waiting", "human-only approvals", "gauntlet")
+HEAD_NOTICE = "What just happened"
 MAX_FILE_BYTES = 256 * 1024
 MAX_TEXT = 1000
 MAX_LONG = 4000
@@ -463,9 +464,11 @@ def _choices() -> list[str]:
             "- stop: end the run here and change nothing (answer kind `stop`)"]
 
 
-def render_stop(*, title, spec, gist, edits, classes, **_ignored) -> str:
-    out = [f"# Spec review stop: {plain(title)}", "", f"Spec: spec/{plain(spec)}", "", "## The fine pass", "",
-           _count_line(gist, edits), ""]
+def render_stop(*, title, spec, gist, edits, classes, notice=(), **_ignored) -> str:
+    out = [f"# Spec review stop: {plain(title)}", "", f"Spec: spec/{plain(spec)}", ""]
+    if notice:
+        out += [f"## {HEAD_NOTICE}", "", *(plain(n) for n in notice), ""]
+    out += ["## The fine pass", "", _count_line(gist, edits), ""]
     if edits:
         out += ["The page lists every edit before and after.", ""]
     if classes:
@@ -474,8 +477,9 @@ def render_stop(*, title, spec, gist, edits, classes, **_ignored) -> str:
     return "\n".join(out)
 
 
-def page_model(*, title, spec, gist, edits, classes, **_ignored) -> stop_page.PageModel:
-    items = [f"Spec: spec/{plain(spec)}", _count_line(gist, edits), *(_class_lines(classes) if classes else [])]
+def page_model(*, title, spec, gist, edits, classes, notice=(), **_ignored) -> stop_page.PageModel:
+    items = [f"Spec: spec/{plain(spec)}", *([f"{HEAD_NOTICE}:", *(plain(n) for n in notice)] if notice else []),
+             _count_line(gist, edits), *(_class_lines(classes) if classes else [])]
     shown = tuple(stop_page.DesignEdit(plain(e["before"], lines=True), plain(e["after"], lines=True)) for e in edits)
     return stop_page.PageModel(f"Spec review stop: {plain(title)}", stop_page.Decision(tuple(items), tuple(_choices())),
                                (stop_page.EditsSection("Edits to the spec, before and after", shown),))
