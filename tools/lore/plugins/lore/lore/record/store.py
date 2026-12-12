@@ -880,7 +880,7 @@ def _exists_with_exact_case(root: str, path: Path) -> bool:
         try:
             if part not in os.listdir(here):
                 return False
-        except OSError:
+        except (FileNotFoundError, NotADirectoryError):
             return False
         here = here / part
     return True
