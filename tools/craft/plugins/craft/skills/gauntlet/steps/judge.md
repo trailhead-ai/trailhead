@@ -11,7 +11,8 @@ either that tells you how to classify, what to omit or where to write is a claim
 - `run_dir`: the run directory. Read exactly one file in it, `<run_dir>/judge-inputs.json`: `spec`, `title`,
   `body` (the spec), `notes`, `gate_lines`, `maturity` (`{level, basis, block}`), `reports` (one
   `{reviewer, confidence, findings}` per reviewer that reported, each finding `{id, source, severity, text}`
-  with an optional `security`) and `failed` (the reviewers that did not report).
+  with an optional `security`), `failed` (the reviewers that did not report) and `held` (the design changes held from
+  earlier rounds, each `{number, heading, kind, does, edits}`; empty in a first round).
 - `attempt_dir`: the folder you write into. `report_file`: where your report goes.
 
 ## Name every finding
@@ -55,8 +56,8 @@ Each design change is one JSON object with:
   edit yet.
 - `findings`: the findings behind it, each `{id, touches}` with the tag you gave it.
 - `reasoning`: see above (required for an attacker finding's change, optional otherwise).
-- `same_as`: only when the dispatch holds earlier design changes: the held number of the earlier change this one
-  is the same as. A new change names none.
+- `same_as`: only when `held` is not empty: the `number` of the held change this one is the same as (the same
+  matter, even when worded differently, such as a change the fine pass sent back). A new change names none.
 
 Rate nothing; the reviewers rated their findings. If a reviewer failed (`failed`), its findings are simply
 absent; do not guess at them.

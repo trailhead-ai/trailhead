@@ -141,6 +141,28 @@ def test_collect_writes_judge_inputs_holding_exactly_what_the_scripts_wrote(tmp_
     assert OPERATOR_WORDS not in text
 
 
+def test_collect_hands_the_judge_the_design_changes_held_from_earlier_rounds_so_a_returning_one_can_be_named(tmp_path):
+    root = run_dir_with_inputs(tmp_path)
+    change = {"number": 4, "heading": "Keep the leak closed", "kind": "decides", "does": "Closes it.", "why": "It leaks.",
+              "edits": [{"before": "a", "after": "b"}], "findings": [{"id": "attacker:F1", "touches": "decisions"}],
+              "reasoning": "long text", "options": []}
+    (root / "design-changes.json").write_text(json.dumps({"judgement": "m", "numbers": [4], "design_changes": [change]}))
+
+    gauntlet_findings.collect(root, accepted_for(tmp_path, ["facts"]))
+
+    held = json.loads((root / gauntlet_findings.JUDGE_INPUTS_FILE).read_text(encoding="utf-8"))["held"]
+    assert held == [{"number": 4, "heading": "Keep the leak closed", "kind": "decides", "does": "Closes it.",
+                     "edits": [{"before": "a", "after": "b"}]}]
+
+
+def test_collect_hands_the_judge_no_held_changes_in_a_first_round(tmp_path):
+    root = run_dir_with_inputs(tmp_path)
+
+    gauntlet_findings.collect(root, accepted_for(tmp_path, ["facts"]))
+
+    assert json.loads((root / gauntlet_findings.JUDGE_INPUTS_FILE).read_text(encoding="utf-8"))["held"] == []
+
+
 def test_collect_treats_a_reviewer_whose_accepted_file_no_longer_holds_as_failed(tmp_path):
     root = run_dir_with_inputs(tmp_path)
     accepted = accepted_for(tmp_path, ["facts", "premise"])

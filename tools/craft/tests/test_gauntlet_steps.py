@@ -133,8 +133,14 @@ def read_as_recommended(failed=()):
     return ("read", {"reading.json": {"question": False, "readings": settled}})
 
 
+def drafted(edits=(), classes=(), gist="Rewords nothing the review needs."):
+    """A stub fine-drafter report: the drafted edits and class proposals, or nothing to change."""
+    return ("drafted", {"fine-draft.json": {"gist": gist, "edits": list(edits), "classes": list(classes)}})
+
+
 JUDGED_DOC = judged()[1]["judgement.json"]
-STUB_REPORTS = {**{name: reviewed(name) for name in REVIEWERS}, "judge": judged(), "read": read_as_recommended()}
+STUB_REPORTS = {**{name: reviewed(name) for name in REVIEWERS}, "judge": judged(), "read": read_as_recommended(),
+                "fine": drafted()}
 FAILS = ("reviewed", {}, "failed")  # a report that names no findings file: the engine refuses it every time
 
 
@@ -145,6 +151,7 @@ def failing(*names):
 
 DEFAULT_ANSWER = ("reply", "settle every change as recommended")
 CONFIRM_ANSWER = ("approve", "write what is shown")
+FINE_ANSWER = ("approve", "accept the fine pass")
 
 
 def answer_ask(world, action, kind, words):
@@ -155,26 +162,29 @@ def answer_ask(world, action, kind, words):
     assert done.code == 0, done.err
 
 
-def walk(world, spec=SPEC, reports=None, limit=80, actions=None, parks=False, answers=None, at_ask=None
-         ) -> tuple[dict, list[str]]:
+def walk(world, spec=SPEC, reports=None, limit=80, actions=None, parks=False, answers=None, at_ask=None,
+         at_visit=1) -> tuple[dict, list[str]]:
     """Open a gauntlet run for `spec` and drive it to its end: (the end action, the steps the log shows entered, in order).
     A worker step is answered from `reports` (default: every reviewer reports and the judge judges), step name ->
     (outcome, files[, the verdict the engine should give, default valid]); a step with no report fails the walk.
     Every worker action handed out is appended to `actions` when given; with `parks`, a run that parks ends the walk
     there, returning the park action. An ask step is answered from `answers`, step name -> (answer kind, words) or a
     list of them taken in turn (default: DEFAULT_ANSWER); with `at_ask` naming a step, the walk ends at the first ask of
-    that step, returning its ask action with the run still open."""
+    that step (its `at_visit`th ask when given), returning its ask action with the run still open."""
     reports = STUB_REPORTS if reports is None else reports
     answers = dict(answers or {})
+    visits: dict[str, int] = {}
     open_run(world, spec)
     for _ in range(limit):
         action = world.next().json
         if action["action"] == "end" or (parks and action["action"] == "park"):
             return action, [e["step"] for e in world.log("step-entered")]
         if action["action"] == "ask":
-            if action["step"] == at_ask:
+            visits[action["step"]] = visits.get(action["step"], 0) + 1
+            if action["step"] == at_ask and visits[at_ask] == at_visit:
                 return action, [e["step"] for e in world.log("step-entered")]
-            given = answers.get(action["step"], CONFIRM_ANSWER if action["step"] == "confirm" else DEFAULT_ANSWER)
+            fixed = {"confirm": CONFIRM_ANSWER, "fine-stop": FINE_ANSWER}
+            given = answers.get(action["step"], fixed.get(action["step"], DEFAULT_ANSWER))
             kind, words = given.pop(0) if isinstance(given, list) else given
             answer_ask(world, action, kind, words)
             continue
@@ -237,8 +247,10 @@ def test_a_step_file_missing_an_outcome_the_adapter_prints_is_refused_by_the_loa
     doc = json.loads(STEP_FILE.read_text())
     prepare = next(s for s in doc["steps"] if s["name"] == "prepare")
     collect = next(s for s in doc["steps"] if s["name"] == "collect")
-    number = next(s for s in doc["steps"] if s["name"] == "number")
-    del prepare["outcomes"]["refused"], collect["outcomes"]["refused"], number["outcomes"]["refused"]
+    others = [s for s in doc["steps"] if s["name"] in ("number", "fine-inputs", "sift")]
+    del prepare["outcomes"]["refused"], collect["outcomes"]["refused"]
+    for other in others:
+        del other["outcomes"]["refused"]
 
     with pytest.raises(steps.StepFileError) as refused:
         load(doc, tmp_path)
@@ -266,7 +278,7 @@ def test_a_prepared_spec_reaches_an_end_step_after_the_run_opens_at_prepare(gaun
 
     assert end["closed"] is True
     assert seen == ["prepare", *REVIEWERS, "collect", "judge", "number", "direction", "read", "settle", "confirm",
-                    "write", "unbuilt"]
+                    "write", "fine-inputs", "fine", "sift", "fine-stop", "unbuilt"]
     assert json.loads(inputs_written[0])["spec"] == SPEC
     assert "reason-code" not in end["message"]
 
@@ -341,7 +353,7 @@ def test_a_reviewer_that_fails_its_retries_is_named_by_collect_and_the_later_rev
     end, seen = walk(gauntlet_world, reports=failing(*failed))
 
     assert seen == ["prepare", *REVIEWERS, "collect", "judge", "number", "direction", "read", "settle", "confirm",
-                    "write", "unbuilt"]
+                    "write", "fine-inputs", "fine", "sift", "fine-stop", "unbuilt"]
     assert end["closed"] is True
     assert collected[0].fields["failed"] == failed
     assert collected[0].judge["failed"] == failed

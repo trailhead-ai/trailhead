@@ -611,8 +611,8 @@ def test_a_go_when_the_direction_holds_goes_on_without_writing_to_the_spec(gaunt
     answer_ask(gauntlet_world, action, "approve", "go")
     end = next_action(gauntlet_world)
 
-    assert (end["action"], end["step"]) == ("end", "unbuilt")
-    assert [e["step"] for e in gauntlet_world.log("step-entered")][-3:] == ["direction", "go", "unbuilt"]
+    assert (end["action"], end["step"]) == ("worker", "fine")
+    assert [e["step"] for e in gauntlet_world.log("step-entered")][-4:] == ["direction", "go", "fine-inputs", "fine"]
     assert json.loads(lore(["record", "show", "--json", f"spec/{SPEC}"]).stdout)["revision"] == revision
 
 

@@ -219,6 +219,14 @@ class DesignChangeSection:
 
 
 @dataclass(frozen=True)
+class EditsSection:
+    """Drafted edits to the spec, each shown before and after."""
+
+    heading: str
+    edits: tuple[DesignEdit, ...]
+
+
+@dataclass(frozen=True)
 class PageModel:
     title: str
     decision: Decision
@@ -359,6 +367,12 @@ def _design_edits(section: DesignChangeSection) -> str:
     return f'<div class="design-edits"><h3>Edits to the spec, before and after</h3>{rows}</div>'
 
 
+def _edits(section: EditsSection) -> str:
+    return "".join(
+        f'<div class="item edit"><h4>Before</h4><pre class="edit-before">{_text(e.before)}</pre>'
+        f'<h4>After</h4><pre class="edit-after">{_text(e.after)}</pre></div>' for e in section.edits)
+
+
 def _design_change(section: DesignChangeSection) -> str:
     inner = (_design_options(section) + _design_reasoning(section) + _design_findings(section)
              + _design_edits(section))
@@ -373,6 +387,7 @@ _SECTIONS = (
     (QuestionsSection, "questions", "questions", _questions),
     (NoteSection, "text", "note", _note),
     (DesignChangeSection, "heading", "design-change", _design_change),
+    (EditsSection, "edits", "edits", _edits),
 )
 
 

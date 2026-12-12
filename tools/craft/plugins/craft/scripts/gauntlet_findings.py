@@ -24,6 +24,9 @@ holds, is failed. It reads the run directory's `gauntlet-inputs.json` and writes
     maturity             {level, basis, block}
     reports              one {reviewer, confidence, findings} per reviewer that reported, in REVIEWERS order
     failed               the reviewers that did not, in REVIEWERS order
+    held                 the design changes held from earlier rounds (`design-changes.json`), each {number, heading,
+                         kind, does, edits}, in number order; none in a first round. The judge names one as `same_as`
+                         when a change it finds is the same as a held one, so a change keeps its number.
 
 It reads only the inputs file and the reviewers' files, so no operator text can reach it. It returns (outcome,
 fields): `collected` (fields `reported`, `failed`, `inputs`), or `refused` (`reason-code`, `remedy`) when no reviewer
@@ -49,7 +52,7 @@ REVIEWERS = ("facts", "premise", "builder", "breaker", "attacker", "advocate", "
 SECURITY_LENS = "attacker"
 FINDINGS_FILE = "findings.json"
 JUDGE_INPUTS_FILE = "judge-inputs.json"
-JUDGE_KEYS = ("spec", "title", "body", "notes", "gate_lines", "maturity", "reports", "failed")
+JUDGE_KEYS = ("spec", "title", "body", "notes", "gate_lines", "maturity", "reports", "failed", "held")
 SEVERITIES = ("Critical", "Important", "Minor")
 MAX_TEXT = 1000
 MAX_FILE_BYTES = 256 * 1024
@@ -159,6 +162,15 @@ def _refused(code: str) -> tuple[str, dict]:
     return "refused", {"reason-code": [code], "remedy": [REMEDIES[code]]}
 
 
+def _held(run_dir: Path) -> list[dict]:
+    try:
+        doc = json.loads((run_dir / "design-changes.json").read_text(encoding="utf-8"))
+        return [{"number": int(c["number"]), "heading": c["heading"], "kind": c["kind"], "does": c["does"],
+                 "edits": c["edits"]} for c in sorted(doc["design_changes"], key=lambda c: int(c["number"]))]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
 def collect(run_dir: Path, accepted: dict[str, Path]) -> tuple[str, dict[str, list[str]]]:
     run_dir = Path(run_dir)
     try:
@@ -178,5 +190,6 @@ def collect(run_dir: Path, accepted: dict[str, Path]) -> tuple[str, dict[str, li
     if not reports:
         return _refused("no-reviewer-reported")
     path = run_dir / JUDGE_INPUTS_FILE
-    sp.write_json_atomically(str(path), {**doc_keys, "gate_lines": gate_lines, "reports": reports, "failed": failed})
+    sp.write_json_atomically(str(path), {**doc_keys, "gate_lines": gate_lines, "reports": reports, "failed": failed,
+                                         "held": _held(run_dir)})
     return "collected", {"reported": [r["reviewer"] for r in reports], "failed": failed, "inputs": [str(path)]}

@@ -27,6 +27,10 @@ it, then its edits before and after. The message printed is the decision, the pa
 that prints the full message; when no page can be published it is a notice followed by the full message. `--full`
 prints the full message and publishes nothing and records nothing.
 
+At the `fine-stop` step the same script renders the fine stop instead, from the `fine-set.json` the sift step wrote
+(gauntlet_fine.render_stop and page_model hold what it shows); it records no anchor. After the sift step sent items back
+the direction stop's notice says how many.
+
 Unless `--full`, the render records the spec's revision at the moment it rendered, in the run directory's
 `direction-stop.json` ({spec, revision, seq}): the anchor a later write compares the spec to.
 """
@@ -46,6 +50,7 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 import found_work  # noqa: E402
+import gauntlet_fine  # noqa: E402
 import gauntlet_judge  # noqa: E402
 import gauntlet_prepare  # noqa: E402
 import gauntlet_writeplan  # noqa: E402
@@ -56,10 +61,10 @@ import stop_page  # noqa: E402
 from slice_render import RenderError, full_command, plain  # noqa: E402
 
 PROG = "gauntlet_render.py"
-STOP_STEPS = ("direction", "confirm")
+STOP_STEPS = ("direction", "confirm", "fine-stop")
 RITUAL = "gauntlet"
 ANCHOR_FILE = "direction-stop.json"
-ANSWER_STEPS = ("go", "rerun", "settle", "write")
+ANSWER_STEPS = ("go", "rerun", "settle", "write", "sift")
 HEAD_CHANGES = "Design changes"
 HEAD_HOLDS = "The direction holds"
 HEAD_FAILED = "A reviewer did not report"
@@ -141,6 +146,14 @@ def _notice(run: steps.Run) -> list[str]:
     stored = _read(run.root / run_dir.result_file(came, RITUAL), "result-missing")
     fields = stored.get("fields", {})
     affected = ""
+    if came == "sift":
+        returned = fields.get("returned", [])
+        if stored.get("outcome") != "direction" or not returned:
+            return []
+        n = len(returned)
+        return [f"The fine pass sent back {n} {'item that reaches' if n == 1 else 'items that reach'} the design "
+                f"(design change{'' if n == 1 else 's'} {', '.join(plain(r) for r in returned)}). "
+                "Settle them here; the fine pass runs again once the direction is settled."]
     if came == "write":
         word = "confirmation"
         if fields.get("changed"):
@@ -303,6 +316,16 @@ def _record_anchor(run: steps.Run, runner) -> None:
                              {"spec": run.spec, "revision": read.revision, "seq": run.state.seq})
 
 
+def fine_view(run: steps.Run) -> dict:
+    """What the fine stop is built from: the fine set the sift step wrote."""
+    stored = _read(run.root / gauntlet_fine.SET_FILE, "fine-set-missing")
+    try:
+        return dict(title=stored["title"], spec=run.spec, gist=stored["gist"], edits=stored["edits"],
+                    classes=stored["classes"])
+    except KeyError:
+        raise steps.StepFailed("fine-set-unreadable", "fine-set.json does not hold the fine pass") from None
+
+
 def confirm_view(run: steps.Run, runner) -> dict:
     """What the confirm stop is built from: the run's own files and the spec as it reads now."""
     anchor = _read(run.root / ANCHOR_FILE, "anchor-missing")
@@ -344,11 +367,13 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
             text = gauntlet_writeplan.build(**confirm_view(run, runner)).message
             sys.stdout.write(text)
             return 0
-        view = read_view(run, runner)
-        text = render_stop(**view)
+        fine = a.step == "fine-stop"
+        view = fine_view(run) if fine else read_view(run, runner)
+        text = gauntlet_fine.render_stop(**view) if fine else render_stop(**view)
         if not a.full:
-            model = page_model(**view)
-            _record_anchor(run, runner)
+            model = gauntlet_fine.page_model(**view) if fine else page_model(**view)
+            if not fine:
+                _record_anchor(run, runner)
             text = stop_page.deliver(model, text, run, full_command(__file__, a), runner=publish_runner,
                                      publisher=publisher, temp_root=temp_root, env=env)
     except Exception as failed:

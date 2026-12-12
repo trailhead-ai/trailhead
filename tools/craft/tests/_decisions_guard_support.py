@@ -142,6 +142,14 @@ TABLE: dict[str, Entry] = {
         "checks a reviewer worker's findings file and collects reports from the run directory's inputs file, "
         "which gauntlet_prepare wrote and classed above; it reads no record"
     ),
+    "gauntlet_classes.py": _not(
+        "renders class qualifiers from proposal fields and edits one criterion's bullet of a body it is handed; reads no "
+        "record and writes no Decisions text"
+    ),
+    "gauntlet_fine.py": _not(
+        "reads the whole spec body it is handed, Decisions section included, on purpose: it sends an edit in that "
+        "section back to the direction stop instead of passing it; it reads no record"
+    ),
     "gauntlet_judge.py": _not(
         "checks the judge worker's judgement file against the run directory's judge inputs, which gauntlet_findings "
         "wrote from gauntlet_prepare's inputs and classed above, and numbers its design changes; it reads no record"

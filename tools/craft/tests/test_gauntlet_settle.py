@@ -110,7 +110,7 @@ def test_a_confirmed_run_writes_exactly_the_edits_and_the_decision_the_message_s
 
     end = approve(gauntlet_world, confirm)
 
-    assert (end["action"], end["step"]) == ("end", "unbuilt")
+    assert (end["action"], end["step"]) == ("worker", "fine")
     for text in (EDIT_FIRST["before"], EDIT_FIRST["after"], EDIT_THIRD["after"], f"- **D1.** {DECISION} → AC3"):
         assert text in shown
     assert spec_now(lore)["body"] == CONFIRMED
@@ -128,7 +128,7 @@ def test_a_confirmation_at_a_stop_that_opened_with_a_notice_still_writes_what_wa
 
     end = approve(gauntlet_world, again)
 
-    assert (end["action"], end["step"]) == ("end", "unbuilt")
+    assert (end["action"], end["step"]) == ("worker", "fine")
     assert spec_now(lore)["body"] == CONFIRMED
 
 
@@ -330,7 +330,7 @@ def test_a_design_change_accepted_as_a_risk_or_disputed_writes_no_edit_and_keeps
 
     end = approve(gauntlet_world, confirm)
 
-    assert (end["action"], end["step"]) == ("end", "unbuilt")
+    assert (end["action"], end["step"]) == ("worker", "fine")
     assert spec_now(lore) == seen and updates(lore) == []
 
 

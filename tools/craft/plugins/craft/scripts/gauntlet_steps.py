@@ -48,6 +48,16 @@ is never passed on.
               failed is run again. Its outcome is that reviewer's step name (one of gauntlet_findings.REVIEWERS), or
               refused (`reason-code` no-failed-reviewer and `remedy`; the stop is asked again, saying so).
 
+    fine-inputs  once the direction is settled (written) or holds (proceeded): gauntlet_fine.prepare writes the fine worker's
+              input (`fine-inputs.json`: the spec as it reads now with the direction edits applied, the fine list's
+              findings, the criteria a class may be proposed for) from the spec and the judge's latest accepted
+              attempt. Outcomes: prepared, refused (`reason-code` and `remedy`).
+
+    sift      gauntlet_fine.sift over the `fine-draft.json` of the fine step's latest accepted attempt: it decides from
+              each drafted edit and class proposal where it goes. Outcomes: direction (something reaches the design and is
+              sent back as a design change; `returned` names the numbers), fine (`fine-set.json` is written for the fine
+              stop), refused (the draft no longer holds; `reason-code` and `remedy`).
+
 Each step's result is kept in the run directory as `<step>-result.json` (`{step, outcome, fields}`), every
 `key: value` line of the step's output grouped by key. OUTCOMES names, per step, every outcome the adapter can print;
 the step file must route each of them. An unreadable run, or a step run for another spec than the run's, is a
@@ -69,6 +79,7 @@ if str(_SCRIPT_DIR) not in sys.path:
 
 import found_work  # noqa: E402
 import gauntlet_findings  # noqa: E402
+import gauntlet_fine  # noqa: E402
 import gauntlet_judge  # noqa: E402
 import gauntlet_answer  # noqa: E402
 import gauntlet_prepare  # noqa: E402
@@ -90,6 +101,8 @@ OUTCOMES = {
     "rerun": (*gauntlet_findings.REVIEWERS, "refused"),
     "settle": ("direction", "confirm"),
     "write": ("written", "open", "stale", "refused"),
+    "fine-inputs": ("prepared", "refused"),
+    "sift": ("fine", "direction", "refused"),
 }
 REMEDIES = {
     "design-changes-open": "settle the design changes in your own words, or ask for a failed reviewer to be re-run",
@@ -197,6 +210,27 @@ def _write(run: slice_steps.Run, runner) -> str:
     return outcome
 
 
+def _fine_inputs(run: slice_steps.Run, runner) -> str:
+    found = slice_steps.latest_attempt(run, "judge")
+    if found is None:
+        outcome, fields = "refused", {"reason-code": ["judgement-missing"],
+                                      "remedy": [gauntlet_judge.REMEDIES["judgement-missing"]]}
+    else:
+        outcome, fields = gauntlet_fine.prepare(run.root, sp.read_spec(runner, run.spec, None), found[0])
+    _store(run, "fine-inputs", outcome, fields)
+    return outcome
+
+
+def _sift(run: slice_steps.Run, runner) -> str:
+    found = slice_steps.latest_attempt(run, "fine")
+    if found is None:
+        raise StepFailed("no-draft", "the run holds no accepted fine draft")
+    outcome, fields = gauntlet_fine.sift(run.root, found[0], runner=runner,
+                                         vault=sw.resolve_vault(runner, run.spec, None))
+    _store(run, "sift", outcome, fields)
+    return outcome
+
+
 def _parse(argv: list[str]):
     class _P(argparse.ArgumentParser):
         def error(self, message):
@@ -223,7 +257,9 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
         outcome = (_prepare(run, a.repo, runner, a.vault) if a.step == "prepare"
                    else _collect(run) if a.step == "collect" else _go(run) if a.step == "go"
                    else _rerun(run) if a.step == "rerun" else _settle(run) if a.step == "settle"
-                   else _write(run, runner) if a.step == "write" else _number(run))
+                   else _write(run, runner) if a.step == "write"
+                   else _fine_inputs(run, runner) if a.step == "fine-inputs"
+                   else _sift(run, runner) if a.step == "sift" else _number(run))
     except StepFailed as failed:
         print(f"{PROG}: reason: {failed}", file=sys.stderr)
         print(f"{PROG}: reason-code: {failed.code}", file=sys.stderr)

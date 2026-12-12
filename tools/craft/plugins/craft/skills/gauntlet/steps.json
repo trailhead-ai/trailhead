@@ -357,7 +357,7 @@
       "kind": "script",
       "script": "gauntlet_steps.py",
       "outcomes": {
-        "written": "unbuilt",
+        "written": "fine-inputs",
         "open": "confirm",
         "stale": "confirm",
         "refused": "confirm"
@@ -368,8 +368,64 @@
       "kind": "script",
       "script": "gauntlet_steps.py",
       "outcomes": {
-        "proceeded": "unbuilt",
+        "proceeded": "fine-inputs",
         "refused": "direction"
+      }
+    },
+    {
+      "name": "fine-inputs",
+      "kind": "script",
+      "script": "gauntlet_steps.py",
+      "outcomes": {
+        "prepared": "fine",
+        "refused": "refused"
+      }
+    },
+    {
+      "name": "fine",
+      "kind": "worker",
+      "agent": "spec-fine-drafter",
+      "procedure": [
+        "skills/gauntlet/steps/fine.md"
+      ],
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Write"
+      ],
+      "outcomes": {
+        "drafted": "sift"
+      },
+      "success": [
+        "drafted"
+      ],
+      "files": {
+        "drafted": [
+          "fine-draft.json"
+        ]
+      },
+      "file_checks": {
+        "fine-draft.json": "gauntlet_fine"
+      }
+    },
+    {
+      "name": "sift",
+      "kind": "script",
+      "script": "gauntlet_steps.py",
+      "outcomes": {
+        "fine": "fine-stop",
+        "direction": "direction",
+        "refused": "refused"
+      }
+    },
+    {
+      "name": "fine-stop",
+      "kind": "ask",
+      "render": "gauntlet_render.py",
+      "outcomes": {
+        "approve": "unbuilt",
+        "reply": "fine"
       }
     },
     {
