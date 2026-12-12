@@ -33,6 +33,7 @@ relevant") would leave every assertion below green.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -250,17 +251,49 @@ def test_resume_hands_a_gauntlet_run_to_the_skill_whose_loop_runs_the_engine(gau
     assert "next" in {sub for block in _FENCED.findall(_skill_text()) for sub, _ in _ENGINE_CALL.findall(block)}
 
 
-# -- the eval inventory names no case that drives the session flow the run replaced --------------------------------
+# -- every case the eval inventory lists still stages and measures what exists ---------------------------------------
 
-EVAL_GATE = REPO_ROOT / "plugins" / "craft" / "evals" / "eval-gate.json"
+PLUGIN_ROOT = REPO_ROOT / "plugins" / "craft"
+EVALS_DIR = PLUGIN_ROOT / "evals"
+EVAL_GATE = EVALS_DIR / "eval-gate.json"
+_PORTAGE = REPO_ROOT.parent / "portage" / "plugins" / "portage"
+if str(_PORTAGE) not in sys.path:
+    sys.path.insert(0, str(_PORTAGE))
+
+from portage.eval_gate.mapping import load_mapping  # noqa: E402
 
 
-def inventory_prompts() -> dict[str, str]:
-    """Case name -> prompt text, for every case the shipped eval-gate.json lists (read through its own directory)."""
-    names = json.loads(EVAL_GATE.read_text(encoding="utf-8"))["cases"]
-    return {name: (EVAL_GATE.parent / name / "prompt.md").read_text(encoding="utf-8") for name in names}
+LISTED = sorted(json.loads(EVAL_GATE.read_text(encoding="utf-8"))["cases"])
 
 
-def test_no_listed_eval_case_prompt_opens_the_removed_session_flow_of_the_gauntlet_skill():
-    driving = sorted(name for name, prompt in inventory_prompts().items() if "craft:gauntlet" in prompt)
-    assert not driving, f"eval-gate.json lists cases whose prompt runs the old session-run review: {driving}"
+def listed_case(name: str):
+    """The case as the loader the eval gate itself uses reads it; that loader checks each measured file and each
+    case.yaml on disk, and raises for a case it cannot."""
+    mapping = load_mapping(
+        EVAL_GATE.read_text(encoding="utf-8"), str(EVAL_GATE), plugin_root=PLUGIN_ROOT, evals_dir=EVALS_DIR
+    )
+    return mapping.cases[name]
+
+
+def _agent_files(case) -> list[str]:
+    named = [*case.measures, *([case.entry] if case.entry else []), *case.branches]
+    return sorted({p for p in named if re.fullmatch(r"agents/[^/]+\.md", p)})
+
+
+@pytest.mark.parametrize("name", LISTED)
+def test_a_listed_eval_case_stages_cleanly_and_every_agent_it_names_resolves_through_the_agent_loader(name, tmp_path):
+    case = listed_case(name)
+    case_yaml = (EVALS_DIR / name / "case.yaml").read_text(encoding="utf-8")
+    scaffold = re.search(r"^\s*scaffold_script:\s*(\S+)\s*$", case_yaml, re.MULTILINE)
+    if scaffold:
+        home = tmp_path / "home"
+        (home / "work").mkdir(parents=True)
+        gitconfig = tmp_path / "gitconfig"
+        gitconfig.write_text("[user]\n\tname = T\n\temail = t@example.com\n", encoding="utf-8")
+        staged = subprocess.run(
+            ["bash", str(EVALS_DIR / name / scaffold.group(1))], cwd=home / "work", capture_output=True, text=True,
+            env={"PATH": os.environ["PATH"], "HOME": str(home), "GIT_CONFIG_GLOBAL": str(gitconfig)},
+        )
+        assert staged.returncode == 0, f"{name} cannot stage its fixture: {staged.stderr[-400:]}"
+    for agent in _agent_files(case):
+        assert steps.agent_tools(PLUGIN_ROOT / agent), f"{name} names {agent}, which holds no tool"

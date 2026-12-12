@@ -82,8 +82,8 @@ compound, and a criterion with no "and" can still be compound.
   store's opening hours." The validation is not separately shippable from the edit it guards — one
   assertion, stated with its bar.
 
-Prefer a false positive here to a false negative. A false positive costs the operator one override
-round-trip at adjudication. A false negative reproduces the exact failure this check exists to
+Prefer a false positive here to a false negative. A false positive costs the operator one reply
+at the direction stop, where the judge step has shown it as a design change. A false negative reproduces the exact failure this check exists to
 catch: a slice ships one half, reports the criterion honestly met, and the other half never gets
 built because nothing ever named it as separate work.
 

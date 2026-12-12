@@ -26,12 +26,12 @@ shaped to avoid:
   two a naive "just run the council on the spec" version omits. If the budget ever has to shrink,
   these are the last two to go, not the first.
 - **A clean fact pass proves one thing only.** See the section above. Do not let it soften the
-  adjudication of the other seven.
+  judge step's weighing of the other seven reviewers' findings.
 - **Convergence beats confidence.** A finding two blind passes reached independently outranks a
   finding one pass asserted forcefully.
-- **The adjudicator is a reviewer, not a router.** Consolidation, spot-verification, and the single
-  recommendation built out of them are the job. Thirty findings forwarded verbatim is a failed
-  adjudication.
+- **The judge step is a reviewer, not a router.** It groups the reviewers' findings into design
+  changes, each with its reasoning, and the direction stop shows the operator those design changes.
+  Thirty findings forwarded verbatim as thirty design changes is a failed judgement.
 - **The consistency reviewer rates a compound criterion itself.** The `consistency` step hands the
   reviewer `agents/consistency-auditor.md` and `steps/review.md`; the reviewer rates each finding
   Critical, Important or Minor as that lens and procedure say, and the `judge` step turns the
