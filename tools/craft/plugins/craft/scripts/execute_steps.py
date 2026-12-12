@@ -224,7 +224,7 @@ directory is a git work tree: a run is found through `--repo`, and the records t
     close             the close gates, then the one write that sets the parent `done`: every child terminal, every Flow-out
                       item ticked, every enumerated state with a `## State` section in the `craft/design-doc` file (the
                       label fails closed), the criterion observations through observation_gate.py, and no entry still
-                      folded into the parent, and the pre-push secret scan of the commits not yet pushed (a hit or an unreadable history refuses
+                      folded into the parent, and the pre-push secret scan of the commits not yet pushed (merge commits and files marked `-diff` included; it flags an assigned literal, a known key format, a private-key block or a URL password, not a type annotation or a commit id; a hit or an unreadable history refuses
                       `secret-scan` / `secret-scan-failed`, naming files only). A failing gate is `refused` with its reason-code and a remedy naming what is
                       missing, and writes nothing. The write carries Phase 6, the run-total row and the Measurement tally
                       in its diff and the branch and phase-boundary labels; the gate job directories of the run are removed
@@ -1489,8 +1489,10 @@ END_REMEDIES = {
                         "the parent, then run execute again: it resumes at the close",
     "followups-unsettled": "settle each entry still folded into the parent (found_work.py entry), then run execute "
                            "again: it resumes at the close",
-    "secret-scan": "rotate the credential and rewrite the commits that added it, then run execute again: it resumes "
-                   "at the close",
+    "secret-scan": "the files named add a literal value assigned to a secret-named key, a known key format, a "
+                   "private-key block or a URL with a password; if it is a real credential, rotate it and rewrite "
+                   "the commits that added it, and if it is a placeholder, change it to read from the environment "
+                   "or a test fixture the scan does not match, then run execute again: it resumes at the close",
     "secret-scan-failed": "git could not list the commits the push would send, so they were not scanned; fix the "
                           "repository, then run execute again: it resumes at the close",
     "flow-out-invalid": "the flow-out worker's file is missing or malformed; run the flow-out step again",
@@ -2987,25 +2989,68 @@ def _report_lines(runner, run, name, phases, body, claim, gate_note, state_field
     return [gap_task.scrubbed(ln, 600) if ln else "" for ln in [*head, *lines, *tail]]
 
 
-def _secret_scan(target: str, branch: str) -> tuple[list[str], bool]:
-    """(the files whose added lines hold credential-shaped text, whether the scan could not run) over the commits the
-    push would send. Fail-closed: a log that errors is never a clean scan."""
-    import criterion_gate
+SCAN_KEY_ASSIGNMENT = re.compile(
+    r"(?i)(?:secret|token|passwd|password|passphrase|api[_-]?key|private[_-]?key)[A-Za-z0-9_-]{0,40}['\"]?\s*[=:]\s*"
+    r"(?:(['\"])(?=[^'\"\s]*\d|[^'\"\s]{16})[^'\"\s]{8,}\1|(?=[A-Za-z0-9_+/.=-]{20,}(?:\s|$))(?=\S*\d)\S+)")
+SCAN_KEY_FORMATS = re.compile(
+    r"\b(?:AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,}|"
+    r"glpat-[A-Za-z0-9_-]{20}|xox[baprs]-[A-Za-z0-9-]{10,}|(?:sk|rk)_live_[A-Za-z0-9]{8,}|AIza[0-9A-Za-z_-]{35}|"
+    r"sk-[A-Za-z0-9_-]{32,}|npm_[A-Za-z0-9]{36}|whsec_[A-Za-z0-9]{24,}|"
+    r"eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*)")
+SCAN_OTHER = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----|[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]+@|"
+    r"(?i:authorization['\"]?\s*[=:]\s*(?:basic|bearer)\s+[A-Za-z0-9._~+/=-]{16,})")
+SCAN_HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 
+
+def _credential_shaped(text: str) -> bool:
+    """Whether an added line carries a credential: a literal value assigned to a secret-named key, a known key
+    format, a private-key block, a URL with a password or a basic or bearer authorization header. A type annotation,
+    a commit id or the word `bearer` alone is not one."""
+    return bool(SCAN_KEY_ASSIGNMENT.search(text) or SCAN_KEY_FORMATS.search(text) or SCAN_OTHER.search(text))
+
+
+def _added_lines(diff: str):
+    """(file, text) of every line a `git log -p` output adds, read by the diff's structure: a hunk header's counts say
+    how many lines follow it, so a content line that begins `++ ` is never taken for a `+++ ` file header."""
+    lines, i, path = diff.split("\n"), 0, ""
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        if line.startswith("+++ "):
+            path = line[4:].split("\t")[0].removeprefix("b/")
+            continue
+        hunk = SCAN_HUNK.match(line)
+        if not hunk:
+            continue
+        old, new = (int(n) if n is not None else 1 for n in hunk.groups())
+        while (old > 0 or new > 0) and i < len(lines):
+            body = lines[i]
+            i += 1
+            if body.startswith("+"):
+                new -= 1
+                yield path, body[1:]
+            elif body.startswith("-"):
+                old -= 1
+            elif not body.startswith("\\"):
+                old, new = old - 1, new - 1
+
+
+def _secret_scan(target: str, branch: str) -> tuple[list[str], bool]:
+    """(the files whose added lines hold a credential, whether the scan could not run) over the commits the push
+    would send, merge commits' own changes (each against every parent) and files git is told not to diff included.
+    Fail-closed: a log that errors is never a clean scan."""
     upstream = f"refs/remotes/origin/{branch}"
     has = _git(target, ["rev-parse", "--verify", "--quiet", upstream]).returncode == 0
-    args = ["log", f"origin/{branch}..HEAD", "-p", "--no-color"] if has else \
-        ["log", "HEAD", "--not", "--remotes=origin", "-p", "--no-color"]
+    flags = ["-p", "-m", "--text", "--no-textconv", "--no-ext-diff", "--no-color", "--format="]
+    args = ["log", f"origin/{branch}..HEAD", *flags] if has else ["log", "HEAD", "--not", "--remotes=origin", *flags]
     done = _git(target, args)
     if done.returncode != 0:
         return [], True
-    files, current = [], ""
-    for line in done.stdout.splitlines():
-        if line.startswith("+++ "):
-            current = line[4:].removeprefix("b/")
-        elif line.startswith("+") and criterion_gate.scrub_credential_shaped(line[1:]) != line[1:] \
-                and current not in files:
-            files.append(current)
+    files: list[str] = []
+    for path, text in _added_lines(done.stdout):
+        if _credential_shaped(text) and path not in files:
+            files.append(path)
     return files, False
 
 

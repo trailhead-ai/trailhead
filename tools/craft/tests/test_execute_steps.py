@@ -2879,6 +2879,85 @@ def test_a_planted_secret_in_the_diff_stops_the_close_before_the_parent_goes_don
     assert status_of(lore, PLAN) == "in-progress" and not phase_lines(lore)["6"][0]
 
 
+def scan_repo(tmp_path, hermetic_git_env, files, extra_args=()):
+    """A throwaway repository with one commit of `files` ({path: text}) on top of an empty root commit; the scan's
+    `(files named, failed)` over everything it holds."""
+    repo = tmp_path / "scan-repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "work")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "root")
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "work")
+    return repo
+
+
+LITERAL = "hunter2" + "Zq81xKpLm"
+KEY_SHAPES = {
+    "assignment of a quoted literal": f'password = "{LITERAL}"\n',
+    "assignment in a config file": f"api_key: '{LITERAL}'\n",
+    "unquoted environment assignment": f"DB_TOKEN={LITERAL}{LITERAL}\n",
+    "aws access key id": "AKIA" + "ABCDEFGHIJKLMNOP" + "\n",
+    "github token": "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8" + "\n",
+    "private key block": "-----BEGIN RSA " + "PRIVATE KEY-----\n",
+    "url with a password": "u = 'https://deploy:" + LITERAL + "@host.example/x'\n",
+}
+
+
+@pytest.mark.parametrize("shape", list(KEY_SHAPES))
+def test_the_close_scan_names_the_file_that_adds_each_kind_of_credential(tmp_path, hermetic_git_env, shape):
+    repo = scan_repo(tmp_path, hermetic_git_env, {"src/a.py": "x = 1\n", "src/b.txt": KEY_SHAPES[shape]})
+
+    assert execute_steps._secret_scan(str(repo), "feature") == (["src/b.txt"], False)
+
+
+ORDINARY = {
+    "a type annotation": "def run(token: str, key: bytes) -> None:\n    pass\n",
+    "a commit sha in prose": "Reverts " + "0123456789abcdef" * 2 + "01234567 as agreed.\n",
+    "the word bearer": "The bearer of the badge signs in at the desk.\n",
+    "a variable named for a secret": "password = read_password(path)\ntoken = get_token()\n",
+    "an environment lookup": 'api_key = os.environ["API_KEY"]\n',
+}
+
+
+@pytest.mark.parametrize("what", list(ORDINARY))
+def test_the_close_scan_lets_ordinary_code_and_prose_through(tmp_path, hermetic_git_env, what):
+    repo = scan_repo(tmp_path, hermetic_git_env, {"src/a.py": ORDINARY[what]})
+
+    assert execute_steps._secret_scan(str(repo), "feature") == ([], False)
+
+
+def test_an_added_line_that_begins_with_two_pluses_is_scanned_as_content_not_taken_for_a_file_header(
+        tmp_path, hermetic_git_env):
+    repo = scan_repo(tmp_path, hermetic_git_env, {"notes.txt": f'++ password = "{LITERAL}"\n'})
+
+    assert execute_steps._secret_scan(str(repo), "feature") == (["notes.txt"], False)
+
+
+def test_a_file_the_attributes_mark_as_having_no_diff_is_still_scanned(tmp_path, hermetic_git_env):
+    repo = scan_repo(tmp_path, hermetic_git_env, {".gitattributes": "*.dat -diff\n", "blob.dat": KEY_SHAPES[
+        "assignment of a quoted literal"]})
+
+    assert execute_steps._secret_scan(str(repo), "feature") == (["blob.dat"], False)
+
+
+def test_a_credential_that_only_a_merge_commit_introduces_is_scanned(tmp_path, hermetic_git_env):
+    repo = scan_repo(tmp_path, hermetic_git_env, {"f.txt": "base\n"})
+    git(repo, "switch", "-q", "-c", "side")
+    (repo / "f.txt").write_text("side\n")
+    git(repo, "commit", "-qam", "side")
+    git(repo, "switch", "-q", "work")
+    (repo / "f.txt").write_text("main\n")
+    git(repo, "commit", "-qam", "main")
+    assert subprocess.run(["git", "merge", "side"], cwd=repo, capture_output=True).returncode != 0
+    (repo / "f.txt").write_text(KEY_SHAPES["assignment of a quoted literal"])
+    git(repo, "commit", "-qam", "merge side")
+
+    assert execute_steps._secret_scan(str(repo), "feature") == (["f.txt"], False)
+
+
 def test_a_scan_that_cannot_read_the_history_is_not_a_clean_scan(world, lore, tmp_path):
     engine = flow_world(world, lore, tmp_path)
     ref = Path(world.repo) / ".git" / "refs" / "remotes" / "origin" / PLAN
