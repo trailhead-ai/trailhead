@@ -3,7 +3,7 @@
 
     slice_create.py plan   --spec S --proposal F --dir DIR [--run RUNID] [--answer-file A [--answer-sha H]] [--vault V]
     slice_create.py create --spec S --proposal F --dir DIR --run RUNID [--answer-file A [--answer-sha H]] [--vault V]
-    slice_create.py finish --spec S --result complete|waiting|stopped [--reason-file F] [--vault V]
+    slice_create.py finish --spec S --result complete|waiting|stopped [--reason-file F] [--repo R] [--vault V]
 
 `S` is a bare spec name or `spec/<name>` (shape-checked; give a value starting with `-` as `--spec=<value>`).
 `DIR` is the run directory: `create` keeps its intent log there (`create-intent.jsonl`) and the files it hands
@@ -875,7 +875,7 @@ def plan_or_create(args, runner, apply: bool) -> Outcome:
                    [f"parent: task/{ctx.parent}"] + [f"write: {w.line()}" for w in made])
 
 
-def finish_command(args, runner) -> Outcome:
+def finish_command(args, runner, forge=None, clock=None) -> Outcome:
     name = sp.bare_spec(args.spec)
     sw.check_names(args.vault)
     reason = None
@@ -894,8 +894,8 @@ def finish_command(args, runner) -> Outcome:
     if args.result == "complete":
         with tempfile.TemporaryDirectory() as tmp:
             try:
-                state = prep._decide(
-                    runner, argparse.Namespace(spec=name, run=None, vault=read.vault, after_check=True), Path(tmp))
+                certify = argparse.Namespace(spec=name, run=None, repo=args.repo, vault=read.vault, after_check=True)
+                state = prep._decide(runner, certify, Path(tmp), forge=forge, clock=clock)
             except prep._Outcome as stop:
                 state = stop
         if state.name != "complete":
@@ -942,17 +942,18 @@ def _parse(argv: list[str]):
     f.add_argument("--spec", required=True)
     f.add_argument("--result", required=True, choices=("complete", "waiting", "stopped"))
     f.add_argument("--reason-file")
+    f.add_argument("--repo", default=".")
     f.add_argument("--vault")
     return ap.parse_args(argv)
 
 
-def main(argv: list[str], runner=None) -> int:
+def main(argv: list[str], runner=None, forge=None, clock=None) -> int:
     runner = runner or gather.lore_runner
     try:
         args = _parse(argv)
         try:
             if args.command == "finish":
-                outcome = finish_command(args, runner)
+                outcome = finish_command(args, runner, forge, clock)
             else:
                 outcome = plan_or_create(args, runner, apply=args.command == "create")
         except Refusal as r:

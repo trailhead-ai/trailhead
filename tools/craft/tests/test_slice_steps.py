@@ -763,6 +763,22 @@ def test_a_complete_spec_is_finished_without_asking_a_worker(slice_world, lore):
     assert done["action"] == "end" and done["handoff"] == f"/craft:distill spec/{SPEC}"
 
 
+def test_confirming_complete_on_a_spec_whose_slice_shipped_and_merged_sets_the_loop_label(slice_world, lore):
+    seed_spec(lore, SPEC, spec_body(ONE, ledger=[]))
+    seed_task(lore, "alpha slice", "**Value claim:** x.\n\n**Covers:** AC1\n", "done", SPEC,
+              labels=("craft/slice-parent=", f"craft/branch={BRANCH}"))
+    slice_world.stub.forge.answers[BRANCH] = [cap("merged")]
+    slice_world.open()
+    ask = slice_world.next().json
+    assert ask["step"] == "stop-result"
+
+    answer(slice_world, "confirm")
+    done = slice_world.next().json
+
+    assert (done["action"], done.get("handoff")) == ("end", f"/craft:distill spec/{SPEC}"), done
+    assert "craft/slice-loop=complete" in labels_of(lore)
+
+
 QUEUE_HEADINGS = ("waiting:", "deferred, no linked task (distill each by target):")
 
 
