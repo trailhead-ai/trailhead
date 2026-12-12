@@ -1108,12 +1108,15 @@ def _fenced(text: str) -> str:
 
 
 def _lesson_text(run: slice_steps.Run, key: str) -> str:
+    """The lesson file the claim stored under `key`, inside a fence longer than any backtick run it holds, so lesson
+    text can neither close the fence nor start a heading of the brief; `None` when there is none."""
     named = (_stored(run, "claim").get(key) or [None])[0]
     try:
         path = Path(named)
         if path.parent != run.root:
             return "None"
-        return path.read_text(encoding="utf-8", errors="replace").rstrip() or "None"
+        text = path.read_text(encoding="utf-8", errors="replace").rstrip()
+        return _fenced(text) if text else "None"
     except (TypeError, OSError):
         return "None"
 
