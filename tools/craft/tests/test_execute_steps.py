@@ -12,6 +12,7 @@ import contextlib
 import io
 import json
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -1644,31 +1645,35 @@ class Phases:
 
     def __init__(self, repo):
         self.repo, self.reports, self.effects, self.full, self.seen = repo, {}, {}, {}, []
-        self.gate_exit, self.jobs = {}, []
+        self.gate_exit, self.jobs, self.gate_unrun, self.gate_unrun_first = {}, [], 0, 0
 
     def head(self):
         return git(self.repo, "rev-parse", "HEAD")
 
     def certify(self, step, run_root):
-        """What the suite queue leaves in a gate's fresh job directory when the suite ends: the `alive` file and the
-        `exit` record. `gate_exit` overrides the record's fields; None leaves no record, as a run that skipped the
-        queue does."""
+        """What the suite queue leaves in each job directory the gate brief names when its command ends: the `alive`
+        file and the `exit` record, whose command is the one the brief put after `--`. `gate_exit` overrides the
+        record's fields; None leaves no record, as a run that skipped the queue does; `gate_unrun` leaves that many
+        of the brief's last job directories, and `gate_unrun_first` that many of its first, with no record."""
         if step not in self.GATE_STEPS or self.gate_exit is None:
             return
-        job = sorted((run_root / "gate-jobs").iterdir())[-1]
-        self.jobs.append(job.name)
-        overrides = dict(self.gate_exit)
-        as_directory = overrides.pop("directory", False)
-        head = overrides.get("head", self.head())
-        record = {"code": 0, "head": head, "clean": True, "end_head": head, "end_clean": True, "timed_out": False,
-                  **overrides}
-        (job / "alive").write_text("")
-        (job / "alive").chmod(0o600)
-        if as_directory:
-            (job / "exit").mkdir()
-            return
-        (job / "exit").write_text(json.dumps(record))
-        (job / "exit").chmod(0o600)
+        named = re.findall(r"--job (\S+) -- ([^`]+)`", (run_root / "gate-brief.md").read_text())
+        for job, command in named[self.gate_unrun_first:len(named) - self.gate_unrun]:
+            job = Path(job)
+            self.jobs.append(job.name)
+            overrides = dict(self.gate_exit)
+            as_directory = overrides.pop("directory", False)
+            head = overrides.get("head", self.head())
+            argv = ["the-suite"] if command == "<suite command>" else shlex.split(command)
+            record = {"code": 0, "head": head, "clean": True, "end_head": head, "end_clean": True, "timed_out": False,
+                      "command": argv, **overrides}
+            (job / "alive").write_text("")
+            (job / "alive").chmod(0o600)
+            if as_directory:
+                (job / "exit").mkdir()
+                continue
+            (job / "exit").write_text(json.dumps(record))
+            (job / "exit").chmod(0o600)
 
     def report(self, step):
         if step in self.reports:
@@ -1812,6 +1817,47 @@ def test_a_second_gate_is_judged_by_its_own_fresh_job_directory_and_not_by_the_f
 
     assert (action["action"], action["step"]) == ("end", "flow-out")
     assert phase_lines(lore)["1"][0] is True and engine.phases.jobs == ["01", "02"]
+
+
+SUITES = "- Full-suite command: `pytest -q`\n- Full-suite command: `ruff check .`\n"
+
+
+def test_a_gate_brief_names_one_fresh_job_directory_for_each_full_suite_command_the_instruction_file_names(
+        world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path, claude=SUITES)
+
+    drive_end(engine)
+
+    assert engine.phases.jobs == ["01", "02"]
+    assert phase_lines(lore)["1"][0] is True
+
+
+@pytest.mark.parametrize("tamper", [{"gate_unrun": 1}, {"gate_unrun_first": 1}, {"gate_exit": {"code": 1}},
+                                    {"gate_exit": {"command": ["x"]}}],
+                         ids=["last-command-with-no-record", "first-command-with-no-record", "a-failing-command",
+                              "a-record-for-another-command"])
+def test_a_gate_with_several_commands_is_stale_unless_every_commands_own_record_certifies_it(
+        world, lore, tmp_path, tamper):
+    engine = end_world(world, lore, tmp_path, claude=SUITES)
+    for key, value in tamper.items():
+        setattr(engine.phases, key, value)
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("ask", "gate-ask")
+    assert kept(engine, "gate-check-result.json")["outcome"] == "stale"
+    assert phase_lines(lore)["1"][0] is False
+
+
+def test_a_gate_record_that_ran_a_command_other_than_the_one_the_brief_named_is_stale_even_when_it_passed(
+        world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path, claude="- Full-suite command: `pytest -q`\n")
+    engine.phases.gate_exit = {"command": ["true"]}
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("ask", "gate-ask")
+    assert kept(engine, "gate-check-result.json")["outcome"] == "stale"
 
 
 def test_a_gate_whose_runner_reports_nothing_useful_is_green_when_the_queue_certified_the_current_head(

@@ -155,9 +155,12 @@ directory is a git work tree: a run is found through `--repo`, and the records t
                       through 4 is ticked) and hands to flow-out. A resumed phase 2.5 that recorded a pre-resolution commit
                       is first reset to it, when it is reachable from HEAD and at or after the last boundary and the base.
                       `refused`: tree-dirty, unsettled-commits (HEAD is not the last boundary), rollback-invalid.
-    gate-check        after the `gate` worker (PASS): the report must carry `head=<sha> clean=true` and the sha must be the
-                      current HEAD. `green` records the gated HEAD and ticks Phase 1; `stale` means it certified
-                      something else. cleanup-check is the same check after `gate-cleanup`.
+    gate-check        after the `gate` worker (PASS): the gate brief gives each full-suite command its own job directory
+                      (the commands are the `Full-suite command: <command>` lines of CLAUDE.md and AGENTS.md; with none,
+                      one job directory), and every one's queue exit record must show code 0, the current HEAD, a clean
+                      tree and, for a named command, that command. `green` records the gated HEAD and ticks Phase 1;
+                      `stale` means a record certified something else or is missing. cleanup-check is the same check
+                      after `gate-cleanup`.
     simplify-prepare  `ready` writes the simplifier's brief; `skipped` (a standalone task with no trigger: a Large change, an
                       executor dispatched more than once, or a DONE_WITH_CONCERNS report naming duplication) ticks Phase 2
                       as "skipped — single leaf, no trigger"; `overflow` after SIMPLIFY_PASSES changing passes ticks Phase 2
@@ -270,6 +273,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1651,21 +1655,48 @@ def _rollback(target: str, sha: str, boundary: str | None, base: str) -> str | N
     return "tree-dirty" if _dirty(target, untracked=True) else None
 
 
+GATE_COMMAND_LINE = re.compile(r"^[ \t]*(?:[-*][ \t]*)?full[- ]suite command[^:\n]*:[ \t]*`?([^`\n]+?)`?[ \t]*$",
+                               re.IGNORECASE | re.MULTILINE)
+GATE_INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md")
+
+
+def _gate_commands(target: str) -> list[str]:
+    """The full-suite commands the repository's agent-instruction files name, one per `Full-suite command: <command>`
+    line, in file order; empty when they name none."""
+    found: list[str] = []
+    for name in GATE_INSTRUCTION_FILES:
+        try:
+            text = (Path(target) / name).read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            continue
+        found += [c for c in GATE_COMMAND_LINE.findall(text) if c not in found]
+    return found
+
+
 def _gate_brief(run: slice_steps.Run, target: str) -> None:
     jobs = run.root / "gate-jobs"
     jobs.mkdir(exist_ok=True)
-    job = jobs / f"{len(list(jobs.iterdir())) + 1:02d}"
-    job.mkdir()
+    named = _gate_commands(target) or [None]
+    made = []
+    for command in named:
+        job = jobs / f"{len(list(jobs.iterdir())) + 1:02d}"
+        job.mkdir()
+        made.append((job, command))
+    _save(run, gate_jobs=[{"job": job.name, "command": command} for job, command in made])
+    queue = _SCRIPT_DIR / "suite_queue.py"
+    what = (["Run each of these full-suite commands exactly once, each in its own job directory, wrapped as shown:",
+             *[f"- `{queue} run --job {job} -- {command}`" for job, command in made]]
+            if named != [None] else
+            ["The project's own full test run and its lint, typecheck and CI checks, as its agent-instruction files "
+             "(CLAUDE.md and the rules it imports) name them. Run each full-suite command exactly once, wrapped as:",
+             f"`{queue} run --job {made[0][0]} -- <suite command>`"])
     parts = [
         "# Gate brief", DATA_NOTE,
-        "## What to run",
-        "The project's own full test run and its lint, typecheck and CI checks, as its agent-instruction files "
-        "(CLAUDE.md and the rules it imports) name them. Run each full-suite command exactly once, wrapped as:",
-        f"`{_SCRIPT_DIR / 'suite_queue.py'} run --job {job} -- <suite command>`",
-        f"The job directory above is fresh and empty; use it for this gate only. The Bash tool's ceiling is 600000 ms. "
-        "CRAFT_SUITE_QUEUE=off still writes the job directory's records. When the queue refuses, report ERROR with its "
-        "reason-code: the engine accepts a gate only on the queue's own exit record for this job directory, never on "
-        "an unwrapped run.",
+        "## What to run", *what,
+        "Each job directory above is fresh and empty; use each for its one command only. The Bash tool's ceiling is "
+        "600000 ms. CRAFT_SUITE_QUEUE=off still writes the job directory's records. When the queue refuses, report "
+        "ERROR with its reason-code: the engine accepts a gate only on the queue's own exit record of every job "
+        "directory above, never on an unwrapped run or another command.",
         "## Working directory", f"{target}. HEAD is {_head(target)}.",
         "## Your report",
         "Outcome PASS, FAIL or ERROR as the shared brief says. The summary carries the suite's result line, then "
@@ -1725,20 +1756,33 @@ def _tally(run: slice_steps.Run, queued: int) -> dict:
     return found
 
 
-def _gate_certificate(run: slice_steps.Run) -> str:
-    """What the suite queue itself recorded for the newest gate job directory, as its `done` line, or `none`: the
-    directory's `exit` record is read by the queue's own reader (a dead run, a regular file you own), so the gate
-    runner's words about its result are never what the engine goes on."""
+def _gate_certificate(run: slice_steps.Run, head: str) -> tuple[bool, str]:
+    """(whether every job directory of the newest gate brief is certified, what the queue recorded for them): each
+    job's `exit` record is read by the queue's own reader (a dead run, a regular file you own) and must show a passing
+    run of `head` on a clean tree, of the command the brief named for it when it named one; the gate runner's words
+    about its result are never what the engine goes on."""
     import suite_queue
 
-    jobs = sorted(p for p in (run.root / "gate-jobs").glob("*") if p.is_dir())
+    jobs = _state(run).get("gate_jobs") or []
     if not jobs:
-        return "none"
-    try:
-        state = suite_queue._state(jobs[-1])
-    except suite_queue.Refusal:
-        return "none"
-    return state[0] if state else "none"
+        return False, "none"
+    ok, seen = True, []
+    for entry in jobs:
+        job = run.root / "gate-jobs" / entry["job"]
+        try:
+            state = suite_queue._state(job)
+            record = suite_queue.trusted_record(job)
+        except suite_queue.Refusal:
+            state, record = None, None
+        line = state[0] if state else "none"
+        try:
+            wanted = None if entry["command"] is None else shlex.split(entry["command"])
+        except ValueError:
+            wanted = []
+        ran = wanted is None or (record or {}).get("command") == wanted
+        ok = ok and line == f"done 0 head={head} clean=true" and ran
+        seen.append(line if ran else f"{line} (a different command ran)")
+    return ok, "; ".join(seen)
 
 
 def _gate_check(runner, run: slice_steps.Run, name: str, worker: str) -> tuple[str, dict]:
@@ -1747,12 +1791,12 @@ def _gate_check(runner, run: slice_steps.Run, name: str, worker: str) -> tuple[s
     head = _head(target)
     queued = GATE_QUEUED.search(_summary(folder))
     tally = _tally(run, int(queued.group(1)) if queued else 0)
-    certificate = _gate_certificate(run)
-    if certificate != f"done 0 head={head} clean=true":
+    certified, certificate = _gate_certificate(run, head)
+    if not certified:
         return "stale", {"head": [head], "reported": [certificate],
-                         "remedy": ["the suite queue's exit record for the gate does not show a passing run of the "
-                                    "current HEAD on a clean tree; run the gate again with a fresh job directory, "
-                                    "wrapped as the gate brief says"]}
+                         "remedy": ["the suite queue's exit records for the gate do not all show a passing run of the "
+                                    "named command on the current HEAD and a clean tree; run the gate again with "
+                                    "fresh job directories, wrapped as the gate brief says"]}
     _save(run, gated_head=head)
     if worker == "gate-fix":
         refused = _tick(runner, name, lambda read: read.body, boundary=head)

@@ -183,6 +183,39 @@ def test_wait_reports_head_and_cleanliness_of_the_repo_the_suite_ran_in(tmp_path
     assert w.stdout.strip() == f"done 0 head={_git(repo, 'rev-parse', 'HEAD')} clean={expected_clean}"
 
 
+def test_the_exit_record_names_the_command_the_run_executed(tmp_path, env):
+    job = _job(tmp_path, "j")
+    command = [sys.executable, "-c", "print('ran')"]
+
+    _run(job, command, env)
+
+    assert json.loads((job / "exit").read_text())["command"] == command
+
+
+def test_a_finished_runs_record_is_readable_by_a_caller_and_a_job_that_never_ran_has_none(tmp_path, env):
+    ran, never = _job(tmp_path, "ran"), _job(tmp_path, "never")
+    command = [sys.executable, "-c", "pass"]
+    _run(ran, command, env)
+    queue = _load_module()
+
+    assert queue.trusted_record(ran)["command"] == command
+    assert queue.trusted_record(never) is None
+
+
+def test_a_record_is_not_trusted_while_the_run_that_would_write_it_is_alive(tmp_path):
+    job = _dead_run_with_exit(tmp_path, GREEN_EXIT)
+    queue = _load_module()
+    holder = os.open(job / "alive", os.O_RDWR)
+    fcntl.flock(holder, fcntl.LOCK_EX)
+    try:
+        alive = queue.trusted_record(job)
+    finally:
+        os.close(holder)
+
+    assert alive is None
+    assert queue.trusted_record(job)["code"] == 0
+
+
 def test_commit_made_mid_run_shows_as_different_start_and_end_head(tmp_path, env, repo):
     job = _job(tmp_path, "j")
     start = _git(repo, "rev-parse", "HEAD")
