@@ -2209,11 +2209,11 @@ def _security_prepare(runner, run: slice_steps.Run, name: str) -> tuple[str, dic
 
 def _round_settle(runner, run: slice_steps.Run, name: str, note: str) -> tuple[str, dict]:
     head = _head(_target(run))
-    fired = bool(_state(run).get("security_fired"))
+    ran = _state(run).get("audits") or []
 
     def edit(read):
         body = _set_phase(read.body, "3", True, note)
-        return _set_phase(body, "4", True, f"{'audited' if fired else 'not triggered'}; {note}")
+        return _set_phase(body, "4", True, f"{'audited in the ' + ' and the '.join(ran) if ran else 'no audit ran'}; {note}")
     refused = _tick(runner, name, edit, boundary=head)
     tally = json.loads((run.root / GATE_TALLY).read_text()) if (run.root / GATE_TALLY).exists() else {}
     return refused or ("settled", {"head": [head], "gates": [str(tally.get("gates", 0))],
@@ -2326,6 +2326,9 @@ def _round_check(runner, run: slice_steps.Run, name: str, rechecked: bool = Fals
     if reported["security"]:
         folders["security"], audit = _attempt(run, sstep, ("CLEAR", "FINDINGS"))
     folder = folders.get("correctness") or folders["security"]
+    ran = [*([] if not rechecked else st.get("audits") or []), *(["re-review" if rechecked else "first round"]
+                                                                if reported["security"] else [])]
+    _save(run, audits=ran)
     if verdict == "SHIP" and audit in ("CLEAR", "not-run"):
         return _round_settle(runner, run, name, "SHIP after one fix round" if rechecked else "SHIP")
     if rechecked:

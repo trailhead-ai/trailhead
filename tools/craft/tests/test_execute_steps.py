@@ -2280,6 +2280,51 @@ def test_a_security_or_important_finding_recommended_away_asks_even_beside_a_fin
     assert not phase_lines(lore)["3"][0]
 
 
+def test_the_phase_four_note_names_the_first_round_audit_when_only_it_ran(world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path)
+
+    drive_end(engine)
+
+    note = phase_lines(lore)["4"][1]
+    assert "first round" in note and "re-review" not in note
+
+
+def test_the_phase_four_note_names_no_audit_when_the_run_state_says_none_was_dispatched(world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path)
+    drive_end(engine, until="correctness")
+    state = engine.run_root() / "end-state.json"
+    state.write_text(json.dumps({**json.loads(state.read_text()), "security_fired": False}))
+
+    drive_end(engine)
+
+    assert "security" not in engine.phases.seen
+    note = phase_lines(lore)["4"][1]
+    assert "no audit ran" in note and "first round" not in note
+
+
+def test_the_phase_four_note_names_the_first_round_and_the_re_review_audits_when_both_ran(world, lore, tmp_path):
+    engine = finding_world(world, lore, tmp_path)
+    reviewed(engine, "correctness", "FIX_FIRST", finding())
+
+    drive_end(engine)
+
+    assert "recheck-security" in engine.phases.seen
+    note = phase_lines(lore)["4"][1]
+    assert "first round" in note and "re-review" in note
+
+
+def test_the_phase_four_note_after_the_operator_accepts_names_only_the_audit_that_ran(world, lore, tmp_path):
+    engine = finding_world(world, lore, tmp_path)
+    reviewed(engine, "correctness", "FIX_FIRST", STANDING_BESIDE_FOLDED[0])
+    assert drive_end(engine)["step"] == "round-ask"
+    answer_confirm(engine, tmp_path)
+
+    drive_end(engine)
+
+    note = phase_lines(lore)["4"][1]
+    assert "first round" in note and "re-review" not in note
+
+
 def test_a_documentation_only_change_is_audited_in_the_first_round_and_again_in_the_re_review(
         world, lore, tmp_path):
     engine = finding_world(world, lore, tmp_path, work=(("docs/readme.txt", "plain words\n"),))
