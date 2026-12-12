@@ -213,6 +213,29 @@ def _short_home(base=None):
     pytest.fail(f"no unused throwaway home under {base}")
 
 
+def _command_line(pid):
+    try:
+        return Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
+    except OSError:
+        pass
+    import ctypes
+    import ctypes.util
+
+    libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
+    mib = (ctypes.c_int * 3)(1, 49, pid)  # CTL_KERN, KERN_PROCARGS2: ps is not runnable in the sandbox
+    size = ctypes.c_size_t(0)
+    if libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0):
+        return ""
+    buf = ctypes.create_string_buffer(size.value)
+    if libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0):
+        return ""
+    return buf.raw[:size.value].replace(b"\0", b" ").decode(errors="replace")
+
+
+def _own_live_runners(ws):
+    return [pid for pid in ws.runner_pids() if str(ws.stub) in _command_line(pid)]
+
+
 def _reap(ws):
     groups = []
     if ws.eval_root.exists():
@@ -226,7 +249,8 @@ def _reap(ws):
             os.killpg(pgid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
-    runners = ws.runner_pids()
+    ws.disown()
+    runners = _own_live_runners(ws)
     for pgid in runners:
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(pgid, signal.SIGKILL)
@@ -356,7 +380,7 @@ def _kill_runners_afterwards(ws):
     try:
         yield
     finally:
-        for pid in ws.runner_pids():
+        for pid in _own_live_runners(ws):
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(pid, signal.SIGKILL)
 
@@ -389,6 +413,17 @@ class TestRunnerReaping:
         finally:
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(pids[0], signal.SIGKILL)
+
+    def test_leaving_the_workspace_spares_a_live_unrelated_group_leader_whose_pid_a_dead_runner_left_behind(
+            self, tmp_path, monkeypatch, capsys):
+        stranger = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        try:
+            with _workspace(tmp_path, monkeypatch, capsys) as w:
+                (w.ctl / "case-started-c1").write_text(f"{stranger.pid}\n")
+            assert stranger.poll() is None
+        finally:
+            stranger.kill()
+            stranger.wait()
 
     def test_a_held_runner_exits_by_itself_when_its_owner_dies_without_teardown(
             self, ws):
