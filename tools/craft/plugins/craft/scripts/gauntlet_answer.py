@@ -71,11 +71,19 @@ class _Bad(Exception):
         self.code = code
 
 
+def _said(text: str, words: str) -> bool:
+    """Whether `text` is in `words` and starts and ends on a word boundary there, so a fragment of a longer word
+    (`agree` out of `disagree`) is not a quote."""
+    head = r"(?<!\w)" if re.match(r"\w", text) else ""
+    tail = r"(?!\w)" if re.search(r"\w\Z", text) else ""
+    return re.search(head + re.escape(text) + tail, words) is not None
+
+
 def _quote(entry: dict, key: str, words: str, number) -> str | None:
     text = entry.get(key)
     if text is None:
         return None
-    if not isinstance(text, str) or not text.strip() or len(text) > QUOTE_LIMIT or text not in words:
+    if not isinstance(text, str) or not text.strip() or len(text) > QUOTE_LIMIT or not _said(text, words):
         raise _Bad("quote-not-in-words", f"the {key} given for design change {number} is not words the operator "
                                          f"said, exactly")
     return text

@@ -89,6 +89,18 @@ TWO = [one(1), one(2)]
 
 
 @pytest.mark.parametrize("entry", [
+    {"change": 1, "settlement": "dispute", "reason": "agree"},
+    {"change": 1, "settlement": "accept-risk", "reason": "I disagr"},
+    {"change": 1, "settlement": "own-words", "decision": "ree with"},
+], ids=["tail of a word", "head of a word", "inside two words"])
+def test_a_quote_that_starts_or_ends_inside_a_word_of_the_operators_words_is_refused(tmp_path, entry):
+    root, outcome, fields = run_over(tmp_path, TWO, "I disagree with this one.", reading(entry))
+
+    assert (outcome, fields["reason-code"]) == ("refused", ["quote-not-in-words"])
+    assert not (root / gw.SETTLEMENTS_FILE).exists()
+
+
+@pytest.mark.parametrize("entry", [
     {"change": 1, "settlement": "dispute", "reason": "because retries never help"},
     {"change": 1, "settlement": "accept-risk", "reason": "we will live with it"},
     {"change": 1, "settlement": "own-words", "decision": "stop after nine tries"},
@@ -715,3 +727,12 @@ def test_an_accepted_edit_inside_a_section_a_script_owns_is_not_applied_and_noth
     result = plan([revisiting(1, [owned])], {1: RECOMMEND}, body=body)
 
     assert result.unapplied == (1,) and (result.body, result.confirmable) == (None, False)
+
+
+def test_control_and_format_characters_in_the_operators_decision_are_dropped_before_it_is_written():
+    words = "Keep\u202e it\u200b as\x07 it is"
+
+    result = plan([one(1)], {1: {"settlement": "own-words", "decision": words}})
+
+    added = decisions_gate.parse_decisions(result.body)[-1]
+    assert added.wording == "Keep it as it is"

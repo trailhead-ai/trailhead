@@ -107,7 +107,8 @@ def _unsafe(text: str) -> bool:
 
 
 def _wording(words: str) -> str:
-    return " ".join(_redact(words).replace(_ARROW, "->").split())
+    kept = "".join(c for c in _redact(words) if c.isspace() or unicodedata.category(c) not in ("Cc", "Cf"))
+    return " ".join(kept.replace(_ARROW, "->").split())
 
 
 def _decision_words(change: dict, settlement: dict) -> str:
