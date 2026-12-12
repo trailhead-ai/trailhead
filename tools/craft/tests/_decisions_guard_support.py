@@ -138,6 +138,10 @@ TABLE: dict[str, Entry] = {
         "reads the whole spec body, Decisions section included, into the reviewers' inputs file on purpose and runs "
         "decisions_gate over it, so a changed section is meant to change what it writes"
     ),
+    "gauntlet_findings.py": _not(
+        "checks a reviewer worker's findings file and collects reports from the run directory's inputs file, "
+        "which gauntlet_prepare wrote and classed above; it reads no record"
+    ),
     "gauntlet_steps.py": _not(
         "runs the gauntlet step file's script steps; the spec reaches it through gauntlet_prepare, classed above"
     ),

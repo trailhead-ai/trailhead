@@ -14,6 +14,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from _lore_runner import LoreRunner
@@ -25,6 +26,7 @@ from test_spec_parts import seed_spec, spec_body
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
+import gauntlet_findings  # noqa: E402
 import gauntlet_prepare  # noqa: E402
 import gauntlet_steps  # noqa: E402
 import run_dir  # noqa: E402
@@ -93,24 +95,63 @@ def open_run(world, spec=SPEC) -> str:
     return world.run
 
 
-def walk(world, spec=SPEC, reports=None, limit=30) -> tuple[dict, list[str]]:
+REVIEWERS = list(gauntlet_findings.REVIEWERS)
+
+
+def reviewed(reviewer, findings=None, expect="valid"):
+    """A stub reviewer report: the outcome, the files it leaves, and the verdict the engine should give it."""
+    found = [{"id": "F1", "source": reviewer, "severity": "Important", "text": f"{reviewer} found a gap"}]
+    doc = {"reviewer": reviewer, "findings": found if findings is None else findings, "confidence": "high: read it"}
+    return ("reviewed", {"findings.json": doc}, expect)
+
+
+STUB_REPORTS = {name: reviewed(name) for name in REVIEWERS}
+FAILS = ("reviewed", {}, "failed")  # a report that names no findings file: the engine refuses it every time
+
+
+def failing(*names):
+    return {**STUB_REPORTS, **{name: FAILS for name in names}}
+
+
+def walk(world, spec=SPEC, reports=None, limit=80) -> tuple[dict, list[str]]:
     """Open a gauntlet run for `spec` and drive it to its end: (the end action, the steps the log shows entered, in order).
-    A worker step is answered from `reports`, step name -> (outcome, files); a step with no report fails the walk."""
-    reports = reports or {}
+    A worker step is answered from `reports` (default: every reviewer reports), step name -> (outcome, files[, the
+    verdict the engine should give, default valid]); a step with no report fails the walk."""
+    reports = STUB_REPORTS if reports is None else reports
     open_run(world, spec)
-    seen: list[str] = []
     for _ in range(limit):
         action = world.next().json
         if action["action"] == "end":
             return action, [e["step"] for e in world.log("step-entered")]
-        seen.append(action["step"])
         assert action["action"] == "worker" and action["step"] in reports, f"the walk stopped at {action}"
-        outcome, files = reports[action["step"]]
+        outcome, files, *expect = reports[action["step"]]
         for name, doc in files.items():
             (Path(action["inputs"]["attempt_dir"]) / name).write_text(json.dumps(doc))
-        world.put_report(action, outcome=outcome, files=list(files))
-        assert world.returned().json["verdict"] == "valid"
+        if expect == ["failed"]:
+            body = {"outcome": outcome, "summary": "Did it.", "decision": None, "files": list(files), "evidence": []}
+            Path(action["inputs"]["report_file"]).write_text(json.dumps(body), encoding="utf-8")
+        else:
+            world.put_report(action, outcome=outcome, files=list(files))
+        assert world.returned().json["verdict"] == (expect or ["valid"])[0]
     raise AssertionError("the walk did not reach an end")
+
+
+@pytest.fixture
+def collected(monkeypatch):
+    """What each collect step returned and the judge inputs file's text as it stood then (a closed run's directory is
+    removed)."""
+    seen: list[SimpleNamespace] = []
+    real = gauntlet_findings.collect
+
+    def collect(run_dir, accepted):
+        outcome, fields = real(run_dir, accepted)
+        path = run_dir / gauntlet_findings.JUDGE_INPUTS_FILE
+        seen.append(SimpleNamespace(outcome=outcome, fields=fields,
+                                    judge=json.loads(path.read_text(encoding="utf-8")) if path.exists() else None))
+        return outcome, fields
+
+    monkeypatch.setattr(gauntlet_findings, "collect", collect)
+    return seen
 
 
 def load(doc=None, tmp_path=None):
@@ -138,7 +179,8 @@ def test_the_shipped_gauntlet_step_file_loads_and_routes_every_outcome_the_adapt
 def test_a_step_file_missing_an_outcome_the_adapter_prints_is_refused_by_the_loader(tmp_path):
     doc = json.loads(STEP_FILE.read_text())
     prepare = next(s for s in doc["steps"] if s["name"] == "prepare")
-    del prepare["outcomes"]["refused"]
+    collect = next(s for s in doc["steps"] if s["name"] == "collect")
+    del prepare["outcomes"]["refused"], collect["outcomes"]["refused"]
 
     with pytest.raises(steps.StepFileError) as refused:
         load(doc, tmp_path)
@@ -165,7 +207,7 @@ def test_a_prepared_spec_reaches_an_end_step_after_the_run_opens_at_prepare(gaun
     end, seen = walk(gauntlet_world)
 
     assert end["closed"] is True
-    assert seen == ["prepare", "unbuilt"]
+    assert seen == ["prepare", *REVIEWERS, "collect", "unbuilt"]
     assert json.loads(inputs_written[0])["spec"] == SPEC
     assert "reason-code" not in end["message"]
 
@@ -201,3 +243,95 @@ def test_a_script_step_run_for_another_spec_than_the_runs_is_refused(gauntlet_wo
 
     assert code == 2
     assert "reason-code: spec-mismatch" in capsys.readouterr().err
+
+
+# -- the reviewer steps ------------------------------------------------------------------------------------------
+
+
+def reviewer_steps():
+    loaded = load()
+    return [loaded[name] for name in REVIEWERS]
+
+
+def test_each_reviewer_is_its_own_single_worker_step_holding_neither_a_shell_nor_the_agent_tool():
+    loaded = load()
+
+    for step in reviewer_steps():
+        assert step["kind"] == "worker" and step["branches"] is None, step["name"]
+        assert step["tools"] and not {"Bash", "Agent"} & set(step["tools"]), step["name"]
+    assert not any(s["branches"] for s in loaded.values())
+
+
+def test_the_reviewers_are_chained_so_each_routes_to_the_next_on_success_and_on_failure():
+    loaded = load()
+    order = ["prepare", *REVIEWERS, "collect"]
+
+    for here, after in zip(order[1:-1], order[2:]):
+        assert loaded[here]["outcomes"] == {"reviewed": after}, here
+        assert loaded[here]["on_failure"] == after, here
+    assert loaded["prepare"]["outcomes"]["prepared"] == REVIEWERS[0]
+    assert loaded["collect"]["outcomes"] == {"collected": "unbuilt", "refused": "refused"}
+
+
+@pytest.mark.parametrize("failed", [[], ["attacker"], REVIEWERS[::2]], ids=["none", "attacker", "every-other"])
+def test_a_reviewer_that_fails_its_retries_is_named_by_collect_and_the_later_reviewers_still_run(
+    gauntlet_world, lore, collected, failed
+):
+    seed_spec(lore, SPEC, spec_body() + NO_DECISIONS, status="draft")
+
+    end, seen = walk(gauntlet_world, reports=failing(*failed))
+
+    assert seen == ["prepare", *REVIEWERS, "collect", "unbuilt"]
+    assert end["closed"] is True
+    assert collected[0].fields["failed"] == failed
+    assert collected[0].judge["failed"] == failed
+    assert [r["reviewer"] for r in collected[0].judge["reports"]] == [n for n in REVIEWERS if n not in failed]
+
+
+def test_a_review_where_every_reviewer_failed_refuses_collect_and_writes_no_judge_inputs(gauntlet_world, lore, collected):
+    seed_spec(lore, SPEC, spec_body() + NO_DECISIONS, status="draft")
+
+    end, seen = walk(gauntlet_world, reports=failing(*REVIEWERS))
+
+    assert (seen, end["step"]) == (["prepare", *REVIEWERS, "collect", "refused"], "refused")
+    assert "reason-code: no-reviewer-reported" in end["message"]
+    assert collected[0].judge is None
+
+
+def test_the_judge_inputs_carry_the_spec_the_gate_lines_and_the_maturity_block_the_prepare_step_wrote(
+    gauntlet_world, lore, inputs_written, collected
+):
+    seed_spec(lore, SPEC, spec_body() + NO_DECISIONS, status="draft")
+
+    walk(gauntlet_world)
+
+    prepared, judge = json.loads(inputs_written[0]), collected[0].judge
+    assert set(judge) == set(gauntlet_findings.JUDGE_KEYS)
+    assert (judge["spec"], judge["body"], judge["maturity"]) == (prepared["spec"], prepared["body"], prepared["maturity"])
+    assert judge["gate_lines"] == prepared["ready_lines"] + prepared["decision_lines"]
+
+
+BAD_REPORTS = {
+    "an-unknown-key": (lambda d: d.update(extra="x"), "bad-keys"),
+    "a-finding-with-no-source": (lambda d: d["findings"][0].pop("source"), "no-source"),
+    "a-finding-with-no-text": (lambda d: d["findings"][0].pop("text"), "no-text"),
+    "a-security-finding-from-the-wrong-lens": (
+        lambda d: (d.update(reviewer="builder"), d["findings"][0].update(source="builder", security=True)),
+        "security-not-attacker"),
+}
+
+
+@pytest.mark.parametrize("break_it, code", BAD_REPORTS.values(), ids=BAD_REPORTS)
+def test_a_findings_file_that_fails_the_check_is_refused_by_the_engine_and_the_worker_is_retried(
+    gauntlet_world, lore, collected, break_it, code
+):
+    seed_spec(lore, SPEC, spec_body() + NO_DECISIONS, status="draft")
+    _, files, _ = reviewed("attacker")
+    break_it(files["findings.json"])
+
+    walk(gauntlet_world, reports={**STUB_REPORTS, "attacker": ("reviewed", files, "failed")})
+
+    verdicts = [e for e in gauntlet_world.log("attempt-verdict") if e["step"] == "attacker"]
+    assert {(v["data"]["verdict"], v["data"]["reason"]) for v in verdicts} == {("failed", code)}
+    assert {1, 2} <= {v["attempt"] for v in verdicts}
+    assert "attacker" in collected[0].fields["failed"]

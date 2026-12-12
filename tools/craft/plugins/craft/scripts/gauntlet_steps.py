@@ -14,6 +14,11 @@ is never passed on.
               for the reviewers. Outcomes: prepared, refused. A refusal's stored result holds `reason-code`,
               `changed` (the gate's detail, when it gave one) and `remedy`, which the engine's end message shows.
 
+    collect   reads the `findings.json` of each reviewer step's latest accepted attempt (found through the run's log,
+              never a path a worker names) and runs gauntlet_findings.py's collect: it writes the judge inputs
+              (`judge-inputs.json`) and names the reviewers that reported and those that failed. Outcomes:
+              collected, refused (no reviewer reported, or the inputs file is gone; `reason-code` and `remedy`).
+
 Each step's result is kept in the run directory as `<step>-result.json` (`{step, outcome, fields}`), every
 `key: value` line of the step's output grouped by key. OUTCOMES names, per step, every outcome the adapter can print;
 the step file must route each of them. An unreadable run, or a step run for another spec than the run's, is a
@@ -33,6 +38,7 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 import found_work  # noqa: E402
+import gauntlet_findings  # noqa: E402
 import gauntlet_prepare  # noqa: E402
 import run_dir  # noqa: E402
 import slice_steps  # noqa: E402
@@ -42,6 +48,7 @@ from slice_steps import StepFailed  # noqa: E402
 PROG = "gauntlet_steps.py"
 OUTCOMES = {
     "prepare": ("prepared", "refused"),
+    "collect": ("collected", "refused"),
 }
 _OUTCOME_OF = {"inputs": "prepared", "refused": "refused"}
 
@@ -62,6 +69,21 @@ def _prepare(run: slice_steps.Run, repo: str, runner, vault) -> str:
     if outcome == "refused":
         fields["changed"] = fields.pop("detail", [])
     _store(run, "prepare", outcome, fields)
+    return outcome
+
+
+def _accepted(run: slice_steps.Run) -> dict[str, Path]:
+    accepted = {}
+    for name in gauntlet_findings.REVIEWERS:
+        found = slice_steps.latest_attempt(run, name)
+        if found is not None:
+            accepted[name] = found[0]
+    return accepted
+
+
+def _collect(run: slice_steps.Run) -> str:
+    outcome, fields = gauntlet_findings.collect(run.root, _accepted(run))
+    _store(run, "collect", outcome, fields)
     return outcome
 
 
@@ -88,7 +110,7 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
                                    hostname=hostname)
         if run.spec != a.spec.removeprefix("spec/"):
             raise StepFailed("spec-mismatch", "the run was opened for a different spec")
-        outcome = _prepare(run, a.repo, runner, a.vault)
+        outcome = _prepare(run, a.repo, runner, a.vault) if a.step == "prepare" else _collect(run)
     except StepFailed as failed:
         print(f"{PROG}: reason: {failed}", file=sys.stderr)
         print(f"{PROG}: reason-code: {failed.code}", file=sys.stderr)
