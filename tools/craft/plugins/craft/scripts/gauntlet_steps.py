@@ -34,6 +34,16 @@ is never passed on.
               reading is stored, or the stop the words answered (`direction` or `confirm`) when the reading was a
               question or was refused (`reason-code` and `remedy`; that stop's notice says so, a question gives none).
 
+    write     the operator's confirmation at the confirm stop: gauntlet_settle.write builds the write from the stored
+              settlements, the judgement's edits and the spec (the same function that built the confirm message), checks
+              it against the message the log shows was displayed and writes it in one revision-checked write, recorded in
+              the run's write ledger. Outcomes: written (`revision`), open (a design change is open or needs a reason;
+              the confirm stop is asked again), stale (the spec or an edit no longer matches what was shown; the confirm
+              stop is asked again) and refused (what the run holds differs from what was shown, or an edit would leave
+              a decision landing pointing at nothing; the confirm stop is asked again showing what the run holds now). Every refusal carries `reason-code`, `remedy` and,
+              for the design changes it names, `changed`. A write lore rejects fails the step (`spec-write-failed`, exit
+              2) with nothing written and no retry; running the step again resumes through the ledger.
+
     rerun     the operator's re-run answer at the direction stop: the first reviewer the latest collect named as
               failed is run again. Its outcome is that reviewer's step name (one of gauntlet_findings.REVIEWERS), or
               refused (`reason-code` no-failed-reviewer and `remedy`; the stop is asked again, saying so).
@@ -51,6 +61,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
@@ -62,10 +73,12 @@ import gauntlet_judge  # noqa: E402
 import gauntlet_answer  # noqa: E402
 import gauntlet_prepare  # noqa: E402
 import gauntlet_render  # noqa: E402
+import gauntlet_settle  # noqa: E402
 import run_dir  # noqa: E402
 import slice_steps  # noqa: E402
 import plan_steps  # noqa: E402
 import spec_parts as sp  # noqa: E402
+import spec_write as sw  # noqa: E402
 from slice_steps import StepFailed  # noqa: E402
 
 PROG = "gauntlet_steps.py"
@@ -76,6 +89,7 @@ OUTCOMES = {
     "go": ("proceeded", "refused"),
     "rerun": (*gauntlet_findings.REVIEWERS, "refused"),
     "settle": ("direction", "confirm"),
+    "write": ("written", "open", "stale", "refused"),
 }
 REMEDIES = {
     "design-changes-open": "settle the design changes in your own words, or ask for a failed reviewer to be re-run",
@@ -163,6 +177,26 @@ def _settle(run: slice_steps.Run) -> str:
     return routed
 
 
+def _shown_confirm(run: slice_steps.Run) -> str:
+    """The message the latest confirm stop displayed, read through the log (it must still hash to what the log
+    recorded)."""
+    asks = [e for e in run.state.events if slice_steps._kind(e) == "ask" and e["step"] == "confirm"]
+    if not asks:
+        raise StepFailed("no-confirm-stop", "the log shows no confirm stop to write from")
+    path = plan_steps._stored_file(run, max(asks, key=lambda e: e["seq"]), "messagepath", "messagesha",
+                                   run_dir.STEPS_DIR)
+    return run_dir.read_regular_text(path)
+
+
+def _write(run: slice_steps.Run, runner) -> str:
+    unnoticed = slice_steps.Run(run.root, SimpleNamespace(events=[], opened=run.state.opened), run.runid)
+    outcome, fields = gauntlet_settle.write(
+        run.root, view=gauntlet_render.confirm_view(unnoticed, runner), shown=_shown_confirm(run),
+        vault=sw.resolve_vault(runner, run.spec, None), runner=runner)
+    _store(run, "write", outcome, fields)
+    return outcome
+
+
 def _parse(argv: list[str]):
     class _P(argparse.ArgumentParser):
         def error(self, message):
@@ -189,7 +223,7 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
         outcome = (_prepare(run, a.repo, runner, a.vault) if a.step == "prepare"
                    else _collect(run) if a.step == "collect" else _go(run) if a.step == "go"
                    else _rerun(run) if a.step == "rerun" else _settle(run) if a.step == "settle"
-                   else _number(run))
+                   else _write(run, runner) if a.step == "write" else _number(run))
     except StepFailed as failed:
         print(f"{PROG}: reason: {failed}", file=sys.stderr)
         print(f"{PROG}: reason-code: {failed.code}", file=sys.stderr)

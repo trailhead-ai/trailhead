@@ -348,8 +348,19 @@
       "kind": "ask",
       "render": "gauntlet_render.py",
       "outcomes": {
-        "approve": "unbuilt",
+        "approve": "write",
         "reply": "read"
+      }
+    },
+    {
+      "name": "write",
+      "kind": "script",
+      "script": "gauntlet_steps.py",
+      "outcomes": {
+        "written": "unbuilt",
+        "open": "confirm",
+        "stale": "confirm",
+        "refused": "confirm"
       }
     },
     {

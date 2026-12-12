@@ -266,7 +266,7 @@ def test_a_prepared_spec_reaches_an_end_step_after_the_run_opens_at_prepare(gaun
 
     assert end["closed"] is True
     assert seen == ["prepare", *REVIEWERS, "collect", "judge", "number", "direction", "read", "settle", "confirm",
-                    "unbuilt"]
+                    "write", "unbuilt"]
     assert json.loads(inputs_written[0])["spec"] == SPEC
     assert "reason-code" not in end["message"]
 
@@ -341,7 +341,7 @@ def test_a_reviewer_that_fails_its_retries_is_named_by_collect_and_the_later_rev
     end, seen = walk(gauntlet_world, reports=failing(*failed))
 
     assert seen == ["prepare", *REVIEWERS, "collect", "judge", "number", "direction", "read", "settle", "confirm",
-                    "unbuilt"]
+                    "write", "unbuilt"]
     assert end["closed"] is True
     assert collected[0].fields["failed"] == failed
     assert collected[0].judge["failed"] == failed

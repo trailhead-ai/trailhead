@@ -20,6 +20,8 @@ _SCRIPTS = Path(__file__).resolve().parents[1] / "plugins" / "craft" / "scripts"
 if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
 
+import gauntlet_settle  # noqa: E402
+import gauntlet_writeplan as gw  # noqa: E402
 import spec_parts as sp  # noqa: E402
 
 CRITERIA = {
@@ -129,6 +131,29 @@ def test_section_prints_the_named_section_alone(lore, capsys):
     seed_spec(lore, "the-spec", spec_body(questions="Is it fast?", gauntlet="long gauntlet text"))
     rc, out, err = run(lore, capsys, "section", "--spec", "the-spec", "--name", "Open Questions")
     assert (rc, out) == (0, "## Open Questions\n\nIs it fast?\n"), err
+
+
+def test_section_prints_the_decisions_list_a_confirmed_write_left_with_the_operators_decision_added(
+    lore, capsys, tmp_path
+):
+    body = spec_body(questions="Is it fast?") + "\n## Decisions\n\n- **D1.** Keep the gate as it is -> AC1\n"
+    seed_spec(lore, "the-spec", body, status="draft")
+    read = sp.read_spec(lore, "the-spec")
+    change = {"number": 1, "heading": "Decide the retry", "kind": "decides", "does": "d", "why": "w",
+              "recommendation": "r", "reason": "x", "options": [], "findings": [],
+              "edits": [{"before": "Third thing works.", "after": "Third thing works, and says why it failed."}]}
+    view = dict(title="The spec", spec="the-spec", changes=[change],
+                settlements={1: {"settlement": "own-words", "decision": "Say why a third attempt failed"}},
+                body=read.body, revision=read.revision, recorded=read.revision, notice=())
+
+    outcome, _ = gauntlet_settle.write(tmp_path, view=view, vault=read.vault, shown=gw.build(**view).message,
+                                       runner=lore)
+
+    assert outcome == "written"
+    rc, out, err = run(lore, capsys, "section", "--spec", "the-spec", "--name", "Decisions")
+    assert (rc, out) == (
+        0, "## Decisions\n\n- **D1.** Keep the gate as it is -> AC1\n"
+           "- **D2.** Say why a third attempt failed \u2192 AC3\n"), err
 
 
 def test_section_refuses_a_heading_the_spec_does_not_have(lore, capsys):

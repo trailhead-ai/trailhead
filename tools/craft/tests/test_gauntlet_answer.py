@@ -497,12 +497,12 @@ def test_the_answer_reader_is_one_worker_step_holding_neither_a_shell_nor_the_ag
     assert loaded["settle"]["outcomes"] == {"direction": "direction", "confirm": "confirm"}
 
 
-def test_a_reply_goes_to_the_answer_reader_from_both_stops_and_a_confirmation_goes_on_to_the_unbuilt_write():
+def test_a_reply_goes_to_the_answer_reader_from_both_stops_and_a_confirmation_goes_on_to_the_write():
     loaded = load()
 
     assert loaded["direction"]["outcomes"]["reply"] == "read" and loaded["confirm"]["outcomes"]["reply"] == "read"
     assert loaded["confirm"]["kind"] == "ask" and loaded["confirm"]["render"] == "gauntlet_render.py"
-    assert loaded["confirm"]["outcomes"]["approve"] == "unbuilt"
+    assert loaded["confirm"]["outcomes"]["approve"] == "write"
 
 
 # -- the stop, answered through the real engine ---------------------------------------------------------------------
