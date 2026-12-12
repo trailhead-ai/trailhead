@@ -309,7 +309,8 @@ def page_model(*, title, spec, changes, failed, notice) -> stop_page.PageModel:
             plain(c.get("quote") or ""),
             tuple(stop_page.DesignOption(plain(o["text"]), plain(o["cost"]), bool(o.get("recommended")))
                   for o in c.get("options") or []),
-            plain(c["recommendation"]), plain(c["reason"]), plain(scrub_credential_shaped(c.get("reasoning") or ""), lines=True),
+            plain(c["recommendation"]), plain(c["reason"]),
+            plain(scrub_credential_shaped(c.get("reasoning") or ""), lines=True),
             tuple(stop_page.DesignFinding(plain(b["lens"]), plain(b["severity"]), plain(b["text"]))
                   for b in c.get("behind") or []),
             tuple(stop_page.DesignEdit(plain(e["before"], lines=True), plain(e["after"], lines=True))

@@ -64,7 +64,6 @@ if str(_SCRIPT_DIR) not in sys.path:
 import covers_gate  # noqa: E402
 import gauntlet_classes as gc  # noqa: E402
 import gauntlet_judge  # noqa: E402
-import markdown_section  # noqa: E402
 import spec_parts as sp  # noqa: E402
 import spec_write as sw  # noqa: E402
 import stop_page  # noqa: E402
@@ -247,7 +246,8 @@ def _validate(path: Path, run_dir) -> dict:
         if _IDENTIFIER.search(proposal["means"]):
             raise _Bad("identifier-in-means", "a machine means names a finding identifier or a criterion number")
         if proposal["criterion"] in settled:
-            raise _Bad("machine-already-settled", f"{proposal['criterion']}'s machine check was settled by the operator")
+            raise _Bad("machine-already-settled",
+                       f"{proposal['criterion']}'s machine check was settled by the operator")
     return {"gist": gist, "inputs": inputs, "refs": refs, "final": final, "records": records, "proposals": proposals}
 
 

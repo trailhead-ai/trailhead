@@ -272,7 +272,8 @@ def _edits(raw, body: str) -> None:
             raise _Bad("edit-not-found", "an edit's before text is not in the spec")
         if count > 1:
             raise _Bad("edit-ambiguous", f"an edit's before text occurs {count} times in the spec")
-        if any(key in OWNED_SECTIONS for key, _ in changed_sections(body, body.replace(edit["before"], edit["after"], 1))):
+        moved = body.replace(edit["before"], edit["after"], 1)
+        if any(key in OWNED_SECTIONS for key, _ in changed_sections(body, moved)):
             raise _Bad("edit-in-owned-section", "an edit is inside a section a script writes")
 
 

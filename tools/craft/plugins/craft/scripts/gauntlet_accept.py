@@ -314,8 +314,9 @@ class _Accept:
     def run(self):
         sidecar, body, revision = self.read()
         if revision != self.fine.get("revision") and not self.ledger.produced(body, revision):
-            raise _Stop("stale", "spec-changed-since-shown", [NOTHING_WRITTEN, "The spec has changed since the fine stop "
-                                                              "was shown, so what you were shown no longer holds."])
+            raise _Stop("stale", "spec-changed-since-shown",
+                        [NOTHING_WRITTEN, "The spec has changed since the fine stop was shown, so what you were "
+                                          "shown no longer holds."])
         self.reconcile(body, revision)
         if not self.ledger.has_landed(FLIP) and sidecar.get("status") == "ready" \
                 and self.ledger.decide(FLIP, body, revision) == gauntlet_ledger.LANDED:

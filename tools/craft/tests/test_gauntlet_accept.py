@@ -583,7 +583,7 @@ def test_a_lore_write_that_fails_once_is_made_again_by_running_the_step_again_an
                      for k in ref_writes}
 
 
-# -- (9) a new fine set after a refused write is accepted on its own content --------------------------------------------
+# -- (9) a new fine set after a refused write is accepted on its own content -----------------------------------------
 
 
 def replace_fine_set(root, **parts):
@@ -607,7 +607,7 @@ def test_a_new_edit_set_drafted_after_a_refused_aside_write_is_written_on_the_ne
     assert second["after"] in spec_body(lore)
 
 
-# -- (10) the summary holds every round's settlements --------------------------------------------------------------------
+# -- (10) the summary holds every round's settlements ----------------------------------------------------------------
 
 
 def sift_again(root, tmp_path, name, doc, lore):
@@ -639,7 +639,7 @@ def test_a_risk_accepted_in_the_first_round_is_in_the_summary_after_the_fine_pas
     assert "Decide a drafted edit that reaches the design" in section(gauntlet, "- Design changes settled")
 
 
-# -- (11) an acceptance over a spec someone else changed after the fine stop was shown writes nothing --------------------
+# -- (11) an acceptance over a spec someone else changed after the fine stop was shown writes nothing ----------------
 
 
 def test_an_outside_edit_after_the_fine_stop_was_shown_makes_accept_stale_and_writes_nothing(gauntlet_world, lore):
@@ -657,7 +657,7 @@ def test_an_outside_edit_after_the_fine_stop_was_shown_makes_accept_stale_and_wr
     assert len(calls(lore, "record", "update")) == before
 
 
-# -- (12) the spec a supersedes label retires is shown at the fine stop and nothing else is retired -----------------------
+# -- (12) the spec a supersedes label retires is shown at the fine stop and nothing else is retired ------------------
 
 
 def test_the_fine_stop_shows_the_spec_a_supersedes_label_will_retire_with_its_title_and_status(gauntlet_world, lore):

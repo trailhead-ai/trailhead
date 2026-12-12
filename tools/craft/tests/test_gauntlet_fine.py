@@ -476,7 +476,7 @@ def test_a_change_returned_twice_keeps_its_held_number_and_is_open_again_while_a
     assert json.loads((run / "settlements.json").read_text())["settlements"] == {"1": {"settlement": "recommend"}}
 
 
-# -- a machine check the operator settled is not proposed again ----------------------------------------------------------
+# -- a machine check the operator settled is not proposed again ------------------------------------------------------
 
 
 def test_a_machine_check_the_operator_settled_is_named_in_its_change_and_refused_when_the_drafter_proposes_it_again(
