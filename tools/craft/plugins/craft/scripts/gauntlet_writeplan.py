@@ -235,7 +235,6 @@ def build(*, title, spec, changes, settlements, body, revision, recorded, notice
     unapplied: list[int] = []
     moves: list[str] = []
     final: str | None = None
-    written: list[tuple[dict, list[str], list[str]]] = []
     if stale:
         blocked.append("the spec changed after the stop was shown; stop here and start the review again")
     else:

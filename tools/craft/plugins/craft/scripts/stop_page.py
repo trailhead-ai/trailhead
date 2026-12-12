@@ -358,19 +358,20 @@ def _design_findings(section: DesignChangeSection) -> str:
     return f'<div class="design-findings"><h3>Findings behind this change</h3>{rows}</div>'
 
 
+def _edit_rows(edits: tuple[DesignEdit, ...]) -> str:
+    return "".join(
+        f'<div class="item edit"><h4>Before</h4><pre class="edit-before">{_text(e.before)}</pre>'
+        f'<h4>After</h4><pre class="edit-after">{_text(e.after)}</pre></div>' for e in edits)
+
+
 def _design_edits(section: DesignChangeSection) -> str:
     if not section.edits:
         return ""
-    rows = "".join(
-        f'<div class="item edit"><h4>Before</h4><pre class="edit-before">{_text(e.before)}</pre>'
-        f'<h4>After</h4><pre class="edit-after">{_text(e.after)}</pre></div>' for e in section.edits)
-    return f'<div class="design-edits"><h3>Edits to the spec, before and after</h3>{rows}</div>'
+    return f'<div class="design-edits"><h3>Edits to the spec, before and after</h3>{_edit_rows(section.edits)}</div>'
 
 
 def _edits(section: EditsSection) -> str:
-    return "".join(
-        f'<div class="item edit"><h4>Before</h4><pre class="edit-before">{_text(e.before)}</pre>'
-        f'<h4>After</h4><pre class="edit-after">{_text(e.after)}</pre></div>' for e in section.edits)
+    return _edit_rows(section.edits)
 
 
 def _design_change(section: DesignChangeSection) -> str:

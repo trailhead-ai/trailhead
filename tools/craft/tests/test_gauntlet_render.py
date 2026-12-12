@@ -474,7 +474,7 @@ def test_a_review_with_no_design_change_stops_saying_the_direction_holds_with_ev
 ):
     _, message = at_the_stop(gauntlet_world, lore, [], quiet=("attacker",))
 
-    assert not NUMBERED.search(message) and not gr.HEAD_FAILED in message
+    assert not NUMBERED.search(message) and gr.HEAD_FAILED not in message
     assert set(group_lines(message)) == {g[0] for g in gr.GROUPS}
 
 

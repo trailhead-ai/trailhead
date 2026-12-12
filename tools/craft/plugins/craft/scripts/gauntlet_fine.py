@@ -80,7 +80,6 @@ SECURITY_LENS = gauntlet_judge.SECURITY_LENS
 DIRECTION_SECTIONS = ("problem", "objectives", "non-goals", "non goals", "nongoals", "decisions")
 OWNED_SECTIONS = ("waiting", "human-only approvals", "gauntlet")
 HEAD_NOTICE = "What just happened"
-MAX_FILE_BYTES = 256 * 1024
 MAX_TEXT = 1000
 MAX_LONG = 4000
 _EDIT_KEYS = {"before", "after", "findings"}
@@ -115,22 +114,8 @@ REMEDIES = {
 }
 
 
-class _Bad(Exception):
-    def __init__(self, code: str, reason: str):
-        super().__init__(reason)
-        self.code = code
-
-
-def _read_json(path: Path, code: str) -> dict:
-    try:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
-            raise ValueError
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        raise _Bad(code, f"{path.name} is missing, too large or not JSON") from None
-    if not isinstance(doc, dict):
-        raise _Bad(code, f"{path.name} is not one JSON object")
-    return doc
+_Bad = gauntlet_judge._Bad
+_read_json = gauntlet_judge._read_json
 
 
 def _text(value, where: str, *, limit: int, plain_line: bool) -> str:

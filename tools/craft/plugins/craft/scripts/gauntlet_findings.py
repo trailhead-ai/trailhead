@@ -44,18 +44,18 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
+import gauntlet_judge  # noqa: E402
 import gauntlet_prepare  # noqa: E402
 import spec_parts as sp  # noqa: E402
 from gate_plumbing import safe_keeping_paths  # noqa: E402
 
 REVIEWERS = ("facts", "premise", "builder", "breaker", "attacker", "advocate", "consistency", "divergence")
-SECURITY_LENS = "attacker"
+SECURITY_LENS = gauntlet_judge.SECURITY_LENS
 FINDINGS_FILE = "findings.json"
-JUDGE_INPUTS_FILE = "judge-inputs.json"
+JUDGE_INPUTS_FILE = gauntlet_judge.JUDGE_INPUTS_FILE
 JUDGE_KEYS = ("spec", "title", "body", "notes", "gate_lines", "maturity", "reports", "failed", "held")
 SEVERITIES = ("Critical", "Important", "Minor")
 MAX_TEXT = 1000
-MAX_FILE_BYTES = 256 * 1024
 _FINDING_ID = re.compile(r"F[1-9][0-9]*")
 _TOP_KEYS = {"reviewer", "findings", "confidence"}
 _FINDING_KEYS = {"id", "source", "severity", "text", "security"}
@@ -79,10 +79,7 @@ REMEDIES = {
 }
 
 
-class _Bad(Exception):
-    def __init__(self, code: str, reason: str):
-        super().__init__(reason)
-        self.code = code
+_Bad = gauntlet_judge._Bad
 
 
 def _text(value, where: str, limit: int = MAX_TEXT, code: str = "bad-type") -> str:
@@ -93,18 +90,6 @@ def _text(value, where: str, limit: int = MAX_TEXT, code: str = "bad-type") -> s
     if any(ord(c) < 32 or ord(c) == 127 for c in value) or safe_keeping_paths(value) != value:
         raise _Bad("unsafe-text", f"{where} must be one line with no control character or credential-like text")
     return value
-
-
-def _load(path: Path) -> dict:
-    try:
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
-            raise ValueError
-        doc = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        raise _Bad("file-not-readable", f"{path.name} is missing, too large or not JSON") from None
-    if not isinstance(doc, dict):
-        raise _Bad("file-not-readable", f"{path.name} is not one JSON object")
-    return doc
 
 
 def _judge(doc: dict) -> None:
@@ -143,7 +128,7 @@ def _judge(doc: dict) -> None:
 def check_file(path: Path) -> tuple[str, str] | None:
     """None when the findings.json at `path` holds, or (reason-code, reason)."""
     try:
-        _judge(_load(Path(path)))
+        _judge(gauntlet_judge._read_json(Path(path), "file-not-readable"))
     except _Bad as bad:
         return bad.code, str(bad)
     return None
@@ -151,7 +136,7 @@ def check_file(path: Path) -> tuple[str, str] | None:
 
 def _report(folder: Path) -> dict | None:
     try:
-        doc = _load(folder / FINDINGS_FILE)
+        doc = gauntlet_judge._read_json(folder / FINDINGS_FILE, "file-not-readable")
         _judge(doc)
     except _Bad:
         return None
@@ -164,7 +149,7 @@ def _refused(code: str) -> tuple[str, dict]:
 
 def _held(run_dir: Path) -> list[dict]:
     try:
-        doc = json.loads((run_dir / "design-changes.json").read_text(encoding="utf-8"))
+        doc = json.loads((run_dir / gauntlet_judge.HELD_FILE).read_text(encoding="utf-8"))
         return [{"number": int(c["number"]), "heading": c["heading"], "kind": c["kind"], "does": c["does"],
                  "edits": c["edits"]} for c in sorted(doc["design_changes"], key=lambda c: int(c["number"]))]
     except (OSError, ValueError, KeyError, TypeError):

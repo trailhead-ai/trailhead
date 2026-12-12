@@ -7,7 +7,6 @@ a second time, or run beside a crash, runs the adapter's `write` step by hand ov
 
 from __future__ import annotations
 
-import copy
 import json
 import sys
 from pathlib import Path

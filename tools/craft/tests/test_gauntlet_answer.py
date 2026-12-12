@@ -27,7 +27,6 @@ from test_gauntlet_render import (  # noqa: F401  (gauntlet_world and lore are f
     section,
 )
 from test_gauntlet_steps import STEP_FILE, answer_ask, gauntlet_world, lore, load  # noqa: F401
-from test_spec_parts import seed_spec
 
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 if str(SCRIPTS) not in sys.path:

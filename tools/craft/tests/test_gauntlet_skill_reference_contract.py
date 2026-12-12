@@ -33,6 +33,7 @@ relevant") would leave every assertion below green.
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import subprocess
@@ -266,13 +267,17 @@ from portage.eval_gate.mapping import load_mapping  # noqa: E402
 LISTED = sorted(json.loads(EVAL_GATE.read_text(encoding="utf-8"))["cases"])
 
 
-def listed_case(name: str):
-    """The case as the loader the eval gate itself uses reads it; that loader checks each measured file and each
-    case.yaml on disk, and raises for a case it cannot."""
-    mapping = load_mapping(
+@functools.cache
+def _mapping():
+    """The inventory as the loader the eval gate itself uses reads it; that loader checks each measured file and each
+    case.yaml on disk, and raises for a case it cannot. Read once per process: it is the same file for every case."""
+    return load_mapping(
         EVAL_GATE.read_text(encoding="utf-8"), str(EVAL_GATE), plugin_root=PLUGIN_ROOT, evals_dir=EVALS_DIR
     )
-    return mapping.cases[name]
+
+
+def listed_case(name: str):
+    return _mapping().cases[name]
 
 
 def _agent_files(case) -> list[str]:

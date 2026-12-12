@@ -33,7 +33,6 @@ from test_stop_page import Tree
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
-import criterion_gate  # noqa: E402
 import gauntlet_classes as gc  # noqa: E402
 import gauntlet_fine as gf  # noqa: E402
 import human_only  # noqa: E402

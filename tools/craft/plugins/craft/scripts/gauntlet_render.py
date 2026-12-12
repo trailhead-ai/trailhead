@@ -38,9 +38,7 @@ Unless `--full`, the render records the spec's revision at the moment it rendere
 from __future__ import annotations
 
 import argparse
-import json
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -50,6 +48,7 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 import found_work  # noqa: E402
+import gauntlet_findings  # noqa: E402
 import gauntlet_fine  # noqa: E402
 import gauntlet_judge  # noqa: E402
 import gauntlet_prepare  # noqa: E402
@@ -70,7 +69,7 @@ HEAD_HOLDS = "The direction holds"
 HEAD_FAILED = "A reviewer did not report"
 HEAD_NOTICE = "What just happened"
 HEAD_CHOICES = "Your choices"
-REVIEWERS = ("facts", "premise", "builder", "breaker", "attacker", "advocate", "consistency", "divergence")
+REVIEWERS = gauntlet_findings.REVIEWERS
 
 GROUPS = (
     ("Facts", ("facts",), "whether what the spec says about the working tree is true"),
@@ -96,21 +95,16 @@ RECOMMENDATIONS = {
     "consistency": ("proceed", "a contradiction inside the spec is caught again when the criteria are checked"),
     "divergence": ("proceed", "ambiguity the others missed is a risk you can accept rather than a block"),
 }
-_FINDING = re.compile(r"(?<![A-Za-z0-9])F[1-9][0-9]*(?![A-Za-z0-9])", re.I)
-_CRITERION = re.compile(r"(?<![A-Za-z0-9])AC[ -]?[0-9]+(?![A-Za-z0-9])|(?<![A-Za-z0-9])criteri(?:on|a)\s+#?[0-9]+",
-                        re.I)
+_FINDING = gauntlet_judge._FINDING_IN_TEXT
+_CRITERION = gauntlet_judge._CRITERION_IN_TEXT
 
 
 # -- reading the run ---------------------------------------------------------------------------------------
 
 
-def _read(path: Path, code: str):
-    return steps.read_json(path, code)
-
-
 def current_changes(run_root) -> list[dict]:
     """The design changes of the run's latest numbering, as `design-changes.json` holds them, in number order."""
-    doc = _read(Path(run_root) / gauntlet_judge.HELD_FILE, "design-changes-missing")
+    doc = steps.read_json(Path(run_root) / gauntlet_judge.HELD_FILE, "design-changes-missing")
     try:
         by_number = {int(c["number"]): c for c in doc["design_changes"]}
         return [by_number[n] for n in sorted({int(n) for n in doc["numbers"]})]
@@ -121,7 +115,7 @@ def current_changes(run_root) -> list[dict]:
 
 def failed_reviewers(run_root, ritual: str = RITUAL) -> list[str]:
     """The reviewers the latest collect step found had no accepted report, in review order."""
-    doc = _read(Path(run_root) / run_dir.result_file("collect", ritual), "result-missing")
+    doc = steps.read_json(Path(run_root) / run_dir.result_file("collect", ritual), "result-missing")
     try:
         failed = doc["fields"].get("failed", [])
     except (KeyError, AttributeError):
@@ -131,7 +125,7 @@ def failed_reviewers(run_root, ritual: str = RITUAL) -> list[str]:
 
 def _behind(run_root: Path) -> dict[str, dict]:
     try:
-        doc = _read(run_root / gauntlet_judge.JUDGE_INPUTS_FILE, "inputs-missing")
+        doc = steps.read_json(run_root / gauntlet_judge.JUDGE_INPUTS_FILE, "inputs-missing")
         return {f"{r['reviewer']}:{f['id']}": {"lens": REVIEWER_NAMES.get(r["reviewer"], r["reviewer"]),
                                                "severity": f.get("severity", ""), "text": f.get("text", "")}
                 for r in doc["reports"] for f in r["findings"]}
@@ -143,7 +137,7 @@ def _notice(run: steps.Run) -> list[str]:
     came = steps.last_entered(run, ANSWER_STEPS)
     if came is None:
         return []
-    stored = _read(run.root / run_dir.result_file(came, RITUAL), "result-missing")
+    stored = steps.read_json(run.root / run_dir.result_file(came, RITUAL), "result-missing")
     fields = stored.get("fields", {})
     affected = ""
     if came == "sift":
@@ -171,15 +165,19 @@ def _notice(run: steps.Run) -> list[str]:
     return [f"Your {word} was not accepted ({plain(code)}). Nothing was changed. {plain(remedy)}{affected}".strip()]
 
 
+def _title(run: steps.Run) -> str:
+    """The spec's title as the prepare step read it, else the spec's name."""
+    try:
+        return steps.read_json(run.root / gauntlet_prepare.INPUTS_FILE, "inputs-missing")["title"]
+    except (steps.StepFailed, KeyError):
+        return run.spec
+
+
 def read_view(run: steps.Run, runner) -> dict:
     behind = _behind(run.root)
     changes = [dict(c, behind=[behind[f["id"]] for f in c.get("findings", []) if f.get("id") in behind])
                for c in current_changes(run.root)]
-    try:
-        title = _read(run.root / gauntlet_prepare.INPUTS_FILE, "inputs-missing")["title"]
-    except (steps.StepFailed, KeyError):
-        title = run.spec
-    return dict(title=title, spec=run.spec, changes=changes, failed=failed_reviewers(run.root, RITUAL),
+    return dict(title=_title(run), spec=run.spec, changes=changes, failed=failed_reviewers(run.root, RITUAL),
                 notice=_notice(run))
 
 
@@ -320,7 +318,7 @@ def _accept_notice(run: steps.Run) -> list[str]:
     """After the accept step sent the run back to the fine stop: what was not taken and why, as the step stored it."""
     if steps.last_entered(run, ("accept", "sift")) != "accept":
         return []
-    fields = _read(run.root / run_dir.result_file("accept", RITUAL), "result-missing").get("fields", {})
+    fields = steps.read_json(run.root / run_dir.result_file("accept", RITUAL), "result-missing").get("fields", {})
     code = (fields.get("reason-code") or ["refused"])[0]
     return [f"Your acceptance was not taken ({plain(code)}).",
             *(plain(line) for line in fields.get("lines", []))]
@@ -328,7 +326,7 @@ def _accept_notice(run: steps.Run) -> list[str]:
 
 def fine_view(run: steps.Run) -> dict:
     """What the fine stop is built from: the fine set the sift step wrote."""
-    stored = _read(run.root / gauntlet_fine.SET_FILE, "fine-set-missing")
+    stored = steps.read_json(run.root / gauntlet_fine.SET_FILE, "fine-set-missing")
     try:
         return dict(title=stored["title"], spec=run.spec, gist=stored["gist"], edits=stored["edits"],
                     classes=stored["classes"], notice=_accept_notice(run))
@@ -338,13 +336,9 @@ def fine_view(run: steps.Run) -> dict:
 
 def confirm_view(run: steps.Run, runner) -> dict:
     """What the confirm stop is built from: the run's own files and the spec as it reads now."""
-    anchor = _read(run.root / ANCHOR_FILE, "anchor-missing")
+    anchor = steps.read_json(run.root / ANCHOR_FILE, "anchor-missing")
     read = sp.read_spec(runner, run.spec, None)
-    try:
-        title = _read(run.root / gauntlet_prepare.INPUTS_FILE, "inputs-missing")["title"]
-    except (steps.StepFailed, KeyError):
-        title = run.spec
-    return dict(title=title, spec=run.spec, changes=current_changes(run.root),
+    return dict(title=_title(run), spec=run.spec, changes=current_changes(run.root),
                 settlements=gauntlet_writeplan.read_settlements(run.root), body=read.body, revision=read.revision,
                 recorded=anchor["revision"], notice=_notice(run))
 
