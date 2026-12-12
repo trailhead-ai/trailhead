@@ -19,6 +19,11 @@ is never passed on.
               (`judge-inputs.json`) and names the reviewers that reported and those that failed. Outcomes:
               collected, refused (no reviewer reported, or the inputs file is gone; `reason-code` and `remedy`).
 
+    number    runs gauntlet_judge.py's number over the `judgement.json` of the judge step's latest accepted attempt
+              (found through the run's log): it gives each design change the number it keeps across rounds and writes
+              the run's `design-changes.json`. Outcomes: numbered (`numbers`), refused (no accepted judgement, or it no
+              longer holds; `reason-code` and `remedy`).
+
 Each step's result is kept in the run directory as `<step>-result.json` (`{step, outcome, fields}`), every
 `key: value` line of the step's output grouped by key. OUTCOMES names, per step, every outcome the adapter can print;
 the step file must route each of them. An unreadable run, or a step run for another spec than the run's, is a
@@ -39,6 +44,7 @@ if str(_SCRIPT_DIR) not in sys.path:
 
 import found_work  # noqa: E402
 import gauntlet_findings  # noqa: E402
+import gauntlet_judge  # noqa: E402
 import gauntlet_prepare  # noqa: E402
 import run_dir  # noqa: E402
 import slice_steps  # noqa: E402
@@ -49,6 +55,7 @@ PROG = "gauntlet_steps.py"
 OUTCOMES = {
     "prepare": ("prepared", "refused"),
     "collect": ("collected", "refused"),
+    "number": ("numbered", "refused"),
 }
 _OUTCOME_OF = {"inputs": "prepared", "refused": "refused"}
 
@@ -87,6 +94,17 @@ def _collect(run: slice_steps.Run) -> str:
     return outcome
 
 
+def _number(run: slice_steps.Run) -> str:
+    found = slice_steps.latest_attempt(run, "judge")
+    if found is None:
+        outcome, fields = "refused", {"reason-code": ["judgement-missing"],
+                                      "remedy": [gauntlet_judge.REMEDIES["judgement-missing"]]}
+    else:
+        outcome, fields = gauntlet_judge.number(run.root, found[0])
+    _store(run, "number", outcome, fields)
+    return outcome
+
+
 def _parse(argv: list[str]):
     class _P(argparse.ArgumentParser):
         def error(self, message):
@@ -110,7 +128,8 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
                                    hostname=hostname)
         if run.spec != a.spec.removeprefix("spec/"):
             raise StepFailed("spec-mismatch", "the run was opened for a different spec")
-        outcome = _prepare(run, a.repo, runner, a.vault) if a.step == "prepare" else _collect(run)
+        outcome = (_prepare(run, a.repo, runner, a.vault) if a.step == "prepare"
+                   else _collect(run) if a.step == "collect" else _number(run))
     except StepFailed as failed:
         print(f"{PROG}: reason: {failed}", file=sys.stderr)
         print(f"{PROG}: reason-code: {failed.code}", file=sys.stderr)

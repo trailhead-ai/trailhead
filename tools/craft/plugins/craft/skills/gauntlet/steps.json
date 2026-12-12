@@ -259,7 +259,42 @@
       "kind": "script",
       "script": "gauntlet_steps.py",
       "outcomes": {
-        "collected": "unbuilt",
+        "collected": "judge",
+        "refused": "refused"
+      }
+    },
+    {
+      "name": "judge",
+      "kind": "worker",
+      "agent": "spec-judge",
+      "procedure": [
+        "skills/gauntlet/steps/judge.md"
+      ],
+      "tools": [
+        "Read",
+        "Write"
+      ],
+      "outcomes": {
+        "judged": "number"
+      },
+      "success": [
+        "judged"
+      ],
+      "files": {
+        "judged": [
+          "judgement.json"
+        ]
+      },
+      "file_checks": {
+        "judgement.json": "gauntlet_judge"
+      }
+    },
+    {
+      "name": "number",
+      "kind": "script",
+      "script": "gauntlet_steps.py",
+      "outcomes": {
+        "numbered": "unbuilt",
         "refused": "refused"
       }
     },

@@ -105,25 +105,48 @@ def reviewed(reviewer, findings=None, expect="valid"):
     return ("reviewed", {"findings.json": doc}, expect)
 
 
-STUB_REPORTS = {name: reviewed(name) for name in REVIEWERS}
+def judged(failed=()):
+    """A stub judge report over the reviewers that reported: the attacker's finding its own design change, every other
+    finding in the fine list."""
+    change = {
+        "heading": "Decide how the leaked value is handled", "kind": "decides",
+        "does": "Settles what the tool does with a value it should not print.", "why": "Today the value reaches a log.",
+        "options": [{"text": "Redact the value", "cost": "One extra pass", "recommended": True},
+                    {"text": "Drop the field", "cost": "Readers lose the field"}],
+        "recommendation": "Redact the value.", "reason": "It keeps the field and closes the leak.", "edits": [],
+        "findings": [{"id": "attacker:F1", "touches": "decisions"}],
+        "reasoning": "A secret reaches a log, and anyone with log access can read it; redacting closes it.",
+    }
+    doc = {"design_changes": [] if "attacker" in failed else [change],
+           "fine": [{"id": f"{name}:F1", "touches": "wording"} for name in REVIEWERS
+                    if name != "attacker" and name not in failed]}
+    return ("judged", {"judgement.json": doc})
+
+
+JUDGED_DOC = judged()[1]["judgement.json"]
+STUB_REPORTS = {**{name: reviewed(name) for name in REVIEWERS}, "judge": judged()}
 FAILS = ("reviewed", {}, "failed")  # a report that names no findings file: the engine refuses it every time
 
 
 def failing(*names):
-    return {**STUB_REPORTS, **{name: FAILS for name in names}}
+    return {**STUB_REPORTS, **{name: FAILS for name in names}, "judge": judged(names)}
 
 
-def walk(world, spec=SPEC, reports=None, limit=80) -> tuple[dict, list[str]]:
+def walk(world, spec=SPEC, reports=None, limit=80, actions=None, parks=False) -> tuple[dict, list[str]]:
     """Open a gauntlet run for `spec` and drive it to its end: (the end action, the steps the log shows entered, in order).
-    A worker step is answered from `reports` (default: every reviewer reports), step name -> (outcome, files[, the
-    verdict the engine should give, default valid]); a step with no report fails the walk."""
+    A worker step is answered from `reports` (default: every reviewer reports and the judge judges), step name ->
+    (outcome, files[, the verdict the engine should give, default valid]); a step with no report fails the walk.
+    Every worker action handed out is appended to `actions` when given; with `parks`, a run that parks ends the walk
+    there, returning the park action."""
     reports = STUB_REPORTS if reports is None else reports
     open_run(world, spec)
     for _ in range(limit):
         action = world.next().json
-        if action["action"] == "end":
+        if action["action"] == "end" or (parks and action["action"] == "park"):
             return action, [e["step"] for e in world.log("step-entered")]
         assert action["action"] == "worker" and action["step"] in reports, f"the walk stopped at {action}"
+        if actions is not None:
+            actions.append(action)
         outcome, files, *expect = reports[action["step"]]
         for name, doc in files.items():
             (Path(action["inputs"]["attempt_dir"]) / name).write_text(json.dumps(doc))
@@ -180,7 +203,8 @@ def test_a_step_file_missing_an_outcome_the_adapter_prints_is_refused_by_the_loa
     doc = json.loads(STEP_FILE.read_text())
     prepare = next(s for s in doc["steps"] if s["name"] == "prepare")
     collect = next(s for s in doc["steps"] if s["name"] == "collect")
-    del prepare["outcomes"]["refused"], collect["outcomes"]["refused"]
+    number = next(s for s in doc["steps"] if s["name"] == "number")
+    del prepare["outcomes"]["refused"], collect["outcomes"]["refused"], number["outcomes"]["refused"]
 
     with pytest.raises(steps.StepFileError) as refused:
         load(doc, tmp_path)
@@ -207,7 +231,7 @@ def test_a_prepared_spec_reaches_an_end_step_after_the_run_opens_at_prepare(gaun
     end, seen = walk(gauntlet_world)
 
     assert end["closed"] is True
-    assert seen == ["prepare", *REVIEWERS, "collect", "unbuilt"]
+    assert seen == ["prepare", *REVIEWERS, "collect", "judge", "number", "unbuilt"]
     assert json.loads(inputs_written[0])["spec"] == SPEC
     assert "reason-code" not in end["message"]
 
@@ -270,7 +294,7 @@ def test_the_reviewers_are_chained_so_each_routes_to_the_next_on_success_and_on_
         assert loaded[here]["outcomes"] == {"reviewed": after}, here
         assert loaded[here]["on_failure"] == after, here
     assert loaded["prepare"]["outcomes"]["prepared"] == REVIEWERS[0]
-    assert loaded["collect"]["outcomes"] == {"collected": "unbuilt", "refused": "refused"}
+    assert loaded["collect"]["outcomes"] == {"collected": "judge", "refused": "refused"}
 
 
 @pytest.mark.parametrize("failed", [[], ["attacker"], REVIEWERS[::2]], ids=["none", "attacker", "every-other"])
@@ -281,7 +305,7 @@ def test_a_reviewer_that_fails_its_retries_is_named_by_collect_and_the_later_rev
 
     end, seen = walk(gauntlet_world, reports=failing(*failed))
 
-    assert seen == ["prepare", *REVIEWERS, "collect", "unbuilt"]
+    assert seen == ["prepare", *REVIEWERS, "collect", "judge", "number", "unbuilt"]
     assert end["closed"] is True
     assert collected[0].fields["failed"] == failed
     assert collected[0].judge["failed"] == failed
@@ -329,7 +353,7 @@ def test_a_findings_file_that_fails_the_check_is_refused_by_the_engine_and_the_w
     _, files, _ = reviewed("attacker")
     break_it(files["findings.json"])
 
-    walk(gauntlet_world, reports={**STUB_REPORTS, "attacker": ("reviewed", files, "failed")})
+    walk(gauntlet_world, reports={**STUB_REPORTS, "attacker": ("reviewed", files, "failed"), "judge": judged(["attacker"])})
 
     verdicts = [e for e in gauntlet_world.log("attempt-verdict") if e["step"] == "attacker"]
     assert {(v["data"]["verdict"], v["data"]["reason"]) for v in verdicts} == {("failed", code)}
