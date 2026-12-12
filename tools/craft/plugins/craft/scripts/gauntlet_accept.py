@@ -144,6 +144,12 @@ class _Accept:
         self.approved = human_only._approved_ids(words)
         self.stamp_path = self.root / STAMP_FILE
 
+    @staticmethod
+    def keyed(write: str, content) -> str:
+        """The ledger name of `write` for this content: a redrafted set with other entries or approvals is another
+        write, not the earlier landing."""
+        return f"{write}@" + gauntlet_ledger.digest(json.dumps(content, sort_keys=True))[:16]
+
     # -- reading and writing the spec --------------------------------------------------------------------------
 
     def read(self):
@@ -339,12 +345,13 @@ class _Accept:
         projected, notes = (body, []) if edits_done else self.qualified(body, links)
         approvals = self.approvals(projected)
         entries = self.aside_entries()
-        want_aside = bool(entries) and not self.ledger.has_landed(ASIDE) and not self.aside_present(projected, entries)
-        want_approvals = bool(approvals) and not self.ledger.has_landed(APPROVALS) \
+        want_aside = bool(entries) and not self.ledger.has_landed(self.keyed(ASIDE, entries)) \
+            and not self.aside_present(projected, entries)
+        want_approvals = bool(approvals) and not self.ledger.has_landed(self.keyed(APPROVALS, approvals)) \
             and not self.approvals_present(projected, approvals)
         final = projected
         if want_aside:
-            final = set_aside._with_entries(final, entries, ASIDE_WORDS)
+            final = set_aside._with_entries(final, self.missing_aside(final, entries), ASIDE_WORDS)
         if want_approvals:
             final = human_only._with_approvals(final, self.approval_lines(approvals))
         self.stamp_path.write_text("\n".join(self.summary(list(approvals))) + "\n", encoding="utf-8")
@@ -371,6 +378,10 @@ class _Accept:
         return all(any(k[0] == e["criterion"] and v.kind == set_aside._SET_ASIDE and v.status == "waiting"
                        for k, v in held.items()) for e in entries)
 
+    @classmethod
+    def missing_aside(cls, body: str, entries: list[dict]) -> list[dict]:
+        return [e for e in entries if not cls.aside_present(body, [e])]
+
     @staticmethod
     def approval_lines(approvals: dict[str, str]) -> dict[str, str]:
         return {i: f"- **{i}** — approved — {fp}" for i, fp in approvals.items()}
@@ -380,25 +391,27 @@ class _Accept:
         return all(line in have for line in self.approval_lines(approvals).values())
 
     def write_aside(self, entries: list[dict]) -> None:
-        if not entries or self.ledger.has_landed(ASIDE):
+        name = self.keyed(ASIDE, entries)
+        if not entries or self.ledger.has_landed(name):
             return
         _, body, revision = self.read()
         if not self.aside_present(body, entries):
             try:
                 set_aside._refuse_unfit_text(entries)
-                self.ledger.intent(ASIDE, revision, set_aside._with_entries(body, [
-                    e for e in entries if not self.aside_present(body, [e])], ASIDE_WORDS))
+                self.ledger.intent(name, revision,
+                                   set_aside._with_entries(body, self.missing_aside(body, entries), ASIDE_WORDS))
                 set_aside.set_aside_in_spec(self.runner, self.vault, self.spec, entries, ASIDE_WORDS)
             except Refusal as refusal:
                 raise self.refused(refusal) from None
-        self.ledger.landed(ASIDE, self.read()[2], json.dumps(entries, sort_keys=True))
+        self.ledger.landed(name, self.read()[2], json.dumps(entries, sort_keys=True))
 
     def write_approvals(self, approvals: dict[str, str]) -> None:
-        if not approvals or self.ledger.has_landed(APPROVALS):
+        name = self.keyed(APPROVALS, approvals)
+        if not approvals or self.ledger.has_landed(name):
             return
         _, body, revision = self.read()
         if not self.approvals_present(body, approvals):
-            self.ledger.intent(APPROVALS, revision, human_only._with_approvals(body, self.approval_lines(approvals)))
+            self.ledger.intent(name, revision, human_only._with_approvals(body, self.approval_lines(approvals)))
             reply = self.root / REPLY_FILE
             reply.write_text(self.words, encoding="utf-8")
             args = argparse.Namespace(spec=self.spec, vault=self.vault, reply=str(reply),
@@ -408,7 +421,7 @@ class _Accept:
                     human_only.approve(args, self.runner)
             except Refusal as refusal:
                 raise self.refused(refusal) from None
-        self.ledger.landed(APPROVALS, self.read()[2], json.dumps(approvals, sort_keys=True))
+        self.ledger.landed(name, self.read()[2], json.dumps(approvals, sort_keys=True))
 
     @staticmethod
     def refused(refusal: Refusal):

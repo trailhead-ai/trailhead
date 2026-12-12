@@ -37,6 +37,7 @@ if str(SCRIPTS) not in sys.path:
 import criterion_gate  # noqa: E402
 import gap_task  # noqa: E402
 import gauntlet_accept  # noqa: E402
+import gauntlet_classes as gc  # noqa: E402
 import gauntlet_fine  # noqa: E402
 import gauntlet_ledger  # noqa: E402
 import ready_flip  # noqa: E402
@@ -605,6 +606,51 @@ def test_a_new_edit_set_drafted_after_a_refused_aside_write_is_written_on_the_ne
 
     assert outcome == "accepted", fields
     assert second["after"] in spec_body(lore)
+
+
+AC5_LINE = "- **AC5.** The log is pleasant to scan. *Verified by: manual check.*"
+AC6_LINE = "- **AC6.** The footer is tidy. *Verified by: manual check.*"
+ADD_AC6 = {"before": AC5_LINE, "after": f"{AC5_LINE}\n{AC6_LINE}", "findings": ["builder:F1"], "touches": "wording"}
+
+
+def second_round(root, lore, **classes):
+    """A redrafted fine set that adds a sixth criterion, after an accept that stopped on the flip."""
+    replace_fine_set(root, edits=[ADD_AC6], **classes)
+
+
+def test_a_set_aside_added_by_a_redrafted_set_is_written_after_an_earlier_set_aside_landed(gauntlet_world, lore):
+    root = at_stop(gauntlet_world, lore, drafted([EDIT], ASIDES))
+    lore.inject(nth_spec_update(3), returncode=1, stderr="lore: the vault is busy", times=1)
+    with pytest.raises(StepFailed):
+        accept(root, lore)
+    assert "AC5" in section(spec_body(lore), "## Waiting") and status_of(lore) == "draft"
+    second_round(root, lore, classes=[{"criterion": "AC6", "class": "set-aside", "waits_on": "the footer"}])
+
+    outcome, fields = accept(root, lore)
+
+    assert outcome == "accepted", fields
+    assert "AC6" in section(spec_body(lore), "## Waiting")
+
+
+def test_an_approval_added_by_a_redrafted_set_is_written_after_an_earlier_approval_landed(gauntlet_world, lore):
+    root = at_stop(gauntlet_world, lore, drafted([EDIT], [HUMAN, ASIDE_AC4, ASIDE]))
+    lore.inject(nth_spec_update(4), returncode=1, stderr="lore: the vault is busy", times=1)
+    words = "approve AC2\napprove AC6"
+    with pytest.raises(StepFailed):
+        accept(root, lore, words)
+    assert "**AC2** \u2014 approved" in spec_body(lore) and status_of(lore) == "draft"
+    human6 = {"criterion": "AC6", "class": "human-only", "sense": "looking at the footer",
+              "why": "no instrument judges tidiness"}
+    after = spec_body(lore).replace(ADD_AC6["before"], ADD_AC6["after"])
+    human6["fingerprint"] = gc.wording_fingerprint(after, "AC6", gauntlet_accept._base(human6))
+    classes = [human6]
+    second_round(root, lore, classes=classes)
+
+    outcome, fields = accept(root, lore, words)
+
+    assert outcome == "accepted", fields
+    approvals = section(spec_body(lore), "## Human-only approvals")
+    assert "**AC2** \u2014 approved" in approvals and "**AC6** \u2014 approved" in approvals
 
 
 # -- (10) the summary holds every round's settlements ----------------------------------------------------------------
