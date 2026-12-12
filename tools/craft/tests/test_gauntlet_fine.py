@@ -20,6 +20,7 @@ from test_gauntlet_steps import (  # noqa: F401  (gauntlet_world and lore are fi
     REVIEWERS,
     SPEC,
     STUB_REPORTS,
+    answer_ask,
     drafted,
     failing,
     gauntlet_world,
@@ -425,10 +426,24 @@ def test_a_plain_words_reply_at_the_fine_stop_starts_the_drafter_again_with_the_
                            answers={"fine-stop": [("reply", "make the constraints terser")]})
 
     fines = [a for a in actions if a["step"] == "fine"]
-    assert seen[-7:] == ["fine", "sift", "fine-stop", "fine-reply", "fine", "sift", "fine-stop"]
+    assert seen[-8:] == ["fine", "sift", "fine-stop", "fine-reply", "fine-inputs", "fine", "sift", "fine-stop"]
     assert [a["inputs"].get("answer_kind") for a in fines] == ["approve", "reply"]
     assert Path(fines[1]["inputs"]["answer_file"]).read_text(encoding="utf-8") == "make the constraints terser"
     assert action["step"] == "fine-stop"
+
+
+def test_a_words_reply_at_the_fine_stop_gives_the_drafter_the_spec_as_it_reads_now(gauntlet_world, lore):
+    seeded(lore)
+    action, _ = to_stop(gauntlet_world, draft=drafted())
+    moved = BODY.replace("Keep the report short.", "Keep the report brief.")
+    assert lore(["record", "update", f"spec/{SPEC}"], moved).returncode == 0
+
+    answer_ask(gauntlet_world, action, "reply", "make the constraints terser")
+    worker = gauntlet_world.next().json
+
+    assert worker["step"] == "fine"
+    inputs = json.loads((gauntlet_world.last_run_dir / gf.INPUTS_FILE).read_text(encoding="utf-8"))
+    assert "Keep the report brief." in inputs["body"] and "Keep the report short." not in inputs["body"]
 
 
 @pytest.mark.parametrize("reply", ["approve AC2\nand make the constraints terser", "make it terser\napprove AC2"],
@@ -440,7 +455,7 @@ def test_a_reply_that_holds_an_approval_line_and_other_words_is_asked_of_the_dra
 
     action, seen = to_stop(gauntlet_world, draft=drafted(), at_visit=2, answers={"fine-stop": [("reply", reply)]})
 
-    assert seen[-7:] == ["fine", "sift", "fine-stop", "fine-reply", "fine", "sift", "fine-stop"]
+    assert seen[-8:] == ["fine", "sift", "fine-stop", "fine-reply", "fine-inputs", "fine", "sift", "fine-stop"]
     assert "accept" not in seen
 
 

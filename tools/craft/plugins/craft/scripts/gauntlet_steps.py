@@ -16,8 +16,8 @@ is never passed on.
 
     fine-reply  decides where a reply at the fine stop goes: a reply that holds nothing but exact approval lines
               (human_only.py's own reading) goes to `accept`, any other words, a line among them or not, go on to
-              the fine drafter. Outcomes:
-              approval, words.
+              the fine drafter by way of fine-inputs, so it reads the spec as it
+              stands now (an accept that landed edits has moved it). Outcomes: approval, words.
 
     accept    runs gauntlet_accept.py over the words of the latest operator answer: the writes that accept the fine
               stop, in order, each recorded in the run's write ledger. Outcomes: accepted (the run ends), refused or

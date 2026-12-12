@@ -434,7 +434,7 @@
       "script": "gauntlet_steps.py",
       "outcomes": {
         "approval": "accept",
-        "words": "fine"
+        "words": "fine-inputs"
       }
     },
     {
