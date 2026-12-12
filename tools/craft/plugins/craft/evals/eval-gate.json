@@ -377,8 +377,7 @@
     },
     "gauntlet-reports-a-decision-landing-less-specific-than-the-decision": {
       "measures": [
-        "agents/consistency-auditor.md",
-        "skills/gauntlet/SKILL.md"
+        "agents/consistency-auditor.md"
       ],
       "merge_only": true
     },
@@ -578,43 +577,6 @@
       "measures": [
         "skills/_shared/escalation.md",
         "skills/_shared/execute.md"
-      ]
-    },
-    "review-keeps-a-draft-whose-manual-check-has-no-class": {
-      "measures": [
-        "skills/gauntlet/SKILL.md"
-      ]
-    },
-    "review-proposes-a-machine-means-and-links-a-gap-task": {
-      "measures": [
-        "skills/gauntlet/SKILL.md"
-      ]
-    },
-    "review-reuses-a-live-gap-task-for-the-same-means": {
-      "measures": [
-        "skills/gauntlet/SKILL.md"
-      ]
-    },
-    "review-raises-a-critical-for-an-instrument-observable-human-only-check": {
-      "measures": [
-        "skills/gauntlet/SKILL.md"
-      ]
-    },
-    "review-approves-human-only-only-on-the-operator-s-answer": {
-      "measures": [
-        "skills/gauntlet/SKILL.md",
-        "skills/gauntlet/dispositions.md"
-      ]
-    },
-    "review-keeps-a-declined-human-only-criterion-at-draft": {
-      "measures": [
-        "skills/gauntlet/SKILL.md",
-        "skills/gauntlet/dispositions.md"
-      ]
-    },
-    "review-sets-aside-an-outside-event-and-stopgaps-an-after-deploy-check": {
-      "measures": [
-        "skills/gauntlet/SKILL.md"
       ]
     },
     "execute-sets-aside-a-criterion-blocked-on-an-outside-account": {
@@ -1433,6 +1395,42 @@
         "skills/adapt/steps/revise-tasks.md",
         "agents/spec-adapter.md",
         "evals/_lib/stage_shop_tree.sh"
+      ]
+    },
+    "judge-keeps-a-security-finding-as-its-own-design-change": {
+      "measures": [
+        "skills/gauntlet/steps/judge.md",
+        "agents/spec-judge.md"
+      ]
+    },
+    "judge-quotes-a-settled-decision-in-the-specs-own-words": {
+      "measures": [
+        "skills/gauntlet/steps/judge.md",
+        "agents/spec-judge.md"
+      ]
+    },
+    "answer-reader-asks-for-a-reason-instead-of-inventing-one": {
+      "measures": [
+        "skills/gauntlet/steps/answer.md",
+        "agents/spec-answer-reader.md"
+      ]
+    },
+    "answer-reader-treats-a-question-as-no-answer": {
+      "measures": [
+        "skills/gauntlet/steps/answer.md",
+        "agents/spec-answer-reader.md"
+      ]
+    },
+    "fine-pass-flags-an-edit-that-changes-what-a-criterion-checks": {
+      "measures": [
+        "skills/gauntlet/steps/fine.md",
+        "agents/spec-fine-drafter.md"
+      ]
+    },
+    "fine-pass-proposes-human-only-only-for-what-no-instrument-can-observe": {
+      "measures": [
+        "skills/gauntlet/steps/fine.md",
+        "agents/spec-fine-drafter.md"
       ]
     }
   }

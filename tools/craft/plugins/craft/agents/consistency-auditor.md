@@ -3,7 +3,7 @@ name: consistency-auditor
 description: |
   Spec-gauntlet role — Internal-consistency lens. Audits a spec against itself: does every objective have a criterion, does every criterion trace to an objective, do non-goals contradict criteria, is every requirement testable, and are requirements hiding in the Open Questions section? Mechanical and exhaustive, with exactly one deliberate judgment call — whether a criterion is compound. Returns a single-perspective response, NOT a synthesis.
 
-  Use when a draft spec needs its internal coherence checked before it advances. Distinct from the council lenses, which judge the spec against the world; this pass judges the spec against itself and needs no outside context to do it. Dispatched as one pass of the spec gauntlet, or standalone against any spec.
+  Use when a draft spec needs its internal coherence checked before it advances. Distinct from the council lenses, which judge the spec against the world; this pass judges the spec against itself and needs no outside context to do it. Read as the lens definition by the spec review run's consistency step (the review's reviewer worker follows it), or dispatched standalone against any spec.
 model: sonnet
 effort: high
 tools: Read, Grep, Glob
@@ -154,10 +154,10 @@ If a finding requires you to know something outside the document, it is not your
    shippable.
 
    > **Editing this item, or the compound rule in section 2?** Neither is covered by CI — the test
-   > suite asserts what this file says, never what it causes. `skills/gauntlet/SKILL.md`'s Critical
-   > bar keys on this item by name, so removing or renaming it silently disarms that bar. The push
-   > gate runs the `consistency-auditor-*` eval cases on an edit to this file; they measure the
-   > rule's detection, not that bar. See the gauntlet's `calibration.md`.
+   > suite asserts what this file says, never what it causes. The review run's `consistency` step has
+   > a reviewer read this file as its lens and report what it finds, so removing or renaming this item
+   > silently stops that report. The push gate runs the `consistency-auditor-*` eval cases on an edit
+   > to this file; they measure the rule's detection. See the gauntlet's `calibration.md`.
 4. **Untestable criteria** — quote each, and name the missing observation.
 5. **Contradictions** — each as a pair: `<statement A>` (section) vs `<statement B>` (section) — why
    they can't both hold.

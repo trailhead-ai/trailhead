@@ -648,9 +648,10 @@ spec passes before it advances.
 **The handoff:**
 
 > "The spec is saved as a lore `spec` record (status `draft`). Next it goes through the gauntlet —
-> eight parallel passes that attack its facts, premises, consistency, and underdetermination — and
-> the gauntlet flips it to `ready` once you've accepted its recommendation — or overridden it. Run
-> `/craft:gauntlet <spec-id>`."
+> a review run in which eight reviewers attack its facts, premises, consistency, and underdetermination.
+> It stops at the design changes they found, in plain words, so you can settle each by its number,
+> and it flips the spec to `ready` once you approve the result. Run `/craft:gauntlet <spec-id>`;
+> if the session ends first, `/craft:resume` takes the run up where it stopped."
 
 **Print the handoff command fully formed** — substitute the real record id (e.g. `/craft:gauntlet
 spec/streaming-export`), never a `<placeholder>`, so the user can paste it into a fresh session
@@ -659,8 +660,8 @@ operator reads as their marching orders, and work captured but never mentioned i
 returns to.
 
 **Do not flip the spec to `ready` yourself.** Brainstorm writes the spec at `draft` and stops there;
-the `gauntlet` skill owns the flip — it runs in the accepted tail, once the operator has accepted
-the gauntlet's recommendation. That split is deliberate — it makes the review structurally
+the `gauntlet` skill owns the flip — the review run's accept step makes it, once the operator has
+settled every design change and approved the result. That split is deliberate — it makes the review structurally
 unskippable rather than a checklist item to honor, because nothing else in the pipeline advances the
 record.
 
@@ -686,10 +687,11 @@ within its scope (`/lore:correct`); new thinking that moves its scope creates a 
 `Related → Prior specs` link back.
 
 **The `draft` → `ready` edge is the gauntlet's.** Brainstorm leaves the spec at `draft`; the
-`gauntlet` skill flips it once the operator has accepted its recommendation. A gauntlet Critical
-carrying a final `revise` disposition withholds the advance instead — the spec stays `draft`, the
-prescription is folded in, and the next revise round re-runs only the passes that raised it. It
-advances when no Critical still carries `revise`. That is the review working, not the spec failing.
+`gauntlet` skill flips it once the operator has settled every design change the review found and
+approved the result. A design change still open withholds the advance — the spec stays `draft` and
+the stop says which change is waiting. A spec that already carries a finding-level `## Gauntlet`
+section from an earlier review needs no backfill: the review keeps that section as it is and adds
+its own summary beside it. A waiting change is the review working, not the spec failing.
 
 ## Bounce-Back from Planning
 

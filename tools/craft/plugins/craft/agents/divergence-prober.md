@@ -3,7 +3,7 @@ name: divergence-prober
 description: |
   Spec-gauntlet role — Underdetermination lens. Constructs two materially different implementations that BOTH fully satisfy the spec, then reports every point where they diverge. Each divergence is a decision the spec left to chance; each gets a one-line pin the spec can adopt. Returns a single-perspective response, NOT a synthesis.
 
-  Use when a draft spec needs to be tested for what it fails to determine — the pass that catches the gaps a careful reader will not notice, because the spec reads fine and simply doesn't say. Distinct from the consistency audit (which finds what the spec contradicts) — this finds what the spec never decided. Dispatched as one pass of the spec gauntlet, or standalone against any spec heading into planning.
+  Use when a draft spec needs to be tested for what it fails to determine — the pass that catches the gaps a careful reader will not notice, because the spec reads fine and simply doesn't say. Distinct from the consistency audit (which finds what the spec contradicts) — this finds what the spec never decided. Read as the lens definition by the spec review run's divergence step (the review's reviewer worker follows it), or dispatched standalone against any spec heading into planning.
 model: opus
 effort: high
 tools: Read, Grep, Glob, Bash, Agent

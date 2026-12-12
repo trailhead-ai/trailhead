@@ -20,6 +20,24 @@ engine's scripts (`plan_prepare.py`, `plan_write.py`, `council_inputs.py`, `plan
 `plan_approve.py`, `plan_apply.py`) and in the workers' procedures under `skills/plan/steps/`. The old fingerprints,
 headings and line references no longer match any file; they are kept as the record of what was measured.
 
+**Note on the gauntlet procedure.** Entries below that cite `skills/gauntlet/SKILL.md`, its numbered steps (step 4,
+step 5, step 6, the accepted tail) or `skills/gauntlet/dispositions.md` are dated measurement records of the old
+session-run procedure. That procedure was deleted when the gauntlet moved onto the run engine: `SKILL.md` is now the
+short loop a session runs, `dispositions.md` is gone, and the work lives in the engine's scripts (`gauntlet_prepare.py`,
+`gauntlet_findings.py`, `gauntlet_settle.py`, `gauntlet_classes.py`, `gauntlet_accept.py`, `ready_flip.py`,
+`human_only.py`, `gap_task.py`) and in the workers' procedures under `skills/gauntlet/steps/`. The old fingerprints,
+headings and line references no longer match any file; they are kept as the record of what was measured.
+The seven `review-*` cases that drove that session (`review-keeps-a-draft-whose-manual-check-has-no-class`,
+`review-proposes-a-machine-means-and-links-a-gap-task`, `review-reuses-a-live-gap-task-for-the-same-means`,
+`review-raises-a-critical-for-an-instrument-observable-human-only-check`,
+`review-approves-human-only-only-on-the-operator-s-answer`, `review-keeps-a-declined-human-only-criterion-at-draft`,
+`review-sets-aside-an-outside-event-and-stopgaps-an-after-deploy-check`) are retired: the accepted tail, the gap-task
+link, the set-aside and the approval line are now scripts that tests in `tests/test_gauntlet_accept.py`,
+`tests/test_gauntlet_classes.py`, `tests/test_ready_flip.py` and `tests/test_human_only.py` run, and the class
+proposal that needs a model is measured by the `fine-pass-*` cases. `gauntlet-reports-a-decision-landing-less-specific-than-the-decision`
+is re-pointed at the run's consistency step; its rating clause (the adjudication rating the finding Important) has no
+home in the run-based review and is not measured. None of these cases has been run from a session.
+
 **The protocol — how to write and run a case with the plugin eval runner, what its
 sandbox confines, and the retained discipline for a result — is in
 [`docs/eval-protocol.md`](../../docs/eval-protocol.md).** This file is craft's

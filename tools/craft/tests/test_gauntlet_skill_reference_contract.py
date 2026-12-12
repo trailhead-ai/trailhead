@@ -248,3 +248,19 @@ def test_resume_hands_a_gauntlet_run_to_the_skill_whose_loop_runs_the_engine(gau
     skill = Path(resumed.json["steps_file"]).parent / "SKILL.md"
     assert skill == SKILL_MD
     assert "next" in {sub for block in _FENCED.findall(_skill_text()) for sub, _ in _ENGINE_CALL.findall(block)}
+
+
+# -- the eval inventory names no case that drives the session flow the run replaced --------------------------------
+
+EVAL_GATE = REPO_ROOT / "plugins" / "craft" / "evals" / "eval-gate.json"
+
+
+def inventory_prompts() -> dict[str, str]:
+    """Case name -> prompt text, for every case the shipped eval-gate.json lists (read through its own directory)."""
+    names = json.loads(EVAL_GATE.read_text(encoding="utf-8"))["cases"]
+    return {name: (EVAL_GATE.parent / name / "prompt.md").read_text(encoding="utf-8") for name in names}
+
+
+def test_no_listed_eval_case_prompt_opens_the_removed_session_flow_of_the_gauntlet_skill():
+    driving = sorted(name for name, prompt in inventory_prompts().items() if "craft:gauntlet" in prompt)
+    assert not driving, f"eval-gate.json lists cases whose prompt runs the old session-run review: {driving}"

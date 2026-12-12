@@ -11,6 +11,7 @@ import contextlib
 import copy
 import io
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -332,6 +333,16 @@ def test_each_reviewer_is_its_own_single_worker_step_holding_neither_a_shell_nor
         assert step["kind"] == "worker" and step["branches"] is None, step["name"]
         assert step["tools"] and not {"Bash", "Agent"} & set(step["tools"]), step["name"]
     assert not any(s["branches"] for s in loaded.values())
+
+
+def test_every_agent_a_gauntlet_step_names_is_an_agent_file_holding_neither_a_shell_nor_the_agent_tool():
+    named = {s["agent"] for s in json.loads(STEP_FILE.read_text(encoding="utf-8"))["steps"] if s.get("agent")}
+
+    assert {"spec-reviewer", "spec-judge", "spec-answer-reader", "spec-fine-drafter"} <= named
+    for agent in sorted(named):
+        text = (AGENTS / f"{agent}.md").read_text(encoding="utf-8")
+        held = {t.strip() for t in re.search(r"^tools: (.*)$", text, re.MULTILINE).group(1).split(",")}
+        assert held and not {"Bash", "Agent"} & held, f"{agent} holds {sorted(held)}"
 
 
 def test_the_reviewers_are_chained_so_each_routes_to_the_next_on_success_and_on_failure():

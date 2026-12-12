@@ -50,9 +50,6 @@
     "agents/consistency-auditor.md",
     "skills/gauntlet/SKILL.md"
   ],
-  "skills/gauntlet/dispositions.md": [
-    "skills/gauntlet/SKILL.md"
-  ],
   "skills/plan/SKILL.md": [
     "skills/adapt/SKILL.md"
   ],
@@ -70,9 +67,6 @@
     "skills/_shared/refine.md",
     "templates/plan.md",
     "templates/task.md"
-  ],
-  "agents/consistency-auditor.md": [
-    "skills/gauntlet/SKILL.md"
   ],
   "agents/planner.md": [
     "skills/_shared/note-storage.md",

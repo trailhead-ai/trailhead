@@ -14,6 +14,7 @@ Pinned rules:
   - validate=true asserts base dirs exist (dir) and hooks_json exists (file).
 """
 
+import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -30,6 +31,7 @@ from trailhead.capabilities import (
 _REPO_ROOT = Path(__file__).parent.parent.parent
 _LORE_MANIFEST = _REPO_ROOT / "tools" / "lore" / "capabilities.toml"
 _CRAFT_MANIFEST = _REPO_ROOT / "tools" / "craft" / "capabilities.toml"
+_CRAFT_PLUGIN = _REPO_ROOT / "tools" / "craft" / "plugins" / "craft"
 _CAMP_MANIFEST = _REPO_ROOT / "tools" / "camp" / "capabilities.toml"
 _PORTAGE_MANIFEST = _REPO_ROOT / "tools" / "portage" / "capabilities.toml"
 _DOCKET_MANIFEST = _REPO_ROOT / "tools" / "docket" / "capabilities.toml"
@@ -132,6 +134,14 @@ class TestCraftInventory:
         m = load_manifest(_CRAFT_MANIFEST)
         for name in ("premise-attacker", "consistency-auditor", "divergence-prober"):
             assert name in m.subagents
+
+    def test_every_agent_a_gauntlet_step_names_is_discovered_as_selectable(self):
+        # The gauntlet run starts these workers by name; a name the manifest does not
+        # discover is a worker the engine cannot start in an install that selects it.
+        steps = json.loads((_CRAFT_PLUGIN / "skills" / "gauntlet" / "steps.json").read_text(encoding="utf-8"))
+        named = {step["agent"] for step in steps["steps"] if step.get("agent")}
+        m = load_manifest(_CRAFT_MANIFEST)
+        assert named and named <= set(m.subagents), sorted(named - set(m.subagents))
 
     def test_helper_subagents_discovered(self):
         m = load_manifest(_CRAFT_MANIFEST)
