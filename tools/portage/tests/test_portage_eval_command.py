@@ -370,19 +370,10 @@ def _alive(pid):
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    except PermissionError:
-        return True
-    return True
-
-
-@contextlib.contextmanager
-def _kill_runners_afterwards(ws):
     try:
-        yield
-    finally:
-        for pid in _own_live_runners(ws):
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(pid, signal.SIGKILL)
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return True
 
 
 class TestRunnerReaping:
@@ -438,15 +429,14 @@ class TestRunnerReaping:
         try:
             ws.disown()
             assert holder.stdout.readline().strip() == "locked"
-            with _kill_runners_afterwards(ws):
-                ws.set("hold")
-                ws.started("c1")
-                until(lambda: ws.count("case-started-c1"))
-                (pid,) = ws.started_pids("c1")
-                assert _alive(pid)
-                holder.kill()
-                holder.wait()
-                until(lambda: not _alive(pid), 10)
+            ws.set("hold")
+            ws.started("c1")
+            until(lambda: ws.count("case-started-c1"))
+            (pid,) = ws.started_pids("c1")
+            assert _alive(pid)
+            holder.kill()
+            holder.wait()
+            until(lambda: not _alive(pid), 10)
         finally:
             holder.kill()
             holder.wait()
@@ -1136,7 +1126,7 @@ class TestInterruptedWorker:
         ws.set("hold")
         request_id = ws.started("c1")
         until(lambda: ws.count("case-started-c1") and (ws.ctl / "child.pid").exists())
-        runner_pid = int((ws.ctl / "case-started-c1").read_text().split()[0])
+        runner_pid = ws.started_pids("c1")[0]
         child_pid = int((ws.ctl / "child.pid").read_text())
         os.kill(ws.worker_pid(request_id), signal.SIGTERM)
         until(lambda: not _alive(runner_pid) and not _alive(child_pid))
@@ -1145,22 +1135,9 @@ class TestInterruptedWorker:
 
 
 def shutil_which_dead_pid():
-    import subprocess
-
     p = subprocess.Popen([sys.executable, "-c", "pass"])
     p.wait()
     return p.pid
-
-
-def _alive(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    try:
-        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
-    except OSError:
-        return True
 
 
 class TestRequestInterface:
@@ -1453,8 +1430,6 @@ class TestPinnedShimEndToEnd:
         return resolve_shim_dir(env=env) / "portage-eval"
 
     def _run(self, shim, ws, *argv, marker=False):
-        import subprocess
-
         env = {"HOME": str(ws.home), "PATH": "/usr/bin:/bin"}
         if marker:
             env["SANDBOX_RUNTIME"] = "1"
@@ -1658,8 +1633,6 @@ GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 
 
 def _git(repo, *args):
-    import subprocess
-
     return subprocess.run(
         ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
          *args], cwd=repo, check=True, capture_output=True, text=True,
