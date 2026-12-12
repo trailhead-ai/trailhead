@@ -988,6 +988,7 @@ class Engine:
         self.runid = None
         self._session = None
         self._records = None
+        self.planned_details: dict[tuple[str, int], str] = {}
         self.root = None
         self.placement = None
         self.opened = None
@@ -1984,8 +1985,12 @@ class Engine:
         only: no report, answer or record body is read."""
         self.a.steps = str(steps_file)
         sf = self.stepfile([])
-        events_ = self.read().events if confirmed else state.events + planned_events(state, settlements)
-        action = next_action(events_, sf)
+        events_ = (
+            self.read().events
+            if confirmed
+            else state.events + planned_events(state, settlements, self.planned_details)
+        )
+        action = next_action(events_, sf, self.records(sf, state))
         opened = state.opened
         lines = [
             f"Ritual {opened['ritual']} on spec {opened['spec']}.",
@@ -2007,6 +2012,7 @@ class Engine:
             if _kind(e) == "worker-started" and e["seq"] == state.seq
         }
         plan = []
+        self.planned_details = {}
         for name, b in state.branches.items():
             if not b.open or (name, b.last) not in started:
                 continue
@@ -2018,6 +2024,11 @@ class Engine:
                     continue
                 raise
             outcome = None
+            if fields["verdict"] == "failed":
+                attempt_dir = self.root.joinpath(*run_dir._attempt_parts(state, name, b.last))
+                detail = run_dir._judge_report(self.ctx, self.a, self.root, state, attempt_dir, "resume")[3]
+                if detail is not None:
+                    self.planned_details[(name, b.last)] = detail
             if fields["verdict"] == "valid":
                 try:
                     outcome = self.report_outcome(state, name, b.last)[0]
@@ -2306,9 +2317,10 @@ def _settlement(
     }
 
 
-def planned_events(state, settlements: list[dict]) -> list[dict]:
+def planned_events(state, settlements: list[dict], details: dict | None = None) -> list[dict]:
     """The events recording `settlements` would add to the log, in memory and never written, built on the run's
-    last event so `next_action` can read them: a verdict, and for a valid one the outcome of its report."""
+    last event so `next_action` can read them: a verdict, carrying the file check's `detail` the park rules read when
+    `details` has one for its branch and attempt, and for a valid one the outcome of its report."""
     template = state.events[-1]
     added = []
 
@@ -2329,7 +2341,11 @@ def planned_events(state, settlements: list[dict]) -> list[dict]:
         if s["kind"] == "oneoff" or (s["reason"] == REPORT_CHANGED and s["verdict"] == "valid"):
             continue
         if s["kind"] == "verdict" or s["verdict"] == "failed":
-            add("attempt-verdict", {"verdict": s["verdict"], "reason": s["reason"]}, s["branch"], s["attempt"])
+            data = {"verdict": s["verdict"], "reason": s["reason"]}
+            detail = (details or {}).get((s["branch"], s["attempt"]))
+            if detail is not None and s["verdict"] == "failed":
+                data["detail"] = detail
+            add("attempt-verdict", data, s["branch"], s["attempt"])
         if s["outcome"]:
             add("report-outcome", {"outcome": s["outcome"]}, s["branch"], s["attempt"])
     return added
@@ -2394,6 +2410,8 @@ def _say_action(action: dict, history: list[dict], sf: dict, state) -> str:
         return f"Step {step} is about to run its script."
     if kind == "end":
         return f"The run is at its end step {step}."
+    if kind == "adopt":
+        return f"Step {step} would adopt slice parent {action['parent']}: the create step runs next and adopts it."
     entries = action["branches"] if kind == "workers" else [action | {"branch": WORKER_BRANCH}]
     if kind == "worker":
         entry = entries[0]

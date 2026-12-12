@@ -1194,6 +1194,10 @@ def _proposal_the_check_refuses(action):
     _write_report(action, files=["proposal.json"])
 
 
+def _evidence_with_no_file(action):
+    _write_report(action, evidence=["clean"])
+
+
 def _proposal_with_a_move(move):
     """A proposal that has every key `slice_create` reads, so only its `entry_moves` item can be refused."""
     return {
@@ -5606,6 +5610,43 @@ def test_the_preview_and_the_confirmed_run_print_the_same_standing_apart_from_wh
     assert "to be confirmed" in " ".join(preview)
     assert "to be confirmed" not in " ".join(confirmed)
     assert _apart_from_the_confirm_sentence(preview) == _apart_from_the_confirm_sentence(confirmed)
+
+
+@pytest.mark.parametrize(
+    "fail, retried",
+    [(_proposal_the_check_refuses, True), (_empty_summary, True), (_evidence_with_no_file, False)],
+    ids=["file-check-refusal-after-an-unrepairable-failure", "repairable-failure", "second-unrepairable-failure"],
+)
+def test_the_preview_and_the_confirmed_run_agree_on_a_failed_verdict_the_park_rules_read_the_detail_of(
+    world, fail, retried
+):
+    doc = _propose_checked_by("slice_create")
+    world.use(doc).open("slice")
+    _no_report(world.next().json)
+    world.returned()
+    fail(world.next().json)
+
+    preview = _resume_standing(world, doc, "slice")["standing"]
+    confirmed = _resume_standing(world, doc, "slice", "--confirm")["standing"]
+
+    assert "to be confirmed" in " ".join(preview)
+    assert _apart_from_the_confirm_sentence(preview) == _apart_from_the_confirm_sentence(confirmed)
+    assert ("parked" in " ".join(confirmed).lower()) is not retried
+    assert (world.next().json["action"] == "worker") is retried
+
+
+@pytest.mark.parametrize("mode", [[], ["--confirm"]], ids=["preview", "confirmed"])
+def test_a_pending_create_that_would_adopt_an_existing_parent_is_described_as_an_adopt_not_a_script_step(world, mode):
+    world.use(CREATE_FIRST)
+    world.stub.parent = "the-slice-parent"
+    world.stub.created_here = True
+    world.open("slice")
+
+    standing = _resume_standing(world, CREATE_FIRST, "slice", *mode)["standing"]
+
+    text = " ".join(standing)
+    assert "adopts it" in text and "the-slice-parent" in text
+    assert "script will be run" not in text
 
 
 def test_the_sentence_about_what_is_to_be_confirmed_counts_the_verdicts_and_outcomes_it_would_record(world):
