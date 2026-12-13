@@ -4656,6 +4656,10 @@ def test_two_resume_confirms_started_at_once_record_one_verdict_and_one_outcome_
     shim.mkdir()
     (shim / "trailhead").write_text("#!/bin/sh\nexit 1\n")
     (shim / "trailhead").chmod(0o755)
+    # The engine reads the spec's slice parent through whatever `lore` is on PATH; a host without one (CI) must
+    # not turn the two resumes into a refusal, so the shim answers the search with no hits.
+    (shim / "lore").write_text('#!/bin/sh\necho \'{"hits": []}\'\n')
+    (shim / "lore").chmod(0o755)
     env = {**world.env, "PATH": f"{shim}{os.pathsep}{os.environ['PATH']}"}
     argv = [sys.executable, str(SCRIPTS / "run_engine.py"), "resume", "--repo", str(world.repo)]
     argv += ["--vault", str(world.vault), "--run", world.run, "--confirm"]
