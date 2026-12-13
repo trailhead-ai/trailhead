@@ -46,6 +46,8 @@ import human_only  # noqa: E402
 import pending_check  # noqa: E402
 import ready_flip  # noqa: E402
 import execute_claim  # noqa: E402
+import execute_steps  # noqa: E402
+import run_dir  # noqa: E402
 import plan_mark  # noqa: E402
 import set_aside  # noqa: E402
 import slice_create  # noqa: E402
@@ -472,6 +474,20 @@ def drive_execute_claim(ctx: Ctx):
     return ctx.result(run)
 
 
+def drive_execute_steps(ctx: Ctx):
+    runner, target, _ = written_plan(ctx)
+    vault = ctx.tmp / "execute-vault"
+    vault.mkdir()
+    env = env_for(ctx.tmp)
+    opened = call(run_dir.main, ["open", "--repo", str(target), "--vault", str(vault), "--spec",
+                                 plan_steps_tests.PARENT, "--ritual", "execute"], env=env)
+    run = next(ln.split(": ", 1)[1] for ln in opened[1].splitlines() if ln.startswith("run: "))
+    entry = call(execute_steps.main, ["--repo", str(target), "--run", run, "--step", "entry", "--spec",
+                                      plan_steps_tests.PARENT, "--vault", str(vault)], runner=runner, env=env)
+    ctx.expect('{"outcome": "refused"}' in entry[1], "execute_steps did not refuse the marked plan")
+    return ctx.result(entry), parent_state(runner)
+
+
 def plan_world(ctx: Ctx, runner, repo):
     vault = ctx.tmp / "vault"
     vault.mkdir()
@@ -690,6 +706,7 @@ DRIVERS = {
     "plan_apply.py": drive_plan_apply,
     "execute_claim.py": drive_execute_claim,
     "plan_steps.py": drive_plan_steps,
+    "execute_steps.py": drive_execute_steps,
     "plan_render.py": drive_plan_render,
     "slice_prepare.py": drive_slice_prepare,
     "slice_create.py": drive_slice_create,

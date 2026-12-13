@@ -3144,6 +3144,17 @@ def test_approval_with_an_unanswered_parked_question_is_refused_naming_it_by_id(
     assert "craft/plan-awaiting-approval" in labels_of(lore)
 
 
+def test_a_refused_approval_writes_nothing_to_any_record(lore, capsys, tmp_path, target):
+    two_open_criticals(lore, capsys, tmp_path, target)
+    set_label(lore, "craft/plan-council-pending")
+    before, labels = vault_state(lore), labels_of(lore)
+
+    rc, fields, err = approve(lore, capsys)
+
+    assert (rc, fields["outcome"]) == (0, ["refused"]), err
+    assert vault_state(lore) == before and labels_of(lore) == labels
+
+
 def test_approval_names_every_blocker_that_holds_not_only_the_first(lore, capsys, tmp_path, target):
     two_open_criticals(lore, capsys, tmp_path, target)
     set_label(lore, "craft/plan-council-pending")
@@ -3906,6 +3917,56 @@ def test_the_current_plan_the_reviser_reads_carries_every_field_the_records_hold
 
     given = json.loads((out_dir / "revision-inputs.json").read_text())
     assert rc == 0 and given["plan"] == narrowed
+
+
+@pytest.mark.parametrize("shape", ["symlink", "oversized", "fifo"])
+def test_a_stored_reply_that_is_a_symlink_oversized_or_a_fifo_is_refused_and_nothing_is_written(
+    shape, lore, capsys, tmp_path, target
+):
+    out_dir, words = marked_run(lore, capsys, tmp_path, target)
+    real = tmp_path / "elsewhere.txt"
+    real.write_text(words.read_text())
+    said = words.read_bytes()
+    words.unlink()
+    keep_open = None
+    if shape == "symlink":
+        words.symlink_to(real)
+    elif shape == "oversized":
+        words.write_bytes(b"x" * (plan_apply.MAX_WORDS_BYTES + 1))
+    else:
+        os.mkfifo(words)
+        keep_open = os.open(words, os.O_RDWR)
+        os.write(keep_open, said)
+    before, labels = vault_state(lore), labels_of(lore)
+
+    try:
+        rc, fields, err = apply_revision(lore, capsys, out_dir, words, three_task_plan(), claim(), repo=target)
+    finally:
+        if keep_open is not None:
+            os.close(keep_open)
+
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["bad-reply"]), err
+    assert vault_state(lore) == before and labels_of(lore) == labels
+
+
+def test_a_revision_that_leaves_the_tasks_alone_keeps_the_council_mark_while_no_council_pass_is_recorded(
+    lore, capsys, tmp_path, target
+):
+    out_dir = seed_written_plan(lore, capsys, tmp_path, target)
+    assert PENDING in labels_of(lore) and not plan_council.read_passes(parent_body(lore))
+    (out_dir / "answers").mkdir()
+    words = out_dir / "answers" / "0010-reply-1.txt"
+    words.write_text("Q1: no paging\n")
+    rc = plan_mark.main(["--parent", PARENT, "--dir", str(out_dir), "--reply", str(words), "--kind", "reply"],
+                        runner=lore)
+    assert rc == 0 and fields_of(capsys.readouterr().out)["outcome"] == ["marked"]
+
+    rc, fields, err = apply_revision(lore, capsys, out_dir, words, three_task_plan(), claim(answered=["Q1"]),
+                                     repo=target)
+
+    assert (rc, fields["outcome"]) == (0, ["unchanged"]), err
+    assert PENDING in labels_of(lore)
+    assert plan_approve.read_answers(parent_body(lore)) == {"Q1": "no paging"}
 
 
 def test_a_revision_that_only_rewords_a_call_clears_the_mark_routes_unchanged_and_writes_no_task(

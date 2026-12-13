@@ -25,7 +25,12 @@ For a run worker the guard denies:
                           an unprotected gap;
     write-outside-attempt a Write, Edit, MultiEdit or NotebookEdit whose target is not inside the attempt
                           folder of the open run's current worker, or when that folder is or sits under a
-                          symlink;
+                          symlink; except that the roles in TREE_WRITER_ROLES (the execute build roles
+                          execute-executor and execute-assumption-prover, and execute-simplifier) may also write
+                          inside the working directory's repository (from a camp workspace root, which is not a
+                          checkout, the member repository the run claimed, read from the run's claim result and
+                          listed by the workspace manifest),
+                          but never into a run directory of the placement, a vault or a `.git` folder;
     read-outside-scope    a Read, Grep or Glob whose target, search root or pattern base is not under the
                           working directory or that directory's git repository root, under the run directory
                           of the run the worker belongs to (the union of its candidate runs' directories when
@@ -103,9 +108,13 @@ Off switch. The operator sets CRAFT_WORKER_GUARD_LOG_ONLY=1 (also true, yes, on)
 environment to make the guard log-only: a call that would be denied is allowed and its line is still
 written. Every deny message names this variable. A worker cannot set it.
 
-Not covered: a Bash call (neither a run worker nor the one-off worker holds a Bash tool: the one-off worker holds
-only Read, Grep and Glob, and the engine refuses a one-off role that holds more), and a search from a working tree
-that holds a symlink into a vault (the symlink is only followed when it is the search root or part of the pattern base).
+Not covered: a Bash call. Several run workers hold Bash (the build roles, the test runner, the drift gate and the
+code and security reviewers), and nothing here judges it, so the Write boundary above does not bind what a shell
+command writes or reads. Only the one-off worker is without one: it holds Read, Grep and Glob, and the engine refuses
+a one-off role that holds more. A tree writer may also write configuration of the harness inside the repository
+(settings, hooks and rules files in the working tree are not special to this guard). A search from a working tree
+that holds a symlink into a vault is not covered either (the symlink is only followed when it is the search root or
+part of the pattern base).
 A vault outside the lists above is not known to the guard.
 """
 
@@ -129,6 +138,8 @@ import run_dir  # noqa: E402
 LOG_ONLY_ENV = "CRAFT_WORKER_GUARD_LOG_ONLY"
 DENIALS_FILE = "worker-denials.log"
 WORKER_BRANCH = "worker"
+CLAIM_RESULT_FILE = "claim-result.json"
+TREE_WRITER_ROLES = frozenset({"execute-executor", "execute-assumption-prover", "execute-simplifier"})
 ONEOFF_ROLE = "oneoff-worker"
 WEB_DOMAIN_FILTERS = ("allowed_domains", "blocked_domains")
 ONEOFF_BRANCH = "oneoff"
@@ -431,7 +442,42 @@ def _retired_run_roots(role: str, cwd, env, lore: _Lore, now) -> list:
     return [r[1] for r in started]
 
 
-def _write_rule(role: str, tool: str, tool_input, cwd: str, env, root: Path, state, steps: list[dict]) -> str | None:
+def _claimed_member(cwd: str, root: Path) -> str | None:
+    """The real path of the repository the run claimed, when `cwd` is a camp workspace root: the `target` of the
+    run's claim result, accepted only when it is a member the workspace manifest lists directly under that root.
+    None when `cwd` is not a workspace root, no claim is written or the claim names anything else."""
+    found = run_dir.workspace_root(cwd)
+    if found is None:
+        return None
+    try:
+        named = json.loads(run_dir.read_regular_text(root / CLAIM_RESULT_FILE))["fields"]["target"][0]
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        return None
+    if not isinstance(named, str) or not os.path.isabs(named):
+        return None
+    member = os.path.realpath(named)
+    members = run_dir._member_paths(found[0])
+    listed = members is not None and member in members[1] and Path(member).parent == found[0]
+    return member if listed and os.path.exists(os.path.join(member, ".git")) else None
+
+
+def _tree_write_allowed(real: str, cwd: str, env, lore: _Lore, root: Path) -> bool:
+    """Whether a build role (TREE_WRITER_ROLES) may write `real` (a real path): inside the working directory's
+    repository (at a camp workspace root, which is not a checkout, inside the member repository the run claimed, and
+    nowhere when it claimed none: the ancestor repository walk is never made from a workspace root),
+    outside every run directory of the placement (the parent of this run's directory), outside any vault and
+    outside any `.git` folder."""
+    top = _claimed_member(cwd, root) if run_dir.workspace_root(cwd) is not None else _repository_root(cwd)
+    if top is None or not _within(real, top):
+        return False
+    if _within(_fold(real), _fold(str(root.parent))) or _touches_a_vault(real.casefold(), _vault_roots(env, lore)):
+        return False
+    return not any(part.casefold() == ".git" for part in Path(os.path.relpath(real, top)).parts)
+
+
+def _write_rule(
+    role: str, tool: str, tool_input, cwd: str, env, root: Path, state, steps: list[dict], lore: _Lore
+) -> str | None:
     target = _absolute(_text(tool_input.get(WRITE_TOOLS[tool])), cwd, env)
     if not _is_current_worker(state, role, steps):
         return "no-current-worker"
@@ -442,6 +488,8 @@ def _write_rule(role: str, tool: str, tool_input, cwd: str, env, root: Path, sta
         attempt = os.path.realpath(root.joinpath(*parts))
         if attempt == os.path.join(os.path.realpath(root), *parts) and _within(real, attempt):
             return None
+    if role in TREE_WRITER_ROLES and _tree_write_allowed(real, cwd, env, lore, root):
+        return None
     for branch in state.branches:
         if branch not in mine:
             folder = run_dir._attempt_parts(state, branch, 1)[:3]
@@ -827,10 +875,12 @@ def _judge(role, tool, tool_input, cwd, env, lore, steps, root, state, run_rule,
         raise _Deny("unresolvable")
     _text(tool_input.get(WRITE_TOOLS[tool]))
     if run_rule == "ambiguous-run":
-        placed = [c for c in candidates if _write_rule(role, tool, tool_input, cwd, env, c[0], c[1], steps) is None]
+        placed = [
+            c for c in candidates if _write_rule(role, tool, tool_input, cwd, env, c[0], c[1], steps, lore) is None
+        ]
         if len(placed) != 1:
             return run_rule
         return "unresolvable" if placed[0][2] else None
     if run_rule:
         return run_rule
-    return _write_rule(role, tool, tool_input, cwd, env, root, state, steps)
+    return _write_rule(role, tool, tool_input, cwd, env, root, state, steps, lore)

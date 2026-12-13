@@ -975,6 +975,7 @@ class World:
             lore,
         )
         self.doc = PROPOSE_CONFIRM_BUILD
+        self.agents_dir = AGENTS
         self.run = None
         self.printed = {}
 
@@ -1006,7 +1007,7 @@ class World:
             argv += ["--steps", str(self.stepfile)]
         argv += list(args)
         kw.setdefault("seams", self.stub.seams())
-        kw.setdefault("agents_dir", AGENTS)
+        kw.setdefault("agents_dir", self.agents_dir)
         code = run_engine.main(argv, harness_reader=lambda: [], env=self.env, runner=self.lore, **kw)
         c = self.capsys.readouterr()
         return Out(code, c.out, c.err)
@@ -1191,6 +1192,10 @@ def _empty_summary(action):
 def _proposal_the_check_refuses(action):
     Path(action["inputs"]["attempt_dir"], "proposal.json").write_text("{}", encoding="utf-8")
     _write_report(action, files=["proposal.json"])
+
+
+def _evidence_with_no_file(action):
+    _write_report(action, evidence=["clean"])
 
 
 def _proposal_with_a_move(move):
@@ -2004,6 +2009,124 @@ def test_a_loop_script_returning_two_items_then_none_runs_the_body_twice_and_mov
     ]
 
 
+EXECUTE_BUILD_ROLES = ("execute-assumption-prover", "execute-executor")
+EXECUTE_LOOP = {
+    "ritual": "execute",
+    "steps": [
+        {"name": "pick", "kind": "script", "script": "pick.py", "outcomes": {"item": "prove", "none": "wrap"}},
+        {
+            "name": "prove",
+            "kind": "worker",
+            "agent": "execute-assumption-prover",
+            "procedure": ["agents/execute-assumption-prover.md"],
+            "outcomes": {"DONE": "build", "BLOCKED": "need-help"},
+            "success": ["DONE"],
+        },
+        {
+            "name": "build",
+            "kind": "worker",
+            "agent": "execute-executor",
+            "procedure": ["agents/execute-executor.md"],
+            "outcomes": {
+                "DONE": "absorb",
+                "DONE_WITH_CONCERNS": "absorb",
+                "NEEDS_CONTEXT": "need-help",
+                "BLOCKED": "need-help",
+            },
+            "success": ["DONE", "DONE_WITH_CONCERNS"],
+        },
+        {"name": "absorb", "kind": "script", "script": "absorb.py", "outcomes": {"absorbed": "pick"}},
+        {"name": "need-help", "kind": "ask", "outcomes": {"confirm": "pick", "redirect": "build", "stop": "wrap"}},
+        {"name": "wrap", "kind": "end"},
+    ],
+}
+
+
+@pytest.fixture
+def execute_world(world, tmp_path):
+    """A world whose agents directory holds the two shell-holding build roles a ritual's loop names."""
+    plugin = tmp_path / "execute-plugin"
+    (plugin / "agents").mkdir(parents=True)
+    for role in EXECUTE_BUILD_ROLES:
+        (plugin / "agents" / f"{role}.md").write_text(
+            f"---\nname: {role}\ntools: Read, Grep, Glob, Write, Edit, Bash\n---\nbody\n"
+        )
+    world.agents_dir = plugin / "agents"
+    world.use(EXECUTE_LOOP)
+    world.stub.scripts["absorb.py"] = [{"outcome": "absorbed"}]
+    return world
+
+
+def _run_worker(world, action, outcome="DONE", worker_id="w1"):
+    world.put_report(action, outcome=outcome)
+    assert world.returned(worker_id=worker_id).json["verdict"] == "valid"
+    return world.next().json
+
+
+def test_a_loop_of_the_two_execute_build_roles_runs_both_for_each_item_and_leaves_on_none(execute_world):
+    world = execute_world
+    world.stub.scripts["pick.py"] = [
+        {"outcome": "item", "item": "t1"},
+        {"outcome": "item", "item": "t2"},
+        {"outcome": "none"},
+    ]
+    world.open()
+    seen = []
+
+    action = world.next().json
+    while action["action"] == "worker":
+        seen.append((action["step"], action["agent"], action["inputs"]["item"]))
+        action = _run_worker(world, action, worker_id=f"w{len(seen)}")
+
+    assert seen == [
+        ("prove", "execute-assumption-prover", "t1"),
+        ("build", "execute-executor", "t1"),
+        ("prove", "execute-assumption-prover", "t2"),
+        ("build", "execute-executor", "t2"),
+    ]
+    assert action["action"] == "end" and action["step"] == "wrap"
+    assert [c[0] for c in world.stub.script_calls] == ["pick.py", "absorb.py", "pick.py", "absorb.py", "pick.py"]
+
+
+@pytest.mark.parametrize(
+    "outcome, reaches",
+    [
+        ("DONE", ("script", "absorb")),
+        ("DONE_WITH_CONCERNS", ("script", "absorb")),
+        ("NEEDS_CONTEXT", ("ask", "need-help")),
+        ("BLOCKED", ("ask", "need-help")),
+    ],
+)
+def test_an_execute_executor_outcome_is_routed_to_the_step_the_file_names(execute_world, outcome, reaches):
+    world = execute_world
+    world.stub.scripts["pick.py"] = [{"outcome": "item", "item": "t1"}, {"outcome": "none"}]
+    world.open()
+    action = _run_worker(world, world.next().json)
+    assert (action["action"], action["step"]) == ("worker", "build")
+
+    action = _run_worker(world, action, outcome=outcome, worker_id="w2")
+
+    kind, step = reaches
+    if kind == "script":
+        assert [c[0] for c in world.stub.script_calls] == ["pick.py", "absorb.py", "pick.py"]
+        assert action["action"] == "end"
+    else:
+        assert (action["action"], action["step"]) == (kind, step)
+        assert [c[0] for c in world.stub.script_calls] == ["pick.py"]
+
+
+def test_a_second_failed_attempt_of_execute_executor_parks_second_failure_and_blocks_the_parent(execute_world):
+    hist = shape_worker_started("build", "need-help", "DONE", "BLOCKED").started("build", 1, 1, role="execute-executor")
+    hist.verdict("build", 1, 1, "failed", "report-missing").retried("build", 1, 2)
+    hist.started("build", 1, 2, model="opus", role="execute-executor")
+    hist.verdict("build", 1, 2, "failed", "report-missing")
+    doc = steps.validate_steps(EXECUTE_LOOP, agents_dir=execute_world.agents_dir, harness_names=[])
+
+    action = run_engine.next_action(hist.evs, doc)
+
+    assert (action["action"], action["reason"], action["step"]) == ("park", "second-failure", "build")
+
+
 def _self_loop_with_limit(limit):
     doc = copy.deepcopy(SELF_LOOP)
     if limit is not None:
@@ -2213,6 +2336,22 @@ def test_a_record_name_that_is_not_safe_stops_the_run_before_any_command(world, 
     assert "step-entered" not in kinds(world)
 
 
+@pytest.mark.parametrize("bad", ["bad name;rm", "../up", "-x", "x" * 300, "a\nb"])
+def test_a_lore_hit_with_an_unsafe_record_name_is_refused_before_any_further_command(bad):
+    calls = []
+
+    def runner(argv):
+        calls.append(argv)
+        hits = [{"id": f"vault/task/{bad}"}, {"id": "vault/task/fine-name"}]
+        return SimpleNamespace(returncode=0, stdout=json.dumps({"hits": hits}), stderr="")
+
+    with pytest.raises(run_engine.EngineRefusal) as refused:
+        run_engine.read_records(SPEC, runner=runner, run_id=RUNID)
+
+    assert refused.value.code == "unsafe-record-name"
+    assert [c[0] for c in calls] == ["search"]
+
+
 def test_an_unsafe_task_name_in_the_log_stops_the_run_before_any_command(world):
     world.open()
     path = next((world.vault / "events").glob("*/*.jsonl"))
@@ -2312,6 +2451,35 @@ def test_answer_stores_the_exact_bytes_and_the_event_holds_only_its_path_and_has
     assert event["data"]["akind"] == kind and event["data"]["outcome"] == kind
     assert SECRET not in "".join(p.read_text() for p in world.vault.rglob("*.jsonl"))
     assert world.next().json["step"] == nxt
+
+
+def _plant_answer_file(path, shape):
+    if shape == "over-the-limit":
+        path.write_bytes(b"x" * (run_engine.MAX_INPUT_BYTES + 1))
+    elif shape == "symlink":
+        real = path.parent / "real-words.txt"
+        real.write_text("go ahead\n")
+        path.symlink_to(real)
+    else:
+        os.mkfifo(path)
+
+
+@pytest.mark.parametrize(
+    "shape,reason",
+    [("over-the-limit", "too-large"), ("symlink", "file-unreadable"), ("fifo", "file-unreadable")],
+)
+def test_an_answer_file_that_is_oversized_a_symlink_or_a_fifo_is_refused_and_nothing_is_stored(
+    world, tmp_path, shape, reason
+):
+    reach_the_ask(world)
+    words = tmp_path / "words.txt"
+    _plant_answer_file(words, shape)
+
+    r = world.engine("answer", "--kind", "confirm", "--file", str(words))
+
+    assert r.code == 2 and r.reason == reason
+    assert world.log("operator-answer") == []
+    assert not (world.run_root() / "answers").exists()
 
 
 def test_answer_routes_by_the_outcome_it_names_and_refuses_one_the_ask_does_not_offer(world, tmp_path):
@@ -3296,6 +3464,15 @@ def test_a_questions_render_that_breaks_a_rule_parks_with_that_rules_code_and_as
     assert not list(world.repo.rglob("questions.json")) and not list(world.vault.rglob("questions.json"))
     world.stub.renders["shower.py"] = json.dumps(GOOD_QUESTIONS)
     assert world.next().json["action"] == "ask"
+
+
+def test_a_questions_render_that_breaks_a_rule_writes_no_ask_file_for_the_operator_to_read(world):
+    _reach_questions_ask(world, json.dumps(_doc_with(message="a\u001b[2Jb")))
+
+    action = world.next().json
+
+    assert action["action"] == "park" and "questions-message-control" in action["message"]
+    assert not list(world.run_root().rglob("ask.md"))
 
 
 @pytest.mark.parametrize(
@@ -4479,6 +4656,10 @@ def test_two_resume_confirms_started_at_once_record_one_verdict_and_one_outcome_
     shim.mkdir()
     (shim / "trailhead").write_text("#!/bin/sh\nexit 1\n")
     (shim / "trailhead").chmod(0o755)
+    # The engine reads the spec's slice parent through whatever `lore` is on PATH; a host without one (CI) must
+    # not turn the two resumes into a refusal, so the shim answers the search with no hits.
+    (shim / "lore").write_text('#!/bin/sh\necho \'{"hits": []}\'\n')
+    (shim / "lore").chmod(0o755)
     env = {**world.env, "PATH": f"{shim}{os.pathsep}{os.environ['PATH']}"}
     argv = [sys.executable, str(SCRIPTS / "run_engine.py"), "resume", "--repo", str(world.repo)]
     argv += ["--vault", str(world.vault), "--run", world.run, "--confirm"]
@@ -5438,6 +5619,43 @@ def test_the_preview_and_the_confirmed_run_print_the_same_standing_apart_from_wh
     assert "to be confirmed" in " ".join(preview)
     assert "to be confirmed" not in " ".join(confirmed)
     assert _apart_from_the_confirm_sentence(preview) == _apart_from_the_confirm_sentence(confirmed)
+
+
+@pytest.mark.parametrize(
+    "fail, retried",
+    [(_proposal_the_check_refuses, True), (_empty_summary, True), (_evidence_with_no_file, False)],
+    ids=["file-check-refusal-after-an-unrepairable-failure", "repairable-failure", "second-unrepairable-failure"],
+)
+def test_the_preview_and_the_confirmed_run_agree_on_a_failed_verdict_the_park_rules_read_the_detail_of(
+    world, fail, retried
+):
+    doc = _propose_checked_by("slice_create")
+    world.use(doc).open("slice")
+    _no_report(world.next().json)
+    world.returned()
+    fail(world.next().json)
+
+    preview = _resume_standing(world, doc, "slice")["standing"]
+    confirmed = _resume_standing(world, doc, "slice", "--confirm")["standing"]
+
+    assert "to be confirmed" in " ".join(preview)
+    assert _apart_from_the_confirm_sentence(preview) == _apart_from_the_confirm_sentence(confirmed)
+    assert ("parked" in " ".join(confirmed).lower()) is not retried
+    assert (world.next().json["action"] == "worker") is retried
+
+
+@pytest.mark.parametrize("mode", [[], ["--confirm"]], ids=["preview", "confirmed"])
+def test_a_pending_create_that_would_adopt_an_existing_parent_is_described_as_an_adopt_not_a_script_step(world, mode):
+    world.use(CREATE_FIRST)
+    world.stub.parent = "the-slice-parent"
+    world.stub.created_here = True
+    world.open("slice")
+
+    standing = _resume_standing(world, CREATE_FIRST, "slice", *mode)["standing"]
+
+    text = " ".join(standing)
+    assert "adopts it" in text and "the-slice-parent" in text
+    assert "script will be run" not in text
 
 
 def test_the_sentence_about_what_is_to_be_confirmed_counts_the_verdicts_and_outcomes_it_would_record(world):

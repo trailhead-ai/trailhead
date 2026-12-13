@@ -77,6 +77,7 @@ TABLE: dict[str, Entry] = {
     "plan_dispose.py": _lore(),
     "council_inputs.py": _lore(),
     "execute_claim.py": _lore(),
+    "execute_steps.py": _lore(),
     "slice_prepare.py": _lore(),
     "slice_steps.py": _lore(),
     "slice_create.py": _lore(),

@@ -2208,3 +2208,325 @@ class TestStoredFailureDenial:
         (self.folder(tmp_path) / "0003-denial-1.txt").write_bytes(self.LINE + b" " * (1 << 20))
 
         assert worker_guard.stored_failure_denial(tmp_path, 3) is None
+
+
+# -- the execute build roles and the shared roles ----------------------------
+
+BUILD_ROLES = [
+    ("execute-assumption-prover", "prove"),
+    ("execute-executor", "build"),
+    ("execute-simplifier", "simplify"),
+]
+SHARED_ROLES = [
+    "executor",
+    "assumption-prover",
+    "test-runner",
+    "simplifier",
+    "test-value-reviewer",
+    "code-reviewer",
+    "security-auditor",
+]
+
+
+def plugin_with_execute_roles(tmp_path: Path) -> Path:
+    """The shipped plugin's step files plus one that names the two execute build roles as worker steps."""
+    plugin = tmp_path / "execute-plugin"
+    for path in PLUGIN.glob("skills/*/steps.json"):
+        (plugin / path.relative_to(PLUGIN)).parent.mkdir(parents=True, exist_ok=True)
+        (plugin / path.relative_to(PLUGIN)).write_text(path.read_text())
+    (plugin / "skills" / "execute-test").mkdir(parents=True)
+    (plugin / "p.md").write_text("text\n")
+    doc = {
+        "steps": [
+            {"name": step, "kind": "worker", "agent": role, "procedure": ["p.md"]} for role, step in BUILD_ROLES
+        ]
+    }
+    (plugin / "skills" / "execute-test" / "steps.json").write_text(json.dumps(doc))
+    return plugin
+
+
+class TestExecuteBuildRoleWrites:
+    @pytest.fixture
+    def build(self, world, tmp_path):
+        """A run whose run directory sits inside the working tree, and a started attempt per build role."""
+        world.env["XDG_CACHE_HOME"] = str(world.repo / ".cache")
+        world.open_run()
+        env = {"CLAUDE_PLUGIN_ROOT": str(plugin_with_execute_roles(tmp_path))}
+        return world, env
+
+    def begin(self, world, step):
+        out = world.run_dir(
+            "begin", "--run", world.run, "--step", step, "--branches", "worker", "--outcomes", "DONE", "--success",
+            "DONE",
+        )
+        return Path(out.split("dir: ")[1].split("\n")[0])
+
+    def write(self, world, env, role, target, tool="Write", key="file_path"):
+        return world.call(world.payload(tool, {key: str(target)}, agent=f"craft:{role}"), env)
+
+    @pytest.mark.parametrize("spelling", ["absolute", "relative to the working tree"])
+    @pytest.mark.parametrize("tool,key", WRITE_TOOLS)
+    @pytest.mark.parametrize("role,step", BUILD_ROLES)
+    def test_a_build_role_write_of_a_working_tree_file_is_allowed(self, build, role, step, tool, key, spelling):
+        world, env = build
+        self.begin(world, step)
+        target = world.repo / "src" / "new.py"
+        path = target if spelling == "absolute" else os.path.relpath(target, world.repo)
+
+        allowed(self.write(world, env, role, path, tool, key))
+
+    @pytest.mark.parametrize(
+        "where",
+        [
+            "vault record",
+            "own run directory",
+            "another run's folder",
+            "outside the working tree",
+            "git hooks",
+            "through a working tree symlink to a vault",
+            "a vault inside the working tree",
+        ],
+    )
+    @pytest.mark.parametrize("role,step", BUILD_ROLES)
+    def test_a_build_role_write_outside_the_working_tree_or_into_a_run_or_vault_or_git_is_denied(
+        self, build, role, step, where
+    ):
+        world, env = build
+        self.begin(world, step)
+        other_run = world.root.parent / "20260101T000000Z-aaaaaa" / "steps" / "0001-build" / "worker" / "attempt-1"
+        other_run.mkdir(parents=True)
+        (world.repo / "vault-link").symlink_to(world.vault)
+        in_tree_vault = world.repo / "in-tree-vault"
+        in_tree_vault.mkdir()
+        world.env["LORE_VAULT_GUARD_ROOT"] += "\n" + str(in_tree_vault)
+        target = {
+            "vault record": world.vault / "spec" / "new.md",
+            "own run directory": world.root / "report.json",
+            "another run's folder": other_run / "report.json",
+            "outside the working tree": world.tmp / "elsewhere.txt",
+            "git hooks": world.repo / ".git" / "hooks" / "pre-commit",
+            "through a working tree symlink to a vault": world.repo / "vault-link" / "spec" / "new.md",
+            "a vault inside the working tree": in_tree_vault / "spec" / "new.md",
+        }[where]
+
+        denied(self.write(world, env, role, target), "Write", "write-outside-attempt", role=role)
+
+    @pytest.mark.parametrize("manifest", ['{"name": "app"}', '{"group": "g", "members": []}', "not json"])
+    def test_a_build_role_in_an_ordinary_repository_that_holds_an_unrelated_manifest_may_still_write_its_tree(
+        self, build, manifest
+    ):
+        world, env = build
+        self.begin(world, "build")
+        (world.repo / "manifest.json").write_text(manifest)
+
+        allowed(self.write(world, env, "execute-executor", world.repo / "src" / "new.py"))
+
+    @pytest.fixture
+    def workspace(self, world, tmp_path):
+        """A run opened from a camp workspace root (not a git checkout) of two members, `member` claimed."""
+        root = world.tmp / "ws"
+        member, second = make_repo(root / "member"), make_repo(root / "second")
+        manifest = {"group": "grp", "slug": "engine",
+                    "members": [{"worktree_path": str(member)}, {"worktree_path": str(second)}]}
+        (root / "manifest.json").write_text(json.dumps(manifest))
+        world.repo = member
+        world.open_run()
+        world.repo = root
+        claim = {"step": "claim", "outcome": "claimed", "fields": {"target": [str(member)]}}
+        (world.root / "claim-result.json").write_text(json.dumps(claim))
+        env = {"CLAUDE_PLUGIN_ROOT": str(plugin_with_execute_roles(tmp_path))}
+        return world, env, root, member, second
+
+    def call_at(self, world, env, role, target, cwd):
+        payload = world.payload("Write", {"file_path": str(target)}, agent=f"craft:{role}", cwd=cwd)
+        return world.call(payload, env)
+
+    @pytest.mark.parametrize("role,step", BUILD_ROLES)
+    def test_a_build_role_started_at_a_workspace_root_may_write_into_the_claimed_member(
+        self, workspace, role, step
+    ):
+        world, env, root, member, _ = workspace
+        self.begin(world, step)
+
+        allowed(self.call_at(world, env, role, member / "src" / "new.py", root))
+
+    @pytest.mark.parametrize("where", ["a second member", "the workspace root itself", "the claimed member's .git"])
+    @pytest.mark.parametrize("role,step", BUILD_ROLES)
+    def test_a_build_role_started_at_a_workspace_root_may_not_write_beyond_the_claimed_member(
+        self, workspace, role, step, where
+    ):
+        world, env, root, member, second = workspace
+        self.begin(world, step)
+        target = {
+            "a second member": second / "src" / "new.py",
+            "the workspace root itself": root / "stray.txt",
+            "the claimed member's .git": member / ".git" / "hooks" / "pre-commit",
+        }[where]
+
+        denied(self.call_at(world, env, role, target, root), "Write", "write-outside-attempt", role=role)
+
+    @pytest.mark.parametrize("claimed", ["a repository under the root the manifest does not list",
+                                         "a listed repository that is not directly inside the root"])
+    def test_a_build_role_at_a_workspace_root_may_not_write_into_a_claim_that_is_not_a_listed_member(
+        self, workspace, claimed
+    ):
+        world, env, root, _, _ = workspace
+        self.begin(world, "build")
+        stray = make_repo(root / "unlisted" if claimed.startswith("a repository under") else world.tmp / "elsewhere")
+        if not claimed.startswith("a repository under"):
+            manifest = json.loads((root / "manifest.json").read_text())
+            manifest["members"].append({"worktree_path": str(stray)})
+            (root / "manifest.json").write_text(json.dumps(manifest))
+        claim = {"step": "claim", "outcome": "claimed", "fields": {"target": [str(stray)]}}
+        (world.root / "claim-result.json").write_text(json.dumps(claim))
+
+        denied(
+            self.call_at(world, env, "execute-executor", stray / "src" / "new.py", root),
+            "Write",
+            "write-outside-attempt",
+            role="execute-executor",
+        )
+
+    def test_a_build_role_at_a_workspace_root_with_no_claim_written_is_denied_every_member(self, workspace):
+        world, env, root, member, _ = workspace
+        self.begin(world, "build")
+        (world.root / "claim-result.json").unlink()
+
+        denied(
+            self.call_at(world, env, "execute-executor", member / "src" / "new.py", root),
+            "Write",
+            "write-outside-attempt",
+            role="execute-executor",
+        )
+
+    @pytest.mark.parametrize("claim", ["none written", "names an unlisted repository"])
+    @pytest.mark.parametrize("where", ["the workspace root", "a member", "a nested path"])
+    def test_a_build_role_at_a_workspace_root_with_no_valid_claim_is_denied_even_under_an_ancestor_repository(
+        self, workspace, claim, where
+    ):
+        world, env, root, member, _ = workspace
+        self.begin(world, "build")
+        (world.tmp / ".git").mkdir()
+        if claim == "none written":
+            (world.root / "claim-result.json").unlink()
+        else:
+            stray = make_repo(world.tmp / "elsewhere")
+            (world.root / "claim-result.json").write_text(
+                json.dumps({"step": "claim", "outcome": "claimed", "fields": {"target": [str(stray)]}})
+            )
+        target = {
+            "the workspace root": root / "stray.txt",
+            "a member": member / "src" / "new.py",
+            "a nested path": root / "deep" / "er" / "new.py",
+        }[where]
+
+        denied(self.call_at(world, env, "execute-executor", target, root), "Write", "write-outside-attempt",
+               role="execute-executor")
+
+    @pytest.mark.parametrize("role,step", BUILD_ROLES)
+    def test_a_build_role_write_into_its_own_attempt_folder_stays_allowed(self, build, role, step):
+        world, env = build
+        attempt = self.begin(world, step)
+
+        allowed(self.write(world, env, role, attempt / "report.json"))
+
+    def test_a_build_role_write_while_another_roles_step_is_current_is_denied_as_no_current_worker(self, build):
+        world, env = build
+        self.begin(world, "prove")
+
+        denied(
+            self.write(world, env, "execute-executor", world.repo / "src" / "new.py"),
+            "Write",
+            "no-current-worker",
+            role="execute-executor",
+        )
+
+
+class TestExecuteTestValueReviewerWrites:
+    ROLE = "execute-test-value-reviewer"
+
+    @pytest.fixture
+    def review(self, world, tmp_path):
+        """A run whose test-value-review step has its worker attempt open; the world, the plugin env, the folder."""
+        world.env["XDG_CACHE_HOME"] = str(world.repo / ".cache")
+        world.open_run()
+        env = {"CLAUDE_PLUGIN_ROOT": str(plugin_with_execute_roles(tmp_path))}
+        out = world.run_dir(
+            "begin", "--run", world.run, "--step", "test-value-review", "--branches", "worker", "--outcomes",
+            "REVIEWED", "--success", "REVIEWED",
+        )
+        return world, env, Path(out.split("dir: ")[1].split("\n")[0])
+
+    def write(self, world, env, target):
+        return world.call(world.payload("Write", {"file_path": str(target)}, agent=f"craft:{self.ROLE}"), env)
+
+    @pytest.mark.parametrize("name", ["report.json", "full.md"])
+    def test_the_reviewers_write_of_a_report_file_into_its_attempt_folder_is_allowed(self, review, name):
+        world, env, attempt = review
+
+        allowed(self.write(world, env, attempt / name))
+
+    def test_the_reviewers_write_into_an_earlier_attempts_folder_is_denied_once_a_retry_has_begun(self, review):
+        world, env, first = review
+        second = world.retry()
+
+        denied(self.write(world, env, first / "report.json"), "Write", "write-outside-attempt", role=self.ROLE)
+        allowed(self.write(world, env, second / "report.json"))
+
+    @pytest.mark.parametrize("where", ["working tree", "run directory", "vault record", "another run's folder"])
+    def test_the_reviewers_write_outside_its_attempt_folder_is_denied(self, review, where):
+        world, env, attempt = review
+        other_run = world.root.parent / "20260101T000000Z-aaaaaa" / "steps" / "0001-test-value-review" / "worker"
+        other_run.mkdir(parents=True)
+        target = {
+            "working tree": world.repo / "tests" / "test_x.py",
+            "run directory": world.root / "report.json",
+            "vault record": world.vault / "spec" / "new.md",
+            "another run's folder": other_run / "report.json",
+        }[where]
+
+        denied(self.write(world, env, target), "Write", "write-outside-attempt", role=self.ROLE)
+
+
+class TestSharedRolesStayUnjudged:
+    CALLS = {
+        "a working tree write": lambda w: ("Write", {"file_path": str(w.repo / "src" / "new.py")}),
+        "a read outside the run": lambda w: ("Read", {"file_path": str(w.home / "notes.txt")}),
+    }
+
+    @pytest.mark.parametrize("call", list(CALLS))
+    @pytest.mark.parametrize("role", SHARED_ROLES)
+    def test_a_shared_role_is_allowed_the_call_while_a_run_is_open(self, world, attempt, role, call):
+        tool, tool_input = self.CALLS[call](world)
+
+        allowed(world.call(world.payload(tool, tool_input, agent=f"craft:{role}")))
+
+    @pytest.mark.parametrize("role,step", BUILD_ROLES)
+    def test_an_execute_role_is_judged_on_a_read_outside_the_run(self, world, tmp_path, role, step):
+        world.open_run()
+        env = {"CLAUDE_PLUGIN_ROOT": str(plugin_with_execute_roles(tmp_path))}
+        world.run_dir(
+            "begin", "--run", world.run, "--step", step, "--branches", "worker", "--outcomes", "DONE", "--success",
+            "DONE",
+        )
+        tool, tool_input = self.CALLS["a read outside the run"](world)
+
+        done = world.call(world.payload(tool, tool_input, agent=f"craft:{role}"), env)
+
+        denied(done, "Read", "read-outside-scope", role=role)
+
+    @pytest.mark.parametrize("role", SHARED_ROLES)
+    def test_a_shared_role_named_in_a_step_file_is_judged(self, world, tmp_path, role):
+        plugin = plugin_with_execute_roles(tmp_path)
+        doc = {"steps": [{"name": "shared", "kind": "worker", "agent": role, "procedure": ["p.md"]}]}
+        (plugin / "skills" / "execute-test" / "steps.json").write_text(json.dumps(doc))
+        world.open_run()
+        world.run_dir(
+            "begin", "--run", world.run, "--step", "shared", "--branches", "worker", "--outcomes", "DONE",
+            "--success", "DONE",
+        )
+        tool, tool_input = self.CALLS["a read outside the run"](world)
+
+        done = world.call(world.payload(tool, tool_input, agent=f"craft:{role}"), {"CLAUDE_PLUGIN_ROOT": str(plugin)})
+
+        denied(done, "Read", "read-outside-scope", role=role)

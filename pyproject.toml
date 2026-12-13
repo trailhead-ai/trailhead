@@ -78,6 +78,7 @@ extend-exclude = ["tools/craft/tests/fixtures/candidate_set_pre_linear_fix_basel
 "tools/*/plugins/*/evals/*/fixtures/build_history.py" = ["E501"]
 # Fixtures imported from a sibling test module are requested by name as test arguments, which pyflakes
 # reads as a redefinition of the import.
+"tools/craft/tests/test_execute_steps.py" = ["F811"]
 "tools/craft/tests/test_plan_render.py" = ["F811"]
 "tools/craft/tests/test_slice_render.py" = ["F811"]
 "tools/craft/tests/test_stop_page.py" = ["F811"]

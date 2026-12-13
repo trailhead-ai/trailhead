@@ -80,7 +80,8 @@ The writes, in this order, each skipped when it has already landed:
                    line of the parent stays as it was.
     reopen-entry   one per give-back: the entry goes from `folded into` the parent back to `open` on the spec, with
                    its reason.
-    clear-mark     (unchanged only) the label `craft/plan-council-pending` removed.
+    clear-mark     (unchanged only, and only once the council has recorded a pass) the label
+                   `craft/plan-council-pending` removed; a plan the council never reviewed keeps the mark.
 
 The blocks. `**Answers:**` holds `- Q<n>. <the operator's words>` (plan_approve.read_answers reads it) and
 `**Overrides:**` holds `- D<n>. <the operator's words>` (`read_overrides`), the words of the reply's `Q<n>:` and
@@ -106,7 +107,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
+import stat
 import sys
 from pathlib import Path
 
@@ -544,7 +547,7 @@ def build_writes(ctx: plan_write.Ctx, cur: Current, plan: dict, route: str) -> l
             plan_write.scope_lines(body, ctx.narrowing, ctx.given_back, ctx.spec), ctx.content)),
         pending=lambda: not plan_write._plan_landed(ctx), landed=lambda: plan_write._plan_landed(ctx)))
     writes += plan_write.reopen_writes(ctx)
-    if route == "unchanged":
+    if route == "unchanged" and plan_council.read_passes(cur.read.body):
         marked = lambda: PENDING_LABEL in ctx.labels()  # noqa: E731
         writes.append(Write(
             f"{key}:clear-mark", "clear-mark", ctx.parent_id, lambda: f"{PENDING_LABEL} is cleared", lambda: parent,
@@ -569,7 +572,13 @@ def _refused(r: Refusal) -> plan_write.Outcome:
 
 def _read_words(path: Path) -> str:
     try:
-        raw = path.read_bytes()
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError
+            raw = os.read(fd, MAX_WORDS_BYTES + 1)
+        finally:
+            os.close(fd)
         if len(raw) > MAX_WORDS_BYTES:
             raise ValueError
         return raw.decode("utf-8")

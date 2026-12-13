@@ -18,7 +18,8 @@ Job dir: must exist and be empty. Files written into it:
     started-at   epoch seconds when run took the lock (absent while queued)
     output.log   the command's stdout and stderr (0600)
     exit         JSON, written atomically (0600) when the command ends:
-                 code, head, clean, end_head, end_clean, timed_out
+                 code, head, clean, end_head, end_clean, timed_out, command
+                 (the command's argv, so a reader can tell which command the job ran)
                  (head and clean are the values at start; head is null and
                  clean false outside a git work tree)
 
@@ -452,6 +453,7 @@ def cmd_run(argv: list[str], env, getuid) -> int:
             "end_head": end_head,
             "end_clean": end_clean,
             "timed_out": timed_out,
+            "command": command,
         }
         _write_exit(job, record)
         done_line = _done_line(record)[0]
@@ -565,7 +567,7 @@ def _done_line(rec: dict) -> tuple[str, int]:
     return f"done {rec['code']} head={head} clean={'true' if clean else 'false'}", rec["code"]
 
 
-def _read_exit(job: Path, getuid) -> tuple[str, int] | None:
+def _read_exit_bytes(job: Path, getuid) -> bytes | None:
     path = job / "exit"
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
@@ -579,9 +581,15 @@ def _read_exit(job: Path, getuid) -> tuple[str, int] | None:
             raise Refusal(
                 "job-dir-untrusted", f"{path} is not a regular file owned by you; use a job directory you own."
             )
-        raw = os.read(fd, 65536)
+        return os.read(fd, 65536)
     finally:
         os.close(fd)
+
+
+def _read_exit(job: Path, getuid) -> tuple[str, int] | None:
+    raw = _read_exit_bytes(job, getuid)
+    if raw is None:
+        return None
     rec = _exit_record(raw)
     if rec is None:
         return "lost", EXIT_LOST
@@ -629,6 +637,16 @@ def _holder(env, getuid) -> str:
     slots, _ = _slots(env, getuid)
     held = [h for h in (_slot_holder(_lock_dir(env) / _slot_name(s), getuid) for s in range(slots)) if h]
     return min(held)[1] if held else "unknown"
+
+
+def trusted_record(job: Path, getuid=os.getuid) -> dict | None:
+    """The exit record of a finished run, read as wait reads it (the run is dead, the file a regular file you own),
+    or None when the run has not ended or the record is missing or malformed. A caller uses it for what the done line
+    does not carry, such as the command that ran."""
+    if not _run_is_dead(job, getuid):
+        return None
+    raw = _read_exit_bytes(job, getuid)
+    return None if raw is None else _exit_record(raw)
 
 
 def _state(job: Path, getuid=os.getuid) -> tuple[str, int] | None:
