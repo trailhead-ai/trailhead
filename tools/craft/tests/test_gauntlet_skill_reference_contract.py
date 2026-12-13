@@ -304,7 +304,7 @@ def test_a_listed_eval_case_stages_cleanly_and_every_agent_it_names_resolves_thr
         # A publish worker outlives the scaffold and writes into the staged home after pytest has deleted it; a later
         # test that reuses the directory name then finds lore's state directory non-empty.
         publish = home / ".local" / "state" / "lore" / "publish"
-        workers = sorted(p.name for p in publish.glob("vault-*") if p.suffix in (".json", ".log"))
+        workers = sorted(p.name for p in publish.glob("*") if p.suffix in (".json", ".log"))
         assert not workers, f"{name} left a lore publish worker running against its staged home: {workers}"
     for agent in _agent_files(case):
         assert steps.agent_tools(PLUGIN_ROOT / agent), f"{name} names {agent}, which holds no tool"
