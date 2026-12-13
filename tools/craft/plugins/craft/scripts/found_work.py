@@ -19,7 +19,7 @@ Usage:
 
     {"decision": "folded"|"deferred"|"separate"|"brainstorm"|"dropped",
      "parent": "task/<id>", "spec": "spec/<id>",
-     "finding": {"title", "what", "where": [paths], "found", "security": bool, "severity", "category"},
+     "finding": {"title", "what", "where": [paths], "found", "security": bool, "severity", "category", "detail"},
      "reason": "<why>", "assumption": "<optional one line>", "held": bool, "check": <check>}
 
 `decision` may also be `checker-dropped` (see "The check object"). Pipeline, in this order, for every decision:
@@ -86,6 +86,9 @@ every field neutralized:
 `found-work` line with ` | assumption: <text>`, scrubbed and neutralized like `why`; for a security finding the text
 is the fixed sentence `SECURITY_ASSUMPTION`. Without one the line is unchanged.
 
+`finding.detail` is optional and for a security finding only (see "Security detail" below); on any other finding it is
+refused `malformed-input` before anything is captured.
+
 `finding.severity` and `finding.category` are optional, for a security finding only: each is lowercased and
 stripped, then checked against `followups.SEVERITIES` / `followups.CATEGORIES`; a value outside the set, or either
 field on a finding with `security: false`, is refused `malformed-input` before anything is captured. A deferred
@@ -113,7 +116,7 @@ see <where paths, line included>", `title` "Security finding at <where paths> (r
 digits of an HMAC-SHA256 of the location and raw title, keyed by a local secret>)", and a non-empty `reason` that same
 fixed "security
 finding — see location" sentence (still non-empty, so a dropped security finding keeps
-its reason). Only the `where` paths, the digest and those fixed sentences survive. The
+its reason). Only the `where` paths, the digest and those fixed sentences survive in the entry, the log and stdout. The
 secret (`found-work-ref-secret`) is created on first use, owner-only (0600, in a 0700 `craft` directory) under
 `$XDG_CACHE_HOME`, else `~/.cache`: a per-user place outside every vault that a sandboxed command can write. It only
 stops a reader of the vault from confirming a guessed raw title against the stored one; it is not a secret from the
@@ -122,6 +125,17 @@ findings at one location apart while a retry of the same finding on the same mac
 secret gives another digest, so a `deferred` security finding is matched to an open entry by its location, not its ref.
 `decide` and `entry` refuse a JSON document that is malformed, nests past the parser's depth or carries a lone
 surrogate escape as `malformed-input`, before anything is captured or written.
+Security detail: an optional `finding.detail` (what is wrong, why it matters and where, one short paragraph) goes
+through the credential scrub and the neutralizer, is cut to `DETAIL_MAX` characters and, once the decision line is
+captured, is written to `found-work-detail-<ref>` in the same private `craft` directory as the ref secret (0600, the
+directory tightened to 0700 as for the secret). It never reaches the entry, a candidate or stdout, and the ref is keyed
+by the local secret, so the file resolves only on the machine that found the finding. A place that holds anything but
+a private regular file of this user (a directory, a link, a file others can read) leaves the finding written
+location-only, with one `warning: ... (reason-code: detail-not-stored)` line on stderr and no new detail on disk; the
+decision is not refused. `check-files` replaces a security item's `what` with the detail (inside the vault-data fence)
+when the entry's ref has a file on this machine, and `entries` prints `detail: <text>`, or `detail: none on this
+machine`, inside the fence of a security-marked entry. A restored security entry keeps its ref and so its detail.
+Another machine, or a wiped cache, sees the location only.
 A `restore` of a security entry takes no `what` from the document, and a narrower `where` re-derives its title and
 `what` from that location, as above; a restore of any other entry takes the supplied text.
 `task-line task/<id>` prints `task/<id> | <status> | <title scrubbed, at most 80 characters>`; `scrub --cap N`
@@ -457,7 +471,7 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
@@ -502,6 +516,7 @@ REASON_CODES = frozenset(
         "credential-in-path",
         "unsafe-id",
         "security-detail-without-location",
+        "detail-not-stored",
         "reserved-security-prefix",
         "non-utf8-stdin",
         "capture-failed",
@@ -581,6 +596,10 @@ WHAT_MAX = 500
 OPERATOR_ANSWER_CAP = 300
 CHECKER_REASON_CAP = 300
 REF_SECRET_NAME = "found-work-ref-secret"
+DETAIL_FILE_PREFIX = "found-work-detail-"
+DETAIL_MAX = 800
+DETAIL_FILE_MAX = 4096
+NO_LOCAL_DETAIL = "none on this machine"
 SECURITY_REPLACEMENT_PREFIX = "security finding — see"
 SECURITY_REPLACEMENT = SECURITY_REPLACEMENT_PREFIX + " location"
 SECURITY_TITLE_PREFIX = "Security finding at"
@@ -608,7 +627,7 @@ _ENTRY_ID_RE = re.compile(r"F[1-9][0-9]*")
 _STATUS_LINE_RE = re.compile(r"^( {2,}- status:)(.*)$")
 _ENTRY_LINE_RE = re.compile(r"^- \*\*(F[1-9][0-9]*)\.\*\* ")
 _STATUS_RE = re.compile(r"[a-z][a-z-]*")
-_REF_SUFFIX_RE = re.compile(r" \(ref [0-9a-f]{8}\)$")
+_REF_SUFFIX_RE = re.compile(r" \(ref ([0-9a-f]{8})\)$")
 _DELIVERS_RE = re.compile(r"^\*\*Delivers:\*\*")
 _SECTION_END_RE = re.compile(r"^(?:\*\*[^*\n]+:\*\*|#{1,6} )")
 _FENCE_RE = re.compile(r"^\s*(?:```|~~~)")
@@ -641,6 +660,8 @@ class Decision:
     category: str | None = None
     check_text: str | None = None
     verdicts: tuple[tuple[str, str | None], ...] = ()
+    ref: str = ""
+    detail: str = field(default="", repr=False)
 
     @property
     def where_text(self) -> str:
@@ -1161,6 +1182,13 @@ def _check_owned(path: Path, kind) -> None:
         raise Refusal("the security ref secret's location is not private to this user", "write-failed")
 
 
+def _private_dir(base: Path) -> None:
+    """Refuse `base` unless it is a directory this user owns, and tighten it to 0700 when others can reach it."""
+    _check_owned(base, stat.S_ISDIR)
+    if stat.S_IMODE(base.lstat().st_mode) & 0o077:
+        base.chmod(0o700)
+
+
 def _ref_secret(env) -> bytes:
     """The local secret a security ref is keyed with, created on first use. It keeps a reader of the vault from
     confirming a guessed title against the stored ref; it is not a secret from the agent."""
@@ -1170,9 +1198,7 @@ def _ref_secret(env) -> bytes:
     path = base / REF_SECRET_NAME
     try:
         if os.path.lexists(base):
-            _check_owned(base, stat.S_ISDIR)
-            if stat.S_IMODE(base.lstat().st_mode) & 0o077:
-                base.chmod(0o700)
+            _private_dir(base)
         if not os.path.lexists(path):
             _create_ref_secret(base, path)
         _check_owned(base, stat.S_ISDIR)
@@ -1190,6 +1216,83 @@ def _ref_secret(env) -> bytes:
 def _security_ref(title: str, where: tuple[str, ...], env) -> str:
     message = "\0".join([", ".join(where), title]).encode("utf-8")
     return hmac.new(_ref_secret(env), message, hashlib.sha256).hexdigest()[:8]
+
+
+def _private_file(path: Path) -> bool:
+    """Whether `path` is, without following a link, a regular file this user owns that no one else can read."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not stat.S_IMODE(info.st_mode) & 0o077
+
+
+def _detail_path(env, ref: str) -> Path:
+    """Where the detail of the security finding `ref` names lives: beside the ref secret, in the private `craft`
+    directory (tightened to 0700 when others can reach it)."""
+    base = _cache_dir(env)
+    if base is None:
+        raise Refusal("no cache directory resolves", "detail-not-stored")
+    try:
+        _private_dir(base)
+    except (Refusal, OSError):
+        raise Refusal("the cache directory is not private to this user", "detail-not-stored")
+    return base / f"{DETAIL_FILE_PREFIX}{ref}"
+
+
+def store_detail(env, ref: str, text: str) -> None:
+    """Write `text` as the private detail file of `ref` (0600, replacing an earlier one of this user's). An existing
+    object there that is not a private regular file of this user (a directory, a link, a file others can read) is
+    refused before anything is written, so no detail lands beside it."""
+    path = _detail_path(env, ref)
+    if os.path.lexists(path) and not _private_file(path):
+        raise Refusal("something other than a private file of this user is where the detail goes", "detail-not-stored")
+    staged = None
+    try:
+        fd, staged = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(text.encode("utf-8"))
+        os.replace(staged, path)
+    except OSError:
+        raise Refusal("the detail file could not be written", "detail-not-stored")
+    finally:
+        if staged is not None and os.path.exists(staged):
+            os.unlink(staged)
+
+
+def read_detail(env, ref: str) -> str | None:
+    """The detail stored under `ref` on this machine, scrubbed and neutralized again on the way out, or None when
+    there is none or the file is not a private, readable, bounded UTF-8 file of this user."""
+    try:
+        path = _detail_path(env, ref)
+    except Refusal:
+        return None
+    if not _private_file(path):
+        return None
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read(DETAIL_FILE_MAX + 1)
+        text = raw.decode("utf-8") if len(raw) <= DETAIL_FILE_MAX else ""
+    except (OSError, UnicodeDecodeError):
+        return None
+    return _cut(_clean(text), DETAIL_MAX) or None
+
+
+def local_detail(title: str, where: list[str], env=None) -> str | None:
+    """The detail kept on this machine for the security finding `decide` was given with this raw `title` and
+    `where`, or None."""
+    env = os.environ if env is None else env
+    try:
+        ref = _security_ref(title.strip(), tuple(where), env)
+    except Refusal:
+        return None
+    return read_detail(env, ref)
+
+
+def _entry_detail(entry: followups.Entry, env) -> str | None:
+    """The local detail of the entry whose title carries a ref; callers ask only for a security-marked entry."""
+    ref = _REF_SUFFIX_RE.search(entry.title)
+    return read_detail(env, ref.group(1)) if ref else None
 
 
 def build_decision(raw: str, env=None) -> Decision:
@@ -1218,6 +1321,11 @@ def build_decision(raw: str, env=None) -> Decision:
         raise Refusal("finding.security must be a boolean", "malformed-input")
     severity = _rating_field(finding, "severity", followups.SEVERITIES, security)
     category = _rating_field(finding, "category", followups.CATEGORIES, security)
+    detail = ""
+    if finding.get("detail") is not None:
+        if not security:
+            raise Refusal("finding.detail is only for a security finding", "malformed-input")
+        detail = _cut(_clean(_str_field(finding["detail"], "finding.detail")), DETAIL_MAX)
     reason = _str_field(doc.get("reason"), "reason").strip()
     spec = _str_field(doc.get("spec"), "spec").strip()
     assumption = _str_field(doc.get("assumption"), "assumption").strip()
@@ -1252,13 +1360,14 @@ def build_decision(raw: str, env=None) -> Decision:
     if kind == "dropped" and not reason:
         raise Refusal("a dropped decision needs a reason", "drop-without-reason")
     _require_unreserved_reason(_clean(reason))
+    ref = ""
     if security:
         if not any(_LOCATION_RE.fullmatch(w) for w in where_raw):
             raise Refusal("a security finding needs a path:line location in where", "security-detail-without-location")
         what = f"{SECURITY_REPLACEMENT_PREFIX} {', '.join(where)}"
         found = SECURITY_REPLACEMENT
-        digest = _security_ref(title, where, os.environ if env is None else env)
-        title = f"{SECURITY_TITLE_PREFIX} {', '.join(where)} (ref {digest})"
+        ref = _security_ref(title, where, os.environ if env is None else env)
+        title = f"{SECURITY_TITLE_PREFIX} {', '.join(where)} (ref {ref})"
         if reason:
             reason = SECURITY_REPLACEMENT
         if assumption:
@@ -1287,6 +1396,8 @@ def build_decision(raw: str, env=None) -> Decision:
         category=category,
         check_text=check_text,
         verdicts=verdicts,
+        ref=ref,
+        detail=detail,
     )
 
 
@@ -1481,6 +1592,12 @@ def decide(
     record = handler.prepare(d, runner)
     if not _capture(runner, "found-work", decision_line(d, record), session_id, phase):
         return EXIT_CAPTURE_FAILED, finding_text(d)
+
+    if d.detail:
+        try:
+            store_detail(os.environ if env is None else env, d.ref, d.detail)
+        except Refusal as r:
+            print(f"warning: the finding's detail was not kept (reason-code: {r.reason_code}): {r}", file=sys.stderr)
 
     outcome = handler.write(d, runner, record)
     if outcome.reason_code and not _already_failed(log, d):
@@ -1813,7 +1930,7 @@ def _named_by(
 
 
 def _render_entry(
-    e: followups.Entry, named_by: list[tuple[str, str]] | None, *, show_verdict: bool = False
+    e: followups.Entry, named_by: list[tuple[str, str]] | None, env, *, show_verdict: bool = False
 ) -> list[str]:
     lines = [e.id, f"  where: {', '.join(_redact_where(w) for w in e.where)}"]
     if named_by is not None:
@@ -1835,6 +1952,8 @@ def _render_entry(
         f"  what: {_clean(e.what)}",
         f"  found: {_clean(e.found)}",
     ]
+    if _is_marked(e):
+        lines.append(f"  detail: {_entry_detail(e, env) or NO_LOCAL_DETAIL}")
     if show_verdict and e.governing_verdict and e.governing_verdict[1]:
         lines.append(
             f"  verdict-reason: {_defanged_line(_clean(e.governing_verdict[1]), CHECKER_REASON_CAP)}")
@@ -1842,7 +1961,8 @@ def _render_entry(
     return lines
 
 
-def list_entries(spec: str, runner, *, folded_into: str | None, vault: str | None) -> str:
+def list_entries(spec: str, runner, *, folded_into: str | None, vault: str | None, env=None) -> str:
+    env = os.environ if env is None else env
     entries, _, _ = _read_entries(runner, spec, vault)
     if folded_into is None:
         chosen = [e for e in entries if e.status_kind == "open"]
@@ -1861,7 +1981,7 @@ def list_entries(spec: str, runner, *, folded_into: str | None, vault: str | Non
         " entry's marker and severity; the fenced `found:` line is where the entry was found.",
     ]
     for e in chosen:
-        lines += _render_entry(e, None if named is None else named[e.id], show_verdict=folded_into is None)
+        lines += _render_entry(e, None if named is None else named[e.id], env, show_verdict=folded_into is None)
     return "\n".join(lines)
 
 
@@ -2040,9 +2160,6 @@ def _is_checker_drop(entry: followups.Entry) -> bool:
         )
         for kind, detail in entry.verdicts
     )
-
-
-_REF_SUFFIX_RE = re.compile(r" \(ref [0-9a-f]{8}\)$")
 
 
 def _security_title(entry: followups.Entry, location: tuple[str, ...]) -> str:
@@ -3052,9 +3169,12 @@ def _merge_target(e: followups.Entry) -> dict:
     return {"id": e.id, "title": _clean(e.title), "what": _clean(e.what), "where": [_redact_where(w) for w in e.where]}
 
 
-def _check_item(e: followups.Entry, held: set[str]) -> dict:
+def _check_item(e: followups.Entry, held: set[str], env) -> dict:
     marked = _is_marked(e)
     item = {**_merge_target(e), "found": _clean(e.found), "security": marked}
+    detail = _entry_detail(e, env) if marked else None
+    if detail:
+        item["what"] = f"{DATA_FENCE}\n{detail}\n{FENCE_CLOSE}"
     if e.severity:
         item["severity"] = e.severity
     item["held"] = marked or e.id in held
@@ -3083,7 +3203,7 @@ def _write_files_atomically(out_dir: Path, docs: dict) -> None:
                 os.unlink(tmp)
 
 
-def check_files_command(args, runner) -> int:
+def check_files_command(args, runner, env=None) -> int:
     """Write the checker's input for `args.spec`'s open entries that carry no verdict line: `items.json` and
     `open-entries.json` in `args.dir`, and `read.json` (`{"spec", "revision"}`) naming the spec revision they were
     read from, which a `check` document may carry as `"revision"` to pin its write to that read. The directory and
@@ -3108,7 +3228,8 @@ both targets are validated (an existing directory; no
     unknown = held - {e.id for e in open_entries}
     if unknown:
         raise Refusal(f"--held names no open entry: {', '.join(sorted(unknown))}", "malformed-input")
-    items = [_check_item(e, held) for e in unchecked]
+    env = os.environ if env is None else env
+    items = [_check_item(e, held, env) for e in unchecked]
     targets = [_merge_target(e) for e in open_entries]
     try:
         _write_files_atomically(out_dir, {
@@ -3339,7 +3460,7 @@ def _reopen_abandoned_command(args, runner) -> int:
     return code
 
 
-def _entries_command(args, runner) -> int:
+def _entries_command(args, runner, env=None) -> int:
     if not _SPEC_RECORD_RE.fullmatch(args.spec):
         raise Refusal("spec must be spec/<id>", "unsafe-id")
     if args.open == (args.folded_into is not None):
@@ -3349,7 +3470,7 @@ def _entries_command(args, runner) -> int:
             raise Refusal("--folded-into must be task/<id>", "unsafe-id")
         if not args.vault:
             raise Refusal("--folded-into needs --vault NAME", "malformed-input")
-    print(list_entries(args.spec, runner, folded_into=args.folded_into, vault=args.vault))
+    print(list_entries(args.spec, runner, folded_into=args.folded_into, vault=args.vault, env=env))
     return EXIT_DONE
 
 
@@ -3462,11 +3583,11 @@ def main(argv=None, *, stdin: str | None = None, runner=None, handlers=None, env
         if args.command == "verdicts":
             return verdicts_command(args, _read_stdin(stdin), runner)
         if args.command == "entries":
-            return _entries_command(args, runner)
+            return _entries_command(args, runner, env)
         if args.command == "restorable":
             return _restorable_command(args, runner)
         if args.command == "check-files":
-            return check_files_command(args, runner)
+            return check_files_command(args, runner, env)
         if args.command == "reopen-abandoned":
             return _reopen_abandoned_command(args, runner)
         if args.command == "scrub":

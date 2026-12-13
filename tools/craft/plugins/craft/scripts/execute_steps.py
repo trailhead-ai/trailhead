@@ -213,7 +213,9 @@ directory is a git work tree: a run is found through `--repo`, and the records t
                       `trigger` naming why the escalation rule covers it. A parent with no spec link, or a report with
                       no usable block, is for an ask (`findings`). Every finding without a trigger is decided through
                       `found_work.py decide --session build` (a document on stdin; a security finding by location only
-                      and held; a deferred, separate or brainstorm item carries `check: {"unchecked": "empty-reply"}`,
+                      and held, its reviewer-written `detail` kept in a private file on this machine, which the
+                      fix brief reads back for a folded one; a deferred, separate or brainstorm item carries
+                      `check: {"unchecked": "empty-reply"}`,
                       because a script step cannot start the followup-checker and the run has no checker worker: the
                       item
                       is written unchecked and says so in the log). Each finding carries a required `severity`
@@ -2529,7 +2531,9 @@ def _write_briefs(run: slice_steps.Run, name: str, task, why: list[str], head: s
             "## Findings format",
             "End your full report with the same fenced `json` findings block as the correctness brief gives, "
             "with `security` true, a required `severity` (`critical`, `important` or `minor`; a missing or unknown "
-            "one counts as important) and `where` a `path:line` location; give no exploit detail.",
+            "one counts as important), `where` a `path:line` location and a required `detail`: one short paragraph "
+            "saying what is wrong, why it matters and where, as a description of the defect with no exploit steps "
+            "and no secrets. Give no exploit detail beyond that.",
         ]
         _write_brief(run, SECURITY_BRIEF, audit)
 
@@ -2616,7 +2620,7 @@ def _decision_document(name: str, spec: str, f: dict) -> dict:
         finding["what"] = str(f.get("what") or f["title"])
         finding["found"] = str(f.get("found") or "the whole-change review")
     else:
-        finding.update({k: f[k] for k in ("severity", "category") if isinstance(f.get(k), str)})
+        finding.update({k: f[k] for k in ("severity", "category", "detail") if isinstance(f.get(k), str)})
     reason = str(f.get("reason") or "").strip() or "decided on the reviewer's recommendation"
     doc = {"decision": f["decision"], "parent": f"task/{name}", "spec": spec, "finding": finding, "reason": reason}
     if f["decision"] in found_work.WRITE_FOR_LATER:
@@ -2639,7 +2643,8 @@ def _fix_brief(run: slice_steps.Run, name: str, head: str, folded: list[dict]) -
     listed = []
     for n, f in enumerate(folded, 1):
         where = ", ".join(f["where"]) or "(no location)"
-        detail = "" if f["security"] else f"\n{_fenced(str(f.get('what') or ''))}"
+        shown = found_work.local_detail("Security finding", f["where"]) if f["security"] else str(f.get("what") or "")
+        detail = f"\n{_fenced(shown)}" if shown is not None else ""
         title = "Security finding" if f["security"] else gap_task.scrubbed(f["title"], 200)
         listed.append(f"{n}. {title} — {where}{detail}")
     parts = [

@@ -2597,7 +2597,7 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py decide --session build < decision.js
 ```
 
 The document is `{"decision", "parent", "spec", "finding": {"title", "what", "where", "found",
-"security", "severity", "category"}, "reason", "assumption", "held",
+"security", "severity", "category", "detail"}, "reason", "assumption", "held",
 "check"}`, where `decision` is one of the five names in the table or `checker-dropped`, `parent` and `spec`
 are `task/<id>` and `spec/<id>`, `where` is a list of repository-relative paths (give `path:line`
 where a line is known; a follow-up entry stores the bare path and the decision log keeps the line),
@@ -2606,8 +2606,14 @@ a `check` object as the step above gives it, and `held: true` for a held item. `
 optional: when the call had more than one defensible outcome, it is one line stating what the
 outcome assumes, and the decision's logged line ends ` | assumption: <text>`; leave it out for a
 call with one defensible outcome and for a security finding. Set `security` to true for a security
-finding and give its `path:line` in `where`: the script then records the location only, never the
-finding's detail. Leave `what` and `found` out of that document and give a security finding a
+finding and give its `path:line` in `where`: the script then records the location only in the entry
+and the log. Give the finding's `detail` as `finding.detail`: one short paragraph saying what is wrong,
+why it matters and where, with no exploit steps and no secrets. The script writes it to a private file
+on this machine, keyed by the entry's ref, and never into the entry, the log or its output; the
+checker and a later session on this machine read it from there, and another machine sees the location
+only. A `detail` on a finding with `security` false is refused `reason-code: malformed-input`. If the
+file cannot be written the decision still lands, location only, and stderr carries a `warning:` line
+naming `reason-code: detail-not-stored`. Leave `what` and `found` out of that document and give a security finding a
 generic `title` and `reason` too (the script replaces them anyway), so a quoted credential or
 exploit string never reaches a command. For a security finding, give the security auditor's
 severity, lowercased, as `severity` and its category as `category`; a security finding with no

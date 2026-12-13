@@ -34,8 +34,10 @@ by severity and the risk read. A report with no file is a failed attempt.
 Put the whole audit in the full report file your dispatch names, and end it with one fenced `json`
 block `{"findings": [{"id", "title", "what", "where": ["path:line"], "found", "security": true,
 "severity", "decision", "reason",
-"trigger"}]}`, one entry per finding and an empty list for none, `where` a `path:line` location and
-no exploit detail. `severity` is required: `critical`, `important` or `minor`, and a missing or
+"trigger", "detail"}]}`, one entry per finding and an empty list for none, `where` a `path:line` location and
+`detail` one short paragraph saying what is wrong, why it matters and where: a description of the
+defect, with no exploit steps and no secrets. The run keeps `detail` in a private file on this machine,
+never in a record. `severity` is required: `critical`, `important` or `minor`, and a missing or
 unknown one counts as important. `decision` is your recommended disposition (`folded`, `deferred`,
 `separate`, `brainstorm` or `dropped`); set `trigger` only when the brief's findings format says the
 escalation rule covers the finding. The run reads that block, so a report that leaves it out reports

@@ -6006,6 +6006,235 @@ def test_security_ref_with_no_resolvable_cache_directory_is_refused_before_anyth
     assert lore.calls == []
 
 
+# --- security detail: kept in a private file on the machine that found it -------------------------------
+
+DETAIL = "The export route builds its SQL from the name parameter, so a caller can read other tenants' rows."
+OTHER_DETAIL = "The upload handler follows symlinks in the target folder, so a caller can overwrite files above it."
+DETAIL_LOCATION = "src/a.py:3"
+
+
+def detail_doc(detail=DETAIL, kind="deferred", security=True, **finding):
+    return decision(
+        decision=kind,
+        finding={"security": security, "title": "Security finding", "where": [DETAIL_LOCATION], "detail": detail,
+                 **finding},
+    )
+
+
+def decide_detail(lore, capsys, env, doc=None):
+    raw = json.dumps(doc if doc is not None else detail_doc())
+    code = fw.main(["decide", "--session", "build"], stdin=raw, runner=lore, env=env)
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def detail_file(env, ref=None, where=DETAIL_LOCATION):
+    """The file a finding's detail lives in under `env`'s cache directory, named by the ref the finding carries."""
+    ref = ref or security_ref("Security finding", env, where=where)
+    return Path(env["XDG_CACHE_HOME"]) / "craft" / f"found-work-detail-{ref}"
+
+
+def everything_on_disk(root):
+    return "".join(p.read_text(encoding="utf-8", errors="replace") for p in Path(root).rglob("*") if p.is_file())
+
+
+@pytest.mark.parametrize("detail", [DETAIL, OTHER_DETAIL])
+def test_a_security_findings_detail_goes_to_a_private_file_named_by_its_ref_and_to_no_other_place(
+    capsys, tmp_path, detail
+):
+    lore = spec_lore(tmp_path / "lore", spec_body())
+    env = ref_env(tmp_path)
+    code, out, err = decide_detail(lore, capsys, env, detail_doc(detail))
+    assert code == 0, err
+    ref = REF_RE.search(spec_now(lore)).group(1)
+    stored = detail_file(env, ref)
+    assert stored.read_text(encoding="utf-8") == detail
+    assert stat.S_IMODE(stored.stat().st_mode) == 0o600
+    assert [p.name for p in stored.parent.iterdir() if p.name.startswith("found-work-detail-")] == [stored.name]
+    elsewhere = spec_now(lore) + out + err + log_text(lore) + "".join(" ".join(a) + (s or "") for a, s in lore.calls)
+    assert "SQL" not in elsewhere and "symlinks" not in elsewhere and "tenants" not in elsewhere
+
+
+def test_a_security_findings_detail_is_stored_scrubbed_neutralized_and_capped(capsys, tmp_path):
+    lore = spec_lore(tmp_path / "lore", spec_body())
+    env = ref_env(tmp_path)
+    noisy = f"Line one | has a pipe\nand a second line with {SECRET} in it. " + "padding " * 400
+    code, _, err = decide_detail(lore, capsys, env, detail_doc(noisy))
+    assert code == 0, err
+    text = detail_file(env).read_text(encoding="utf-8")
+    assert SECRET not in text and "[redacted]" in text
+    assert text.startswith("Line one \\| has a pipe and a second line")
+    assert "\n" not in text and len(text) <= fw.DETAIL_MAX
+
+
+@pytest.mark.parametrize("obstruction", ["directory", "group-readable-file", "symlink"])
+def test_a_detail_that_cannot_be_stored_safely_still_writes_the_location_only_entry_and_warns_with_a_reason_code(
+    capsys, tmp_path, obstruction
+):
+    lore = spec_lore(tmp_path / "lore", spec_body())
+    env = ref_env(tmp_path)
+    target = detail_file(env)
+    elsewhere = tmp_path / "elsewhere"
+    if obstruction == "directory":
+        target.mkdir()
+    elif obstruction == "group-readable-file":
+        target.write_text("EARLIER-TEXT")
+        target.chmod(0o640)
+    else:
+        elsewhere.write_text("EARLIER-TEXT")
+        target.symlink_to(elsewhere)
+    code, out, err = decide_detail(lore, capsys, env)
+    assert code == 0, err
+    assert "Security finding at src/a.py:3 (ref " in spec_now(lore)
+    warning = [ln for ln in err.splitlines() if ln.startswith("warning:")]
+    assert len(warning) == 1 and "reason-code: detail-not-stored" in warning[0]
+    assert not any(ln.startswith("reason-code:") for ln in err.splitlines())
+    assert "tenants" not in everything_on_disk(tmp_path) and "tenants" not in out + err
+    if obstruction == "group-readable-file":
+        assert target.read_text() == "EARLIER-TEXT"
+    if obstruction == "symlink":
+        assert elsewhere.read_text() == "EARLIER-TEXT"
+
+
+def test_a_group_readable_craft_directory_is_tightened_before_the_detail_is_written(capsys, tmp_path):
+    lore = spec_lore(tmp_path / "lore", spec_body())
+    env = ref_env(tmp_path)
+    base = Path(env["XDG_CACHE_HOME"]) / "craft"
+    base.mkdir(parents=True)
+    base.chmod(0o755)
+    code, _, err = decide_detail(lore, capsys, env)
+    assert code == 0, err
+    assert stat.S_IMODE(base.stat().st_mode) == 0o700
+    assert detail_file(env).read_text(encoding="utf-8") == DETAIL
+
+
+def test_a_second_decision_for_the_same_finding_replaces_the_detail_under_the_same_ref(capsys, tmp_path):
+    lore = spec_lore(tmp_path / "lore", spec_body())
+    env = ref_env(tmp_path)
+    assert decide_detail(lore, capsys, env, detail_doc(DETAIL, kind="folded"))[0] == 0
+    assert decide_detail(lore, capsys, env, detail_doc(OTHER_DETAIL, kind="dropped"))[0] == 0
+    assert detail_file(env).read_text(encoding="utf-8") == OTHER_DETAIL
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        pytest.param(detail_doc(DETAIL, security=False), id="not-a-security-finding"),
+        pytest.param(detail_doc(5), id="not-a-string"),
+    ],
+)
+def test_a_detail_that_does_not_belong_to_a_security_finding_is_refused_and_nothing_is_written(
+    capsys, tmp_path, doc
+):
+    lore = spec_lore(tmp_path / "lore", spec_body())
+    env = ref_env(tmp_path)
+    code, out, err = decide_detail(lore, capsys, env, doc)
+    assert code == 1 and out == ""
+    assert reason_of(err) == "malformed-input"
+    assert lore.calls == []
+    assert not Path(env["XDG_CACHE_HOME"]).exists()
+
+
+def spec_with_local_detail(tmp_path, capsys, env):
+    lore = spec_lore(tmp_path / "lore", spec_body(entry_md(1, title="Plain entry", what="it is slow")))
+    code, _, err = decide_detail(lore, capsys, env)
+    assert code == 0, err
+    return lore
+
+
+def run_check_files_in(lore, capsys, tmp_path, env):
+    d = tmp_path / "check"
+    d.mkdir(exist_ok=True)
+    code = fw.main(["check-files", "--spec", "spec/s", "--vault", "v", "--dir", str(d)], runner=lore, env=env)
+    out = capsys.readouterr()
+    assert code == 0, out.err
+    return {i["id"]: i for i in read_json(d, "items.json")}
+
+
+def test_check_files_hands_the_checker_the_local_detail_of_a_security_entry_fenced_as_data(capsys, tmp_path):
+    env = ref_env(tmp_path, "mine")
+    lore = spec_with_local_detail(tmp_path, capsys, env)
+    items = run_check_files_in(lore, capsys, tmp_path, env)
+    what = items["F2"]["what"]
+    assert DETAIL in what and what.startswith(fw.DATA_FENCE) and what.rstrip().endswith(fw.FENCE_CLOSE)
+    assert items["F1"]["what"] == "it is slow"
+
+
+def test_check_files_leaves_a_security_entrys_location_text_when_this_machine_holds_no_detail(capsys, tmp_path):
+    lore = spec_with_local_detail(tmp_path, capsys, ref_env(tmp_path, "mine"))
+    items = run_check_files_in(lore, capsys, tmp_path, ref_env(tmp_path, "another-machine"))
+    assert items["F2"]["what"] == "security finding — see src/a.py:3"
+
+
+def test_entries_show_the_local_detail_of_a_security_entry_inside_the_vault_data_fence(capsys, tmp_path):
+    env = ref_env(tmp_path, "mine")
+    lore = spec_with_local_detail(tmp_path, capsys, env)
+    code = fw.main(["entries", "--spec", "spec/s", "--open"], runner=lore, env=env)
+    out = capsys.readouterr().out
+    assert code == 0
+    inside = block(out, "F2")
+    assert f"  detail: {DETAIL}" in inside
+    opened, shown, closed = (inside.index(f"  {x}") for x in (fw.DATA_FENCE, f"detail: {DETAIL}", fw.FENCE_CLOSE))
+    assert opened < shown < closed
+    assert not any(ln.strip().startswith("detail:") for ln in block(out, "F1"))
+
+
+def test_entries_say_a_security_entrys_detail_is_not_on_this_machine_when_no_file_holds_it(capsys, tmp_path):
+    lore = spec_with_local_detail(tmp_path, capsys, ref_env(tmp_path, "mine"))
+    code = fw.main(["entries", "--spec", "spec/s", "--open"], runner=lore, env=ref_env(tmp_path, "another-machine"))
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "  detail: none on this machine" in block(out, "F2") and DETAIL not in out
+
+
+@pytest.mark.parametrize("narrower", [{}, {"where": [DETAIL_LOCATION]}], ids=["same-location", "narrower-where"])
+def test_a_restored_security_entry_still_finds_the_detail_its_ref_names(capsys, tmp_path, narrower):
+    env = ref_env(tmp_path)
+    lore = spec_lore(tmp_path / "lore", spec_body(), statuses=TARGETS)
+    assert decide_detail(lore, capsys, env)[0] == 0
+    assert run_entry(answered_drop(), lore, capsys)[0] == 0
+    code, _, err = run_entry(transition("restore", reason="again", **narrower), lore, capsys)
+    assert code == 0, err
+    code = fw.main(["entries", "--spec", "spec/s", "--open"], runner=lore, env=env)
+    out = capsys.readouterr().out
+    assert code == 0 and f"  detail: {DETAIL}" in block(out, "F2")
+
+
+def test_an_entry_not_marked_as_a_security_finding_shows_no_detail_even_under_a_title_that_ends_in_a_ref(
+    capsys, tmp_path
+):
+    env = ref_env(tmp_path)
+    ref = security_ref("Security finding", env, where=DETAIL_LOCATION)
+    lore = spec_lore(tmp_path / "lore", spec_body(entry_md(1, title=f"Plain entry (ref {ref})", what="it is slow")))
+    assert decide_detail(lore, capsys, env)[0] == 0
+    assert detail_file(env, ref).read_text(encoding="utf-8") == DETAIL
+    assert run_check_files_in(lore, capsys, tmp_path, env)["F1"]["what"] == "it is slow"
+    code = fw.main(["entries", "--spec", "spec/s", "--open"], runner=lore, env=env)
+    out = capsys.readouterr().out
+    assert code == 0 and not any(ln.strip().startswith("detail:") for ln in block(out, "F1"))
+    assert f"  detail: {DETAIL}" in block(out, "F2")
+
+
+@pytest.mark.parametrize("unsafe", ["readable-by-others", "link-to-a-private-file", "larger-than-any-detail"])
+def test_entries_do_not_show_a_detail_file_that_is_unsafe_to_trust(capsys, tmp_path, unsafe):
+    env = ref_env(tmp_path)
+    lore = spec_with_local_detail(tmp_path, capsys, env)
+    stored = detail_file(env)
+    if unsafe == "readable-by-others":
+        stored.chmod(0o644)
+    elif unsafe == "larger-than-any-detail":
+        stored.write_text(DETAIL + " more" * fw.DETAIL_FILE_MAX)
+    else:
+        real = tmp_path / "elsewhere"
+        real.write_text(DETAIL)
+        real.chmod(0o600)
+        stored.unlink()
+        stored.symlink_to(real)
+    code = fw.main(["entries", "--spec", "spec/s", "--open"], runner=lore, env=env)
+    out = capsys.readouterr().out
+    assert code == 0 and DETAIL not in out and "  detail: none on this machine" in block(out, "F2")
+
+
 # --- security deferral dedup: location and kind, never the ref ------------------------------------------
 
 
