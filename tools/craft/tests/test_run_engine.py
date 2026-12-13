@@ -2065,7 +2065,11 @@ def _run_worker(world, action, outcome="DONE", worker_id="w1"):
 
 def test_a_loop_of_the_two_execute_build_roles_runs_both_for_each_item_and_leaves_on_none(execute_world):
     world = execute_world
-    world.stub.scripts["pick.py"] = [{"outcome": "item", "item": "t1"}, {"outcome": "item", "item": "t2"}, {"outcome": "none"}]
+    world.stub.scripts["pick.py"] = [
+        {"outcome": "item", "item": "t1"},
+        {"outcome": "item", "item": "t2"},
+        {"outcome": "none"},
+    ]
     world.open()
     seen = []
 
@@ -2114,7 +2118,8 @@ def test_an_execute_executor_outcome_is_routed_to_the_step_the_file_names(execut
 def test_a_second_failed_attempt_of_execute_executor_parks_second_failure_and_blocks_the_parent(execute_world):
     hist = shape_worker_started("build", "need-help", "DONE", "BLOCKED").started("build", 1, 1, role="execute-executor")
     hist.verdict("build", 1, 1, "failed", "report-missing").retried("build", 1, 2)
-    hist.started("build", 1, 2, model="opus", role="execute-executor").verdict("build", 1, 2, "failed", "report-missing")
+    hist.started("build", 1, 2, model="opus", role="execute-executor")
+    hist.verdict("build", 1, 2, "failed", "report-missing")
     doc = steps.validate_steps(EXECUTE_LOOP, agents_dir=execute_world.agents_dir, harness_names=[])
 
     action = run_engine.next_action(hist.evs, doc)

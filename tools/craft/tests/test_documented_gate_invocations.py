@@ -194,7 +194,9 @@ def test_an_engine_skill_documents_every_loop_command_its_steps_need_and_the_eng
         registered = _verb_options(script, args)
         assert registered, f"{script} {args}: its help text names no option"
         unknown = sorted(set(_FLAG.findall(args)) - registered)
-        assert not unknown, f"skills/{skill}/SKILL.md runs `{script} {args}`, but its parser does not register {unknown}"
+        assert not unknown, (
+            f"skills/{skill}/SKILL.md runs `{script} {args}`, but its parser does not register {unknown}"
+        )
 
 
 @pytest.mark.parametrize("skill", _engine_skills())

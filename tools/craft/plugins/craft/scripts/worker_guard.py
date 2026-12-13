@@ -26,9 +26,10 @@ For a run worker the guard denies:
     write-outside-attempt a Write, Edit, MultiEdit or NotebookEdit whose target is not inside the attempt
                           folder of the open run's current worker, or when that folder is or sits under a
                           symlink; except that the roles in TREE_WRITER_ROLES (the execute build roles
-                          execute-executor and execute-assumption-prover, and execute-simplifier) may also write inside the working
-                          directory's repository (from a camp workspace root, which is not a checkout, the member repository
-                          the run claimed, read from the run's claim result and listed by the workspace manifest),
+                          execute-executor and execute-assumption-prover, and execute-simplifier) may also write
+                          inside the working directory's repository (from a camp workspace root, which is not a
+                          checkout, the member repository the run claimed, read from the run's claim result and
+                          listed by the workspace manifest),
                           but never into a run directory of the placement, a vault or a `.git` folder;
     read-outside-scope    a Read, Grep or Glob whose target, search root or pattern base is not under the
                           working directory or that directory's git repository root, under the run directory
@@ -874,7 +875,9 @@ def _judge(role, tool, tool_input, cwd, env, lore, steps, root, state, run_rule,
         raise _Deny("unresolvable")
     _text(tool_input.get(WRITE_TOOLS[tool]))
     if run_rule == "ambiguous-run":
-        placed = [c for c in candidates if _write_rule(role, tool, tool_input, cwd, env, c[0], c[1], steps, lore) is None]
+        placed = [
+            c for c in candidates if _write_rule(role, tool, tool_input, cwd, env, c[0], c[1], steps, lore) is None
+        ]
         if len(placed) != 1:
             return run_rule
         return "unresolvable" if placed[0][2] else None
