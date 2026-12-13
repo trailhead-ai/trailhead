@@ -385,6 +385,140 @@ class TestCampStatusTwoFacts:
         assert by_name["repo_a"]["behind"] is None
 
 
+class TestStatusConversations:
+    """`camp status --json` reports how many Claude conversations are rooted at or
+    under the workspace, from the same process-table check `camp rm` refuses on.
+    The process table is read through `camp.launch.workspace_processes.read_table`,
+    so each test hands the command the table it should see."""
+
+    def _json_report(self, cli_env, slug, table, monkeypatch, capsys):
+        import camp.launch.workspace_processes as wp
+        from camp.cli.status import _cmd_status_group_cli
+        from camp.group.config import load_group
+        from camp.provision.provision import seed_pending_workspace
+
+        group = load_group(cli_env["config_dir"] / "groups" / "mygroup.toml")
+        env = {"CAMP_STATE_DIR": str(cli_env["state_dir"])}
+        seed_pending_workspace(group, slug, env=env)
+        if isinstance(table, Exception):
+
+            def read(**kwargs):
+                raise table
+
+        else:
+
+            def read(**kwargs):
+                return table
+
+        monkeypatch.setattr(wp, "read_table", read)
+        with pytest.raises(SystemExit):
+            _cmd_status_group_cli(["--name", slug, "--json"], group, env, dry_run=False)
+        return json.loads(capsys.readouterr().out), env
+
+    @staticmethod
+    def _proc(pid, ppid, argv, cwd=None):
+        from camp.launch.workspace_processes import Proc
+
+        return Proc(
+            pid=pid,
+            ppid=ppid,
+            uid=os.getuid(),
+            started=str(pid),
+            comm=Path(argv[0]).name,
+            argv=tuple(argv),
+            cwd=cwd,
+        )
+
+    @staticmethod
+    def _ws(cli_env, slug):
+        return cli_env["state_dir"] / "mygroup" / "worktrees" / slug
+
+    def test_it_counts_a_claude_process_rooted_in_the_workspace(self, cli_env, monkeypatch, capsys):
+        ws = self._ws(cli_env, "rc1")
+        table = [
+            self._proc(1, 0, ["init"]),
+            self._proc(20, 1, ["claude"], cwd=ws / "repo_a"),
+            self._proc(21, 1, ["claude"], cwd=ws),
+            self._proc(22, 1, ["claude"], cwd=cli_env["tmp_path"] / "elsewhere"),
+            self._proc(23, 1, ["vim"], cwd=ws),
+            self._proc(24, 1, ["claude"], cwd=ws.parent / "rc1-sibling"),
+        ]
+
+        report, _ = self._json_report(cli_env, "rc1", table, monkeypatch, capsys)
+
+        assert report["running_conversations"] == 2
+
+    def test_it_is_zero_when_no_claude_process_is_rooted_in_the_workspace(self, cli_env, monkeypatch, capsys):
+        table = [self._proc(1, 0, ["init"]), self._proc(22, 1, ["claude"], cwd=cli_env["tmp_path"] / "elsewhere")]
+
+        report, _ = self._json_report(cli_env, "rc0", table, monkeypatch, capsys)
+
+        assert report["running_conversations"] == 0
+
+    def test_it_does_not_count_the_callers_own_lineage(self, cli_env, monkeypatch, capsys):
+        ws = self._ws(cli_env, "rc2")
+        table = [
+            self._proc(1, 0, ["init"]),
+            self._proc(20, 1, ["claude"], cwd=ws),
+            self._proc(os.getpid(), 20, ["python"], cwd=ws),
+            self._proc(30, 1, ["claude"], cwd=ws),
+        ]
+
+        report, _ = self._json_report(cli_env, "rc2", table, monkeypatch, capsys)
+
+        assert report["running_conversations"] == 1
+
+    def test_it_does_not_treat_the_callers_own_lineage_with_an_unreadable_working_directory_as_unknown(
+        self, cli_env, monkeypatch, capsys
+    ):
+        table = [
+            self._proc(1, 0, ["init"]),
+            self._proc(20, 1, ["claude"], cwd=None),
+            self._proc(os.getpid(), 20, ["python"], cwd=None),
+        ]
+
+        report, _ = self._json_report(cli_env, "rc6", table, monkeypatch, capsys)
+
+        assert report["running_conversations"] == 0
+
+    def test_it_is_null_when_the_process_table_cannot_be_read(self, cli_env, monkeypatch, capsys):
+        from camp.launch.workspace_processes import ProcessTableUnreadable
+
+        report, _ = self._json_report(
+            cli_env, "rc3", ProcessTableUnreadable("no /proc here"), monkeypatch, capsys
+        )
+
+        assert report["running_conversations"] is None
+
+    def test_it_is_null_when_a_claude_process_working_directory_cannot_be_read(
+        self, cli_env, monkeypatch, capsys
+    ):
+        table = [self._proc(1, 0, ["init"]), self._proc(20, 1, ["claude"], cwd=None)]
+
+        report, _ = self._json_report(cli_env, "rc4", table, monkeypatch, capsys)
+
+        assert report["running_conversations"] is None
+
+    def test_the_text_report_is_unchanged(self, cli_env, monkeypatch, capsys):
+        import camp.launch.workspace_processes as wp
+        from camp.cli.status import _cmd_status_group_cli
+        from camp.group.config import load_group
+        from camp.provision.provision import seed_pending_workspace
+
+        group = load_group(cli_env["config_dir"] / "groups" / "mygroup.toml")
+        env = {"CAMP_STATE_DIR": str(cli_env["state_dir"])}
+        seed_pending_workspace(group, "rc5", env=env)
+        ws = self._ws(cli_env, "rc5")
+        monkeypatch.setattr(wp, "read_table", lambda **kw: [self._proc(20, 1, ["claude"], cwd=ws)])
+
+        with pytest.raises(SystemExit) as exc:
+            _cmd_status_group_cli(["--name", "rc5"], group, env, dry_run=False)
+
+        out = capsys.readouterr().out
+        assert exc.value.code == 2
+        assert "running" not in out and out.splitlines()[0].startswith("camp status: rc5")
+
+
 class TestCampSetupActivatePhaseRetry:
     """End-to-end (real subprocess CLI) coverage for camp setup's
     activate-phase retry: cleanup-first retry of a failed task, and the

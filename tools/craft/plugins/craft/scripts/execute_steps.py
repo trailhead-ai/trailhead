@@ -29,7 +29,8 @@ directory is a git work tree: a run is found through `--repo`, and the records t
                             `shape: standalone`, `status` (only `ready` is runnable: an `open` task is refused
                             `needs-refine`).
 
-    preflight   the workspace preflight, read-only: nothing is fetched into a branch, rebased or committed. `R` is a
+    preflight   the workspace preflight: it fetches the base and rebases a member that is behind it, and commits
+                nothing. `R` is a
                 camp workspace root (a manifest.json listing member checkouts directly inside it) or a repository;
                 a repository inside a workspace is checked with every member of that workspace. For each member
                 (or the one repository) it validates the checked-out branch and the base against
@@ -44,14 +45,22 @@ directory is a git work tree: a run is found through `--repo`, and the records t
                 tracked and unchanged, and lists the spec changes the slice has not adapted to as a `notice`
                 (which never changes the outcome). When the entry step's result is `resume`, a target repository
                 with uncommitted tracked edits is refused.
+                A member behind its base is rebased onto it (`git rebase <base>`, the base camp reports so a
+                non-default base works as `camp rebase --onto` does) and counted again; the repo line then ends
+                `rebased=<N>`, N being the base commits it was behind. It is not rebased, and is refused instead,
+                when its tracked files carry uncommitted edits (`tree-dirty`); when, in a workspace, camp's
+                `running_conversations` is not 0 (a count, `null` or absent: `base-behind`, as a conversation may be
+                working on the branch); or when the fetch failed (`base-behind`). A rebase that stops is aborted,
+                leaving HEAD and the tree as they were, and refused `rebase-conflict`. Outside a workspace no
+                conversation check is made.
                 Outcomes:
                 clear       every repo passes. Fields `repo` (one line per repo: `<name> behind=N upstream=ok|gone
-                            [fetch-failed]`, or `<name> <finding>`), `target` (the real path of the repository the
-                            run builds in: the design doc's member at a workspace root, the one member of a
+                            [fetch-failed|rebased=N]`, or `<name> <finding>`), `target` (the real path of the
+                            repository the run builds in: the design doc's member at a workspace root, the one member of a
                             one-member workspace, the repository itself; absent when a workspace names no doc and
                             has several members), `design-doc` (when checked), `notice`.
                 refused     the same fields plus one `reason-code` per distinct finding and a `remedy` line per
-                            finding. A branch behind its base is never rebased here.
+                            finding.
 
     claim       cuts the task branch, loads the lessons once for the run and claims the plan before any worker
                 starts. It needs the entry outcome (`ready`, `standalone` or `resume`) and a `clear` preflight in the
@@ -441,6 +450,7 @@ REASON_CODES = {
         "base-unresolvable",
         "member-missing",
         "base-behind",
+        "rebase-conflict",
         "upstream-gone",
         "design-doc-invalid",
         "design-doc-missing",
@@ -554,6 +564,8 @@ PREFLIGHT_REMEDIES = {
     "detached-head": "check out the branch to build on, then run execute again",
     "base-unresolvable": "the base ref does not resolve; fix the base (or fetch it) by hand, then run execute again",
     "member-missing": "the member's worktree directory is missing; restore it, then run execute again",
+    "rebase-conflict": "rebase it onto its base by hand and settle the conflict, then run execute again; the "
+    "attempted rebase was aborted, so the branch and its tree are as they were",
     "upstream-gone": "the remote branch was deleted; once that is confirmed intended, `git branch --unset-upstream` "
     "in the repo clears it (a rebase does not)",
     "design-doc-invalid": "fix the craft/design-doc label by hand, then run execute again",
@@ -576,7 +588,6 @@ CLAIM_REMEDIES = {
     "claim-write-failed": "lore could not write the claim; the cut was undone, so run execute again once lore works",
     "member-unknown": "name one of the listed member repositories",
 }
-CAUTION = "another session may hold this branch, so rebase only once no other session is working on it"
 
 
 def _parse(argv: list[str]):
@@ -784,14 +795,64 @@ def _remote_of(repo: Repo, base: str) -> str | None:
     return head if head in remotes else None
 
 
-def _camp_report(camp, root: Path) -> dict[str, dict]:
+def _camp_report(camp, root: Path) -> tuple[dict[str, dict], object]:
+    """(the report's members by name, its `running_conversations`: a count, or None when camp could not tell or the
+    field is absent)."""
     done = camp(root)
     try:
         report = json.loads(done.stdout)
         members = report["members"]
-        return {m["name"]: m for m in members if isinstance(m, dict) and isinstance(m.get("name"), str)}
-    except (ValueError, KeyError, TypeError):
+        found = {m["name"]: m for m in members if isinstance(m, dict) and isinstance(m.get("name"), str)}
+        return found, report.get("running_conversations")
+    except (ValueError, KeyError, TypeError, AttributeError):
         raise StepFailed("camp-failed", "camp status --json gave no readable report") from None
+
+
+def _settle_behind(r: Repo, base: str, behind: int, root: Path | None, running: object, fetched: bool) -> bool:
+    """Rebase `r` onto `base` and say whether it is no longer behind; else add the finding that says why not:
+    uncommitted edits, a conversation that is or may be running in the workspace, a fetch that failed, a rebase
+    that stopped, or a count still above 0 after it."""
+    onto = "" if base == DEFAULT_BASE else f" --onto {base}"
+    how = (
+        f"run `camp rebase{onto}`"
+        if root is not None
+        else f"run `git fetch {_remote_of(r, base) or '<remote>'} && git rebase {base}`"
+    )
+    behind_by = f"{r.name} is behind {base} by {behind}: {how}"
+    if _dirty(r.path):
+        r.findings.append(Finding("tree-dirty", f"{r.name}: {PREFLIGHT_REMEDIES['tree-dirty']}"))
+        return False
+    if root is not None and not (type(running) is int and running == 0):
+        known = type(running) is int and running > 0
+        why = (
+            "a conversation is running in this workspace, so rebase only once it has ended"
+            if known
+            else "camp could not tell that no conversation is running in this workspace, so rebase only once "
+            "none may be"
+        )
+        r.findings.append(Finding("base-behind", f"{behind_by}; {why}"))
+        return False
+    if not fetched:
+        r.findings.append(
+            Finding("base-behind", f"{behind_by}; the base could not be fetched, so {r.name} was not rebased onto it")
+        )
+        return False
+    if _git(r.path, ["rebase", base]).returncode != 0:
+        _git(r.path, ["rebase", "--abort"])
+        r.findings.append(
+            Finding(
+                "rebase-conflict",
+                f"{r.name}: rebasing onto {base} stopped, and was aborted so the branch and its tree are as they "
+                f"were; {PREFLIGHT_REMEDIES['rebase-conflict']}",
+            )
+        )
+        return False
+    counted = _git(r.path, ["rev-list", "--count", f"HEAD..{base}"])
+    left = int(counted.stdout) if counted.returncode == 0 and counted.stdout.strip().isdigit() else None
+    if left != 0:
+        r.findings.append(Finding("base-behind", f"{behind_by}; {r.name} is still behind it after a rebase"))
+        return False
+    return True
 
 
 def _drift(repos: list[Repo], root: Path | None, camp, base_arg: str | None) -> None:
@@ -817,6 +878,7 @@ def _drift(repos: list[Repo], root: Path | None, camp, base_arg: str | None) -> 
     bases = {r.name: base_arg or DEFAULT_BASE for r in live}
     fetched: dict[str, bool] = {}
     report: dict[str, dict] = {}
+    running: object = None
 
     def refresh(subject: list[Repo]) -> None:
         for r in subject:
@@ -826,7 +888,7 @@ def _drift(repos: list[Repo], root: Path | None, camp, base_arg: str | None) -> 
 
     if root is not None and live:
         refresh(live)
-        report = _camp_report(camp, root)
+        report, running = _camp_report(camp, root)
         moved = [
             r
             for r in live
@@ -836,7 +898,7 @@ def _drift(repos: list[Repo], root: Path | None, camp, base_arg: str | None) -> 
             for r in moved:
                 bases[r.name] = report[r.name]["base"]
             refresh([r for r in moved if SAFE_REF.fullmatch(bases[r.name])])
-            report = _camp_report(camp, root)
+            report, running = _camp_report(camp, root)
     else:
         refresh(live)
     for r in live:
@@ -861,12 +923,8 @@ def _drift(repos: list[Repo], root: Path | None, camp, base_arg: str | None) -> 
         if not fetched[r.name]:
             r.line += " fetch-failed"
         if behind > 0:
-            how = (
-                f"run `camp rebase{'' if base == DEFAULT_BASE else f' --onto {base}'}`"
-                if root is not None
-                else f"run `git fetch {_remote_of(r, base) or '<remote>'} && git rebase {base}`"
-            )
-            r.findings.append(Finding("base-behind", f"{r.name} is behind {base} by {behind}: {how}; {CAUTION}"))
+            if _settle_behind(r, base, behind, root, running, fetched[r.name]):
+                r.line = f"{r.name} behind=0 upstream={'gone' if upstream == 'gone' else 'ok'} rebased={behind}"
         if upstream == "gone":
             r.findings.append(Finding("upstream-gone", f"{r.name}: {PREFLIGHT_REMEDIES['upstream-gone']}"))
 
@@ -953,7 +1011,7 @@ def _preflight(runner, run: slice_steps.Run, name: str, repo: str, env, camp, ba
         target = next((r for r in repos if r.path == top), None)
     if resumed:
         for r in [target] if target is not None else repos:
-            if r.path.is_dir() and _dirty(r.path):
+            if r.path.is_dir() and not any(f.code == "tree-dirty" for f in r.findings) and _dirty(r.path):
                 findings.append(Finding("tree-dirty", f"{r.name}: {PREFLIGHT_REMEDIES['tree-dirty']}"))
     if below:
         note = _notice(runner, read, name)
@@ -1158,7 +1216,7 @@ def _claim(runner, run: slice_steps.Run, name: str, repo: str, env, camp, base_a
     else:
         base = base_arg or DEFAULT_BASE
         if root is not None:
-            reported = _camp_report(camp, root).get(target.name, {}).get("base")
+            reported = _camp_report(camp, root)[0].get(target.name, {}).get("base")
             base = reported if isinstance(reported, str) else base
         doc = None
         label = labels.get(DESIGN_LABEL)

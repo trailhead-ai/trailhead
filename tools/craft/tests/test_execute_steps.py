@@ -415,12 +415,17 @@ def branch_state(repo):
     return git(repo, "rev-parse", "HEAD"), git(repo, "symbolic-ref", "--short", "HEAD")
 
 
+OMITTED = object()
+
+
 class FakeCamp:
     """`camp status --json` from a workspace root: the report camp builds, read from the members' real git state
-    and, like camp's own probe, with no fetch."""
+    and, like camp's own probe, with no fetch. `running` is the report's `running_conversations`; the default
+    leaves the field out, as a camp that does not report it does."""
 
-    def __init__(self, root, names, returncode=0):
+    def __init__(self, root, names, returncode=0, running=OMITTED, base="origin/main"):
         self.root, self.names, self.returncode, self.calls = root, names, returncode, []
+        self.running, self.base = running, base
 
     def __call__(self, root):
         self.calls.append(str(root))
@@ -428,7 +433,7 @@ class FakeCamp:
         for name in self.names:
             repo = self.root / name
             count = subprocess.run(
-                ["git", "-C", str(repo), "rev-list", "--count", "HEAD..origin/main"], capture_output=True, text=True
+                ["git", "-C", str(repo), "rev-list", "--count", f"HEAD..{self.base}"], capture_output=True, text=True
             )
             track = git(repo, "for-each-ref", "--format=%(upstream:track)", "refs/heads/work")
             upstream = "gone" if track == "[gone]" else "ok"
@@ -436,15 +441,16 @@ class FakeCamp:
                 {
                     "name": name,
                     "branch": "work",
-                    "base": "origin/main",
+                    "base": self.base,
                     "ahead": 0,
                     "behind": int(count.stdout) if count.returncode == 0 else None,
                     "upstream": upstream,
                 }
             )
-        return subprocess.CompletedProcess(
-            ["camp"], self.returncode, json.dumps({"slug": "engine", "members": members}), ""
-        )
+        report = {"slug": "engine", "members": members}
+        if self.running is not OMITTED:
+            report["running_conversations"] = self.running
+        return subprocess.CompletedProcess(["camp"], self.returncode, json.dumps(report), "")
 
 
 def seed_design_plan(lore, label="docs/design/a.md", **kwargs):
@@ -471,24 +477,19 @@ def test_a_repo_not_behind_its_base_with_a_live_upstream_is_clear_and_names_itse
     assert world.result("preflight")["outcome"] == "clear"
 
 
-def test_a_repo_behind_its_base_is_refused_with_the_count_and_the_remedy_and_its_branch_is_left_alone(
-    world, lore, tmp_path
-):
+def test_a_repo_outside_a_workspace_that_is_behind_its_base_is_rebased_onto_it_and_clears(world, lore, tmp_path):
     plan(lore)
     bare = with_origin(tmp_path, world.repo)
+    commit_file(world.repo, "mine.txt", "mine\n")
     advance_origin(tmp_path, bare, commits=2)
     world.open()
-    before = branch_state(world.repo)
 
     rc, pre, err = world.preflight()
 
-    assert (rc, pre.last) == (0, {"outcome": "refused"}), err
-    assert pre.fields["reason-code"] == ["base-behind"]
-    assert pre.fields["repo"] == ["repo behind=2 upstream=ok"]
-    remedy = " ".join(pre.fields["remedy"])
-    assert "git fetch origin && git rebase origin/main" in remedy
-    assert "another session" in remedy
-    assert branch_state(world.repo) == before
+    assert (rc, pre.last) == (0, {"outcome": "clear"}), err
+    assert pre.fields["repo"] == ["repo behind=0 upstream=ok rebased=2"]
+    assert contains(world.repo, "origin/main")
+    assert (world.repo / "mine.txt").read_text() == "mine\n"
 
 
 def test_a_gone_upstream_is_its_own_finding_with_the_unset_upstream_remedy(world, lore, tmp_path):
@@ -663,13 +664,14 @@ def test_a_standalone_task_is_not_asked_for_a_design_doc(world, lore, tmp_path):
 
 def test_one_stop_reports_the_drift_line_and_the_design_doc_line_together(world, lore, tmp_path):
     seed_design_plan(lore)
-    bare = with_origin(tmp_path, world.repo)
-    advance_origin(tmp_path, bare)
+    with_origin(tmp_path, world.repo)
+    git(world.repo, "push", "-q", "origin", "--delete", "work")
+    git(world.repo, "fetch", "-q", "--prune", "origin")
     world.open()
 
     rc, pre, err = world.preflight()
 
-    assert pre.fields["reason-code"] == ["base-behind", "design-doc-missing"]
+    assert pre.fields["reason-code"] == ["upstream-gone", "design-doc-missing"]
 
 
 def test_a_resumed_run_on_a_tree_with_uncommitted_tracked_edits_is_refused_before_any_redispatch(world, lore, tmp_path):
@@ -774,6 +776,128 @@ def test_a_workspace_root_with_two_members_reports_each_and_reads_drift_once_thr
     assert pre.fields["reason-code"] == ["base-behind"]
     assert any("camp rebase" in r and "site" in r for r in pre.fields["remedy"])
     assert camp.calls == [str(root.resolve())]
+
+
+def commit_file(repo, name, text):
+    (repo / name).write_text(text)
+    git(repo, "add", name)
+    git(repo, "-c", "commit.gpgsign=false", "commit", "-qm", f"edit {name}")
+
+
+def in_progress_rebase(repo):
+    gitdir = Path(git(repo, "rev-parse", "--absolute-git-dir"))
+    return [d for d in ("rebase-merge", "rebase-apply") if (gitdir / d).exists()]
+
+
+def contains(repo, rev):
+    return subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", rev, "HEAD"]).returncode == 0
+
+
+@pytest.mark.parametrize("running", [1, None, OMITTED], ids=["one-running", "cannot-tell", "not-reported"])
+def test_a_behind_member_is_refused_and_left_alone_unless_camp_reports_no_running_conversation(
+    world, lore, tmp_path, running
+):
+    plan(lore)
+    root = workspace_world(world, tmp_path, "app", "site", behind=("site",))
+    world.open()
+    before = branch_state(root / "site")
+
+    rc, pre, err = world.preflight(camp=FakeCamp(root, ["app", "site"], running=running))
+
+    assert (rc, pre.last) == (0, {"outcome": "refused"}), err
+    assert pre.fields["reason-code"] == ["base-behind"]
+    assert pre.fields["repo"] == ["app behind=0 upstream=ok", "site behind=1 upstream=ok"]
+    remedy = " ".join(pre.fields["remedy"])
+    assert "run `camp rebase`" in remedy and "conversation" in remedy
+    assert branch_state(root / "site") == before
+
+
+def test_a_behind_member_is_rebased_onto_its_base_and_the_preflight_clears_when_no_conversation_is_running(
+    world, lore, tmp_path
+):
+    plan(lore)
+    root = workspace_world(world, tmp_path, "app", "site", behind=("site",))
+    commit_file(root / "site", "mine.txt", "mine\n")
+    world.open()
+    app_before = branch_state(root / "app")
+
+    rc, pre, err = world.preflight(camp=FakeCamp(root, ["app", "site"], running=0))
+
+    assert (rc, pre.last) == (0, {"outcome": "clear"}), err
+    assert pre.fields["repo"] == ["app behind=0 upstream=ok", "site behind=0 upstream=ok rebased=1"]
+    assert contains(root / "site", "origin/main")
+    assert (root / "site" / "mine.txt").read_text() == "mine\n"
+    assert in_progress_rebase(root / "site") == []
+    assert branch_state(root / "app") == app_before
+
+
+def test_a_member_is_rebased_onto_the_base_camp_reports_when_that_is_not_the_default(world, lore, tmp_path):
+    plan(lore)
+    root = workspace_world(world, tmp_path, "app")
+    bare = tmp_path / "origin-app.git"
+    clone = tmp_path / "release-clone"
+    git(tmp_path, "clone", "-q", "-b", "main", str(bare), str(clone))
+    git(clone, "switch", "-q", "-c", "release")
+    for i in range(3):
+        commit_file(clone, f"rel{i}.txt", "r\n")
+    git(clone, "push", "-q", "origin", "release")
+    advance_origin(tmp_path, bare)
+    world.open()
+
+    rc, pre, err = world.preflight(camp=FakeCamp(root, ["app"], running=0, base="origin/release"))
+
+    assert (rc, pre.last) == (0, {"outcome": "clear"}), err
+    assert pre.fields["repo"] == ["app behind=0 upstream=ok rebased=3"]
+    assert contains(root / "app", "origin/release") and not contains(root / "app", "origin/main")
+
+
+def test_a_member_whose_rebase_conflicts_is_refused_by_name_and_left_exactly_as_it_was(world, lore, tmp_path):
+    plan(lore)
+    root = workspace_world(world, tmp_path, "app", "site", behind=("site",))
+    commit_file(root / "site", "new0.txt", "mine\n")
+    world.open()
+    before = branch_state(root / "site")
+
+    rc, pre, err = world.preflight(camp=FakeCamp(root, ["app", "site"], running=0))
+
+    assert (rc, pre.last) == (0, {"outcome": "refused"}), err
+    assert pre.fields["reason-code"] == ["rebase-conflict"]
+    assert any(r.startswith("site") for r in pre.fields["remedy"])
+    assert branch_state(root / "site") == before
+    assert in_progress_rebase(root / "site") == []
+    assert git(root / "site", "status", "--porcelain") == ""
+    assert (root / "site" / "new0.txt").read_text() == "mine\n"
+
+
+def test_a_behind_member_with_uncommitted_edits_is_refused_as_dirty_and_not_rebased(world, lore, tmp_path):
+    plan(lore)
+    root = workspace_world(world, tmp_path, "app", "site", behind=("site",))
+    (root / "site" / "f.txt").write_text("edited\n")
+    world.open()
+    before = branch_state(root / "site")
+
+    rc, pre, err = world.preflight(camp=FakeCamp(root, ["app", "site"], running=0))
+
+    assert (rc, pre.last) == (0, {"outcome": "refused"}), err
+    assert pre.fields["reason-code"] == ["tree-dirty"]
+    assert pre.fields["repo"] == ["app behind=0 upstream=ok", "site behind=1 upstream=ok"]
+    assert any(r.startswith("site") for r in pre.fields["remedy"])
+    assert branch_state(root / "site") == before
+    assert (root / "site" / "f.txt").read_text() == "edited\n"
+
+
+def test_a_resumed_run_names_a_behind_dirty_member_once(world, lore, tmp_path):
+    plan(lore, status="in-progress", labels=("craft/slice-parent=", f"craft/branch={PLAN}"), kids=("done", "ready"))
+    root = workspace_world(world, tmp_path, "app", "site", behind=("site",))
+    (root / "site" / "f.txt").write_text("half built\n")
+    world.open()
+    assert world.entry()[1].last == {"outcome": "resume"}
+
+    rc, pre, err = world.preflight(camp=FakeCamp(root, ["app", "site"], running=0))
+
+    assert (rc, pre.last) == (0, {"outcome": "refused"}), err
+    assert pre.fields["reason-code"] == ["tree-dirty"]
+    assert len([r for r in pre.fields["remedy"] if r.startswith("site")]) == 1
 
 
 def test_a_workspace_with_every_member_current_is_clear_and_the_design_doc_member_is_the_target(world, lore, tmp_path):
@@ -1076,8 +1200,9 @@ def test_a_claim_before_the_entry_and_preflight_passed_is_a_failed_step_and_writ
 
 def test_a_claim_after_a_preflight_that_refused_is_a_failed_step_and_writes_nothing(world, lore, tmp_path):
     plan(lore)
-    bare = with_origin(tmp_path, world.repo)
-    advance_origin(tmp_path, bare)
+    with_origin(tmp_path, world.repo)
+    git(world.repo, "push", "-q", "origin", "--delete", "work")
+    git(world.repo, "fetch", "-q", "--prune", "origin")
     world.open()
     assert world.entry()[1].last["outcome"] == "ready"
     assert world.preflight()[1].last == {"outcome": "refused"}

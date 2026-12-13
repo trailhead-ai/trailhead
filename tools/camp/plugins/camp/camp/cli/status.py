@@ -100,6 +100,23 @@ def _parse_status_args(args: list[str]) -> argparse.Namespace:
     return parsed
 
 
+def _running_conversation_count(ws_dir) -> int | None:
+    """How many Claude conversations are rooted at or under *ws_dir*, by the check
+    `camp rm` refuses on (the caller's own lineage spared), or None when camp
+    cannot tell: the process table cannot be read, or a Claude process's working
+    directory cannot be read."""
+    from ..launch import teardown_guard, workspace_processes
+
+    try:
+        table = workspace_processes.read_table()
+    except workspace_processes.ProcessTableUnreadable:
+        return None
+    lineage = workspace_processes.caller_lineage(table, os.getpid())
+    if teardown_guard.unlocatable_conversations(table, spared=lineage):
+        return None
+    return len(teardown_guard.running_conversations(ws_dir, table, spared=lineage))
+
+
 def _cmd_status_host_cli(
     args: list[str],
     host: "Host",
@@ -171,6 +188,11 @@ def _cmd_status_group_cli(
     text suffix below is rendered from — `branch`, `base`, `ahead`, `behind`
     (`null` when the worktree is absent or `base` does not resolve locally),
     and `upstream` (`ok` / `gone` / `none`) — always present on this path.
+    The report also carries a top-level `running_conversations`: how many Claude
+    conversations are rooted at or under the workspace, counted as `camp rm`
+    counts them with the caller's own process lineage spared, or `null` when
+    camp cannot tell (the process table cannot be read, or a Claude process's
+    working directory cannot be read). The text output carries no such line.
 
     Text output is line-oriented and STABLE for agent parsing, workspace
     rollup first, then per-member, then per-task detail:
@@ -224,6 +246,11 @@ def _cmd_status_group_cli(
             sys.exit(1)
 
         if as_json:
+            from ..group.manifest import workspace_dir
+
+            report["running_conversations"] = _running_conversation_count(
+                workspace_dir(group["group"]["name"], slug, env=env)
+            )
             print(_json.dumps(report))
         else:
             print(f"camp status: {slug} — {status_header(report)}")
