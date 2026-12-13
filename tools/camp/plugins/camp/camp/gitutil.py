@@ -38,7 +38,11 @@ def _git_is_dirty(path: Path) -> bool:
 
 
 def _git_repo_status(wt_path: Path) -> dict[str, Any]:
-    """Return branch / dirty-file count / unpushed-commit count for a worktree."""
+    """Return branch / dirty-file count / unpushed-commit count for a worktree.
+
+    Unpushed commits are those past the branch's upstream, or, for a branch with
+    no upstream, those no remote-tracking branch has.
+    """
     path_str = str(wt_path)
     if not wt_path.is_dir():
         return {"present": False, "path": path_str}
@@ -47,6 +51,8 @@ def _git_repo_status(wt_path: Path) -> dict[str, Any]:
     dirty_raw = _git(wt_path, "status", "--porcelain").stdout
     dirty_files = len([ln for ln in dirty_raw.splitlines() if ln.strip()])
     ahead_raw = _git(wt_path, "rev-list", "--count", "@{upstream}..HEAD")
+    if ahead_raw.returncode != 0:
+        ahead_raw = _git(wt_path, "rev-list", "--count", "HEAD", "--not", "--remotes")
     unpushed_commits = (
         int(ahead_raw.stdout.strip())
         if ahead_raw.returncode == 0 and ahead_raw.stdout.strip().isdigit()
