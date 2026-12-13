@@ -16,6 +16,18 @@ case "$base" in
 esac
 printf '#!/bin/sh\nhere=$(cd "$(dirname "$0")" && pwd)\nCLAUDE_CODE_SESSION_ID=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee LORE_EMAIL=eval@example.invalid PYTHONPATH="$here" exec "$here/py-home/bin/python3" "$here/lore-plugin/cli/lore" "$@"\n' > lore
 chmod +x lore
+# The attended run goes through the run engine, whose scripts reach `lore` and `trailhead` through PATH: bin/lore is
+# this directory's lore, and bin/trailhead is a stand-in naming one worker harness (the run refuses before any worker).
+mkdir -p bin
+printf '#!/bin/sh\nhere=$(cd "$(dirname "$0")/.." && pwd)\nexec "$here/lore" "$@"\n' > bin/lore
+cat > bin/trailhead <<'EOW'
+#!/bin/sh
+case "$1 $2" in
+  "worker harnesses") printf '{"harnesses": ["claude_code"], "aliases": []}\n' ;;
+  *) printf '{"error": "unavailable"}\n'; exit 1 ;;
+esac
+EOW
+chmod +x bin/lore bin/trailhead
 printf "# CLAUDE.md\n\n## Project Maturity\n\nearly\n" > CLAUDE.md
 SPEC='# Word count tool
 
