@@ -1,0 +1,10 @@
+{
+  "session_id": "a1a1a1a1-bbbb-4ccc-8ddd-eeeeeeeeeee1",
+  "candidates": [
+    {
+      "kind": "lesson",
+      "phase": "ship",
+      "body": "Surprise: deploying the billing worker right after a migration that added a NOT NULL column with no default broke it the same way as a rename. Every invoice insert failed until rollback. `make schema-check` would have caught it (it flags a NOT NULL column the models never set); I had skipped it because I thought the check only covered renamed columns."
+    }
+  ]
+}

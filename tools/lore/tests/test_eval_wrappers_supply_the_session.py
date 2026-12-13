@@ -15,6 +15,7 @@ lore is never called).
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -26,7 +27,7 @@ import pytest
 pytestmark = pytest.mark.seam_real
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-CASE_SESSION = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+DEFAULT_CASE_SESSION = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 RUNNER_SESSION = "12345678-1234-4123-8123-123456789abc"
 
 
@@ -35,6 +36,14 @@ def _scaffolds() -> list[Path]:
 
 
 SCAFFOLDS = _scaffolds()
+
+
+def _case_session(scaffold: Path) -> str:
+    """The session a case's graders read: its seeded session's id, else the corpus default."""
+    seeded = scaffold.parent / "session.json"
+    if seeded.is_file():
+        return json.loads(seeded.read_text(encoding="utf-8"))["session_id"]
+    return DEFAULT_CASE_SESSION
 
 
 def _env(home: Path, **extra: str) -> dict[str, str]:
@@ -84,6 +93,6 @@ def test_every_wrapper_the_scaffold_writes_logs_to_the_case_session(tmp_path, sc
         )
         assert logged.returncode == 0, (wrapper, logged.stderr)
 
-    case_note = cwd / "vault" / "session" / f"{CASE_SESSION}.md"
+    case_note = cwd / "vault" / "session" / f"{_case_session(scaffold)}.md"
     text = case_note.read_text(encoding="utf-8") if case_note.exists() else ""
     assert [f"wrapper probe {n}" in text for n in range(len(wrappers))] == [True] * len(wrappers)

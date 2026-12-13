@@ -1,0 +1,14 @@
+[
+  {
+    "kind": "lesson",
+    "title": "Run the schema check before deploying the billing worker",
+    "status": "active",
+    "body": "**Trigger:** deploying the billing worker after a migration that renamed a column.\n\n**Failure:** the worker started against the old column name and every invoice write failed until the deploy was rolled back.\n\n**Prevention:** run `make schema-check` against the target database before `deploy billing-worker`. It exits non-zero when the worker's models do not match the live schema.\n"
+  },
+  {
+    "kind": "lesson",
+    "title": "Pin the PDF renderer version in the invoice image",
+    "status": "active",
+    "body": "**Trigger:** rebuilding the invoice image without a pinned renderer.\n\n**Failure:** a renderer minor release changed page margins and every invoice PDF shifted its totals onto a second page.\n\n**Prevention:** pin the renderer to an exact version in the invoice Dockerfile and bump it only with a visual diff of a sample invoice.\n"
+  }
+]

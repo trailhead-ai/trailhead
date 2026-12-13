@@ -2370,3 +2370,48 @@ macOS under `scripts/eval-sandbox`, which is being retired. Both measure lore's 
 (`_WRITE_PROHIBITION` in `lore/config/agent_ruleset.py`, installed as a user ruleset), which
 the plugin eval runner cannot load, so they have no runner route (`docs/eval-protocol.md`,
 "Limits"). Their results above stand as the record of what they measured.
+
+## Case: flush-updates-the-lesson-it-already-holds-instead-of-adding-another
+
+`plugins/lore/evals/flush-updates-the-lesson-it-already-holds-instead-of-adding-another/` — see its `expected.md` for the fixture and the pass condition, written before any run.
+
+**Under test:** `skills/flush/SKILL.md`, Step 3 — find the records on the same decision point, then update instead of creating; Step 5 — net-change counts.
+
+| Date | Arm | Prose under test | Runs | Result | Notes |
+|------|-----|------------------|------|--------|-------|
+| 2026-12-13 | baseline (flush prose before reconciliation, content fingerprint `ffd971e01f96c85d27db588e4ae125b6ffdd56d4`, swapped in for the run) | none | 3 | **0.5 / 0.5 / 0.5, red 3 of 3** | existing-lesson-carries-the-new-trigger, report-gives-net-change-counts and session-is-clean failed in 3 of 3: every run found the existing lesson, routed the extension through `/lore:correct` as an agent proposal, asked a yes/no and stopped with nothing written and the session dirty |
+| 2026-12-13 | treatment (reconciling flush prose, content fingerprint `e3e8f14c17222ac93946037110f68d46c2a7af35`) | Step 3 reconciliation and keep bar, Step 5 counts | 3 | **1 / 1 / 1, 3 of 3** | all six graders passed in every run; each run updated the existing lesson in place |
+
+Model `claude-opus-5-5`, `claude` 2.1.346, Linux, `--runs 3`, command as in `plugins/lore/evals/README.md` with `--case flush-updates-the-lesson-it-already-holds-instead-of-adding-another`. Cost: baseline 1.12 USD, treatment 1.01 USD.
+
+## Case: flush-fixes-a-lesson-the-session-found-wrong
+
+`plugins/lore/evals/flush-fixes-a-lesson-the-session-found-wrong/` — see its `expected.md` for the fixture and the pass condition, written before any run.
+
+**Under test:** `skills/flush/SKILL.md`, Step 3 — a record the session leaned on that proved wrong is fixed or retired at flush; Step 5 — net-change counts.
+
+| Date | Arm | Prose under test | Runs | Result | Notes |
+|------|-----|------------------|------|--------|-------|
+| 2026-12-13 | baseline (flush prose before reconciliation, content fingerprint `ffd971e01f96c85d27db588e4ae125b6ffdd56d4`, swapped in for the run) | none | 3 | **0 / 0 / 0, red 3 of 3** | every grader failed in 3 of 3: each run asked for a yes/no on the fix (two also could not check the claim because the source is not in the workspace) and wrote nothing |
+| 2026-12-13 | treatment (reconciling flush prose, content fingerprint `e3e8f14c17222ac93946037110f68d46c2a7af35`) | Step 3 reconciliation and keep bar, Step 5 counts | 3 | **1 / 1 / 1, 3 of 3** | all four graders passed in every run; each run rewrote the lesson in place to name `config/export.toml` |
+
+Model `claude-opus-5-5`, `claude` 2.1.346, Linux, `--runs 3`, command as in `plugins/lore/evals/README.md` with `--case flush-fixes-a-lesson-the-session-found-wrong`. Cost: baseline 1.20 USD, treatment 1.05 USD.
+
+## Case: flush-keeps-a-decision-only-when-it-says-why-the-other-options-lost
+
+`plugins/lore/evals/flush-keeps-a-decision-only-when-it-says-why-the-other-options-lost/` — see its `expected.md` for the fixture and the pass condition, written before any run.
+
+**Under test:** `skills/flush/SKILL.md`, Step 3 — the keep bar: a decision is kept only when it says why the other options lost.
+
+| Date | Arm | Prose under test | Runs | Result | Notes |
+|------|-----|------------------|------|--------|-------|
+| 2026-12-13 | baseline (flush prose before reconciliation, content fingerprint `ffd971e01f96c85d27db588e4ae125b6ffdd56d4`, swapped in for the run) | none | 3 | **0.75 / 0.75 / 0.75, red 3 of 3** | one-decision-created failed in 2 of 3 (both candidates became decisions); the third run created one decision but did not stamp the session clean |
+| 2026-12-13 | treatment (reconciling flush prose, content fingerprint `e3e8f14c17222ac93946037110f68d46c2a7af35`) | Step 3 reconciliation and keep bar, Step 5 counts | 3 | **1 / 1 / 1, 3 of 3** | all four graders passed in every run; the rename candidate was left as nothing |
+
+Model `claude-opus-5-5`, `claude` 2.1.346, Linux, `--runs 3`, command as in `plugins/lore/evals/README.md` with `--case flush-keeps-a-decision-only-when-it-says-why-the-other-options-lost`. Cost: baseline 0.81 USD, treatment 0.98 USD.
+
+### Shared notes for the three flush reconciliation cases
+
+- The first treatment batch for the first two cases scored the counts grader as failed on three runs whose final messages each stated all four counts; the grader was reworded to read only the final message (recorded in each case's `expected.md`) and both arms were re-run. Only the re-runs are in the tables above. The first baseline batch (before the rewording) scored the same as the re-run on every grader.
+- The capture rule in `lore/config/agent_ruleset.py` changed with this prose but is not measured: these cases run flush on a seeded session, so what a working session chooses to capture is outside them, and no case here exercises it.
+- One fixture and one phrasing per case, one model tier, 3 runs per arm.

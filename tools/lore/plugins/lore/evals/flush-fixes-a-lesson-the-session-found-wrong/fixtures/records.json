@@ -1,0 +1,8 @@
+[
+  {
+    "kind": "lesson",
+    "title": "Lower EXPORT_BATCH when the pantry export times out",
+    "status": "active",
+    "body": "**Trigger:** the pantry export times out on a large pantry.\n\n**Failure:** the export job loads its whole batch into memory and the worker is killed at the time limit, so the export never finishes.\n\n**Prevention:** set the `EXPORT_BATCH` environment variable to 200 on the export worker and re-run the export.\n"
+  }
+]
