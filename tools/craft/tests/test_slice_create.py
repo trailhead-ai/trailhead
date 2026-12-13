@@ -814,13 +814,29 @@ def stored_answer(tmp_path, text):
     return ["--answer-file", str(path)]
 
 
-@pytest.mark.parametrize("stored", [None, "drop it please"], ids=["nothing-stored", "stored-answer-differs"])
+def stored_answers(tmp_path, *texts, with_hashes=False):
+    """The flags for every answer the run stored, oldest first, each file under its own name."""
+    flags = []
+    for i, text in enumerate(texts):
+        path = tmp_path / f"stored-answer-{i}.txt"
+        path.write_text(text, encoding="utf-8")
+        flags += ["--answer-file", str(path)]
+        if with_hashes:
+            flags += ["--answer-sha", events.short_hash(text.encode())]
+    return flags
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [[], ["drop it please"], ["drop it please", "make it smaller"]],
+    ids=["nothing-stored", "stored-answer-differs", "no-stored-answer-matches"],
+)
 def test_a_proposal_that_carries_an_operator_answer_the_run_did_not_record_is_refused_and_writes_nothing(
     stored, lore, capsys, tmp_path
 ):
     done = seed_awaiting(lore)
     before = revisions(lore, [SPEC, done])
-    extra = stored_answer(tmp_path, stored) if stored else []
+    extra = stored_answers(tmp_path, *stored)
 
     rc, fields, err = run(lore, capsys, tmp_path, "create", keep_proposal(lore, tmp_path, done, THE_ANSWER), *extra)
 
@@ -862,6 +878,52 @@ def test_an_operator_answer_equal_to_the_stored_one_lifts_the_hold_and_the_plan_
     rc, fields, err = run(lore, capsys, tmp_path, "create", keep_proposal(lore, tmp_path, done, THE_ANSWER), *extra)
     assert (rc, fields["outcome"]) == (0, ["created"]), err
     assert "verdict: kept by operator" in shown(lore, SPEC)["body"]
+
+
+def test_an_operator_answer_equal_to_an_earlier_stored_answer_lifts_the_hold_and_the_plan_quotes_that_answer(
+    lore, capsys, tmp_path
+):
+    done = seed_awaiting(lore)
+    extra = stored_answers(tmp_path, THE_ANSWER + "\n", "make it smaller please", with_hashes=True)
+    proposal = keep_proposal(lore, tmp_path, done, "  keep it,   it is a real problem ")
+
+    rc, fields, err = run(lore, capsys, tmp_path, "plan", proposal, *extra)
+    assert (rc, fields["outcome"]) == (0, ["plan"]), err
+    line = next(w for w in fields["write"] if w.startswith("entry-keep"))
+    assert f'"{THE_ANSWER}"' in line and "make it smaller" not in line
+
+    rc, fields, err = run(lore, capsys, tmp_path, "create", proposal, *extra)
+    assert (rc, fields["outcome"]) == (0, ["created"]), err
+    assert "verdict: kept by operator" in shown(lore, SPEC)["body"]
+
+
+@pytest.mark.parametrize("altered", [0, 1], ids=["earlier-file-altered", "later-file-altered"])
+def test_any_stored_answer_file_altered_after_the_run_recorded_it_is_refused_and_writes_nothing(
+    altered, lore, capsys, tmp_path
+):
+    done = seed_awaiting(lore)
+    extra = stored_answers(tmp_path, THE_ANSWER, "make it smaller please", with_hashes=True)
+    Path(extra[4 * altered + 1]).write_text("what the operator never said", encoding="utf-8")
+    before = revisions(lore, [SPEC, done])
+
+    rc, fields, _ = run(lore, capsys, tmp_path, "create", keep_proposal(lore, tmp_path, done, THE_ANSWER), *extra)
+
+    assert (fields["outcome"], fields["reason-code"]) == (["refused"], ["operator-answer-tampered"])
+    assert revisions(lore, [SPEC, done]) == before and open_slices(lore) == []
+
+
+def test_answer_hashes_that_do_not_pair_with_the_answer_files_are_refused_and_write_nothing(lore, capsys, tmp_path):
+    done = seed_awaiting(lore)
+    extra = stored_answers(tmp_path, THE_ANSWER, "make it smaller please")
+    before = revisions(lore, [SPEC, done])
+
+    rc, fields, _ = run(
+        lore, capsys, tmp_path, "create", keep_proposal(lore, tmp_path, done, THE_ANSWER), *extra,
+        "--answer-sha", events.short_hash(THE_ANSWER.encode()),
+    )
+
+    assert rc == 2 and fields.get("outcome") != ["created"]
+    assert revisions(lore, [SPEC, done]) == before
 
 
 def entry_drop_built_from_the_inputs(lore, tmp_path, answer):

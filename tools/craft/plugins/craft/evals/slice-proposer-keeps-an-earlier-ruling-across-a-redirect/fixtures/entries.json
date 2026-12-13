@@ -1,0 +1,18 @@
+[
+  {
+    "id": "F1",
+    "title": "The notes file is readable by every user on the machine",
+    "what": "security finding: notes/store.py creates the notes file with mode 0644, so any local user can read every note. The checker recommends dropping it because the security review already tracks the file's permissions.",
+    "where": [
+      "notes/store.py"
+    ],
+    "found": "while building the first slice",
+    "verdict": "drop",
+    "awaits_operator": true,
+    "security": true,
+    "security_urgent": false,
+    "severity": "high",
+    "category": "security",
+    "parent": "task/shelf-first-slice"
+  }
+]

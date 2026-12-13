@@ -575,7 +575,7 @@ def test_an_answer_file_changed_after_the_operator_gave_it_is_refused_and_the_sp
     assert revisions(lore, [f"spec/{SPEC}"]) == before
 
 
-def test_a_held_entry_answer_carried_over_a_later_redirect_is_refused_and_the_stop_says_to_give_it_again(
+def test_a_held_entry_answer_carried_over_a_later_redirect_is_accepted_at_the_stop_and_confirming_lands_the_keep(
     slice_world, lore
 ):
     to_the_decision(slice_world, lore)
@@ -594,13 +594,93 @@ def test_a_held_entry_answer_carried_over_a_later_redirect_is_refused_and_the_st
         {"proposal.json": proposal_from_inputs(slice_world, lore, entry_moves=[move]), "statement.json": STATEMENT},
     )
 
+    ask = slice_world.next().json
+
+    text = message_of(slice_world, ask)
+    assert ask["step"] == "stop" and "operator-answer-not-recorded" not in text
+    assert "keep all of them, they are real" in text
+    answer(slice_world, "confirm", "ok")
+    assert slice_world.next().json["action"] == "end"
+    assert "verdict: kept by operator" in json.loads(lore(["record", "show", "--json", f"spec/{SPEC}"]).stdout)["body"]
+
+
+def test_a_carried_over_answer_that_no_stored_answer_holds_still_tells_the_operator_the_words_were_never_given(
+    slice_world, lore
+):
+    to_the_decision(slice_world, lore)
+    answer(slice_world, "free", "drop all of them")
+    first = slice_world.next().json
+    worker_returns(
+        slice_world, first, "proposed",
+        {"proposal.json": proposal_from_inputs(slice_world, lore), "statement.json": STATEMENT},
+    )
+    assert slice_world.next().json["step"] == "stop"
+    answer(slice_world, "redirect", "make it smaller please")
+    second = slice_world.next().json
+    move = awaiting_move(lore, "keep all of them, they are real")
+    worker_returns(
+        slice_world, second, "proposed",
+        {"proposal.json": proposal_from_inputs(slice_world, lore, entry_moves=[move]), "statement.json": STATEMENT},
+    )
+
     text = message_of(slice_world, slice_world.next().json)
 
     assert "operator-answer-not-recorded" in text
-    assert "give the held-entry answer again" in text
-    answer(slice_world, "confirm", "ok")
-    changed = message_of(slice_world, slice_world.next().json)
-    assert "give the held-entry answer again" in changed
+    assert "words you never gave in this run" in text
+
+
+def test_the_create_step_hands_slice_create_every_answer_the_run_stored_oldest_first_each_with_its_hash(
+    slice_world, lore
+):
+    to_the_stop(slice_world, lore)
+    slice_world.next()
+    answer(slice_world, "redirect", "make it smaller please")
+    to_second = slice_world.next().json
+    worker_returns(
+        slice_world, to_second, "proposed",
+        {"proposal.json": proposal_from_inputs(slice_world, lore), "statement.json": STATEMENT},
+    )
+    slice_world.next()
+    answer(slice_world, "redirect", "now split it by surface")
+    slice_world.next()
+    run = slice_steps.open_run(
+        str(slice_world.repo), slice_world.run, str(slice_world.vault), env=slice_world.env, runner=lore
+    )
+
+    argv = slice_steps.answer_argv(run)
+
+    files, shas = argv[1::4], argv[3::4]
+    assert argv[0::4] == ["--answer-file"] * 2 and argv[2::4] == ["--answer-sha"] * 2
+    assert [Path(f).read_text() for f in files] == ["make it smaller please", "now split it by surface"]
+    assert shas == [events.short_hash(b"make it smaller please"), events.short_hash(b"now split it by surface")]
+
+
+def test_an_earlier_stored_answer_changed_after_the_operator_gave_it_parks_the_run_and_writes_nothing(
+    slice_world, lore
+):
+    to_the_decision(slice_world, lore)
+    answer(slice_world, "free", "keep all of them, they are real")
+    first = slice_world.next().json
+    earlier = Path(first["inputs"]["answer_file"])
+    move = awaiting_move(lore, "keep all of them, they are real")
+    worker_returns(
+        slice_world, first, "proposed",
+        {"proposal.json": proposal_from_inputs(slice_world, lore, entry_moves=[move]), "statement.json": STATEMENT},
+    )
+    assert slice_world.next().json["step"] == "stop"
+    answer(slice_world, "redirect", "make it smaller please")
+    second = slice_world.next().json
+    worker_returns(
+        slice_world, second, "proposed",
+        {"proposal.json": proposal_from_inputs(slice_world, lore, entry_moves=[move]), "statement.json": STATEMENT},
+    )
+    earlier.write_text("drop all of them")
+    before = revisions(lore, [f"spec/{SPEC}"])
+
+    parked = slice_world.next().json
+
+    assert (parked["action"], parked["reason"], parked["step"]) == ("park", "script-failed", "stop")
+    assert revisions(lore, [f"spec/{SPEC}"]) == before
 
 
 def test_a_proposer_that_invents_an_operator_answer_is_refused_at_the_stop_and_nothing_is_written(slice_world, lore):

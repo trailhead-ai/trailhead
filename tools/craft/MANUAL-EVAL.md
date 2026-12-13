@@ -6349,3 +6349,18 @@ Batch 9, both changed cases on the final graders:
 | `judge-quotes-a-settled-decision-in-the-specs-own-words` | 1, 1, 1 | none | $1.11 |
 
 **Verdict: every case meets its bar of 2 of 3.**
+
+## Case: the slice proposer keeps an earlier ruling across a redirect (2026-12-13)
+
+**Status: not run.** The case is `slice-proposer-keeps-an-earlier-ruling-across-a-redirect`, modelled on `slice-proposer-drops-an-entry-on-the-operators-answer` and measuring the `answer_history` input, the ask-first clauses of items 1 and 3 and the `operator_answer` entry of `skills/slice/steps/propose.md`. It was written from a session, which cannot leave the sandbox the runner needs (`could-not-leave-sandbox`), so neither the red baseline nor the treatment has been run, and nothing here claims either. The operator runs both from a host terminal.
+
+What is checked: the two proposal graders against constructed proposals in node (green on the drop of F1 with the earlier answer's words, red on a `keep`, on a two-entry move, on the redirect's words, on a null answer and on empty moves), and the scaffold, run in a scratch directory, which stages the proposer's inputs with the entry and both answers in place.
+
+Order to run, each with 3 runs, `--ablation none`, `--scaffold`, `-j 1`, the grants of the `runner` block of `tools/craft/plugins/craft/evals/eval-gate.json`:
+
+| Arm | `propose.md` fingerprint | Expected |
+|---|---|---|
+| baseline: the prose before `answer_history` (restore it into the plugin copy under test, then discard) | `cff5b478fe78c23ac19eefd6e0e1ef612d765e72` | red: the proposer asks about F1 again (`needs-decision`), so the report and the two proposal graders fail |
+| treatment: the prose with `answer_history` | `37b93b7f55dc0b8ad8a1946d52475a6550decfb2` | 3 of 3 runs at 1.0 |
+
+`eval-gate.json` does not declare the case yet (it is outside this change's footprint), so the portage route refuses it as undeclared; the terminal route `claude plugin eval tools/craft/plugins/craft --case slice-proposer-keeps-an-earlier-ruling-across-a-redirect` reads the case directory. Its `measures` list, when declared, is the one of `slice-proposer-drops-an-entry-on-the-operators-answer`.

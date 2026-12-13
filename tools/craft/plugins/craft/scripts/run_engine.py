@@ -26,7 +26,7 @@ starting a retry), then prints one JSON object, the first action the session mus
              "dispatch": <the object `trailhead worker dispatch` returned>, "procedure": <the abs paths of
              the files the step's `procedure` names, in order>, "inputs": {"run_dir", "attempt_dir",
              "step_file", "report_file", "full_report", "item" (a loop body only), "answer_file" and
-             "answer_kind" (after an answer), "previous_failure" (a retry after a failed attempt:
+             "answer_kind" and "answer_history" (after an answer), "previous_failure" (a retry after a failed attempt:
              {"reason_code", "remedy", "detail"}, the remedy from run_dir.remedy_for or null, the detail the
              step's file check gave when it refused the file (its own message, scrubbed, at most 400 characters)
              or null)},
@@ -100,7 +100,8 @@ event's hash and refuses `questions-changed` when it does not match or cannot be
 
 A worker started by the operator's answer (the step before it, script steps aside, was an ask that has an
 answer) gets two more inputs: `answer_file`, the absolute path of the stored words, and `answer_kind`, the
-answer's kind.
+answer's kind. Those two name the latest answer. A worker also gets `answer_history`, the list of every answer the
+operator stored before the step, oldest first, each `{answer_file, answer_kind}`, and no key when none was stored.
 
 A single worker step may carry `on_failure`, the name of another step (steps.py refuses a name that is no step, a
 group step and a step that is not a worker). When the step's failed attempts end its retries (`_parks_after`, the
@@ -1533,6 +1534,7 @@ class Engine:
         if item is not None:
             inputs["item"] = item
         inputs.update(self.answer_pointer(state))
+        inputs.update(self.answer_history(state))
         failure = self.previous_failure(step, state, attempt, spec["name"])
         if failure is not None:
             inputs["previous_failure"] = failure
@@ -1587,6 +1589,23 @@ class Engine:
             return {}
         data = max(answers, key=lambda e: (e["seq"], e.get("attempt", 0)))["data"]
         return {"answer_file": str(self.root / data["answerpath"]), "answer_kind": data["akind"]}
+
+    def answer_history(self, state) -> dict:
+        """`answer_history`: every answer the operator stored before this step, oldest first, each as
+        `{answer_file, answer_kind}`, so a worker can honour a ruling an earlier answer gave that a later one did not
+        repeat. Empty when no answer was stored, as `answer_pointer` is."""
+        answers = sorted(
+            (e for e in state.events if _kind(e) == "operator-answer" and e["seq"] < state.seq),
+            key=lambda e: (e["seq"], e.get("attempt", 0)),
+        )
+        if not answers:
+            return {}
+        return {
+            "answer_history": [
+                {"answer_file": str(self.root / e["data"]["answerpath"]), "answer_kind": e["data"]["akind"]}
+                for e in answers
+            ]
+        }
 
     # -- returned ----------------------------------------------------------
 

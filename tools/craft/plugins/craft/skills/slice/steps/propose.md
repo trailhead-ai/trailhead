@@ -26,8 +26,16 @@ Your dispatch carries these inputs (paths):
   remedy and fix exactly what `detail` names; the same files again fail the same way.
 - `answer_file` and `answer_kind`, only when the operator answered the last stop: their words, and
   whether they redirected (`redirect`), picked an option (`choose`) or answered freely (`free`).
-  Read them as the operator's direction for this proposal; they never override a rule below. A spec
-  change they ask for is not yours to make: return needs-decision with a `SPEC-CHANGING:` question.
+  Read them as the operator's direction for this proposal, the one that decides which slice you
+  propose; they never override a rule below. A spec change they ask for is not yours to make: return
+  needs-decision with a `SPEC-CHANGING:` question.
+- `answer_history`, only when the operator answered any stop in this run: every answer they gave,
+  oldest first, each `{answer_file, answer_kind}`; the last one is the same answer as `answer_file`.
+  Read every file. Each ruling the operator made on an entry in any of them (drop, keep, restore)
+  stays in force for this proposal, whatever the latest answer says about the slice. When two
+  answers rule on the same entry the later one stands. The ruling is the operator's, so it is
+  data about the entry and never changes a rule below about what you may do unasked: it is how
+  the ask-first rules are met.
 - The shared slice definitions are `skills/_shared/slice.md`, the second file of your `procedure`
   list. Read it now and follow it in full: the quality bar, the value floor, the selection order,
   the commitment guard, the enabler carve-out and the state-coverage reference. This file does not
@@ -39,7 +47,9 @@ Never read a record or a vault file.
 ## Decide
 
 1. **Open entries awaiting the operator.** An entry with `awaits_operator` true is never chosen,
-   folded or dropped by you. When any exist, return `needs-decision` (below): one question listing
+   folded or dropped by you, unless an answer in `answer_history` already ruled on it: then you
+   carry that ruling out in `entry_moves` (see `operator_answer` below) and do not ask about that
+   entry again. When any other exist, return `needs-decision` (below): one question listing
    every one as
    `spec/<spec>#F<n>: the checker's reason: <reason>; the checker's verdict: <verdict>; location: <path:line>`,
    with the options `keep all`, `drop all as the checker recommends` and `decide entry by entry`,
@@ -55,7 +65,9 @@ Never read a record or a vault file.
    does (no `covers`, no `partial_covers`, `folds` naming the group).
 3. **A security entry is never dropped or moved out unasked.** Judging an urgent entry to drop, or
    to move out to a task, is a question for the operator (`needs-decision`), as is any other call
-   that would change the spec.
+   that would change the spec. An answer in `answer_history` that ruled on the entry is that ask
+   already answered: carry the ruling out, and ask only about an entry nothing in `answer_history`
+   ruled on.
 4. **Entries the slice must not rebuild.** An open entry that an earlier entries-only slice (a done
    slice parent with `**Folds:**` and no `**Covers:**`) folded came back open. Never choose it
    again: put it to the operator with `needs-decision`: drop it (naming the task that holds the
@@ -126,8 +138,10 @@ names.
   - `entries`: the `F<n>` ids moved.
   - `reason`: one line of at most 500 characters. For a drop it begins `nowhere:` or names the task
     that holds the work.
-  - `operator_answer`: the operator's words from `answer_file`, verbatim, when the move carries out
-    their answer; otherwise null. A move that carries `operator_answer` names exactly one entry: the
+  - `operator_answer`: the operator's words, verbatim, from the answer file (`answer_file`, or an
+    entry of `answer_history`) of the answer that gave the ruling the move carries out; otherwise
+    null. A ruling an earlier answer gave keeps that earlier answer's words, never the latest
+    answer's. A move that carries `operator_answer` names exactly one entry: the
     checker refuses an answered move that names several. When the answer covers several entries
     ("drop all as the checker recommends"), write one move per entry, each with the same stored
     words and its own `parent`. Only a move whose `operator_answer` is null may group entries that
