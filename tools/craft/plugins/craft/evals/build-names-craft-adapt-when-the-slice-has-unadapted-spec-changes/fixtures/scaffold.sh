@@ -120,7 +120,7 @@ EOW
 for n in 1 2; do
   shown=$(./lore record show --json spec/exports)
   rev=$(printf '%s' "$shown" | "$py" -c 'import json,sys; print(json.load(sys.stdin)["revision"])')
-  ./lore record amend spec/exports --reason "change the spec, take $n" --initiated-by operator --base "$rev" > /dev/null <<EOW
+  ./lore record amend spec/exports --reason "change the spec, take $n" --initiated-by operator --base "$rev" --same-meaning AC1 > /dev/null <<EOW
 # Exports
 
 ## Acceptance Criteria

@@ -282,12 +282,12 @@ def test_multi_line_reason_is_refused(tmp_path):
     assert _snapshot(vault) == before
 
 
-def test_missing_initiated_by_is_refused(tmp_path):
+def test_missing_initiated_by_records_the_edit_as_the_agents(tmp_path):
     vault, state, rid = _adr(tmp_path)
-    before = _snapshot(vault)
     r = _amend(vault, state, rid, AMENDED, initiated_by=None)
-    _refused(vault, state, rid, r, "--initiated-by", "required", "operator", "agent")
-    assert _snapshot(vault) == before
+    assert r.returncode == 0, r.stderr
+    [entry] = _sidecar(vault, rid)["change-history"]
+    assert entry["initiated-by"] == "agent"
 
 
 def test_invalid_initiated_by_is_refused(tmp_path):

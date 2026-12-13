@@ -1076,9 +1076,8 @@ def test_active_adr_immutable_check_blocks_body_change_against_active_status():
     assert "[frozen-body]" in msg
 
 
-def test_active_adr_immutable_check_message_parses_and_names_the_remedy():
-    """The remedy is the supersede verb with the refused adr as the predecessor,
-    not the raw ``--supersedes`` edge flag."""
+def test_active_adr_immutable_check_message_parses_and_names_the_in_place_amend():
+    """The remedy is one in-place amend of the refused adr, never a successor."""
     g = _guards()
     msg = g.check_frozen_body(
         kind="adr", name="foo", prior_status="active",
@@ -1086,9 +1085,8 @@ def test_active_adr_immutable_check_message_parses_and_names_the_remedy():
     )
     assert msg.startswith("graph-guard [frozen-body]: ")
     assert "\n" not in msg
-    assert "supersede" in msg.lower()
-    assert "do not edit" in msg.lower()
-    assert "lore record supersede adr/foo --by adr/<successor>" in msg
+    assert "supersede" not in msg.lower()
+    assert "lore record amend 'adr/foo' --reason \"<why>\" --replace" in msg
 
 
 @pytest.mark.parametrize("kind,status", [("decision", "active"), ("task", "done")])
@@ -1118,7 +1116,7 @@ def test_frozen_body_refusal_withholds_the_command_for_a_hostile_id(kind, status
     assert 'lore record amend "' not in msg
     assert "lore record update" not in msg
     assert "not shell-safe" in msg
-    assert "use `lore record amend` with a reason" in msg
+    assert "Edit it in place with `lore record amend`" in msg
     assert f"a {kind} at {status}" in msg
     assert "authored-content line" in msg
 
@@ -1192,14 +1190,14 @@ def test_active_adr_immutable_check_rejects_body_change_not_matching_allowed_exe
     assert "[frozen-body]" in msg
 
 
-def test_active_adr_immutable_message_names_amend_beside_supersession():
+def test_a_dropped_adr_refusal_also_names_the_in_place_amend():
     g = _guards()
     msg = g.check_frozen_body(
-        kind="adr", name="foo", prior_status="active",
+        kind="adr", name="foo", prior_status="dropped",
         prior_body="old body", new_body="new body",
     )
-    assert "lore record amend 'adr/foo'" in msg
-    assert "lore record supersede adr/foo --by adr/<successor>" in msg
+    assert "lore record amend 'adr/foo' --reason" in msg
+    assert "supersede" not in msg.lower()
     assert msg.startswith("graph-guard [frozen-body]: ")
     assert "\n" not in msg
 
@@ -1466,7 +1464,7 @@ def _supersede_hint_messages(g, name: str) -> dict[str, str]:
     }
 
 
-@pytest.mark.parametrize("guard", ["frozen-status", "superseded-status", "frozen-body"])
+@pytest.mark.parametrize("guard", ["superseded-status"])
 def test_supersede_hint_prints_runnable_command_for_a_shell_safe_id(guard):
     msg = _supersede_hint_messages(_guards(), "safe-name")[guard]
     assert "lore record supersede adr/safe-name --by" in msg

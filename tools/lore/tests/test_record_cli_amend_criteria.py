@@ -63,7 +63,7 @@ def test_removal_line_lists_every_removed_id_in_numeric_order(tmp_path):
 
 def test_an_amend_removing_nothing_prints_no_removal_line_and_keeps_five_fields(tmp_path):
     vault, state, rid = _make_spec(tmp_path, range(1, 4))
-    r = _amend(vault, state, rid, _spec(range(1, 4), edits={2: "reworded"}))
+    r = _amend(vault, state, rid, _spec(range(1, 4)).replace("intro", "intro, reworded"))
     assert r.returncode == 0, r.stderr
     assert "removed criteria" not in r.stdout
     [entry] = _sidecar(vault, rid)["change-history"]
@@ -119,11 +119,19 @@ def test_a_shift_renumber_is_refused_with_the_remove_one_guidance(tmp_path):
     assert _snapshot(vault) == before
 
 
-def test_relabelling_with_edited_text_escapes_detection(tmp_path):
-    vault, state, rid = _make_spec(tmp_path, range(1, 7))
+def test_relabelling_with_edited_text_escapes_detection_on_a_draft(tmp_path):
+    vault, state, rid = _make_spec(tmp_path, range(1, 7), status="draft")
     r = _amend(vault, state, rid, _spec(range(1, 6), edits={5: "criterion number 6 text, edited"}))
     assert r.returncode == 0, r.stderr
     assert _removed(vault, rid) == [{"removed": ["AC6"]}]
+
+
+def test_relabelling_with_edited_text_on_a_settled_spec_must_answer_for_the_reworded_number(tmp_path):
+    vault, state, rid = _make_spec(tmp_path, range(1, 7))
+    before = _snapshot(vault)
+    r = _amend(vault, state, rid, _spec(range(1, 6), edits={5: "criterion number 6 text, edited"}))
+    _refused(vault, state, rid, r, "AC5 was reworded", "--reopen AC5")
+    assert _snapshot(vault) == before
 
 
 @pytest.mark.parametrize("which", ["deleted", "duplicated"])
@@ -141,7 +149,8 @@ def test_unparseable_criteria_heading_is_a_clean_refusal(tmp_path, which):
 
 def test_malformed_stored_criteria_is_a_clean_refusal(tmp_path):
     vault, state, rid = _make_spec(tmp_path, range(1, 4))
-    assert _amend(vault, state, rid, _spec(range(1, 4), edits={1: "x"})).returncode == 0
+    assert _amend(vault, state, rid, _spec(range(1, 4), edits={1: "x"}),
+                  extra=["--same-meaning", "AC1"]).returncode == 0
     history = _sidecar(vault, rid)["change-history"]
     history[0]["criteria"] = {"removed": "AC1"}
     _set_history(vault, rid, history)

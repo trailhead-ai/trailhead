@@ -21,8 +21,10 @@ Invariants:
   removed identifier, renumber (text now under a different identifier), repeat
   an identifier, or add or remove a non-canonical identifier.
 - A history entry's ``criteria`` object carries any non-empty subset of
-  ``removed``, ``reopened`` and ``closed`` (each a non-empty list of unique
-  canonical ids; no id in both ``reopened`` and ``closed``), plus ``ledger`` (a
+  ``removed``, ``reopened``, ``closed`` and ``kept`` (each a non-empty list of
+  unique canonical ids; no id in both ``reopened`` and ``closed``, nor in both
+  ``kept`` and ``reopened``). ``kept`` names criteria an amend reworded with the
+  same meaning: it is a record of the editor's answer and changes no mark. Plus ``ledger`` (a
   list of unique task ids, each matching :data:`TASK_ID_RE`) exactly when
   ``reopened`` is present. :func:`criteria_problem` is the one definition of that
   shape; the write-side validator in :mod:`lore.record.model` calls it too.
@@ -69,8 +71,9 @@ _HEADING_RE = re.compile(r"## Acceptance Criteria", re.IGNORECASE)
 _CRITERION_RE = re.compile(r"^-\s+\*\*(AC\d+)\.\*\*")
 _CANONICAL_RE = re.compile(r"AC[1-9][0-9]{0,8}")
 TASK_ID_RE = re.compile(r"[a-z0-9][a-z0-9._-]*")
-_MARK_KEYS = ("removed", "reopened", "closed")
+_MARK_KEYS = ("removed", "reopened", "closed", "kept")
 _CRITERIA_KEYS = frozenset((*_MARK_KEYS, "ledger"))
+_WORDING_STRIP_RE = re.compile(r"[^\w\s]")
 _SLICES_RE = re.compile(r"## Slices", re.IGNORECASE)
 _LEDGER_NONCANONICAL_MARKER_RE = re.compile(r"^\s*(?:[-*]|\d+[.)])\s")
 _LEDGER_TRAILING_PAREN_RE = re.compile(r"\(([^()]*)\)\s*$")
@@ -176,14 +179,16 @@ def criteria_problem(crit: object) -> str | None:
     if not isinstance(crit, dict) or not crit:
         return "must be a non-empty object"
     if not set(crit) <= _CRITERIA_KEYS:
-        return "has an unsupported key: only removed, reopened, closed and ledger are allowed"
+        return "has an unsupported key: only removed, reopened, closed, kept and ledger are allowed"
     if not set(crit) & set(_MARK_KEYS):
-        return "must carry at least one of removed, reopened, closed"
+        return "must carry at least one of removed, reopened, closed, kept"
     for name in _MARK_KEYS:
         if name in crit and (problem := _ids_problem(name, crit[name])):
             return problem
     if set(crit.get("reopened", ())) & set(crit.get("closed", ())):
         return "must not name an identifier in both 'reopened' and 'closed'"
+    if set(crit.get("kept", ())) & set(crit.get("reopened", ())):
+        return "must not name an identifier in both 'kept' and 'reopened'"
     if ("ledger" in crit) != ("reopened" in crit):
         return "must carry 'ledger' exactly when it carries 'reopened'"
     if "ledger" in crit:
@@ -271,6 +276,65 @@ def _safe_entries(body: str) -> tuple[str, list[tuple[str | None, str]]]:
 
 def _body_text(text: str) -> str:
     return " ".join(_CRITERION_RE.sub("", text, count=1).split())
+
+
+def _wording(text: str) -> str:
+    """A criterion's words with whitespace, punctuation and letter case set aside."""
+    return " ".join(_WORDING_STRIP_RE.sub(" ", _body_text(text)).casefold().split())
+
+
+def reworded_criteria(old_body: str, new_body: str) -> list[str]:
+    """Canonical identifiers declared in both bodies whose words differ, in numeric order.
+
+    A change confined to whitespace, punctuation or letter case is not a reword.
+    A body whose criteria cannot be read contributes no identifiers, so this never
+    raises; :func:`check_criteria_amend` is the one that refuses an unreadable body.
+    """
+    _, old_entries = _safe_entries(old_body)
+    _, new_entries = _safe_entries(new_body)
+    old = {i: _wording(t) for i, t in old_entries if i is not None and _canonical(i)}
+    new = {i: _wording(t) for i, t in new_entries if i is not None and _canonical(i)}
+    return sorted((i for i in old.keys() & new.keys() if old[i] != new[i]), key=_number)
+
+
+def check_reword_answers(
+    old_body: str,
+    new_body: str,
+    reopen: list[str],
+    same_meaning: list[str],
+    *,
+    require_answers: bool = True,
+) -> list[str]:
+    """Refusals for a settled spec's amend that leaves a reword unanswered.
+
+    Every criterion the amend rewords needs one answer: ``same_meaning`` (the
+    slices, tasks and checks linked to it still hold) or ``reopen`` (its meaning
+    changed, so its coverage is voided). A ``same_meaning`` identifier the amend
+    does not reword, or one also named to reopen, is refused too. Messages name only
+    canonical identifiers, each with the flag that settles it. With
+    *require_answers* false (a draft spec, which nothing is built on yet) an
+    unanswered reword passes and only the named identifiers are judged.
+    """
+    refusals: list[str] = []
+    reworded = reworded_criteria(old_body, new_body)
+    for ident in same_meaning:
+        if not _canonical(ident):
+            refusals.append(_id_refusal(ident))
+        elif ident in reopen:
+            refusals.append(f"{ident} is named as same meaning and to reopen; choose one")
+        elif ident not in reworded:
+            refusals.append(
+                f"{ident} is not reworded by this amend; drop --same-meaning {ident}"
+            )
+    for ident in reworded if require_answers else ():
+        if ident not in reopen and ident not in same_meaning:
+            refusals.append(
+                f"{ident} was reworded, and work built on this spec is linked to it by number: "
+                f"pass --same-meaning {ident} if what it asks for is unchanged (its links and "
+                f"coverage hold), or --reopen {ident} if it now asks for something different "
+                "(its coverage is voided so a later slice covers it)"
+            )
+    return refusals
 
 
 def check_criteria_amend(

@@ -737,6 +737,8 @@ def test_spec_changes_the_slice_has_not_adapted_to_are_a_notice_by_number_and_ne
             "operator",
             "--base",
             shown["revision"],
+            "--same-meaning",
+            "AC1",
         ],
         spec_body({"AC1": "First works better. *Verified by: automated assertion.*"}),
     )

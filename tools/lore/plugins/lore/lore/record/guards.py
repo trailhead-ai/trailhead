@@ -30,9 +30,9 @@ for a graph load. It judges the record's PRIOR status against the per-kind table
 ``ready`` and later; every decision status; task ``done``/``dropped``/``superseded``)
 and compares authored content — the body minus a spec's ``## Slices`` and
 ``## Follow-ups`` and a task's ``## Driver run`` and ``## Unattended run`` — so only those sections pass a
-plain update. Refusals are ``[frozen-body]`` and ``[frozen-status]`` and name
-``lore record amend``, the one write that may change a frozen body, and
-``lore record supersede`` for a change of scope.
+plain update. Refusals are ``[frozen-body]`` and ``[frozen-status]`` and print one
+runnable ``lore record amend ... --replace`` command, the in-place write that may
+change a frozen body and records why in its change-history.
 
 The supersession door: ``superseded`` is reached only through ``lore record
 supersede``. :func:`check_superseded_status` runs from :func:`evaluate_graph_guards`
@@ -592,6 +592,34 @@ FROZEN_STATUSES: dict[str, frozenset[str]] = {
 _NO_RETURN_TO_DRAFT: frozenset[str] = frozenset({"adr", "spec"})
 
 
+def _amend_clause(kind: str, name: str) -> str:
+    """The in-place edit a refusal hands back: one runnable ``lore record amend``.
+
+    The command carries placeholders (``<why>``, ``<old text>``, ``<new text>``)
+    and nothing else to fill in. A record id whose characters a shell would
+    reinterpret is never printed inside a command: the reader quotes it by hand.
+    """
+    record_id = f"{kind}/{name}"
+    tail = (
+        "Repeat --replace for more edits, or pipe the whole corrected body with "
+        "--base <revision> from `lore record show`. The reason and the diff are kept "
+        "in its change-history; pass --initiated-by operator when a person asked for "
+        "the edit."
+    )
+    if _SHELL_SAFE_ID_RE.fullmatch(record_id) is None:
+        return (
+            "Edit it in place with `lore record amend`, --reason and --replace OLD NEW. "
+            "This record's id is not shell-safe, so no command is printed for it: quote "
+            f"the id by hand. {tail}"
+        )
+    node = graph_mod.format_node(record_id)
+    return (
+        "Edit it in place with one command: "
+        f'`lore record amend {node} --reason "<why>" --replace "<old text>" "<new text>"`. '
+        + tail
+    )
+
+
 def _supersede_command(kind: str, name: str, successor: str = "<successor-id>") -> str:
     """The runnable ``lore record supersede`` template with *kind*/*name* as the predecessor.
 
@@ -602,16 +630,6 @@ def _supersede_command(kind: str, name: str, successor: str = "<successor-id>") 
     record_id = f"{kind}/{name}"
     shown = record_id if _SHELL_SAFE_ID_RE.fullmatch(record_id) else _UNSAFE_ID_PLACEHOLDER
     return f"lore record supersede {shown} --by {successor}"
-
-
-def _dropped_remedy(kind: str) -> str:
-    """What to do about a ``dropped`` record: the supersede verb refuses it.
-
-    A dropped record was abandoned, so ``lore record supersede`` will not name
-    it as a predecessor (``[supersede-dropped-predecessor]``); the work, if it
-    is wanted again, is a new record.
-    """
-    return f"A dropped {kind} has no successor; write a new {kind} instead."
 
 
 _DIFF_LINE_LIMIT = 80
@@ -681,18 +699,10 @@ def check_frozen_status(
     if status_set != "draft":
         return None
     node = graph_mod.format_node(f"{kind}/{name}")
-    if prior_status == "dropped":
-        tail = _dropped_remedy(kind)
-    else:
-        tail = (
-            "Write a new adr and supersede this one instead: "
-            if kind == "adr"
-            else "A change of scope is a supersession: "
-        ) + f"`{_supersede_command(kind, name)}`."
     return graph_mod.format_guard_message(
         "frozen-status",
-        f"{node} is {prior_status} — a {kind} cannot return to draft. Its body "
-        f"is frozen and reopening the record would lift that. {tail}",
+        f"{node} is {prior_status} — a {kind} does not return to draft to change: "
+        f"it is edited in place and stays {prior_status}. {_amend_clause(kind, name)}",
     )
 
 
@@ -758,34 +768,7 @@ def check_frozen_body(
         if plain_update_sections
         else "No section passes a plain update."
     )
-    if prior_status == "dropped":
-        scope_clause = _dropped_remedy(kind)
-    elif kind == "adr":
-        scope_clause = (
-            "For a material change, supersede it: write the successor, then run "
-            f"`{_supersede_command(kind, name, 'adr/<successor>')}`."
-        )
-    else:
-        scope_clause = (
-            f"A change of scope is a supersession: `{_supersede_command(kind, name)}`."
-        )
     shell_safe = _SHELL_SAFE_ID_RE.fullmatch(f"{kind}/{name}") is not None
-    if shell_safe:
-        amend_clause = (
-            f"To correct the body in place, run `lore record amend {node} "
-            '--reason "<why>" --initiated-by agent|operator --base <revision>` with '
-            "the corrected body on stdin (<revision> is in `lore record show "
-            f"{node}`; pass --diff with a unified diff instead of --base); the "
-            "reason and the diff are kept in the record's change-history."
-        )
-    else:
-        amend_clause = (
-            "To correct the body in place, use `lore record amend` with a reason, "
-            "the corrected body on stdin, and --base <revision> (or --diff with a "
-            "unified diff); the reason and the diff are kept in the record's "
-            "change-history. This record's id is not shell-safe, so no command is "
-            "printed for it: quote the id by hand."
-        )
     reopen_clause = (
         f" Reopening the task with a status-only update (`lore record update {node} "
         "--status <status>`, no stdin) is the other route."
@@ -794,12 +777,9 @@ def check_frozen_body(
     )
     return graph_mod.format_guard_message(
         "frozen-body",
-        f"{node} is a {kind} at {prior_status} — its authored content is frozen "
-        f"({_first_differing_line(prior_authored, new_authored)}). "
-        f"Do not edit it directly. {sections_clause} {scope_clause} "
-        f"{amend_clause} An agent "
-        "always passes `--initiated-by agent`; `operator` is for an edit a human "
-        f"instructed, and is an audit label, not a permission check.{reopen_clause}",
+        f"{node} is a {kind} at {prior_status}, so a plain update does not change its "
+        f"authored content ({_first_differing_line(prior_authored, new_authored)}). "
+        f"{sections_clause} {_amend_clause(kind, name)}{reopen_clause}",
     )
 
 

@@ -2409,7 +2409,7 @@ def test_update_body_change_against_active_decision_is_refused_and_body_unchange
 
 
 def test_update_guard_message_parses_and_names_the_remedy(tmp_path):
-    """The remedy is the supersede verb with the refused adr as the predecessor."""
+    """The remedy is one in-place amend of the refused adr."""
     vault, state = _make_vault(tmp_path)
     body = "# Decision\n\nOriginal text.\n"
     rid = _create_adr(vault, state, title="Original Decision Seven", status="active", body=body)
@@ -2421,10 +2421,8 @@ def test_update_guard_message_parses_and_names_the_remedy(tmp_path):
     assert r.returncode != 0
     line = next(ln for ln in r.stderr.splitlines() if "[frozen-body]" in ln)
     assert line.startswith("graph-guard [frozen-body]: ")
-    assert "supersede" in line.lower()
-    assert "do not edit" in line.lower()
-    assert f"lore record supersede {rid} --by" in line
-    assert "adr/<successor>" in line
+    assert "supersede" not in line.lower()
+    assert f"lore record amend '{rid}' --reason" in line
 
 
 def test_update_move_path_rejects_body_changing_write_against_active_adr(tmp_path):
@@ -2971,7 +2969,7 @@ def test_frozen_body_refusal_names_the_verb_for_this_record(
 
     assert r.returncode != 0
     assert "[frozen-body]" in r.stderr
-    assert f"lore record supersede {rid} --by" in r.stderr
+    assert f"lore record amend '{rid}' --reason" in r.stderr
 
 
 @pytest.mark.parametrize(
@@ -2986,7 +2984,7 @@ def test_frozen_status_refusal_names_the_verb_for_this_record(tmp_path, kind, st
 
     assert r.returncode != 0
     assert "[frozen-status]" in r.stderr
-    assert f"lore record supersede {rid} --by" in r.stderr
+    assert f"lore record amend '{rid}' --reason" in r.stderr
 
 
 # ---------------------------------------------------------------------------

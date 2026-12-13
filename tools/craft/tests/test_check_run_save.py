@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from _amend_answers import same_meaning_flags
 from test_checklist_answer import (
     SECRET,
     SLICE,
@@ -102,9 +103,10 @@ def edit_how(world, n):
 def edit_words(world, n):
     """The criterion's own words are authored content, changed only by an amend."""
     shown = world.show()
+    body = shown["body"].replace("The banner shows the count.", "The banner shows the total.", 1)
     done = world.lore(["record", "amend", world.spec, "--vault", world.vault, "--initiated-by", "operator",
-                       "--reason", "reword", "--base", shown["revision"]],
-                      shown["body"].replace("The banner shows the count.", "The banner shows the total.", 1))
+                       "--reason", "reword", "--base", shown["revision"], *same_meaning_flags(shown["body"], body)],
+                      body)
     world.lore.calls.pop()
     assert done.returncode == 0, done.stderr
 

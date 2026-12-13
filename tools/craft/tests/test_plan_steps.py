@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+from _amend_answers import same_meaning_flags
 from _lore_runner import LoreRunner
 from test_run_dir import env_for, git, make_repo
 from test_run_engine import AGENTS, Stub, World, hermetic  # noqa: F401
@@ -649,8 +650,9 @@ def amend_spec_times(lore, times):
     for n in range(1, times + 1):
         shown = json.loads(lore(["record", "show", "--json", f"spec/{SPEC}"]).stdout)
         criteria = {**sp_criteria(), "AC2": f"Second thing works, take {n}. *Verified by: manual check.*"}
+        body = spec_body(criteria)
         done = lore(["record", "amend", f"spec/{SPEC}", "--reason", "change the spec", "--initiated-by", "operator",
-                     "--base", shown["revision"]], spec_body(criteria))
+                     "--base", shown["revision"], *same_meaning_flags(shown["body"], body)], body)
         assert done.returncode == 0, done.stderr
 
 
@@ -1342,8 +1344,10 @@ def test_a_narrowing_whose_kept_list_the_covers_gate_refuses_writes_nothing(lore
     seed_two_criteria(lore)
     out_dir = prepared(lore, capsys, tmp_path)
     kept_without_ac1 = {"AC2": "Second thing works.", "AC3": "Third thing works."}
+    before = shown(lore, f"spec/{SPEC}")
+    body = spec_body(criteria=kept_without_ac1)
     done = lore(["record", "amend", f"spec/{SPEC}", "--reason", "drop AC1", "--initiated-by", "operator",
-                 "--base", shown(lore, f"spec/{SPEC}")["revision"]], spec_body(criteria=kept_without_ac1))
+                 "--base", before["revision"], *same_meaning_flags(before["body"], body)], body)
     assert done.returncode == 0, done.stderr
     before = vault_state(lore)
 
@@ -5078,7 +5082,7 @@ def adapt_the_run(world, lore, tmp_path, tasks):
     stored = shown(lore, f"spec/{SPEC}")
     body = "\n".join(ln for ln in stored["body"].splitlines() if not ln.startswith("- **AC3.**")) + "\n"
     done = lore(["record", "amend", f"spec/{SPEC}", "--reason", "drop the third thing", "--initiated-by", "operator",
-                 "--base", stored["revision"]], body)
+                 "--base", stored["revision"], *same_meaning_flags(stored["body"], body)], body)
     assert done.returncode == 0, done.stderr
     names = {title: name for title, (name, _) in children_by_title(lore).items()}
     revision = tmp_path / "attempt" / "adapt-revision.json"
@@ -5202,8 +5206,9 @@ def designed_awaiting_write(world, lore) -> dict:
 
 def amend_spec(lore, reason, edit) -> None:
     stored = shown(lore, f"spec/{SPEC}")
+    body = edit(stored["body"])
     done = lore(["record", "amend", f"spec/{SPEC}", "--reason", reason, "--initiated-by", "operator",
-                 "--base", stored["revision"]], edit(stored["body"]))
+                 "--base", stored["revision"], *same_meaning_flags(stored["body"], body)], body)
     assert done.returncode == 0, done.stderr
 
 

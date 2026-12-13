@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
+from _amend_answers import same_meaning_flags
 from _lore_runner import LoreRunner
 from test_run_dir import env_for, make_repo
 from test_run_engine import AGENTS, Stub, World, hermetic  # noqa: F401
@@ -156,10 +157,11 @@ def seed_plan(lore, children=(), parent_body=PLAN_PARENT, spec_questions=None):
 def amend_keeping_questions(lore, criteria, questions):
     """`amend`, but the amended body keeps the spec's open-questions text."""
     shown = json.loads(lore(["record", "show", "--json", f"spec/{SPEC}"]).stdout)
+    body = spec_body(criteria, questions=questions)
     done = lore(
         ["record", "amend", f"spec/{SPEC}", "--reason", "change the spec", "--initiated-by", "operator",
-         "--base", shown["revision"]],
-        spec_body(criteria, questions=questions),
+         "--base", shown["revision"], *same_meaning_flags(shown["body"], body)],
+        body,
     )
     assert done.returncode == 0, done.stderr
 

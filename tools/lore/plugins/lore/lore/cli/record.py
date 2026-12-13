@@ -1678,6 +1678,45 @@ def _stored_sidecar(location) -> dict:
     return side if isinstance(side, dict) else {}
 
 
+def _replace_conflict(stdin_text: str, use_diff: bool) -> str | None:
+    """Why ``--replace`` cannot run with this call's other body source, or ``None``."""
+    if use_diff:
+        return "error: --replace cannot be combined with --diff: drop one of them\nnothing was written"
+    if stdin_text != "":
+        return (
+            "error: --replace takes no body on stdin: it edits the stored body itself, "
+            "so pipe nothing\nnothing was written"
+        )
+    return None
+
+
+def _apply_replacements(body: str, replacements: list[tuple[str, str]]) -> str:
+    """*body* with each ``(old, new)`` substituted in order, each old matching once.
+
+    Raises :class:`_UpdateAborted` after printing which replacement failed and how
+    to fix it; the message names the flag's position, never the body's text.
+    """
+    for n, (old, new) in enumerate(replacements, start=1):
+        count = body.count(old) if old else 0
+        if count == 1:
+            body = body.replace(old, new, 1)
+            continue
+        where = f"--replace #{n}"
+        if count == 0:
+            problem = (
+                f"error: {where}: its text was not found in the stored body. Read the body "
+                "with `lore record show` and copy the text exactly, including its line breaks"
+            )
+        else:
+            problem = (
+                f"error: {where}: its text occurs {count} times in the stored body. Include "
+                "more of the surrounding text so it matches once"
+            )
+        print(f"{problem}\nnothing was written", file=sys.stderr)
+        raise _UpdateAborted()
+    return body
+
+
 def _read_apply_and_guard(
     location,
     *,
@@ -1690,6 +1729,7 @@ def _read_apply_and_guard(
     supplied_depends_on: list[str] | None = None,
     parent_supplied: bool = False,
     allow_new_body: bool = False,
+    replacements: list[tuple[str, str]] | None = None,
 ) -> tuple[dict, str, list[str], str]:
     """The read / resolve-body / apply / guard half of a record read-modify-write.
 
@@ -1718,7 +1758,9 @@ def _read_apply_and_guard(
     )
 
     # --- resolve the new body -------------------------------------
-    if use_diff:
+    if replacements:
+        new_body = _apply_replacements(existing_body, replacements)
+    elif use_diff:
         # stdin is a unified diff applied to the existing body.
         try:
             new_body, _ = record_store_mod.apply_unified_diff(existing_body, stdin_text)
@@ -1947,6 +1989,10 @@ def _cmd_record_update(args) -> int:
         print(f"lore: {exc}", file=sys.stderr)
         return 1
     has_stdin = stdin_text != ""
+    replacements = [tuple(pair) for pair in (getattr(args, "replace", None) or [])]
+    if replacements and (conflict := _replace_conflict(stdin_text, use_diff)):
+        print(conflict, file=sys.stderr)
+        return 1
 
     # Converge on the other devices' records before writing (see the helper).
     _pull_before_write(record_id, named_vault)
@@ -2042,6 +2088,7 @@ def _cmd_record_update(args) -> int:
                     status_set=getattr(args, "status", None),
                     supplied_depends_on=list(getattr(args, "depends_on", None) or []),
                     parent_supplied=getattr(args, "parent", None) is not None,
+                    replacements=replacements,
                 )
                 _require_base_for_ledger_change(location, base, existing_body, new_body)
                 return sidecar, new_body, notices
@@ -2637,11 +2684,23 @@ def _cmd_record_amend(args) -> int:
     visible at once; ``lore record amend --revert-to N`` restores it. ``--revert-to``
     skips the numbering checks (it restores a body that already existed) but still
     records what it removes. Named limits: renumber detection matches criterion
-    text, so a relabel that also rewords escapes it; a criterion removed outside
+    text, so a relabel that also rewords escapes it (on a settled spec it still
+    reads as a reword of the number it lands on, which needs an answer); a criterion removed outside
     amend (for example while the spec was a draft) is not recorded, so its number
     is not protected; and an older lore build refuses writes to a spec once an
     entry carries ``criteria`` (reads are unaffected), the only recovery being to
     update lore.
+
+    **Rewording a settled criterion (spec records only).** On a spec past
+    ``draft`` (any status the freeze covers), slices, tasks and checks are linked to
+    its criteria by number, so every criterion the amend rewords needs an answer:
+    ``--same-meaning ACn`` (it asks for the same thing; recorded in the entry's
+    ``criteria`` as ``kept`` and printed as ``kept criteria: ...``; coverage
+    holds) or ``--reopen ACn`` (it asks for something different; coverage is
+    voided). An unanswered reword, a ``--same-meaning`` the amend does not reword,
+    or one named also to reopen is refused, writing nothing. A change confined to
+    whitespace, punctuation or letter case is not a reword. A draft spec needs no
+    answer, since nothing is built on it yet.
 
     **Criterion marks (spec records only).** ``--reopen ACn`` and ``--close ACn``
     (each repeatable) record a human decision about a criterion in the entry's
@@ -2699,14 +2758,7 @@ def _cmd_record_amend(args) -> int:
     if problem:
         print(f"error: --reason {problem}", file=sys.stderr)
         return 1
-    initiated_by = getattr(args, "initiated_by", None)
-    if initiated_by is None:
-        print(
-            "error: --initiated-by is required: pass operator (a human instructed "
-            "this edit) or agent (the agent proposed it)",
-            file=sys.stderr,
-        )
-        return 1
+    initiated_by = getattr(args, "initiated_by", None) or "agent"
     if initiated_by not in record_model_mod.CHANGE_HISTORY_INITIATORS:
         print(
             f"error: --initiated-by must be operator or agent, got {initiated_by!r}",
@@ -2729,11 +2781,13 @@ def _cmd_record_amend(args) -> int:
     revert_to = None
     reopen_ids = list(getattr(args, "reopen", None) or [])
     close_ids = list(getattr(args, "close", None) or [])
+    same_ids = list(getattr(args, "same_meaning", None) or [])
+    replacements = [tuple(pair) for pair in (getattr(args, "replace", None) or [])]
     has_marks = bool(reopen_ids or close_ids)
     if revert_raw is not None:
-        if has_marks:
+        if has_marks or same_ids:
             print(
-                "error: --reopen/--close cannot be combined with --revert-to: a "
+                "error: --reopen/--close/--same-meaning cannot be combined with --revert-to: a "
                 "revert restores an earlier body, so run the revert, then amend "
                 "again with the marks\nnothing was written",
                 file=sys.stderr,
@@ -2761,7 +2815,17 @@ def _cmd_record_amend(args) -> int:
             file=sys.stderr,
         )
         return 1
-    if stdin_text == "" and revert_to is None and not has_marks:
+    if replacements:
+        conflict = (
+            "error: --replace cannot be combined with --revert-to: run them as two amends"
+            "\nnothing was written"
+            if revert_to is not None
+            else _replace_conflict(stdin_text, use_diff)
+        )
+        if conflict:
+            print(conflict, file=sys.stderr)
+            return 1
+    if stdin_text == "" and revert_to is None and not has_marks and not replacements:
         print(
             "error: no body on stdin: pipe the new body, pass --diff with a "
             "unified diff, or pass --reopen/--close to mark criteria without "
@@ -2769,7 +2833,7 @@ def _cmd_record_amend(args) -> int:
             file=sys.stderr,
         )
         return 1
-    marks_only = has_marks and stdin_text == ""
+    marks_only = has_marks and stdin_text == "" and not replacements
 
     _pull_before_write(record_id, named_vault)
 
@@ -2794,9 +2858,9 @@ def _cmd_record_amend(args) -> int:
                 )
                 raise _UpdateAborted()
 
-            if has_marks and location.kind.casefold() != "spec":
+            if (has_marks or same_ids) and location.kind.casefold() != "spec":
                 print(
-                    f"error: --reopen/--close apply only to spec records, and "
+                    f"error: --reopen/--close/--same-meaning apply only to spec records, and "
                     f"{location.record_id} is a {location.kind}: drop the flag\n"
                     "nothing was written",
                     file=sys.stderr,
@@ -2808,7 +2872,7 @@ def _cmd_record_amend(args) -> int:
             _check_base_revision(
                 location,
                 getattr(args, "base", None),
-                required=not use_diff and not marks_only,
+                required=not use_diff and not marks_only and not replacements,
             )
 
             if marks_only:
@@ -2831,6 +2895,7 @@ def _cmd_record_amend(args) -> int:
                 has_stdin=True,
                 notice_shown=set(),
                 allow_new_body=True,
+                replacements=replacements,
             )
 
             stored_before = record_store_mod.neutralize_fences(existing_body)
@@ -2883,6 +2948,17 @@ def _cmd_record_amend(args) -> int:
                         file=sys.stderr,
                     )
                     raise _UpdateAborted()
+                if revert_to is None:
+                    from ..record import guards as guards_mod
+
+                    refusals = refusals + criteria_mod.check_reword_answers(
+                        stored_before,
+                        stored_after,
+                        reopen_ids,
+                        same_ids,
+                        require_answers=sidecar.get("status")
+                        in guards_mod.FROZEN_STATUSES["spec"],
+                    )
                 if refusals and revert_to is None:
                     for refusal in refusals:
                         print(f"error: {refusal}", file=sys.stderr)
@@ -2919,6 +2995,8 @@ def _cmd_record_amend(args) -> int:
                     ))
                 if close_ids:
                     criteria_entry["closed"] = close_ids
+            if same_ids:
+                criteria_entry["kept"] = same_ids
             if criteria_entry:
                 entry["criteria"] = criteria_entry
             sidecar["change-history"] = [*stored_history, entry]
@@ -2957,6 +3035,8 @@ def _cmd_record_amend(args) -> int:
         print(f"reopened criteria: {ident} ({effect})")
     if close_ids:
         print("closed criteria: " + ", ".join(close_ids))
+    if same_ids:
+        print("kept criteria: " + ", ".join(same_ids) + " (reworded, same meaning: coverage holds)")
     if removed_now:
         print("removed criteria: " + ", ".join(removed_now))
     print(new_id)
@@ -3076,6 +3156,11 @@ def add_record_subparser(sub) -> None:
         "--diff", action="store_true",
         help="Treat piped stdin as a unified diff. Any non-applying hunk leaves "
              "the record unmodified and prints the rejects to stderr.",
+    )
+    p_record_update.add_argument(
+        "--replace", dest="replace", action="append", nargs=2, default=None,
+        metavar=("OLD", "NEW"),
+        help="Swap OLD (found once) for NEW; repeatable.",
     )
     p_record_update.add_argument(
         "--base", dest="base", default=None, metavar="REVISION",
@@ -3205,8 +3290,8 @@ def add_record_subparser(sub) -> None:
         "--initiated-by", dest="initiated_by", default=None,
         metavar="{operator,agent}",
         help="Who asked for the edit: 'operator' (a human instructed it in the "
-             "current session) or 'agent' (the agent proposed it). Recorded as "
-             "stated, not verified.",
+             "current session) or 'agent' (the agent proposed it; the default). "
+             "Recorded as stated, not verified.",
     )
     p_record_amend.add_argument(
         "--diff", action="store_true",
@@ -3224,6 +3309,19 @@ def add_record_subparser(sub) -> None:
         "--reopen", dest="reopen", action="append", default=None, metavar="ACn",
         help="Reopen spec criterion ACn, voiding the coverage recorded before "
              "this amend. Repeatable; spec records only; not with --revert-to.",
+    )
+    p_record_amend.add_argument(
+        "--replace", dest="replace", action="append", nargs=2, default=None,
+        metavar=("OLD", "NEW"),
+        help="Replace the exact text OLD with NEW in the stored body. Repeatable; applied "
+             "in order, each OLD matching exactly once in the body as the previous "
+             "replacement left it. Not with stdin or --diff.",
+    )
+    p_record_amend.add_argument(
+        "--same-meaning", dest="same_meaning", action="append", default=None, metavar="ACn",
+        help="Spec criterion ACn is reworded but asks for the same thing, so the work "
+             "linked to it still holds; recorded as kept. Every criterion a settled "
+             "spec's amend rewords needs this or --reopen. Repeatable; spec records only.",
     )
     p_record_amend.add_argument(
         "--close", dest="close", action="append", default=None, metavar="ACn",

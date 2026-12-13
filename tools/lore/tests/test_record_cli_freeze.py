@@ -212,67 +212,59 @@ def test_ac9_refusal_names_only_the_kinds_own_plain_update_section(
         assert "No section passes a plain update" in r.stderr
 
 
-@pytest.mark.parametrize("kind,status", [("spec", "ready"), ("decision", "active"), ("task", "done")])
-def test_ac9_refusal_tells_an_agent_to_pass_initiated_by_agent(tmp_path, kind, status):
-    """The amend command offers ``agent|operator``; the refusal must also say which
-    one an agent picks, so an agent cannot read the choice as its own to make."""
+def _printed_amend(stderr: str) -> list[str]:
+    """The ``lore record amend ...`` command a refusal prints, as argv after ``lore``."""
+    import shlex
+
+    start = stderr.index("`lore record amend ")
+    command = stderr[start + 1: stderr.index("`", start + 1)]
+    return shlex.split(command)[1:]
+
+
+def _fill(argv: list[str], **values: str) -> list[str]:
+    return [values.get(arg, arg) for arg in argv]
+
+
+@pytest.mark.parametrize("kind,status", [
+    ("adr", "active"), ("adr", "dropped"), ("spec", "ready"), ("decision", "active"),
+])
+def test_a_frozen_body_refusal_prints_an_amend_command_that_gets_the_edit_through(
+    tmp_path, kind, status
+):
     vault, state = _make_vault(tmp_path)
     rid = _create(vault, state, kind, status)
 
-    r = _update(vault, state, rid, EDITED)
+    refused = _update(vault, state, rid, EDITED)
+    assert "[frozen-body]" in refused.stderr
+    assert "supersede" not in refused.stderr
 
-    assert "[frozen-body]" in r.stderr
-    assert "An agent always passes `--initiated-by agent`" in r.stderr
+    argv = _fill(_printed_amend(refused.stderr), **{
+        "<why>": "fix the wording", "<old text>": "line two", "<new text>": "line TWO",
+    })
+    r = _run(argv, vault=vault, state_dir=state)
+    assert r.returncode == 0, r.stderr
+    assert _paths(vault, rid)[0].read_text(encoding="utf-8") == EDITED
+    [entry] = json.loads(_paths(vault, rid)[1].read_text(encoding="utf-8"))["change-history"]
+    assert entry["initiated-by"] == "agent"
+    assert entry["reason"] == "fix the wording"
 
 
-def test_ac9_adr_refusal_names_the_supersede_verb_for_this_record(tmp_path):
+@pytest.mark.parametrize("kind,status", [("adr", "active"), ("spec", "ready")])
+def test_a_return_to_draft_refusal_points_at_the_in_place_amend_instead(tmp_path, kind, status):
     vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "adr", "active")
+    rid = _create(vault, state, kind, status)
 
-    r = _update(vault, state, rid, EDITED)
+    r = _update(vault, state, rid, None, ["--status", "draft"])
 
-    assert f"lore record supersede {rid} --by adr/<successor>" in r.stderr
-
-
-def test_ac9_non_adr_refusal_calls_a_scope_change_a_supersession_and_names_the_verb(tmp_path):
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "spec", "ready")
-
-    r = _update(vault, state, rid, EDITED)
-
-    assert "supersession" in r.stderr
-    assert f"lore record supersede {rid} --by <successor-id>" in r.stderr
-
-
-@pytest.mark.parametrize("kind,live,dead", [
-    ("adr", "active", "dropped"), ("spec", "ready", "dropped"),
-    ("decision", "active", "dropped"), ("task", "done", "dropped"),
-])
-def test_a_frozen_body_refusal_names_the_verb_only_where_it_can_run(tmp_path, kind, live, dead):
-    vault, state = _make_vault(tmp_path)
-    live_rid = _create(vault, state, kind, live, title="Live one")
-    dead_rid = _create(vault, state, kind, dead, title="Dead one")
-
-    live_msg = _update(vault, state, live_rid, EDITED).stderr
-    dead_msg = _update(vault, state, dead_rid, EDITED).stderr
-
-    assert "[frozen-body]" in live_msg and "[frozen-body]" in dead_msg
-    assert f"lore record supersede {live_rid} " in live_msg
-    assert "lore record supersede" not in dead_msg
-
-
-@pytest.mark.parametrize("kind,live", [("adr", "active"), ("spec", "ready")])
-def test_a_frozen_status_refusal_names_the_verb_only_where_it_can_run(tmp_path, kind, live):
-    vault, state = _make_vault(tmp_path)
-    live_rid = _create(vault, state, kind, live, title="Live one")
-    dead_rid = _create(vault, state, kind, "dropped", title="Dead one")
-
-    live_msg = _update(vault, state, live_rid, None, ["--status", "draft"]).stderr
-    dead_msg = _update(vault, state, dead_rid, None, ["--status", "draft"]).stderr
-
-    assert "[frozen-status]" in live_msg and "[frozen-status]" in dead_msg
-    assert f"lore record supersede {live_rid} " in live_msg
-    assert "lore record supersede" not in dead_msg
+    assert "[frozen-status]" in r.stderr
+    assert "supersede" not in r.stderr
+    argv = _fill(_printed_amend(r.stderr), **{
+        "<why>": "fix the wording", "<old text>": "line two", "<new text>": "line TWO",
+    })
+    done = _run(argv, vault=vault, state_dir=state)
+    assert done.returncode == 0, done.stderr
+    assert _paths(vault, rid)[0].read_text(encoding="utf-8") == EDITED
+    assert _status(vault, rid) == status
 
 
 # --- AC10: leaving a frozen status ------------------------------------------

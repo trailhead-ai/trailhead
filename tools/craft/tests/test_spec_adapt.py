@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from _amend_answers import same_meaning_flags
 from _lore_runner import LoreRunner
 from test_spec_parts import code_of, revisions, seed_spec, seed_task, spec_body
 
@@ -40,9 +41,11 @@ def lore(tmp_path):
 def amend(lore, criteria, by="operator", reason="change the spec"):
     """Amend `spec/the-spec` to hold exactly `criteria`, through the real `lore record amend`."""
     shown = json.loads(lore(["record", "show", "--json", "spec/the-spec"]).stdout)
+    body = spec_body(criteria)
     done = lore(
-        ["record", "amend", "spec/the-spec", "--reason", reason, "--initiated-by", by, "--base", shown["revision"]],
-        spec_body(criteria),
+        ["record", "amend", "spec/the-spec", "--reason", reason, "--initiated-by", by, "--base", shown["revision"],
+         *same_meaning_flags(shown["body"], body)],
+        body,
     )
     assert done.returncode == 0, done.stderr
 

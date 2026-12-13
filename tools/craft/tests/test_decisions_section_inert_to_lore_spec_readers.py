@@ -20,6 +20,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 from _decisions_guard_support import HOSTILE_VARIANTS, LORE, SCRIPTS_DIR, TABLE, hostile_section  # noqa: E402
+from _amend_answers import same_meaning_flags  # noqa: E402
 from _lore_runner import LoreRunner  # noqa: E402
 import test_check_run_steps as check_steps  # noqa: E402
 import test_plan_steps as plan_steps_tests  # noqa: E402
@@ -658,10 +659,11 @@ def drive_spec_adapt(ctx: Ctx):
     assert child.returncode == 0, child.stderr
     shown = show(runner, f"spec/{SPEC}")
     reworded = {**CRITERIA, "AC2": "Second thing works faster. *Verified by: manual check.*"}
+    new_body = ctx.with_decisions(spec_body(criteria=reworded))
     amended = runner(
         ["record", "amend", f"spec/{SPEC}", "--reason", "reword AC2", "--initiated-by", "operator",
-         "--base", shown["revision"]],
-        ctx.with_decisions(spec_body(criteria=reworded)),
+         "--base", shown["revision"], *same_meaning_flags(shown["body"], new_body)],
+        new_body,
     )
     assert amended.returncode == 0, amended.stderr
     run_dir = ctx.tmp / "run"
