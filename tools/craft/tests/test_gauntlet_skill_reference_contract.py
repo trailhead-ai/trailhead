@@ -297,8 +297,14 @@ def test_a_listed_eval_case_stages_cleanly_and_every_agent_it_names_resolves_thr
         gitconfig.write_text("[user]\n\tname = T\n\temail = t@example.com\n", encoding="utf-8")
         staged = subprocess.run(
             ["bash", str(EVALS_DIR / name / scaffold.group(1))], cwd=home / "work", capture_output=True, text=True,
-            env={"PATH": os.environ["PATH"], "HOME": str(home), "GIT_CONFIG_GLOBAL": str(gitconfig)},
+            env={"PATH": os.environ["PATH"], "HOME": str(home), "GIT_CONFIG_GLOBAL": str(gitconfig),
+                 "LORE_PUBLISH_DISABLE": "1"},
         )
         assert staged.returncode == 0, f"{name} cannot stage its fixture: {staged.stderr[-400:]}"
+        # A publish worker outlives the scaffold and writes into the staged home after pytest has deleted it; a later
+        # test that reuses the directory name then finds lore's state directory non-empty.
+        publish = home / ".local" / "state" / "lore" / "publish"
+        workers = sorted(p.name for p in publish.glob("vault-*") if p.suffix in (".json", ".log"))
+        assert not workers, f"{name} left a lore publish worker running against its staged home: {workers}"
     for agent in _agent_files(case):
         assert steps.agent_tools(PLUGIN_ROOT / agent), f"{name} names {agent}, which holds no tool"
