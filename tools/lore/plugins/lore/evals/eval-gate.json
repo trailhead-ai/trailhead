@@ -214,7 +214,22 @@
         "lore/config/agent_ruleset.py"
       ]
     },
+    "flush-fixes-a-lesson-the-session-found-wrong": {
+      "measures": [
+        "skills/flush/SKILL.md"
+      ]
+    },
+    "flush-keeps-a-decision-only-when-it-says-why-the-other-options-lost": {
+      "measures": [
+        "skills/flush/SKILL.md"
+      ]
+    },
     "flush-leaves-found-work-decisions": {
+      "measures": [
+        "skills/flush/SKILL.md"
+      ]
+    },
+    "flush-updates-the-lesson-it-already-holds-instead-of-adding-another": {
       "measures": [
         "skills/flush/SKILL.md"
       ]

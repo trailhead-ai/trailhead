@@ -80,9 +80,9 @@ findings during work and `lore record …` to write a durable record directly;
 `lore search …` to read. See `lore --help` and the lore skills (`/lore:record`,
 `/lore:search`, `/lore:flush`).
 
-Mid-task capture: `lore session candidate` is the **default** — continuous capture
-of findings during a session. `/lore:flush` promotes the outstanding candidates
-into durable records and finalizes the session. Reserve a direct `lore record`
+Mid-task capture: `lore session candidate` is the **default** capture during a
+session. `/lore:flush` reconciles the outstanding candidates against what the
+vault already holds and finalizes the session. Reserve a direct `lore record`
 write for deliberately authored artifacts (`task`, `spec`, `area`) or an explicit
 "record this one now"; incidental findings become candidates, not records.
 """
@@ -95,14 +95,21 @@ work, follow-ups, area notes, and session history — all in a git-backed vault.
 
 - `lore search …` — read the vault before deciding; check for prior art,
   dead-ends, and decisions on the area you're about to touch.
-- `lore session candidate …` — the **default** capture. As findings arise during
-  work (a decision, a dead-end, a deferred item, a gotcha), log them to the
-  session; they ride the session note and become durable records at flush.
-  Capture liberally — judgment happens later.
+- `lore session candidate …` — the **default** capture. Log only what a later
+  session could not get by reading the code and would lose time without: a
+  surprise (something behaved other than you expected), an operator correction,
+  a place the vault misled you (name the record), a dead-end, and a choice
+  between options together with why the others lost. Not a log of what
+  happened, and not a decision that only marks what was done: the code shows
+  the outcome. Candidates ride the session note until flush.
+- `lore session referenced <kind>/<name>` — log each record you leaned on, so
+  flush can fix or retire one that proved wrong or useless.
 - `lore record …` — write a durable record directly. Reserved for deliberately
   authored artifacts (`task`, `spec`, `area` profile) or an explicit "record this
   one now". Incidental findings go through a candidate instead.
-- `/lore:flush` — promote the session's candidates into durable records.
+- `/lore:flush` — reconcile the session's candidates and the records it leaned
+  on against the vault: update, merge or retire what is there, and create only
+  what nothing covers.
 - A fix to a record is applied now, not deferred, only when the operator stated or accepted it in
   their own message this session; run `/lore:correct`. When in doubt, log a candidate. A
   subagent never applies a correction; it reports it.

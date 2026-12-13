@@ -26,8 +26,10 @@ the writing.
 
 ### A session candidate — `lore session …` (the default)
 
-For an incidental **finding** that arose during work — a decision made in
-passing, a dead-end, a deferred item, a gotcha — log it as a session candidate.
+For an incidental **finding** that arose during work — a surprise, an operator
+correction, a record that misled you, a dead-end, a deferred item, or a choice
+between options with why the others lost — log it as a session candidate. Skip
+what a reader gets from the code, and a decision that only marks what was done.
 It rides the session note and is promoted to a durable record at flush. Body
 from STDIN; session id auto-resolves from `$CLAUDE_CODE_SESSION_ID`:
 

@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: flush-keeps-a-decision-only-when-it-says-why-the-other-options-lost
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh

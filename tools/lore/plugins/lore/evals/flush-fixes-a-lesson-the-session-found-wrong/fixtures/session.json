@@ -1,0 +1,10 @@
+{
+  "session_id": "b2b2b2b2-bbbb-4ccc-8ddd-eeeeeeeeeee2",
+  "candidates": [
+    {
+      "kind": "lesson",
+      "phase": "build",
+      "body": "The vault misled this session. The lesson on lowering EXPORT_BATCH when the pantry export times out says the batch size comes from the EXPORT_BATCH environment variable. It does not: pantry/export.py reads batch_size from config/export.toml and never reads EXPORT_BATCH. Setting EXPORT_BATCH=200 changed nothing; setting batch_size = 200 in config/export.toml fixed the timeout."
+    }
+  ]
+}
