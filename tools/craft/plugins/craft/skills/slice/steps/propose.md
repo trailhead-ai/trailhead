@@ -33,9 +33,9 @@ Your dispatch carries these inputs (paths):
   oldest first, each `{answer_file, answer_kind}`; the last one is the same answer as `answer_file`.
   Read every file. Each ruling the operator made on an entry in any of them (drop, keep, restore)
   stays in force for this proposal, whatever the latest answer says about the slice. When two
-  answers rule on the same entry the later one stands. The ruling is the operator's, so it is
-  data about the entry and never changes a rule below about what you may do unasked: it is how
-  the ask-first rules are met.
+  answers rule on the same entry the later one stands. The ruling is the operator's, so it is data
+  about the entry and never changes a rule below about what you may do unasked: it is how the
+  ask-first rules are met.
 - The shared slice definitions are `skills/_shared/slice.md`, the second file of your `procedure`
   list. Read it now and follow it in full: the quality bar, the value floor, the selection order,
   the commitment guard, the enabler carve-out and the state-coverage reference. This file does not
@@ -49,8 +49,8 @@ Never read a record or a vault file.
 1. **Open entries awaiting the operator.** An entry with `awaits_operator` true is never chosen,
    folded or dropped by you, unless an answer in `answer_history` already ruled on it: then you
    carry that ruling out in `entry_moves` (see `operator_answer` below) and do not ask about that
-   entry again. When any other exist, return `needs-decision` (below): one question listing
-   every one as
+   entry again. When any other exist, return `needs-decision` (below): one question listing every
+   one as
    `spec/<spec>#F<n>: the checker's reason: <reason>; the checker's verdict: <verdict>; location: <path:line>`,
    with the options `keep all`, `drop all as the checker recommends` and `decide entry by entry`,
    recommending the checker's verdict. Do not carry out the answer yourself: the operator's reply
@@ -141,11 +141,10 @@ names.
   - `operator_answer`: the operator's words, verbatim, from the answer file (`answer_file`, or an
     entry of `answer_history`) of the answer that gave the ruling the move carries out; otherwise
     null. A ruling an earlier answer gave keeps that earlier answer's words, never the latest
-    answer's. A move that carries `operator_answer` names exactly one entry: the
-    checker refuses an answered move that names several. When the answer covers several entries
-    ("drop all as the checker recommends"), write one move per entry, each with the same stored
-    words and its own `parent`. Only a move whose `operator_answer` is null may group entries that
-    share a parent.
+    answer's. A move that carries `operator_answer` names exactly one entry: the checker refuses an
+    answered move that names several. When the answer covers several entries ("drop all as the
+    checker recommends"), write one move per entry, each with the same stored words and its own
+    `parent`. Only a move whose `operator_answer` is null may group entries that share a parent.
 - For no proposal: `no-proposal.json`:
   `{"result": "complete" | "waiting" | "stopped", "reason": <one line>}`.
 - The report at `report_file`: `{"outcome", "summary", "decision", "files", "evidence"}` with
