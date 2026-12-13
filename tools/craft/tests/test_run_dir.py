@@ -51,7 +51,13 @@ def make_repo(path: Path) -> Path:
     git(path, "init", "-q", "-b", "work")
     (path / "f.txt").write_text("x\n")
     git(path, "add", "f.txt")
-    git(path, "-c", "commit.gpgsign=false", "commit", "-qm", "init")
+    git(
+        path,
+        "-c", "commit.gpgsign=false",
+        "-c", "user.name=T",
+        "-c", "user.email=t@example.com",
+        "commit", "-qm", "init",
+    )
     return path
 
 
