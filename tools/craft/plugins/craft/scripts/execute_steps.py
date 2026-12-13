@@ -103,7 +103,8 @@ directory is a git work tree: a run is found through `--repo`, and the records t
     pick        the next runnable leaf of the plan (the task graph's `(runnable)` marker: `ready` with every
                 `depends-on` task done), so tasks come in dependency order; a standalone run's one task. Outcomes:
                   item    the JSON line carries `item`; field `item`.
-                  none    nothing runnable and no task open: the end phases follow.
+                  none    nothing runnable and no task open: the end phases follow. A standalone task counts as
+                          built once its own `## Run Metrics` row exists, whatever its status.
                   unfinished  nothing runnable but a task is still open (blocked, or waiting on one that is):
                           fields `left` (the open tasks) and `remedy` naming them; the run stops without starting
                           an end phase.
@@ -129,7 +130,8 @@ directory is a git work tree: a run is found through `--repo`, and the records t
                 `review-brief.md` and returns `review`, which the step file sends to the review worker.
                 Finishing appends the task's row to the parent's `## Run Metrics` table, appends the rows
                 `test_value.py log matrix` prints for the executor's full report to `## Test-Value Findings` (the
-                one-row fallback when it refuses), and sets the task `done`. Outcomes: `absorbed`, `concerns` (the
+                one-row fallback when it refuses), and sets a child task `done`; a standalone task is the run's own
+                root, so it stays `in-progress` for the close to set `done`. Outcomes: `absorbed`, `concerns` (the
                 build status was DONE_WITH_CONCERNS: field `concerns` is the report's summary, for the step file to
                 show the operator), `review`, `refused`.
     settle      after a review verdict (PASS, or the DRIFT or BLOCKED the operator confirmed): finishes the task as
@@ -1222,6 +1224,10 @@ def _picks(run: slice_steps.Run) -> int:
     return len(_pick_seqs(run))
 
 
+def _metrics_row(body: str, task: str) -> str | None:
+    return next((ln for ln in body.splitlines() if ln.startswith(f"| {task} |")), None)
+
+
 def _pick(runner, run: slice_steps.Run, name: str, budget: int) -> tuple[str, dict]:
     read = _read(runner, name)
     rows = _graph(runner, read.vault, name)
@@ -1230,7 +1236,8 @@ def _pick(runner, run: slice_steps.Run, name: str, budget: int) -> tuple[str, di
         runnable = [r[1] for r in below if r[3]]
         left = [r[1] for r in below if r[2] not in TERMINAL]
     else:
-        runnable = [] if root[2] in (*TERMINAL, "blocked") else [name]
+        built = root[2] in (*TERMINAL, "blocked") or _metrics_row(read.body, name) is not None
+        runnable = [] if built else [name]
         left = list(runnable)
     fields = {"left": left} if left else {}
     if not runnable and left:
@@ -1612,8 +1619,7 @@ def _finish(
     status, summary, full = _build_report(run)
     read = _read(runner, name)
     body = read.body
-    metrics = next((ln for ln in body.splitlines() if ln.startswith(f"| {item} |")), None)
-    if metrics is None:
+    if _metrics_row(body, item) is None:
         count, models, elapsed = _dispatches(run, clock)
         body = _table_insert(
             body,
@@ -1629,12 +1635,13 @@ def _finish(
     refused = _write_body(runner, read.vault, name, read.body, body, "record-write-failed")
     if refused:
         return refused
-    done = runner(["record", "update", f"task/{item}", "--vault", read.vault, "--status", "done"])
-    if done.returncode != 0:
-        return "refused", {
-            "reason-code": ["record-write-failed"],
-            "remedy": [f"lore could not set task/{item} done; run execute again"],
-        }
+    if item != name:
+        done = runner(["record", "update", f"task/{item}", "--vault", read.vault, "--status", "done"])
+        if done.returncode != 0:
+            return "refused", {
+                "reason-code": ["record-write-failed"],
+                "remedy": [f"lore could not set task/{item} done; run execute again"],
+            }
     fields = {"item": [item], "band": [band], "status": [status], "review": [verdict]}
     if status == "DONE_WITH_CONCERNS":
         return "concerns", {**fields, "concerns": [gap_task.scrubbed(summary, 400)]}
@@ -2063,7 +2070,7 @@ def _simplify_trigger(runner, run: slice_steps.Run, name: str, target: str, base
     once (the task's own metrics row), or its last report was DONE_WITH_CONCERNS naming duplication or structure."""
     if _band(target, base)[0] == "Large":
         return "the change is Large"
-    row = next((ln for ln in _read(runner, name).body.splitlines() if ln.startswith(f"| {name} |")), None)
+    row = _metrics_row(_read(runner, name).body, name)
     cells = [c.strip() for c in row.strip("|").split("|")] if row else []
     if len(cells) > 2 and cells[2].isdigit() and int(cells[2]) > 1:
         return f"the executor was dispatched {cells[2]} times"

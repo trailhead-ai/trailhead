@@ -3271,6 +3271,133 @@ def test_a_run_closed_twice_writes_nothing_the_second_time_and_keeps_the_report(
     )
 
 
+# -- a standalone task is the run's own root: it stays in-progress through the loop and is done only by the close ----
+
+
+def standalone_doc():
+    """The task loop followed by the end phases and the close, with the loop's `none` leading to the first end step."""
+    loop = [s for s in loop_doc()["steps"] if s["name"] not in ("done", "stopped")]
+    for step in loop:
+        if step["name"] == "pick":
+            step["outcomes"] = {**step["outcomes"], "none": "end-begin"}
+    return {"ritual": "execute", "steps": loop + close_steps()}
+
+
+def standalone_run(world, lore, tmp_path, doc, body=BODY + FLOW_OUT_DONE):
+    make(lore, PLAN, "ready", body=body)
+    with_origin(tmp_path, world.repo)
+    to_claim(world)
+    rc, claimed, err = world.claim()
+    assert (rc, claimed.last) == (0, {"outcome": "claimed"}), err
+    return end_engine(world, lore, tmp_path, doc)
+
+
+def drive_standalone(engine, lore, repo, edit=(3, 20)):
+    """Runs the engine to an end or ask action with stub workers: the build commits `edit` = (files, lines), the review
+    passes, every other worker reports what `engine.phases` says. Returns the action, the workers dispatched in order
+    and the task's status as each worker step was first dispatched."""
+    seen, statuses = [], {}
+    action = engine.next().json
+    while action["action"] == "worker":
+        step = action["step"]
+        seen.append(step)
+        statuses.setdefault(step, status_of(lore, PLAN))
+        if step == "build":
+            build_commit(repo, PLAN, *edit)
+        engine.phases.certify(step, engine.run_root())
+        defaults = {"build": ("DONE", "Built."), "review": ("PASS", "Clean.")}
+        outcome, summary = defaults.get(step) or engine.phases.report(step)
+        engine.put_report(action, outcome=outcome, summary=summary)
+        assert engine.returned(worker_id=f"w{len(seen)}").json["verdict"] == "valid"
+        action = engine.next().json
+    return action, seen, statuses
+
+
+@pytest.mark.parametrize(
+    "edit, band, workers, verdict",
+    [((3, 20), "Medium", ["build", "review"], "PASS"), ((1, 5), "Small", ["build"], "skipped")],
+    ids=["reviewed-medium-change", "small-change-the-review-skips"],
+)
+def test_a_standalone_task_stays_in_progress_through_the_build_and_the_end_phases_and_is_done_by_the_close(
+    world, lore, tmp_path, edit, band, workers, verdict
+):
+    engine = standalone_run(world, lore, tmp_path, standalone_doc())
+
+    action, seen, statuses = drive_standalone(engine, lore, world.repo, edit)
+
+    assert (action["action"], action["step"]) == ("end", "ended"), action.get("message")
+    assert seen[: len(workers)] == workers and "gate" in seen
+    assert set(statuses.values()) == {"in-progress"}
+    row = next(ln for ln in body_of(lore, PLAN).splitlines() if ln.startswith(f"| {PLAN} |"))
+    cells = [c.strip() for c in row.strip("|").split("|")]
+    assert (cells[1], cells[4]) == (band, verdict)
+    phases = phase_lines(lore)
+    assert {"1", "3", "4", "5", "6"} <= set(phases) and all(ticked for ticked, _ in phases.values())
+    assert kept(engine, "close-result.json")["outcome"] == "unshipped"
+    assert (action["parent"], action["handoff"]) == (f"task/{PLAN}", "/portage:pull_request create")
+    assert status_of(lore, PLAN) == "done"
+
+
+def test_a_standalone_run_interrupted_after_settle_resumes_at_the_end_phases_and_builds_nothing_again(
+    world, lore, tmp_path
+):
+    first = standalone_run(world, lore, tmp_path, loop_doc())
+    action, seen, _ = drive_standalone(first, lore, world.repo)
+    assert (action["action"], action["step"], seen) == ("end", "done", ["build", "review"])
+    assert status_of(lore, PLAN) == "in-progress"
+
+    world.open()
+    assert world.entry()[1].last == {"outcome": "resume"}
+    assert world.preflight()[2] == "" and world.claim()[1].last == {"outcome": "resumed"}
+    second = end_engine(world, lore, tmp_path, standalone_doc())
+    action, seen, _ = drive_standalone(second, lore, world.repo)
+
+    assert kept(second, "pick-result.json")["outcome"] == "none"
+    assert "build" not in seen and "review" not in seen and "gate" in seen
+    assert (action["action"], action["step"]) == ("end", "ended"), action.get("message")
+    assert status_of(lore, PLAN) == "done"
+
+
+ROW = "| {} | Small | 1 | DONE | skipped | sonnet | 0m10s |\n"
+
+
+@pytest.mark.parametrize(
+    "body, status, outcome",
+    [
+        (BODY, "in-progress", "item"),
+        (BODY + ROW.format(PLAN), "in-progress", "none"),
+        (BODY + ROW.format(f"{PLAN}-2"), "in-progress", "item"),
+        (BODY + ROW.format("another-task"), "in-progress", "item"),
+        (BODY, "blocked", "none"),
+        (BODY, "done", "none"),
+    ],
+    ids=[
+        "no-row-yet",
+        "own-row",
+        "a-longer-name-with-the-same-start",
+        "another-tasks-row",
+        "blocked-root",
+        "done-root",
+    ],
+)
+def test_a_standalone_task_is_built_until_its_own_run_metrics_row_exists_or_it_is_blocked_or_done(
+    world, lore, tmp_path, body, status, outcome
+):
+    make(lore, PLAN, "ready", body=body)
+    with_origin(tmp_path, world.repo)
+    to_claim(world)
+    assert world.claim()[1].last == {"outcome": "claimed"}
+    if status != "in-progress":
+        moved = lore(["record", "update", f"task/{PLAN}", "--status", status])
+        assert moved.returncode == 0, moved.stderr
+
+    code, out, err = world.run_step("pick")
+
+    assert code == 0, err
+    assert json.loads(out.splitlines()[-1])["outcome"] == outcome
+    assert status_of(lore, PLAN) == status
+
+
 def report_of(engine):
     return drive_end(engine)["report"].splitlines()
 
