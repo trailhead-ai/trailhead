@@ -857,3 +857,7 @@ def test_a_worker_file_that_is_a_symlink_fails_the_render(slice_world, lore, pub
 
     captured = slice_world.capsys.readouterr()
     assert code == 2 and captured.out == "" and "reason-code: render-failed" in captured.err and runner.calls == []
+
+
+def test_the_slice_stop_page_marks_its_place_on_the_route():  # inert-gate: allow seam smoke: stage wiring
+    assert page().stage == "slice"

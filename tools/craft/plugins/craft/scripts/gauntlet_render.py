@@ -317,7 +317,7 @@ def page_model(*, title, spec, changes, failed, notice) -> stop_page.PageModel:
                   for e in c.get("edits") or []))
         for c in sorted(changes, key=lambda c: c["number"]))
     return stop_page.PageModel(f"Spec review stop: {plain(title)}", stop_page.Decision(tuple(items), tuple(choices)),
-                               details)
+                               details, stage="spec")
 
 
 # -- running -------------------------------------------------------------------------------------------------

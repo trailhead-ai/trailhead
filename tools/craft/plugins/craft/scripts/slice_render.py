@@ -658,7 +658,7 @@ def page_model(proposal: dict, statement: dict, spec: SpecView, tokens: dict | N
         sections.append(stop_page.TasksSection("Writes confirming will make", tuple(_write_task(w) for w in writes)))
     return stop_page.PageModel(f"Slice proposal: {plain(proposal['title'])}",
                                stop_page.Decision(tuple(items), tuple(c.removeprefix("- ") for c in choices)),
-                               tuple(sections))
+                               tuple(sections), stage="slice")
 
 
 def full_command(script, a) -> list[str]:

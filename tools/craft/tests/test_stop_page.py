@@ -660,3 +660,48 @@ def test_a_design_change_with_a_very_long_quoted_decision_still_builds_with_the_
 
     assert tree.with_class("quote")[0]["text"] == quote
     assert (tmp_path / "site" / "index.html").stat().st_size > len(quote)
+
+
+ROUTE = ["spec", "slice", "plan", "execute"]
+
+
+def trail(tree):
+    return [(e["attrs"]["data-stage"], e["attrs"]["class"]) for e in tree.elements
+            if e["tag"] == "li" and "data-stage" in e["attrs"]]
+
+
+@pytest.mark.parametrize("stage", ["spec", "slice", "plan"])
+def test_the_trail_marks_the_pages_stage_here_the_stages_before_it_done_and_the_ones_after_it_next(tmp_path, stage):
+    tree = build(stop_page.PageModel("t", DECISION, (), stage=stage), tmp_path)
+
+    at = ROUTE.index(stage)
+    assert trail(tree) == [(s, "done" if i < at else "here" if i == at else "next") for i, s in enumerate(ROUTE)]
+
+
+def test_a_page_with_no_stage_draws_no_trail(tmp_path):
+    assert trail(build(stop_page.PageModel("t", DECISION, ()), tmp_path)) == []
+
+
+def test_the_criteria_map_draws_one_row_per_criteria_section_and_one_mark_per_criterion_before_the_lists(tmp_path):
+    model = stop_page.PageModel("t", DECISION, (
+        stop_page.NoteSection("Try it", "run it"),
+        stop_page.CriteriaSection("Engine", (stop_page.Criterion("It starts", "already-done"),
+                                             stop_page.Criterion("It stops", "covered"))),
+        stop_page.CriteriaSection("Evals", (stop_page.Criterion("It is measured", "left-for-later"),)),
+    ))
+
+    tree = build(model, tmp_path)
+
+    rows = tree.with_class("map-row")
+    assert [r["attrs"]["data-heading"] for r in rows] == ["Engine", "Evals"]
+    marks = [[(m["attrs"]["title"], m["attrs"]["class"].split()[1]) for m in tree.with_class("mark")
+              if row in m["ancestors"]] for row in rows]
+    assert marks == [[("It starts", "mark-already-done"), ("It stops", "mark-covered")],
+                     [("It is measured", "mark-left-for-later")]]
+    note, criteria = tree.with_class("detail-note")[0], tree.with_class("detail-criteria")[0]
+    assert note["index"] < tree.with_class("criteria-map")[0]["index"] < criteria["index"]
+
+
+def test_a_page_without_criteria_draws_no_criteria_map(tmp_path):
+    model = stop_page.PageModel("t", DECISION, (stop_page.NoteSection("Try it", "run it"),))
+    assert not build(model, tmp_path).with_class("criteria-map")
