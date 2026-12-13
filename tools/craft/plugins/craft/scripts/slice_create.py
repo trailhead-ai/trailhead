@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Slice create: applies a confirmed slice proposal to the vault, and makes a no-proposal end's writes.
 
-    slice_create.py plan   --spec S --proposal F --dir DIR [--run RUNID] [--answer-file A [--answer-sha H]] [--vault V]
-    slice_create.py create --spec S --proposal F --dir DIR --run RUNID [--answer-file A [--answer-sha H]] [--vault V]
+    slice_create.py plan   --spec S --proposal F --dir DIR [--run RUNID] [--answer-file A --answer-sha H]... [--vault V]
+    slice_create.py create --spec S --proposal F --dir DIR --run RUNID [--answer-file A --answer-sha H]... [--vault V]
     slice_create.py finish --spec S --result complete|waiting|stopped [--reason-file F] [--repo R] [--vault V]
 
 `S` is a bare spec name or `spec/<name>` (shape-checked; give a value starting with `-` as `--spec=<value>`).
@@ -70,9 +70,12 @@ The proposal file is one JSON object with exactly these keys (an unknown or a mi
                          followups.REASON_MAX characters, the follow-ups format's limit on a reason)
     entry_moves          [{transition, parent, entries, reason, operator_answer}]: transition `drop`, `restore` or
                          `keep`; parent `task/<name>`; entries a list of `F<n>`; operator_answer null or a string
-                         that equals (whitespace aside) the operator's answer the run stored, read from the file
-                         `--answer-file` names. A proposal never supplies an answer of its own: one the store does
-                         not hold, or holds differently, is refused `operator-answer-not-recorded`.
+                         that equals (whitespace aside) an answer the operator gave in this run, read from the
+                         files `--answer-file` names (once per stored answer, oldest first; each file's
+                         `--answer-sha` is the hash the run recorded for it, and the hashes are given for every
+                         file or for none). The move records the stored words it matched. A proposal never
+                         supplies an answer of its own: one no stored answer holds is refused
+                         `operator-answer-not-recorded`.
     set_asides           [{criterion, waits_on}] as set_aside.py reads them
     close_stuck          [{parent, entries}]: parent `task/<name>` of an open slice stuck only on its manual check,
                          entries [{criterion, check, how, changed_behaviour}] as pending_check.py reads them
@@ -138,9 +141,9 @@ REMEDIES = {
     "set-aside-also-covered": "a criterion cannot be both set aside and covered; propose again",
     "close-not-stuck": "that slice is no longer stuck on its manual check alone; propose again",
     "adopted-parent-differs": "the slice this run already created differs from this proposal; settle that slice first",
-    "operator-answer-tampered": "the stored answer changed after the operator gave it; ask them again",
-    "operator-answer-not-recorded": "an operator_answer must be the operator's own latest recorded answer; the "
-    "words of an earlier answer are not kept once the operator answers again, so give the held-entry answer again",
+    "operator-answer-tampered": "a stored answer changed after the operator gave it; ask them again",
+    "operator-answer-not-recorded": "an operator_answer must be words the operator gave in this run; propose "
+    "again with the words of the answer that ruled on the entry",
     "fold-not-open": "fold only entries that are open and not awaiting the operator; propose again",
     "not-complete": "the spec cannot be certified complete; run prepare again",
     "reason-required": "give the reason the loop stopped in --reason-file",
@@ -223,11 +226,9 @@ class Proposal:
 MAX_ANSWER_BYTES = 64 * 1024
 
 
-def read_recorded_answer(path: str | None, recorded_sha: str | None = None) -> str | None:
-    """The operator's stored answer as text, or None when there is none or it cannot be read. When the run's
-    recorded hash of the answer is given, a file that no longer hashes to it is refused `operator-answer-tampered`."""
-    if path is None:
-        return None
+def read_recorded_answer(path: str, recorded_sha: str | None = None) -> str | None:
+    """One stored answer as text, or None when it cannot be read. When the run's recorded hash of the answer is
+    given, a file that no longer hashes to it is refused `operator-answer-tampered`."""
     try:
         raw = Path(path).read_bytes()
         if recorded_sha is not None and events.short_hash(raw) != recorded_sha:
@@ -241,6 +242,16 @@ def read_recorded_answer(path: str | None, recorded_sha: str | None = None) -> s
         return None
 
 
+def read_recorded_answers(paths: list[str], recorded_shas: list[str]) -> list[str]:
+    """The text of every stored answer that can be read, in the order given. Every file is checked against its
+    recorded hash, so one altered answer refuses the whole set; hashes are given for every file or for none."""
+    if recorded_shas and len(recorded_shas) != len(paths):
+        raise Refusal("give an --answer-sha for every --answer-file, or for none", "invalid-arguments", 2)
+    shas = recorded_shas or [None] * len(paths)
+    texts = [read_recorded_answer(path, sha) for path, sha in zip(paths, shas)]
+    return [t for t in texts if t is not None]
+
+
 def _same_words(a: str, b: str) -> bool:
     return " ".join(a.split()) == " ".join(b.split())
 
@@ -248,7 +259,7 @@ def _same_words(a: str, b: str) -> bool:
 def check_file(path: Path) -> tuple[str, str] | None:
     """The proposal file's shape, as the run's report check asks for it: None when `load_proposal` reads it, or
     (reason-code, reason) when it refuses. Only the shape is judged: an `operator_answer` is checked against the
-    run's stored answer by `plan`, and the spec is not read."""
+    run's stored answers by `plan`, and the spec is not read."""
     try:
         load_proposal(str(path), check_answer=False)
     except Refusal as r:
@@ -256,7 +267,7 @@ def check_file(path: Path) -> tuple[str, str] | None:
     return None
 
 
-def load_proposal(path: str, recorded_answer: str | None = None, *, check_answer: bool = True) -> Proposal:
+def load_proposal(path: str, recorded_answers: list[str] | None = None, *, check_answer: bool = True) -> Proposal:
     try:
         raw_bytes = Path(path).read_bytes()
         if len(raw_bytes) > MAX_PROPOSAL_BYTES:
@@ -315,13 +326,14 @@ def load_proposal(path: str, recorded_answer: str | None = None, *, check_answer
         _text(item["reason"], "an entry move's reason", MAX_REASON_CHARS)
         if item["operator_answer"] is not None and not isinstance(item["operator_answer"], str):
             raise _bad("operator_answer must be null or a string")
-        if check_answer and item["operator_answer"] is not None and (
-            recorded_answer is None or not _same_words(item["operator_answer"], recorded_answer)
-        ):
-            raise Refusal(
-                "an entry move carries an operator_answer the run's stored answer does not hold",
-                "operator-answer-not-recorded", 1,
-            )
+        matched = None
+        if check_answer and item["operator_answer"] is not None:
+            matched = next((a for a in recorded_answers or [] if _same_words(item["operator_answer"], a)), None)
+            if matched is None:
+                raise Refusal(
+                    "an entry move carries an operator_answer no answer the run stored holds",
+                    "operator-answer-not-recorded", 1,
+                )
         doc = {
             "transition": item["transition"], "parent": f"task/{_task(item['parent'], 'parent')}",
             "spec": f"spec/{spec}",
@@ -331,7 +343,7 @@ def load_proposal(path: str, recorded_answer: str | None = None, *, check_answer
         if doc["entries"] is None:
             raise _bad("an entry move names at least one entry")
         if item["operator_answer"] is not None:
-            doc["operator_answer"] = recorded_answer if check_answer else item["operator_answer"]
+            doc["operator_answer"] = matched if check_answer else item["operator_answer"]
         try:
             found_work.build_moves(json.dumps(doc))
         except found_work.Refusal as r:
@@ -815,7 +827,7 @@ def _prepare(args, runner, require_run: bool):
     run_dir = Path(args.dir)
     if not run_dir.is_dir():
         raise Refusal("--dir must be an existing directory", "invalid-arguments", 2)
-    proposal = load_proposal(args.proposal, read_recorded_answer(args.answer_file, args.answer_sha))
+    proposal = load_proposal(args.proposal, read_recorded_answers(args.answer_file, args.answer_sha))
     if proposal.spec != name:
         raise _bad("the proposal is for another spec")
     read = sp.read_spec(runner, name, args.vault)
@@ -935,8 +947,8 @@ def _parse(argv: list[str]):
         p.add_argument("--proposal", required=True)
         p.add_argument("--dir", required=True)
         p.add_argument("--run")
-        p.add_argument("--answer-file")
-        p.add_argument("--answer-sha")
+        p.add_argument("--answer-file", action="append", default=[])
+        p.add_argument("--answer-sha", action="append", default=[])
         p.add_argument("--vault")
     f = sub.add_parser("finish")
     f.add_argument("--spec", required=True)

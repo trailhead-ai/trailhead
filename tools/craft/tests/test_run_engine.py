@@ -3859,6 +3859,38 @@ def test_a_worker_started_by_an_answer_is_pointed_at_the_operators_words(world, 
     assert world.next().json["action"] == "end"
 
 
+def test_a_worker_after_two_answered_asks_is_handed_both_answers_oldest_first_beside_the_latest(world, tmp_path):
+    ask = {**RENDERED_REVIEW["steps"][1], "outcomes": {**RENDERED_REVIEW["steps"][1]["outcomes"], "free": "propose"}}
+    world.use({"steps": [RENDERED_REVIEW["steps"][0], ask, RENDERED_REVIEW["steps"][2]]})
+    world.stub.renders["shower.py"] = "look\n"
+    world.open()
+    first = world.next().json
+    assert "answer_history" not in first["inputs"]
+    world.put_report(first)
+    world.returned()
+    world.next()
+    earlier = tmp_path / "earlier.txt"
+    earlier.write_bytes(b"drop the old entry\n")
+    assert world.engine("answer", "--kind", "free", "--file", str(earlier)).code == 0
+    second = world.next().json
+    assert [a["answer_kind"] for a in second["inputs"]["answer_history"]] == ["free"]
+    world.put_report(second)
+    world.returned()
+    world.next()
+    later = tmp_path / "later.txt"
+    later.write_bytes(b"now make it smaller\n")
+    assert world.engine("answer", "--kind", "redirect", "--file", str(later)).code == 0
+
+    third = world.next().json
+
+    history = third["inputs"]["answer_history"]
+    assert [Path(a["answer_file"]).read_bytes() for a in history] == [b"drop the old entry\n", b"now make it smaller\n"]
+    assert [a["answer_kind"] for a in history] == ["free", "redirect"]
+    assert all(Path(a["answer_file"]).is_absolute() for a in history)
+    assert Path(third["inputs"]["answer_file"]).read_bytes() == b"now make it smaller\n"
+    assert third["inputs"]["answer_kind"] == "redirect"
+
+
 # -- the slice session's answers and the document that names them ------------
 
 SLICE_STEPS = SCRIPTS.parent / "skills" / "slice" / "steps.json"

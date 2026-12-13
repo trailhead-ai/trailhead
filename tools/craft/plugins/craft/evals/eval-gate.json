@@ -1142,6 +1142,16 @@
         "evals/_lib/extract_step.sh"
       ]
     },
+    "slice-proposer-keeps-an-earlier-ruling-across-a-redirect": {
+      "measures": [
+        "skills/_shared/slice.md",
+        "skills/slice/steps/propose.md",
+        "agents/slice-proposer.md",
+        "evals/_lib/stage_proposer_inputs.py",
+        "scripts/candidate_set.py",
+        "evals/_lib/extract_step.sh"
+      ]
+    },
     "slice-session-reads-only-reports-and-engine-output": {
       "measures": [
         "skills/_shared/unattended.md",

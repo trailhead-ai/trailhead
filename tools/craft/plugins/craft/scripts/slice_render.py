@@ -237,8 +237,8 @@ def render_proposal(proposal: dict, statement: dict, spec: SpecView, tokens: dic
 
 _CODE = re.compile(r"[A-Za-z0-9-]{1,60}")
 HELD_ANSWER_HINT = (
-    "Only your latest answer is kept. If this slice carries over your earlier answer on a held entry, "
-    "redirect with your words and give the held-entry answer again."
+    "A move in this proposal carries words you never gave in this run. Redirect and say what you decided about "
+    "the held entry, and a fresh proposal will carry your answer."
 )
 
 
