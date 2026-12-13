@@ -24,7 +24,9 @@ slice-inputs writes one JSON file, atomically with mode 0600, for the slice prop
                            entries-open, entries-awaiting-operator, entries-folded (each a list), complete-eligible
                            (a bool), and void, closed, closed-uncounted (lists)
               entries      each open follow-up entry: id, title, what, where, found, verdict (its governing
-                           verdict kind or null), awaits_operator, security, security_urgent, severity, category,
+                           verdict kind or null), awaits_operator, security, detail (for a security entry, the
+                           detail this machine holds under its ref, else `none on this machine`; null for any
+                           other entry), security_urgent, severity, category,
                            parent (`task/<name>` of the spec's most recently updated done or dropped slice parent,
                            the parent a move of the entry is recorded under, or null when the spec has none)
               open_questions  the spec's `## Open Questions` text ("" when absent)
@@ -404,8 +406,15 @@ def _security_urgent(e: followups.Entry) -> bool:
     return urgent
 
 
+def _local_detail(e: followups.Entry) -> str:
+    """What this machine holds of a security entry's detail, or the words saying it holds none: the proposer reads
+    the entry's location only otherwise, and the detail never leaves the machine that found the finding."""
+    return found_work._entry_detail(e, os.environ) or found_work.NO_LOCAL_DETAIL
+
+
 def _entry_reading(e: followups.Entry, parent: str | None) -> dict:
     verdict = e.governing_verdict
+    marked = found_work._is_marked(e)
     return {
         "id": e.id,
         "title": found_work._clean(e.title),
@@ -414,7 +423,8 @@ def _entry_reading(e: followups.Entry, parent: str | None) -> dict:
         "found": found_work._clean(e.found),
         "verdict": verdict[0] if verdict else None,
         "awaits_operator": e.awaits_operator,
-        "security": found_work._is_marked(e),
+        "security": marked,
+        "detail": _local_detail(e) if marked else None,
         "security_urgent": _security_urgent(e),
         "severity": e.severity,
         "category": e.category,

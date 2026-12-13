@@ -22,6 +22,7 @@ if str(_SCRIPTS) not in sys.path:
 
 import gauntlet_settle  # noqa: E402
 import gauntlet_writeplan as gw  # noqa: E402
+import found_work  # noqa: E402
 import spec_parts as sp  # noqa: E402
 
 CRITERIA = {
@@ -223,6 +224,68 @@ def test_each_open_entry_carries_the_most_recently_updated_ended_slice_parent(
     rc, _, err = run(lore, capsys, "slice-inputs", "--spec", "the-spec", "--out", str(out_file))
     assert rc == 0, err
     assert [(e["id"], e["parent"]) for e in json.loads(out_file.read_text())["entries"]] == [("F1", expected)]
+
+
+def security_entry(n, ref, title="Security finding at a.py:3"):
+    return (
+        f"- **F{n}.** {title} (ref {ref})\n  - status: open\n  - what: a security finding at a.py:3\n"
+        "  - where: `a.py`\n  - found: security finding — see location\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "detail",
+    [
+        "the upload handler trusts the file name, so a name can climb out of the folder",
+        "the session token is compared with ==, so a timing probe can recover it",
+    ],
+    ids=["path-climb", "timing-compare"],
+)
+def test_a_security_entrys_local_detail_reaches_the_slice_proposers_inputs(
+    detail, lore, capsys, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    env = {"XDG_CACHE_HOME": str(tmp_path / "cache")}
+    (tmp_path / "cache" / "craft").mkdir(parents=True, mode=0o700)
+    found_work.store_detail(env, "abcd1234", detail)
+    followups = security_entry(1, "abcd1234") + "\n" + security_entry(2, "feed5678")
+    seed_spec(lore, "the-spec", spec_body(ledger=[], followups=followups))
+    out_file = tmp_path / "inputs.json"
+    rc, _, err = run(lore, capsys, "slice-inputs", "--spec", "the-spec", "--out", str(out_file))
+    assert rc == 0, err
+    entries = {e["id"]: e for e in json.loads(out_file.read_text())["entries"]}
+    assert entries["F1"]["detail"] == detail
+    assert entries["F2"]["detail"] == found_work.NO_LOCAL_DETAIL
+
+
+def test_a_credential_in_a_stored_detail_never_reaches_the_slice_proposers_inputs(lore, capsys, tmp_path, monkeypatch):
+    secret = "AKIAABCDEFGHIJKLMNOP"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    (tmp_path / "cache" / "craft").mkdir(parents=True, mode=0o700)
+    env = {"XDG_CACHE_HOME": str(tmp_path / "cache")}
+    found_work.store_detail(env, "abcd1234", f"the deploy key {secret} is logged")
+    seed_spec(lore, "the-spec", spec_body(ledger=[], followups=security_entry(1, "abcd1234")))
+    out_file = tmp_path / "inputs.json"
+    rc, _, err = run(lore, capsys, "slice-inputs", "--spec", "the-spec", "--out", str(out_file))
+    assert rc == 0, err
+    detail = json.loads(out_file.read_text())["entries"][0]["detail"]
+    assert detail.startswith("the deploy key ") and detail.endswith(" is logged") and secret not in out_file.read_text()
+
+
+def test_an_entry_that_is_not_a_security_finding_has_no_detail_even_when_its_title_ends_in_a_ref(
+    lore, capsys, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    (tmp_path / "cache" / "craft").mkdir(parents=True, mode=0o700)
+    found_work.store_detail({"XDG_CACHE_HOME": str(tmp_path / "cache")}, "abcd1234", "kept for another entry")
+    plain = security_entry(1, "abcd1234", title="A plain cleanup")
+    plain = plain.replace("security finding — see location", "while building")
+    seed_spec(lore, "the-spec", spec_body(ledger=[], followups=plain))
+    out_file = tmp_path / "inputs.json"
+    rc, _, err = run(lore, capsys, "slice-inputs", "--spec", "the-spec", "--out", str(out_file))
+    assert rc == 0, err
+    entry = json.loads(out_file.read_text())["entries"][0]
+    assert (entry["security"], entry["detail"]) == (False, None)
 
 
 def test_snapshot_names_only_slice_parents_and_the_spec_revision(lore, capsys, tmp_path):
