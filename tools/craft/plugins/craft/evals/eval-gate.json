@@ -1444,6 +1444,12 @@
       "measures": [
         "skills/gauntlet/SKILL.md"
       ]
+    },
+    "execute-executor-reports-in-the-shape-the-run-accepts": {
+      "measures": [
+        "agents/execute-executor.md",
+        "agents/executor.md"
+      ]
     }
   }
 }

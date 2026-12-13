@@ -28,3 +28,11 @@ Your result is a report file, not a message: write `report.json` at the report p
 gives (write it with a shell redirect), as `{outcome, summary, decision, files, evidence}`. Set
 `outcome` to the brief's verdict exactly: `PASS`, `DRIFT` or `BLOCKED`. `summary` carries the
 verdict's findings and any `Security-surface:` line. A report with no file is a failed attempt.
+
+The other three fields have fixed shapes, and the run refuses a report that strays from them.
+`decision` is `null`, unless there is a choice only the operator can make; then it is an object with
+exactly `question`, `options` (a list of at least two) and `recommendation` (copied exactly from one
+of the options). It is never a string restating your outcome. `files` names only files you wrote
+inside the attempt folder, never a repository path you read or changed: here that is `[]`, since the
+report is the only file you write there. `evidence` is an empty list `[]`: no execute step asks for
+a claim, and a sentence or an object there is refused.

@@ -33,3 +33,11 @@ exactly: `DONE`, `DONE_WITH_CONCERNS`, `NEEDS_CONTEXT` or `BLOCKED`.
 and unknowns. Put the whole report, ending with the duplicate-resolution `json` block when the brief
 calls for one, in the full report file your dispatch names. A report with no file is a failed
 attempt.
+
+The other three fields have fixed shapes, and the run refuses a report that strays from them.
+`decision` is `null`, unless there is a choice only the operator can make; then it is an object with
+exactly `question`, `options` (a list of at least two) and `recommendation` (copied exactly from one
+of the options). It is never a string restating your outcome. `files` names only files you wrote
+inside the attempt folder, never a repository path you read or changed: here that is `["full.md"]`,
+the full report file. `evidence` is an empty list `[]`: no execute step asks for a claim, and a
+sentence or an object there is refused.
