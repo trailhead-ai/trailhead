@@ -1,7 +1,8 @@
 # Gauntlet calibration — provenance and tuning notes
 
-Reference for `gauntlet/SKILL.md`. This document is provenance and tuning notes held from the pilot
-runs that established this protocol, consulted after a run rather than applied during one.
+Reference for `gauntlet/SKILL.md`, which drives the review as a run-engine ritual (the passes are
+the workers named in `steps.json`). This document is provenance and tuning notes held from the pilot
+runs that established the protocol, consulted after a run rather than applied during one.
 
 ## Two independent failure axes
 
@@ -24,17 +25,18 @@ shaped to avoid:
 - **The premise attack and the divergence probe are the highest-yield passes.** They are also the
   two a naive "just run the council on the spec" version omits. If the budget ever has to shrink,
   these are the last two to go, not the first.
-- **A clean fact pass proves one thing only.** See the section above. Do not let it soften the
-  adjudication of the other seven.
+- **A clean fact pass proves one thing only.** See the section above. Do not let it soften the judge
+  step's weighing of the other seven reviewers' findings.
 - **Convergence beats confidence.** A finding two blind passes reached independently outranks a
   finding one pass asserted forcefully.
-- **The adjudicator is a reviewer, not a router.** Consolidation, spot-verification, and the single
-  recommendation built out of them are the job. Thirty findings forwarded verbatim is a failed
-  adjudication.
-- **The compound-criterion Critical bar (step 4, item 5) has no standing gate.** CI runs `ruff` and
-  `pytest`, which say nothing about whether this bar, or the consistency-auditor check it depends
-  on, still detects a compound criterion. The consistency-auditor check is measured: the
-  `consistency-auditor-*` eval cases dispatch the auditor on a compound and an inseparable
-  criterion, and the push gate runs them on an edit to `agents/consistency-auditor.md`. This bar is
-  not: rating the finding Critical at adjudication needs a full gauntlet run, which no runner case
-  makes, so an edit to it is unmeasured. `tools/craft/MANUAL-EVAL.md` holds the logged results.
+- **The judge step is a reviewer, not a router.** It groups the reviewers' findings into design
+  changes, each with its reasoning, and the direction stop shows the operator those design changes.
+  Thirty findings forwarded verbatim as thirty design changes is a failed judgement.
+- **The consistency reviewer rates a compound criterion itself.** The `consistency` step hands the
+  reviewer `agents/consistency-auditor.md` and `steps/review.md`; the reviewer rates each finding
+  Critical, Important or Minor as that lens and procedure say, and the `judge` step turns the
+  findings into design changes without re-rating them. The `consistency-auditor-*` eval cases run
+  the lens on a compound and an inseparable criterion; the push gate runs them on an edit to
+  `agents/consistency-auditor.md`. An edit to `skills/gauntlet/SKILL.md` is measured by the session
+  case that checks the stop is shown unchanged and a question is sent as a one-off.
+  `tools/craft/MANUAL-EVAL.md` holds the logged results.

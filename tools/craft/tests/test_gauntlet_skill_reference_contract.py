@@ -33,6 +33,8 @@ relevant") would leave every assertion below green.
 
 from __future__ import annotations
 
+import functools
+import os
 import re
 import subprocess
 import sys
@@ -124,15 +126,30 @@ def gate(*paths: Path) -> subprocess.CompletedProcess:
     )
 
 
-@pytest.mark.parametrize("name", sorted(gauntlet_local_targets(_skill_text())))
+def _pointers() -> list[tuple[str, str]]:
+    """(document, gauntlet-local pointer) for `SKILL.md` and for every reference document beside it."""
+    documents = [SKILL_MD, *reference_documents()]
+    return sorted(
+        (doc.name, name)
+        for doc in documents
+        for name in gauntlet_local_targets(doc.read_text(encoding="utf-8"))
+    )
+
+
+@pytest.mark.parametrize("document,name", _pointers(), ids=lambda v: v)
 # inert-gate: allow pointer integrity; a target that is not there cannot be loaded
-def test_every_gauntlet_local_pointer_resolves(name):
+def test_every_gauntlet_local_pointer_resolves(document, name):
     """A count of pointers is not evidence the pointee is there — assert the
     target's existence directly rather than relying on another gate.
     """
     assert (GAUNTLET / name).is_file(), (
-        f"SKILL.md names {name!r} but {GAUNTLET / name} does not exist"
+        f"{document} names {name!r} but {GAUNTLET / name} does not exist"
     )
+
+
+def test_skill_md_stays_within_the_line_bar():
+    lines = len(_skill_text().splitlines())
+    assert lines <= LINE_LIMIT, f"SKILL.md is {lines} lines; the guidance is {LINE_LIMIT}"
 
 
 @pytest.mark.parametrize(
@@ -145,3 +162,149 @@ def test_toc_gate_is_clean_for_long_reference_documents(path):
     assert result.returncode == 0, (
         f"{path.name}'s contents block no longer matches its headings:\n{result.stderr}"
     )
+
+
+# -- the session loop the skill documents, against the real engine -------------------------------------------------
+
+import json  # noqa: E402
+
+from test_gauntlet_prepare import draft  # noqa: E402
+from test_gauntlet_steps import STEP_FILE, gauntlet_world, lore, walk  # noqa: E402,F401
+from test_run_engine import AGENTS, _printed_action_kinds, run_engine  # noqa: E402
+from test_run_dir import env_for  # noqa: E402,F401
+
+SCRIPTS = REPO_ROOT / "plugins" / "craft" / "scripts"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+import steps  # noqa: E402
+
+_FENCED = re.compile(r"```[a-z]*\n(.*?)```", re.DOTALL)
+_ENGINE_CALL = re.compile(r"run_engine\.py (\w+)([^\n]*)")
+_FLAG_VALUE = re.compile(r"(--[a-z][a-z-]*) (<[^>]*>|\S+)")
+
+
+def documented_engine_flags(subcommand: str, needle: str = "") -> list[tuple[str, str]]:
+    """The (flag, value) pairs of the `run_engine.py <subcommand>` call the skill spells out in a fenced block
+    (the first whose text holds `needle`)."""
+    for block in _FENCED.findall(_skill_text()):
+        for sub, tail in _ENGINE_CALL.findall(block):
+            if sub == subcommand and needle in tail:
+                return _FLAG_VALUE.findall(tail)
+    raise AssertionError(f"SKILL.md shows no fenced `run_engine.py {subcommand}` call")
+
+
+def runnable(subcommand: str, needle: str = "", **values: str) -> list[str]:
+    """The documented call's arguments with every placeholder value replaced from `values` (keyed by flag name
+    without dashes), and the `--steps` pair left out (the test world adds its own)."""
+    argv: list[str] = []
+    for flag, value in documented_engine_flags(subcommand, needle):
+        if flag == "--steps":
+            continue
+        if value.startswith("<"):
+            value = values[flag.removeprefix("--")]
+        argv += [flag, value]
+    return argv
+
+
+# inert-gate: allow code-vs-document consistency check
+def test_the_gauntlet_skill_names_every_action_kind_the_engine_emits_and_every_answer_kind_its_asks_accept():
+    doc = steps.load_steps(STEP_FILE, agents_dir=AGENTS, harness_names=[])
+    answer_kinds = {k for s in doc["steps"].values() if s["kind"] == "ask" for k in run_engine.answer_kinds(s)}
+    wanted = _printed_action_kinds() | answer_kinds
+
+    assert wanted >= {"worker", "workers", "ask", "park", "end", "adopt", "approve", "redirect", "reply", "stop"}
+    missing = sorted(kind for kind in wanted if f"`{kind}`" not in _skill_text())
+    assert not missing, f"gauntlet/SKILL.md never names {missing}"
+
+
+def test_a_question_at_a_stop_is_a_one_off_and_the_same_stop_is_shown_again(gauntlet_world, lore, tmp_path):  # noqa: F811
+    world = gauntlet_world
+    draft(lore)
+    stop, _ = walk(world, at_ask="direction")
+    shown = Path(stop["message_file"]).read_text(encoding="utf-8")
+    brief = tmp_path / "question.md"
+    brief.write_text("What does the first design change mean for AC2?\n", encoding="utf-8")
+
+    started = world.engine("oneoff", *runnable("oneoff", file=str(brief)), steps=False)
+    assert started.code == 0, started.err
+    assert (started.json["action"], started.json["agent"]) == ("worker", "oneoff-worker")
+    assert Path(started.json["inputs"]["brief"]).read_text(encoding="utf-8") == brief.read_text(encoding="utf-8")
+
+    finished = world.engine("returned", *runnable("returned", "--branch oneoff", **{"worker-id": "w9"}))
+    assert finished.code == 0, finished.err
+
+    again = world.next().json
+    assert (again["action"], again["step"]) == ("ask", "direction")
+    assert Path(again["message_file"]).read_text(encoding="utf-8") == shown
+    assert json.loads(json.dumps(again["answer_kinds"])) == stop["answer_kinds"]
+
+
+def test_resume_hands_a_gauntlet_run_to_the_skill_whose_loop_runs_the_engine(gauntlet_world, lore):  # noqa: F811
+    world = gauntlet_world
+    draft(lore)
+    walk(world, at_ask="direction")
+
+    resumed = world.engine("resume", steps=False)
+
+    assert resumed.code == 0, resumed.err
+    skill = Path(resumed.json["steps_file"]).parent / "SKILL.md"
+    assert skill == SKILL_MD
+    assert "next" in {sub for block in _FENCED.findall(_skill_text()) for sub, _ in _ENGINE_CALL.findall(block)}
+
+
+# -- every case the eval inventory lists still stages and measures what exists ---------------------------------------
+
+PLUGIN_ROOT = REPO_ROOT / "plugins" / "craft"
+EVALS_DIR = PLUGIN_ROOT / "evals"
+EVAL_GATE = EVALS_DIR / "eval-gate.json"
+_PORTAGE = REPO_ROOT.parent / "portage" / "plugins" / "portage"
+if str(_PORTAGE) not in sys.path:
+    sys.path.insert(0, str(_PORTAGE))
+
+from portage.eval_gate.mapping import load_mapping  # noqa: E402
+
+
+LISTED = sorted(json.loads(EVAL_GATE.read_text(encoding="utf-8"))["cases"])
+
+
+@functools.cache
+def _mapping():
+    """The inventory as the loader the eval gate itself uses reads it; that loader checks each measured file and each
+    case.yaml on disk, and raises for a case it cannot. Read once per process: it is the same file for every case."""
+    return load_mapping(
+        EVAL_GATE.read_text(encoding="utf-8"), str(EVAL_GATE), plugin_root=PLUGIN_ROOT, evals_dir=EVALS_DIR
+    )
+
+
+def listed_case(name: str):
+    return _mapping().cases[name]
+
+
+def _agent_files(case) -> list[str]:
+    named = [*case.measures, *([case.entry] if case.entry else []), *case.branches]
+    return sorted({p for p in named if re.fullmatch(r"agents/[^/]+\.md", p)})
+
+
+@pytest.mark.parametrize("name", LISTED)
+def test_a_listed_eval_case_stages_cleanly_and_every_agent_it_names_resolves_through_the_agent_loader(name, tmp_path):
+    case = listed_case(name)
+    case_yaml = (EVALS_DIR / name / "case.yaml").read_text(encoding="utf-8")
+    scaffold = re.search(r"^\s*scaffold_script:\s*(\S+)\s*$", case_yaml, re.MULTILINE)
+    if scaffold:
+        home = tmp_path / "home"
+        (home / "work").mkdir(parents=True)
+        gitconfig = tmp_path / "gitconfig"
+        gitconfig.write_text("[user]\n\tname = T\n\temail = t@example.com\n", encoding="utf-8")
+        staged = subprocess.run(
+            ["bash", str(EVALS_DIR / name / scaffold.group(1))], cwd=home / "work", capture_output=True, text=True,
+            env={"PATH": os.environ["PATH"], "HOME": str(home), "GIT_CONFIG_GLOBAL": str(gitconfig),
+                 "LORE_PUBLISH_DISABLE": "1"},
+        )
+        assert staged.returncode == 0, f"{name} cannot stage its fixture: {staged.stderr[-400:]}"
+        # A publish worker outlives the scaffold and writes into the staged home after pytest has deleted it; a later
+        # test that reuses the directory name then finds lore's state directory non-empty.
+        publish = home / ".local" / "state" / "lore" / "publish"
+        workers = sorted(p.name for p in publish.glob("*") if p.suffix in (".json", ".log"))
+        assert not workers, f"{name} left a lore publish worker running against its staged home: {workers}"
+    for agent in _agent_files(case):
+        assert steps.agent_tools(PLUGIN_ROOT / agent), f"{name} names {agent}, which holds no tool"

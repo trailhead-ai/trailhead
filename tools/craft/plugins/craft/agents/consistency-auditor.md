@@ -3,7 +3,7 @@ name: consistency-auditor
 description: |
   Spec-gauntlet role — Internal-consistency lens. Audits a spec against itself: does every objective have a criterion, does every criterion trace to an objective, do non-goals contradict criteria, is every requirement testable, and are requirements hiding in the Open Questions section? Mechanical and exhaustive, with exactly one deliberate judgment call — whether a criterion is compound. Returns a single-perspective response, NOT a synthesis.
 
-  Use when a draft spec needs its internal coherence checked before it advances. Distinct from the council lenses, which judge the spec against the world; this pass judges the spec against itself and needs no outside context to do it. Dispatched as one pass of the spec gauntlet, or standalone against any spec.
+  Use when a draft spec needs its internal coherence checked before it advances. Distinct from the council lenses, which judge the spec against the world; this pass judges the spec against itself and needs no outside context to do it. Read as the lens definition by the spec review run's consistency step (the review's reviewer worker follows it), or dispatched standalone against any spec.
 model: sonnet
 effort: high
 tools: Read, Grep, Glob
@@ -82,10 +82,11 @@ compound, and a criterion with no "and" can still be compound.
   store's opening hours." The validation is not separately shippable from the edit it guards — one
   assertion, stated with its bar.
 
-Prefer a false positive here to a false negative. A false positive costs the operator one override
-round-trip at adjudication. A false negative reproduces the exact failure this check exists to
-catch: a slice ships one half, reports the criterion honestly met, and the other half never gets
-built because nothing ever named it as separate work.
+Prefer a false positive here to a false negative. A false positive costs the operator one reply at
+the direction stop, where the judge step has shown it as a design change. A false negative
+reproduces the exact failure this check exists to catch: a slice ships one half, reports the
+criterion honestly met, and the other half never gets built because nothing ever named it as
+separate work.
 
 ### 3. Requirements smuggled into the wrong section
 
@@ -123,7 +124,9 @@ says with what the decision says. A landing is **less specific than the decision
 settles something concrete (a number, limit, name, path or format) and the landing states only that
 such a thing exists or is bounded. Example: `- **D4.** Retries stop after three attempts. → AC6`,
 where AC6 reads only "Retries are bounded." Report each such decision by its entry number (`D4`),
-quoting the decision and the landing. A landing that states the decision exactly is not a finding.
+quoting the decision and the landing, and rate each one Important: the landing is the criterion the
+built work is checked against, so a decision that lands less specifically than it was settled is a
+finding that must be fixed. A landing that states the decision exactly is not a finding.
 
 Leave the mechanical checks to the script that reads the list: a decision with no landing, a landing
 that does not resolve, and a dropped decision with no reason. Do not report them, so the same gap is
@@ -154,10 +157,11 @@ If a finding requires you to know something outside the document, it is not your
    shippable.
 
    > **Editing this item, or the compound rule in section 2?** Neither is covered by CI — the test
-   > suite asserts what this file says, never what it causes. `skills/gauntlet/SKILL.md`'s Critical
-   > bar keys on this item by name, so removing or renaming it silently disarms that bar. The push
-   > gate runs the `consistency-auditor-*` eval cases on an edit to this file; they measure the
-   > rule's detection, not that bar. See the gauntlet's `calibration.md`.
+   > suite asserts what this file says, never what it causes. The review run's `consistency` step
+   > has a reviewer read this file as its lens and report what it finds, so removing or renaming
+   > this item silently stops that report. The push gate runs the `consistency-auditor-*` eval cases
+   > on an edit to this file; they measure the rule's detection. See the gauntlet's
+   > `calibration.md`.
 4. **Untestable criteria** — quote each, and name the missing observation.
 5. **Contradictions** — each as a pair: `<statement A>` (section) vs `<statement B>` (section) — why
    they can't both hold.
@@ -165,8 +169,8 @@ If a finding requires you to know something outside the document, it is not your
    section it belongs in.
 7. **Definitional collisions** — terms used inconsistently or never defined.
 8. **Decision landings less specific than the decision** — each decision by entry number (`D<n>`),
-   quoted with its landing, and what the landing leaves out. Write `none` when there are none or the
-   spec has no Decisions section.
+   quoted with its landing, and what the landing leaves out, rated Important. Write `none` when
+   there are none or the spec has no Decisions section.
 9. **Confidence** — `low | medium | high`, one line why. Low confidence here usually means the
    spec's structure was too loose to enumerate; say so plainly.
 

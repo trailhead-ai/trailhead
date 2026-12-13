@@ -1,0 +1,475 @@
+{
+  "ritual": "gauntlet",
+  "steps": [
+    {
+      "name": "prepare",
+      "kind": "script",
+      "script": "gauntlet_steps.py",
+      "outcomes": {
+        "prepared": "facts",
+        "refused": "refused"
+      }
+    },
+    {
+      "name": "facts",
+      "kind": "worker",
+      "agent": "spec-reviewer",
+      "procedure": [
+        "skills/gauntlet/steps/facts.md",
+        "skills/gauntlet/steps/review.md"
+      ],
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Write"
+      ],
+      "outcomes": {
+        "reviewed": "premise"
+      },
+      "success": [
+        "reviewed"
+      ],
+      "files": {
+        "reviewed": [
+          "findings.json"
+        ]
+      },
+      "file_checks": {
+        "findings.json": "gauntlet_findings"
+      },
+      "on_failure": "premise"
+    },
+    {
+      "name": "premise",
+      "kind": "worker",
+      "agent": "spec-reviewer",
+      "procedure": [
+        "agents/premise-attacker.md",
+        "skills/gauntlet/steps/review.md"
+      ],
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Write"
+      ],
+      "outcomes": {
+        "reviewed": "builder"
+      },
+      "success": [
+        "reviewed"
+      ],
+      "files": {
+        "reviewed": [
+          "findings.json"
+        ]
+      },
+      "file_checks": {
+        "findings.json": "gauntlet_findings"
+      },
+      "on_failure": "builder"
+    },
+    {
+      "name": "builder",
+      "kind": "worker",
+      "agent": "council-builder",
+      "procedure": [
+        "agents/builder.md",
+        "skills/_shared/council.md",
+        "skills/gauntlet/steps/review.md"
+      ],
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Write"
+      ],
+      "outcomes": {
+        "reviewed": "breaker"
+      },
+      "success": [
+        "reviewed"
+      ],
+      "files": {
+        "reviewed": [
+          "findings.json"
+        ]
+      },
+      "file_checks": {
+        "findings.json": "gauntlet_findings"
+      },
+      "on_failure": "breaker"
+    },
+    {
+      "name": "breaker",
+      "kind": "worker",
+      "agent": "council-breaker",
+      "procedure": [
+        "agents/breaker.md",
+        "skills/_shared/council.md",
+        "skills/gauntlet/steps/review.md"
+      ],
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Write"
+      ],
+      "outcomes": {
+        "reviewed": "attacker"
+      },
+      "success": [
+        "reviewed"
+      ],
+      "files": {
+        "reviewed": [
+          "findings.json"
+        ]
+      },
+      "file_checks": {
+        "findings.json": "gauntlet_findings"
+      },
+      "on_failure": "attacker"
+    },
+    {
+      "name": "attacker",
+      "kind": "worker",
+      "agent": "council-attacker",
+      "procedure": [
+        "agents/attacker.md",
+        "skills/_shared/council.md",
+        "skills/gauntlet/steps/review.md"
+      ],
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Write"
+      ],
+      "outcomes": {
+        "reviewed": "advocate"
+      },
+      "success": [
+        "reviewed"
+      ],
+      "files": {
+        "reviewed": [
+          "findings.json"
+        ]
+      },
+      "file_checks": {
+        "findings.json": "gauntlet_findings"
+      },
+      "on_failure": "advocate"
+    },
+    {
+      "name": "advocate",
+      "kind": "worker",
+      "agent": "council-advocate",
+      "procedure": [
+        "agents/advocate.md",
+        "skills/_shared/council.md",
+        "skills/gauntlet/steps/review.md"
+      ],
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Write"
+      ],
+      "outcomes": {
+        "reviewed": "consistency"
+      },
+      "success": [
+        "reviewed"
+      ],
+      "files": {
+        "reviewed": [
+          "findings.json"
+        ]
+      },
+      "file_checks": {
+        "findings.json": "gauntlet_findings"
+      },
+      "on_failure": "consistency"
+    },
+    {
+      "name": "consistency",
+      "kind": "worker",
+      "agent": "spec-reviewer",
+      "procedure": [
+        "agents/consistency-auditor.md",
+        "skills/gauntlet/steps/review.md"
+      ],
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Write"
+      ],
+      "outcomes": {
+        "reviewed": "divergence"
+      },
+      "success": [
+        "reviewed"
+      ],
+      "files": {
+        "reviewed": [
+          "findings.json"
+        ]
+      },
+      "file_checks": {
+        "findings.json": "gauntlet_findings"
+      },
+      "on_failure": "divergence"
+    },
+    {
+      "name": "divergence",
+      "kind": "worker",
+      "agent": "spec-reviewer",
+      "procedure": [
+        "agents/divergence-prober.md",
+        "skills/gauntlet/steps/review.md"
+      ],
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Write"
+      ],
+      "outcomes": {
+        "reviewed": "collect"
+      },
+      "success": [
+        "reviewed"
+      ],
+      "files": {
+        "reviewed": [
+          "findings.json"
+        ]
+      },
+      "file_checks": {
+        "findings.json": "gauntlet_findings"
+      },
+      "on_failure": "collect"
+    },
+    {
+      "name": "collect",
+      "kind": "script",
+      "script": "gauntlet_steps.py",
+      "outcomes": {
+        "collected": "judge",
+        "refused": "refused"
+      }
+    },
+    {
+      "name": "judge",
+      "kind": "worker",
+      "agent": "spec-judge",
+      "procedure": [
+        "skills/gauntlet/steps/judge.md"
+      ],
+      "tools": [
+        "Read",
+        "Write"
+      ],
+      "outcomes": {
+        "judged": "number"
+      },
+      "success": [
+        "judged"
+      ],
+      "files": {
+        "judged": [
+          "judgement.json"
+        ]
+      },
+      "file_checks": {
+        "judgement.json": "gauntlet_judge"
+      }
+    },
+    {
+      "name": "number",
+      "kind": "script",
+      "script": "gauntlet_steps.py",
+      "outcomes": {
+        "numbered": "direction",
+        "refused": "refused"
+      }
+    },
+    {
+      "name": "direction",
+      "kind": "ask",
+      "render": "gauntlet_render.py",
+      "outcomes": {
+        "approve": "go",
+        "redirect": "rerun",
+        "reply": "read"
+      }
+    },
+    {
+      "name": "read",
+      "kind": "worker",
+      "agent": "spec-answer-reader",
+      "procedure": [
+        "skills/gauntlet/steps/answer.md"
+      ],
+      "tools": [
+        "Read",
+        "Write"
+      ],
+      "outcomes": {
+        "read": "settle"
+      },
+      "success": [
+        "read"
+      ],
+      "files": {
+        "read": [
+          "reading.json"
+        ]
+      },
+      "file_checks": {
+        "reading.json": "gauntlet_answer"
+      }
+    },
+    {
+      "name": "settle",
+      "kind": "script",
+      "script": "gauntlet_steps.py",
+      "outcomes": {
+        "direction": "direction",
+        "confirm": "confirm"
+      }
+    },
+    {
+      "name": "confirm",
+      "kind": "ask",
+      "render": "gauntlet_render.py",
+      "outcomes": {
+        "approve": "write",
+        "reply": "read"
+      }
+    },
+    {
+      "name": "write",
+      "kind": "script",
+      "script": "gauntlet_steps.py",
+      "outcomes": {
+        "written": "fine-inputs",
+        "open": "confirm",
+        "stale": "confirm",
+        "refused": "confirm"
+      }
+    },
+    {
+      "name": "go",
+      "kind": "script",
+      "script": "gauntlet_steps.py",
+      "outcomes": {
+        "proceeded": "fine-inputs",
+        "refused": "direction"
+      }
+    },
+    {
+      "name": "fine-inputs",
+      "kind": "script",
+      "script": "gauntlet_steps.py",
+      "outcomes": {
+        "prepared": "fine",
+        "refused": "refused"
+      }
+    },
+    {
+      "name": "fine",
+      "kind": "worker",
+      "agent": "spec-fine-drafter",
+      "procedure": [
+        "skills/gauntlet/steps/fine.md"
+      ],
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Write"
+      ],
+      "outcomes": {
+        "drafted": "sift"
+      },
+      "success": [
+        "drafted"
+      ],
+      "files": {
+        "drafted": [
+          "fine-draft.json"
+        ]
+      },
+      "file_checks": {
+        "fine-draft.json": "gauntlet_fine"
+      }
+    },
+    {
+      "name": "sift",
+      "kind": "script",
+      "script": "gauntlet_steps.py",
+      "outcomes": {
+        "fine": "fine-stop",
+        "direction": "direction",
+        "refused": "refused"
+      }
+    },
+    {
+      "name": "fine-stop",
+      "kind": "ask",
+      "render": "gauntlet_render.py",
+      "outcomes": {
+        "approve": "accept",
+        "reply": "fine-reply"
+      }
+    },
+    {
+      "name": "fine-reply",
+      "kind": "script",
+      "script": "gauntlet_steps.py",
+      "outcomes": {
+        "approval": "accept",
+        "words": "fine-inputs"
+      }
+    },
+    {
+      "name": "accept",
+      "kind": "script",
+      "script": "gauntlet_steps.py",
+      "outcomes": {
+        "accepted": "end",
+        "refused": "fine-stop",
+        "stale": "fine-stop"
+      }
+    },
+    {
+      "name": "rerun",
+      "kind": "script",
+      "script": "gauntlet_steps.py",
+      "outcomes": {
+        "facts": "facts",
+        "premise": "premise",
+        "builder": "builder",
+        "breaker": "breaker",
+        "attacker": "attacker",
+        "advocate": "advocate",
+        "consistency": "consistency",
+        "divergence": "divergence",
+        "refused": "direction"
+      }
+    },
+    {
+      "name": "refused",
+      "kind": "end"
+    },
+    {
+      "name": "end",
+      "kind": "end"
+    }
+  ]
+}

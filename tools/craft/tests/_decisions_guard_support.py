@@ -135,6 +135,57 @@ TABLE: dict[str, Entry] = {
         "the spec reaches it as status, change history and entry numbers, "
         "and plan and apply go through spec_adapt, driven in the lore guard"
     ),
+    "gauntlet_prepare.py": _not(
+        "reads the whole spec body, Decisions section included, into the reviewers' inputs file on purpose and runs "
+        "decisions_gate over it, so a changed section is meant to change what it writes"
+    ),
+    "gauntlet_findings.py": _not(
+        "checks a reviewer worker's findings file and collects reports from the run directory's inputs file, "
+        "which gauntlet_prepare wrote and classed above; it reads no record"
+    ),
+    "gauntlet_classes.py": _not(
+        "renders class qualifiers from proposal fields and edits one criterion's bullet of a body it is "
+        "handed; reads no "
+        "record and writes no Decisions text"
+    ),
+    "gauntlet_fine.py": _not(
+        "reads the whole spec body it is handed, Decisions section included, on purpose: it sends an edit in that "
+        "section back to the direction stop instead of passing it; it reads no record"
+    ),
+    "gauntlet_judge.py": _not(
+        "checks the judge worker's judgement file against the run directory's judge inputs, which gauntlet_findings "
+        "wrote from gauntlet_prepare's inputs and classed above, and numbers its design changes; it reads no record"
+    ),
+    "gauntlet_answer.py": _not(
+        "checks the answer reader's reading against the operator's words and the run directory's design changes and "
+        "stores settlements; it reads no record and no spec body"
+    ),
+    "gauntlet_render.py": _not(
+        "renders the direction stop from the run directory's design changes, and the confirm stop through "
+        "gauntlet_writeplan, which reads the whole spec body, Decisions section included, on purpose so the exact "
+        "text to be written is shown; the confirm stop is meant to change when that section changes"
+    ),
+    "gauntlet_writeplan.py": _not(
+        "builds the confirm stop's message and the spec body a write will carry from the whole spec body, Decisions "
+        "section included, on purpose: it parses the decisions list to repoint and extend it, so a changed section "
+        "is meant to change what it builds"
+    ),
+    "gauntlet_accept.py": _not(
+        "writes the fine pass edits, class qualifiers, set-asides, approvals and the ready flip through gauntlet_fine, "
+        "gauntlet_classes, set_aside, human_only and ready_flip, and the repoint of gauntlet_writeplan, which read the "
+        "whole spec body, Decisions section included, on purpose and are classed above; it reads no record of its own"
+    ),
+    "gauntlet_ledger.py": _not(
+        "records the spec writes a run began and finished as hashes of the bodies and revisions it is handed, and "
+        "decides from a body it is handed whether one landed; it reads no record"
+    ),
+    "gauntlet_settle.py": _not(
+        "writes the confirmed edits and decisions through gauntlet_writeplan, which reads the whole spec body, "
+        "Decisions section included, on purpose and is classed above; a changed section is meant to change the write"
+    ),
+    "gauntlet_steps.py": _not(
+        "runs the gauntlet step file's script steps; the spec reaches it through gauntlet_prepare, classed above"
+    ),
     "handed_out.py": _not("reads and writes the handed-out label of a slice parent; reads no spec body"),
     "readapt_check.py": _not("checks a readapt worker's plan.json against the plan it was given; reads no spec body"),
     "plan_recommend.py": _not("reads the plan view and plan-inputs.json, never a spec body, and checks a worker's file"

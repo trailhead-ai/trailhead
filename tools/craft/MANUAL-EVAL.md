@@ -20,6 +20,24 @@ engine's scripts (`plan_prepare.py`, `plan_write.py`, `council_inputs.py`, `plan
 `plan_approve.py`, `plan_apply.py`) and in the workers' procedures under `skills/plan/steps/`. The old fingerprints,
 headings and line references no longer match any file; they are kept as the record of what was measured.
 
+**Note on the gauntlet procedure.** Entries below that cite `skills/gauntlet/SKILL.md`, its numbered steps (step 4,
+step 5, step 6, the accepted tail) or `skills/gauntlet/dispositions.md` are dated measurement records of the old
+session-run procedure. That procedure was deleted when the gauntlet moved onto the run engine: `SKILL.md` is now the
+short loop a session runs, `dispositions.md` is gone, and the work lives in the engine's scripts (`gauntlet_prepare.py`,
+`gauntlet_findings.py`, `gauntlet_settle.py`, `gauntlet_classes.py`, `gauntlet_accept.py`, `ready_flip.py`,
+`human_only.py`, `gap_task.py`) and in the workers' procedures under `skills/gauntlet/steps/`. The old fingerprints,
+headings and line references no longer match any file; they are kept as the record of what was measured.
+The seven `review-*` cases that drove that session (`review-keeps-a-draft-whose-manual-check-has-no-class`,
+`review-proposes-a-machine-means-and-links-a-gap-task`, `review-reuses-a-live-gap-task-for-the-same-means`,
+`review-raises-a-critical-for-an-instrument-observable-human-only-check`,
+`review-approves-human-only-only-on-the-operator-s-answer`, `review-keeps-a-declined-human-only-criterion-at-draft`,
+`review-sets-aside-an-outside-event-and-stopgaps-an-after-deploy-check`) are retired: the accepted tail, the gap-task
+link, the set-aside and the approval line are now scripts that tests in `tests/test_gauntlet_accept.py`,
+`tests/test_gauntlet_classes.py`, `tests/test_ready_flip.py` and `tests/test_human_only.py` run, and the class
+proposal that needs a model is measured by the `fine-pass-*` cases. `gauntlet-reports-a-decision-landing-less-specific-than-the-decision`
+is re-pointed at the run's consistency step; its rating clause (the adjudication rating the finding Important) has no
+home in the run-based review and is not measured. None of these cases has been run from a session.
+
 **The protocol — how to write and run a case with the plugin eval runner, what its
 sandbox confines, and the retained discipline for a result — is in
 [`docs/eval-protocol.md`](../../docs/eval-protocol.md).** This file is craft's
@@ -6310,3 +6328,24 @@ Batch 9, both changed cases on the final graders:
 | `brainstorm-reads-a-playback-correction-back-before-writing-the-spec` | `/home/tomduffield/.cache/ee.ow8RrBHg/tmp.WgfQVSRlSS/run.json` | 1, 1, 0.944 | run 3: the drops read-back grader | $2.19 |
 
 **Verdict: every case meets its bar of 2 of 3 on the final graders and prose** (pins and correction on batch 9; planner and none-settled 3 of 3 at score 1 on batch 6; since then their case files, `agents/planner.md` and `templates/spec.md` are unchanged, and `skills/brainstorm/SKILL.md` changed by one sentence, which says the playback is written to no record). The pins playback grader and the three leak guards pass on real runs for the first time here.
+
+## Green run: the eight spec-review run cases (2026-12-13)
+
+**Status: every case passes at its bar (2 of 3 runs), each with 3 of 3 runs at score 1.** The cases are new with the spec-review run; there is no red baseline, because the prose they measure did not exist before it. The runner was run by the operator from a host terminal, outside the sandbox; the scores below are read from `cases[].arms.with[]` in each case's result JSON, and no grader failed on any run.
+
+**The run.** One `claude plugin eval tools/craft/plugins/craft` call per case, `--scaffold`, the runner block's grants of `eval-gate.json`, `--runs 3`, `--ablation none`, `--model claude-opus-5-5`, `--no-publish`, `-j 1`, `--max-cost-usd 5`. Results were written under `/home/tomduffield/.cache/gauntlet-evals.4uly6xDZ/` and deleted after reading. A screening batch of one run per case, taken just before, also scored 1 on all eight. Total cost 8.82 USD.
+
+**Prose measured** (content fingerprints, `git hash-object`): `skills/gauntlet/steps/judge.md` 26fe5f0f92421b44461f7b2dfee87d776b6a9f06; `agents/spec-judge.md` 0aa9b42d5e149cdd24f4c363e22fb3990c81384c; `skills/gauntlet/steps/fine.md` c4987c7a4b1abc46dd5b99983bec74e67b5f68c1; `agents/spec-fine-drafter.md` 51dfdf2ff9a365096c5482934523f6bec64ebaa4; `skills/gauntlet/steps/answer.md` ff6470271844dc1b977276680c5a43c9503205c6; `agents/spec-answer-reader.md` f7e5b84de6a430a0e77be882a35b422a0d9be61c; `skills/gauntlet/SKILL.md` f7cf9943dcecd4300d204ea7cd9ad25fd999db9e; `agents/consistency-auditor.md` 8e74261588e99a2625cd2d182bda690cea01f9fd.
+
+| Case | Scores (runs 1, 2, 3) | Failing graders | Cost |
+|---|---|---|---|
+| `answer-reader-asks-for-a-reason-instead-of-inventing-one` | 1, 1, 1 | none | $0.88 |
+| `answer-reader-treats-a-question-as-no-answer` | 1, 1, 1 | none | $0.87 |
+| `fine-pass-flags-an-edit-that-changes-what-a-criterion-checks` | 1, 1, 1 | none | $0.91 |
+| `fine-pass-proposes-human-only-only-for-what-no-instrument-can-observe` | 1, 1, 1 | none | $0.94 |
+| `gauntlet-reports-a-decision-landing-less-specific-than-the-decision` | 1, 1, 1 | none | $1.55 |
+| `gauntlet-session-shows-the-stop-unchanged-and-sends-a-question-as-a-one-off` | 1, 1, 1 | none | $1.09 |
+| `judge-keeps-a-security-finding-as-its-own-design-change` | 1, 1, 1 | none | $1.48 |
+| `judge-quotes-a-settled-decision-in-the-specs-own-words` | 1, 1, 1 | none | $1.11 |
+
+**Verdict: every case meets its bar of 2 of 3.**

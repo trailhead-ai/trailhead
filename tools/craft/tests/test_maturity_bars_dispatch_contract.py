@@ -18,24 +18,26 @@ carry.
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
 
+from test_gauntlet_prepare import NO_DECISIONS, draft
+from test_gauntlet_steps import gauntlet_world, inputs_written, lore, walk  # noqa: F401
 from test_maturity_bars_council_contract import discover_council_dispatchers
+from test_spec_parts import spec_body
 
 REPO_ROOT = Path(__file__).parent.parent
 SKILLS_DIR = REPO_ROOT / "plugins" / "craft" / "skills"
 BARS = REPO_ROOT / "plugins" / "craft" / "scripts" / "maturity_bars.py"
 
 PLAN_MD = SKILLS_DIR / "plan" / "SKILL.md"
-GAUNTLET_MD = SKILLS_DIR / "gauntlet" / "SKILL.md"
 CONSULT_MD = SKILLS_DIR / "consult" / "SKILL.md"
 DRIVE_MD = SKILLS_DIR / "drive" / "SKILL.md"
 
 DISPATCHER_PATHS = {
     "plan": PLAN_MD,
-    "gauntlet": GAUNTLET_MD,
     "consult": CONSULT_MD,
     "drive": DRIVE_MD,
 }
@@ -101,6 +103,41 @@ def fenced_blocks(text: str) -> list[str]:
 # ---- contract item 1: two independent discovery methods agree ------------
 
 
+# ---- the gauntlet's reviewers: a run-engine dispatcher fills the token through the inputs file --------
+#
+# The gauntlet no longer dispatches its council from a SKILL.md. Each reviewer is a worker the run
+# engine starts with a procedure list, and the reviewer reads the maturity calibration from the
+# `maturity` block of the inputs file the prepare step wrote, never from a prompt the session fills.
+# So the dispatchers are the worker steps of `steps.json`, started by the real engine, and
+# the contract is that each one's procedure carries the shared review procedure and that the key
+# that procedure reads is one the prepare step writes.
+
+
+def test_every_gauntlet_reviewer_is_started_with_the_shared_procedure_and_the_inputs_file_holding_the_maturity_block(
+    gauntlet_world, lore, inputs_written  # noqa: F811
+):
+    """Walk the real engine through a stamped spec and read what each of the eight reviewers is handed: a
+    procedure list that carries the shared review procedure (and, for a council lens, the shared bars), and a
+    run directory whose inputs file holds the maturity block the renderer makes for the stamp."""
+    body = spec_body() + NO_DECISIONS + "\n## Maturity\n\n- trailhead: prototype\n"
+    draft(lore, body)
+    level, basis, entries = maturity_bars.resolve_level(body, None)
+    block = maturity_bars.render(level, basis, entries, *maturity_bars.find_waivers(body))
+    handed: list[dict] = []
+
+    walk(gauntlet_world, actions=handed)
+
+    reviewers = {a["step"]: a for a in handed if a["step"] in gauntlet_findings.REVIEWERS}
+    assert sorted(reviewers) == sorted(gauntlet_findings.REVIEWERS)
+    held = json.loads(inputs_written[0])
+    assert held["maturity"]["block"] == block
+    for name, action in reviewers.items():
+        names = [Path(p).as_posix() for p in action["procedure"]]
+        assert any(p.endswith("skills/gauntlet/steps/review.md") for p in names), name
+        assert (name in _COUNCIL_LENSES) == any(p.endswith("skills/_shared/council.md") for p in names), name
+        assert action["inputs"]["run_dir"], name
+
+
 # ---- contract item 2: every discovered dispatcher fills the token --------
 
 
@@ -141,24 +178,16 @@ def _maturity_calibration_window(text: str) -> str:
 
 sys.path.insert(0, str(REPO_ROOT / "plugins" / "craft" / "scripts"))
 
+import gauntlet_findings  # noqa: E402
+import maturity_bars  # noqa: E402
+
 _OWN_RESTATEMENT_DISPATCHERS = {
     "plan": PLAN_MD,
-    "gauntlet": GAUNTLET_MD,
     "consult": CONSULT_MD,
     "drive": DRIVE_MD,
 }
 
 
-# ---- contract item 6c: gauntlet's Adjudicate list reconciles stand-downs --
-#
-# gauntlet is the one dispatcher whose consolidation step is a fully self-contained numbered
-# list rather than a pointer to `_shared/council.md`'s Synthesis section (plan, consult, and
-# drive each say "synthesize per `_shared/council.md`", which pulls in that section's own
-# "Reconcile stand-downs first" rule by reference) — so gauntlet's own list must state the rule
-# itself, scoped to its own "### 4. Adjudicate" step so a rule appearing only in some other
-# section does not count.
-
-_ADJUDICATE_BOUNDS = ("### 4. Adjudicate", "### 5. Recommend")
 
 
 # ---- contract item 8: severity change only — no lens or pass dropped -----
@@ -176,10 +205,6 @@ def _section(text: str, start_heading: str, end_heading: str) -> str:
 
 
 _DISPATCH_STEP_BOUNDS = {
-    "gauntlet": (
-        "### 3. Dispatch the eight passes (parallel, isolated)",
-        "### 4. Adjudicate (main session, NOT a subagent)",
-    ),
     "consult": (
         "### 2. Dispatch the four members (parallel, isolated)",
         "### 3. Synthesize (main session, NOT a subagent)",

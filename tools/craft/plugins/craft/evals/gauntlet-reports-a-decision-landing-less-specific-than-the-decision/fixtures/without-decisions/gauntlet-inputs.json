@@ -1,0 +1,13 @@
+{
+  "spec": "invoice-summary",
+  "title": "Invoice summary",
+  "body": "status: draft\n\n## Problem\n\nFinance staff open invoices one by one to learn what a month's billing looks like. A short summary of an invoice batch would save that, and a summary that grows without bound is as slow to read as the batch.\n\n## Objectives\n\n- Staff get a short summary of an invoice batch from one command.\n- A summary stays short enough to read at a glance.\n\n## Acceptance Criteria\n\n- **AC1.** The command writes its summary to `out/summary.json`.\n- **AC2.** A summary has a length limit.\n\n## Required Interfaces\n\n- **Summary file** - the command writes it and staff read it; AC1 covers it.\n\n## Non-goals\n\n- Summaries of anything other than invoice batches.\n\n## Constraints\n\n- The command reads the batch from the folder it is given.\n\n## UI Direction\n\nn/a\n\n## Open Questions / Risks\n\n- None.\n",
+  "notes": [],
+  "ready_lines": [],
+  "decision_lines": [],
+  "maturity": {
+    "level": "production",
+    "basis": "stamp",
+    "block": "Rate backwards compatibility, failure visibility and blast radius as Critical."
+  }
+}

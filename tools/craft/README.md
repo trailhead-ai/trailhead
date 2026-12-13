@@ -23,7 +23,7 @@ named below, by name; the default installs them all.)
 | Execute | TDD subagent-driven implementation, task by task, gated per-task by a conformance check; once every task lands, a whole-change simplify → test-value (one shared full gate after both) → correctness and conditional security (dispatched together, one fix batch, one full gate) pipeline runs before close |
 | Review | Whole-change/PR adversarial review, dispatched standalone before merge or as execute's correctness phase |
 | Council | Four-lens review panel (builder / reliability / security / advocate) |
-| Spec gauntlet | Adversarial spec review passes (premise, consistency, divergence) dispatched alongside the council quartet |
+| Spec gauntlet | A spec review run: eight reviewers (facts, premise, the council quartet, consistency, divergence), a judge, an answer reader and a fine drafter, stopping at design changes in plain words |
 | Design | Design-doc authoring and structured spec artifacts |
 | Helpers | Cheap specialist subagents for docs, logs, research, tests, security |
 
@@ -60,8 +60,13 @@ standalone:
 - `craft:attacker` (threat model)
 - `craft:advocate` (UX/user perspective)
 
-**Spec gauntlet** — the adversarial spec-review passes dispatched by
-`/craft:gauntlet` alongside the council quartet:
+**Spec gauntlet** — the workers `/craft:gauntlet` starts on the run engine, alongside the council quartet:
+- `craft:spec-reviewer` (follows one lens for a reviewer step: facts, premise, consistency or divergence)
+- `craft:spec-judge` (weighs the reviews into design changes for the operator)
+- `craft:spec-answer-reader` (reads the operator's plain-words answer against the design changes)
+- `craft:spec-fine-drafter` (drafts the wording edits and criterion class proposals once the direction is settled)
+
+The reviewers read these as lens definitions, and each also runs standalone:
 - `craft:premise-attacker` (attacks the spec's framing and load-bearing assumptions)
 - `craft:consistency-auditor` (audits the spec against itself)
 - `craft:divergence-prober` (constructs two conformant implementations and reports where they diverge)
@@ -89,8 +94,13 @@ synthesize. The standalone form of the plan run's council step;
 membership is single-sourced from `skills/_shared/council.md`.
 
 **Spec gauntlet:** `/craft:gauntlet` — the adversarial review a draft spec
-goes through before it advances: fact verification, premise attack, the four
-council lenses, an internal-consistency audit, and a plan-divergence probe.
+goes through before it advances, run on the run engine: fact verification,
+premise attack, the four council lenses, an internal-consistency audit and a
+plan-divergence probe, then a judge's design changes that the operator settles
+by number in plain words, a design-level summary, and the flip to `ready`; hands
+off to `/craft:slice`. A session that ended mid-review is taken up with
+`/craft:resume`. A spec that already carries a finding-level `## Gauntlet`
+section from an earlier review needs no backfill: the section is kept as it is.
 
 **Slice:** `/craft:slice` — choose the next vertical slice from a `ready` spec:
 read the spec fresh, derive the remaining candidates against its `## Slices`

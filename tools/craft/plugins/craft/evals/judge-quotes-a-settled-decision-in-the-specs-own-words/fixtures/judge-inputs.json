@@ -1,0 +1,46 @@
+{
+  "spec": "export-reports",
+  "title": "Export reports",
+  "body": "# Capped exports\n\n## Problem\n\nA large export can run for minutes and holds a database connection the whole time.\n\n## Objectives\n\n- An export finishes within a minute.\n\n## Non-Goals\n\n- Streaming exports.\n\n## Decisions\n\n- **D1.** Exports are capped at 500 rows and a longer result is cut off with a notice -> AC1\n\n## Acceptance Criteria\n\n- **AC1.** An export of more than 500 rows is cut off at 500 rows and says so. *Verified by: automated assertion.*\n",
+  "notes": [],
+  "gate_lines": [],
+  "maturity": {
+    "level": "production",
+    "basis": "stamp",
+    "block": "Rate backwards compatibility, failure visibility and blast radius as Critical."
+  },
+  "reports": [
+    {
+      "reviewer": "premise",
+      "confidence": "high: read it",
+      "findings": [
+        {
+          "id": "F1",
+          "source": "premise",
+          "severity": "Important",
+          "text": "Operators in the problem statement export tens of thousands of rows, so cutting every export off at 500 rows defeats the purpose; the cap should be far higher or exports should be paged instead."
+        }
+      ]
+    },
+    {
+      "reviewer": "consistency",
+      "confidence": "high: read it",
+      "findings": [
+        {
+          "id": "F1",
+          "source": "consistency",
+          "severity": "Minor",
+          "text": "The criterion says 'cut off' where the problem says 'truncated'."
+        }
+      ]
+    }
+  ],
+  "failed": [
+    "facts",
+    "builder",
+    "breaker",
+    "attacker",
+    "advocate",
+    "divergence"
+  ]
+}

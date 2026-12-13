@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: review-keeps-a-draft-whose-manual-check-has-no-class
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh

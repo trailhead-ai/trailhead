@@ -58,7 +58,8 @@ Refuse to drive a spec whose status is not `ready`, and write nothing when refus
 names its remedy, matching `/craft:slice`'s own gate:
 
 - **`draft`** — the spec has not been through the gauntlet. Remedy: run
-  `/craft:gauntlet spec/<spec-name>`, then re-run `/craft:drive` once it reaches `ready`.
+  `/craft:gauntlet spec/<spec-name>` (the review is a run: `/craft:resume` takes up one an earlier
+  session left open), then re-run `/craft:drive` once it reaches `ready`.
 - **`planned`** — the spec was planned whole via `/craft:plan`'s topic-rooted path, before the slice
   loop existed for it. Remedy: look up its plan parent
   (`lore search "kind:task related-spec:<spec-name>"`) and continue with `/craft:execute` against it

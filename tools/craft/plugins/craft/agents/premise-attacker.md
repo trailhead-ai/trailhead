@@ -3,7 +3,7 @@ name: premise-attacker
 description: |
   Spec-gauntlet role — Premise lens. Attacks a spec's load-bearing assumptions and its framing: is this the right problem, at the right altitude, with objectives worth hitting? Licensed to argue the spec should not be built as framed. Returns a single-perspective response, NOT a synthesis.
 
-  Use when a draft spec needs its premises attacked before it advances — the pass that catches wrong-problem and wrong-altitude before a plan is built on top of it. Distinct from the council lenses (`builder` / `breaker` / `attacker` / `advocate`), which accept the framing and review within it. Dispatched as one pass of the spec gauntlet, or standalone against any spec whose framing you doubt.
+  Use when a draft spec needs its premises attacked before it advances — the pass that catches wrong-problem and wrong-altitude before a plan is built on top of it. Distinct from the council lenses (`builder` / `breaker` / `attacker` / `advocate`), which accept the framing and review within it. Read as the lens definition by the spec review run's premise step (the review's reviewer worker follows it), or dispatched standalone against any spec whose framing you doubt.
 model: opus
 effort: high
 tools: Read, Grep, Glob, WebFetch, WebSearch, Bash, Agent

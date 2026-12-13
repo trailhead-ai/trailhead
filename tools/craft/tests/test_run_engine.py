@@ -4251,7 +4251,7 @@ def test_a_run_held_by_another_host_is_refused_not_run_holder(world, tmp_path):
     assert "reason-code: not-run-holder" in world.capsys.readouterr().err
 
 
-@pytest.mark.parametrize("ritual", ["plan", "slice"])
+@pytest.mark.parametrize("ritual", ["plan", "slice", "gauntlet"])
 def test_the_steps_file_is_the_shipped_one_of_the_runs_ritual(world, ritual):
     _open_ritual(world, ritual, "aaaaaa")
 
@@ -6031,3 +6031,20 @@ def test_arguments_the_parser_rejects_are_still_refused_usage_not_treated_as_hel
     captured = capsys.readouterr()
     assert code == 2
     assert "reason-code: usage" in captured.err
+
+
+GAUNTLET_STEPS = Path(__file__).parent.parent / "plugins" / "craft" / "skills" / "gauntlet" / "steps.json"
+GAUNTLET_CHAIN = ["facts", "premise", "builder", "breaker", "attacker", "advocate", "consistency", "divergence",
+                  "collect"]
+
+
+@pytest.mark.parametrize("failed, after", list(zip(GAUNTLET_CHAIN, GAUNTLET_CHAIN[1:])), ids=GAUNTLET_CHAIN[:-1])
+def test_a_shipped_gauntlet_reviewer_whose_retries_end_hands_the_run_to_the_next_step_instead_of_parking(failed, after):
+    sf = load(json.loads(GAUNTLET_STEPS.read_text()))
+    hist = Hist().opened().entered(failed, 1, "worker").started(failed, 1, 1, role=sf["steps"][failed]["agent"])
+    hist.verdict(failed, 1, 1, "failed", "report-missing").retried(failed, 1, 2)
+    hist.verdict(failed, 1, 2, "failed", "report-missing")
+
+    action = run_engine.next_action(hist.evs, sf)
+
+    assert action["action"] != "park" and action["step"] == after

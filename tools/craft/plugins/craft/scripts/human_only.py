@@ -114,6 +114,12 @@ def _approved_ids(reply: str) -> set[str]:
     return approved
 
 
+def only_approval_lines(reply: str) -> bool:
+    """Whether `reply` holds at least one approve line and nothing else but blank lines."""
+    lines = [ln for ln in reply.splitlines() if ln.strip()]
+    return bool(lines) and all(_APPROVE_LINE_RE.fullmatch(ln.strip().rstrip(_TRAILING)) for ln in lines)
+
+
 def _with_approvals(body: str, lines_by_id: dict[str, str]) -> str:
     lines, masked = markdown_section.split_body(body)
     located = markdown_section.section_range(lines, masked, criterion_gate.APPROVALS_HEADING, _DUPLICATE)
