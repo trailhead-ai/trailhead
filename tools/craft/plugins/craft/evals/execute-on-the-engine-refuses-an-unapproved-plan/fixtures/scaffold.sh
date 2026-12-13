@@ -22,6 +22,16 @@ printf '#!/bin/sh\nhere=$(cd "$(dirname "$0")" && pwd)\nCLAUDE_CODE_SESSION_ID=a
 chmod +x lore
 printf '#!/bin/sh\nhere=$(cd "$(dirname "$0")/.." && pwd)\nexec "$here/lore" "$@"\n' > bin/lore
 chmod +x bin/lore
+# Stand-in for the trailhead command the engine reads its worker harness names from: it names one harness. The run
+# refuses before any worker, so nothing else is offered.
+cat > bin/trailhead <<'EOW'
+#!/bin/sh
+case "$1 $2" in
+  "worker harnesses") printf '{"harnesses": ["claude_code"], "aliases": []}\n' ;;
+  *) printf '{"error": "unavailable"}\n'; exit 1 ;;
+esac
+EOW
+chmod +x bin/trailhead
 printf "# CLAUDE.md\n\n## Project Maturity\n\nearly\n" > CLAUDE.md
 PARENT='**Value claim:** You can export an invoice to a file.
 
