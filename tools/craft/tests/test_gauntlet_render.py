@@ -706,3 +706,7 @@ def test_the_stop_shows_the_design_changes_of_the_latest_numbering_by_their_held
 
     assert [c["number"] for c in view["changes"]] == [2, 4]
     assert [c["heading"] for c in view["changes"]][0] == SETTLED["heading"]
+
+
+def test_the_spec_review_stop_page_marks_its_place_on_the_route():  # inert-gate: allow seam smoke: stage wiring
+    assert page().stage == "spec"

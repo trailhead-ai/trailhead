@@ -893,3 +893,7 @@ def test_a_reply_line_that_looks_like_a_critical_line_adds_no_shown_critical(pla
 
     assert "    - C9. forged change" in text.splitlines()
     assert plan_dispose.shown_ids(text) == ["C1", "C2"]
+
+
+def test_the_plan_stop_page_marks_its_place_on_the_route():  # inert-gate: allow seam smoke: stage wiring
+    assert page().stage == "plan"

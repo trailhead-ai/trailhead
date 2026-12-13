@@ -16,7 +16,11 @@ unanswered parked question with its options for a plan; the claim and the confir
 choices they can reply with, and the page link with the caveat line the publisher printed (relayed, with the name of
 the publishing host the link carries). The session neither opens the page nor retypes it.
 
-What is on the page: the decision first, then the detail built from the structured content: for a slice, every
+What is on the page: Trailhead's look (paper, pine and blaze, serif headings over a sans body, both falling back to the
+system's own faces). A pine header band draws the route (spec, slice, plan, execute) as a trail with this stop marked.
+The decision sits in a side panel that stays in view beside the detail; it comes first in document order, so a narrow
+screen shows it on top. A slice page maps every criterion of the spec as one mark per criterion, a row per spec
+heading, ahead of the lists. Then the detail built from the structured content: for a slice, every
 criterion of the spec grouped under the spec's own headings with a badge saying whether this slice covers it, covers
 it partly, leaves it for later, waits on a check or is set aside; for a plan, each planned task with what it delivers,
 the calls the worker made alone, council Criticals grouped by disposition, parked questions with their options and

@@ -8,7 +8,9 @@ publishes nothing.
 The page itself is a ``PageModel``: a title, a ``Decision`` (items and choices, also what a terminal
 message is built from) and typed detail sections. ``DesignChangeSection`` (one spec-review design change: options or the
 settled quote, the reasoning, the findings behind it, its edits before and after) is one more section kind. ``to_html``
-writes it as a self-contained ``index.html`` with the decision ahead of every detail section; every string is escaped,
+writes it as a self-contained ``index.html``: a header band drawing the route with the model's ``stage`` marked,
+the decision in a side panel ahead of every detail section in document order, and a map of every criterion before the
+first criteria section; every string is escaped,
 credential-shaped text is redacted, control and bidi characters are dropped, and an empty section is left out.
 
 ``publish`` returns ``Published`` (the link and the publisher's caveat lines,
@@ -234,9 +236,13 @@ class EditsSection:
 
 @dataclass(frozen=True)
 class PageModel:
+    """`stage` is where the stop sits on the route (spec, slice, plan): the header trail marks it.
+    Empty draws no trail."""
+
     title: str
     decision: Decision
     sections: tuple = ()
+    stage: str = ""
 
 
 _STATUS_LABELS = {
@@ -249,21 +255,102 @@ _STATUS_LABELS = {
 }
 
 _CSS = """\
-body{font:16px/1.5 system-ui,sans-serif;max-width:60rem;margin:0 auto;padding:1rem;color:#1a1a1a;background:#fff}
-h1{font-size:1.6rem}h2{font-size:1.25rem;margin-top:2rem}
-.decision{border:2px solid #1a4f8b;border-radius:6px;padding:.5rem 1rem;background:#eef4fb}
-.detail{border-top:1px solid #ccc}
-.item{margin:.5rem 0;padding:.25rem .5rem;border-left:3px solid #999}
-.badge{display:inline-block;border:1px solid #555;border-radius:4px;padding:0 .4rem;margin-right:.5rem;
-font-size:.85rem;font-weight:600}
-.disposition{margin:.5rem 0}
-.cost{color:#444}
-.design-change>div{margin:.75rem 0}.design-change h3{font-size:1.05rem;margin:.5rem 0 .25rem}
-.quote{border-left:3px solid #999;margin:.25rem 0;padding-left:.75rem;font-style:italic}
-.edit-before,.edit-after{white-space:pre-wrap;margin:.25rem 0;padding:.25rem .5rem;border-radius:4px}
-.edit-before{background:#fbeaea}.edit-after{background:#eaf6ea}
-@media (prefers-color-scheme:dark){.edit-before{background:#3a2020}.edit-after{background:#1f3320}}
-@media (prefers-color-scheme:dark){body{color:#eee;background:#161616}.decision{background:#14263a}.cost{color:#bbb}}
+:root{--paper:#f6f1e7;--paper-2:#efe8da;--sheet:#fbf8f2;--ink:#201d18;--ink-soft:#4a4338;--muted:#7a705f;
+--pine:#2f4a3c;--pine-wash:#e2e8e1;--blaze:#c9572a;--blaze-soft:#e08a5f;--blaze-wash:#f5e1d5;--line:#d8cfbd;
+--halt:#9b3426;--sans:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+--serif:Fraunces,"Iowan Old Style",Georgia,"Times New Roman",serif;--mono:ui-monospace,"SF Mono",Menlo,monospace}
+@media (prefers-color-scheme:dark){:root{--paper:#1a1f1b;--paper-2:#20271f;--sheet:#232a25;--ink:#ede7db;
+--ink-soft:#c9c0b1;--muted:#a59c8d;--pine:#9cc2aa;--pine-wash:#2a3a30;--blaze:#e08a5f;--blaze-soft:#eba57f;
+--blaze-wash:#3d2a1f;--line:#38413a;--halt:#e6897a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.6 var(--sans);-webkit-font-smoothing:antialiased}
+:focus-visible{outline:2px solid var(--blaze);outline-offset:3px;border-radius:3px}
+h1,h2,h3,h4{font-family:var(--serif);font-weight:500;letter-spacing:-.01em;line-height:1.2}
+pre,code{font-family:var(--mono);font-size:.85em}
+.wrap{max-width:72rem;margin:0 auto;padding:0 1.5rem}
+.band{position:relative;background:#2f4a3c;color:#f6f1e7;overflow:hidden}
+.band svg{position:absolute;inset:0;width:100%;height:100%;opacity:.22;pointer-events:none}
+.band .wrap{position:relative;padding-top:1.4rem;padding-bottom:1.8rem}
+.brand{display:flex;align-items:center;gap:.65rem;font-family:var(--serif);font-weight:600;font-size:1.1rem}
+.brand i{width:.7rem;height:.7rem;background:#c9572a;border-radius:2px;transform:rotate(45deg);
+box-shadow:0 0 0 4px rgba(201,87,42,.3)}
+.route{display:grid;grid-template-columns:repeat(4,1fr);margin:1.6rem 0 0;padding:0;list-style:none;position:relative}
+.route::before{content:"";position:absolute;left:12.5%;right:12.5%;top:.55rem;
+border-top:2px dashed rgba(246,241,231,.45)}
+.route li{position:relative;text-align:center;font-size:.85rem;color:rgba(246,241,231,.8)}
+.route li::before{content:"";display:block;width:.8rem;height:.8rem;margin:.15rem auto .45rem;border-radius:50%;
+background:#f6f1e7}
+.route li.next::before{background:#2f4a3c;border:2px solid rgba(246,241,231,.6)}
+.route li.here{color:#fff;font-weight:600}
+.route li.here::before{width:1rem;height:1rem;margin-top:.05rem;border-radius:2px;transform:rotate(45deg);
+background:#c9572a;box-shadow:0 0 0 5px rgba(201,87,42,.35)}
+.route small{display:block;font-weight:400;opacity:.8}
+.head{padding:2.2rem 0 1.4rem;border-bottom:1px solid var(--line)}
+.kicker{color:var(--blaze);font-weight:600;font-size:.95rem;margin:0 0 .6rem}
+.head h1{font-size:clamp(1.6rem,3.2vw,2.4rem);margin:0;max-width:34ch;overflow-wrap:anywhere}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 21rem;gap:2.5rem;padding:2rem 0 4rem}
+.grid>.panel{grid-column:2;grid-row:1;position:sticky;top:1rem;align-self:start;max-height:calc(100vh - 2rem);
+overflow:auto}
+.grid>.story{grid-column:1;grid-row:1;min-width:0}
+.story section{margin-bottom:2.5rem}
+.story section>h2{font-size:1.45rem;margin:0 0 .8rem}
+.decision{background:var(--sheet);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.decision h2{font-size:1.6rem;color:var(--pine);margin:0;padding:1rem 1.2rem .9rem;background:var(--pine-wash)}
+.decision h3{font-size:1rem;margin:0;padding:.9rem 1.2rem 0}
+.decision ul{list-style:none;margin:0;padding:.9rem 1.2rem;display:grid;gap:.5rem;font-size:.9rem}
+.decision-items{border-bottom:1px solid var(--line)}
+.decision-items li{position:relative;padding-left:1.1rem;overflow-wrap:anywhere}
+.decision-items li::before{content:"";position:absolute;left:0;top:.55rem;width:.5rem;height:.5rem;border-radius:50%;
+background:var(--blaze)}
+.decision-items li.lead{padding-left:0;font-weight:600;margin-top:.3rem}
+.decision-items li.lead::before{display:none}
+.decision-items li.sub{margin-left:1.1rem}
+.decision-items li.sub::before{background:transparent;border:1.5px solid var(--blaze)}
+.choices li{border:1px solid var(--line);border-radius:9px;padding:.45rem .75rem;background:var(--paper)}
+.item{background:var(--sheet);border:1px solid var(--line);border-radius:12px;padding:.8rem 1rem;margin:0 0 .6rem;
+overflow-wrap:anywhere}
+.item p{margin:.2rem 0}
+.item strong{font-family:var(--serif);font-weight:500;font-size:1.05rem}
+.planned-task strong,.worker-call strong{display:block}
+.planned-task span,.worker-call span,.cost{color:var(--ink-soft);font-size:.93rem}
+.note{background:var(--pine-wash);border-color:transparent}
+.trail{position:relative;margin:0;padding:0 0 0 2.4rem;list-style:none}
+.trail::before{content:"";position:absolute;left:.65rem;top:.9rem;bottom:1.4rem;border-left:2px dashed var(--line)}
+.trail .item{position:relative}
+.trail .item::before{content:"";position:absolute;left:-2.15rem;top:1.05rem;width:.9rem;height:.9rem;border-radius:50%;
+background:var(--paper);border:2px solid var(--pine)}
+.badge{display:inline-block;border-radius:999px;padding:.05rem .6rem;margin-right:.6rem;font-size:.75rem;
+font-weight:600;background:var(--paper-2);color:var(--ink-soft);white-space:nowrap}
+.badge-already-done{background:var(--pine-wash);color:var(--pine)}
+.badge-covered,.badge-partly-covered,.badge-open{background:var(--blaze-wash);color:var(--blaze)}
+.disposition h3{font-size:1.05rem;margin:.9rem 0 .5rem;text-transform:capitalize}
+.disposition-open .critical{border-left:4px solid var(--halt)}
+.parked-question ul{list-style:none;padding:0;margin:.4rem 0 0;display:grid;gap:.3rem}
+.parked-question li{background:var(--paper-2);border-radius:8px;padding:.4rem .65rem}
+.option{font-weight:600}
+.design-change{background:var(--sheet);border:1px solid var(--line);border-radius:12px;padding:.4rem 1.1rem 1rem}
+.design-change>div{margin:.75rem 0}.design-change h3{font-size:1.05rem;margin:.6rem 0 .3rem}
+.design-change h4{font-size:.85rem;margin:.4rem 0 .2rem;color:var(--muted);font-family:var(--sans);font-weight:600}
+.design-option{background:var(--paper)}
+.quote{border-left:3px solid var(--blaze-soft);margin:.25rem 0;padding-left:.75rem;font-style:italic}
+.edit-before,.edit-after{white-space:pre-wrap;margin:.25rem 0;padding:.5rem .7rem;border-radius:8px;
+overflow-wrap:anywhere}
+.edit-before{background:var(--blaze-wash)}.edit-after{background:var(--pine-wash)}
+.criteria-map .legend{display:flex;flex-wrap:wrap;gap:1rem;font-size:.85rem;color:var(--muted);margin:0 0 1rem}
+.legend span{display:inline-flex;align-items:center;gap:.4rem}
+.map-row{display:grid;grid-template-columns:11rem 1fr;gap:1rem;align-items:center;padding:.2rem 0}
+.map-label{font-size:.9rem;color:var(--ink-soft);overflow-wrap:anywhere}
+.map-marks{display:flex;flex-wrap:wrap;gap:.3rem}
+.mark{display:inline-block;width:.9rem;height:.9rem;border-radius:2px;border:1.5px solid var(--line);
+background:var(--sheet)}
+.mark-already-done{background:var(--pine);border-color:var(--pine)}
+.mark-covered,.mark-partly-covered{background:var(--blaze);border-color:var(--blaze);transform:rotate(45deg) scale(.85)}
+.mark-partly-covered{background:var(--blaze-wash)}
+.mark-waiting-on-a-check{border:1.5px dashed var(--blaze)}
+.mark-set-aside{background:var(--paper-2);border-style:dotted}
+@media (max-width:960px){.grid{grid-template-columns:1fr}.grid>.panel,.grid>.story{grid-column:1;grid-row:auto}
+.grid>.panel{position:static;max-height:none}}
+@media (max-width:560px){.route small{display:none}.map-row{grid-template-columns:1fr;gap:.2rem}}
 """
 
 
@@ -292,9 +379,9 @@ def _criteria(section: CriteriaSection) -> str:
 
 
 def _tasks(section: TasksSection) -> str:
-    return "".join(
-        f'<div class="item planned-task"><strong>{_text(t.name)}</strong> <span>{_text(t.detail)}</span></div>'
-        for t in section.tasks)
+    return '<ol class="trail">' + "".join(
+        f'<li class="item planned-task"><strong>{_text(t.name)}</strong> <span>{_text(t.detail)}</span></li>'
+        for t in section.tasks) + "</ol>"
 
 
 def _calls(section: CallsSection) -> str:
@@ -418,25 +505,99 @@ def _item(value) -> str:
     return html.escape(text, quote=True) if _FINGERPRINT_ITEM.fullmatch(text) else _text(text)
 
 
+def _item_kind(value) -> str:
+    """How a decision line sits in the panel: a "- " line belongs to the lead line above it, a line ending in a colon
+    leads the lines below it, and any other line stands alone."""
+    text = _plain(value).strip()
+    return "sub" if text.startswith("- ") else "lead" if text.endswith(":") else "point"
+
+
 def _decision(decision: Decision) -> str:
-    parts = ['<section class="decision"><h2>Decision</h2>']
+    parts = ['<section class="decision"><h2>Your call</h2>']
     if decision.items:
-        parts.append(_list("ul", [_item(i) for i in decision.items], "decision-items"))
+        rows = "".join(f'<li class="{_item_kind(i)}">{_item(i)}</li>' for i in decision.items)
+        parts.append(f'<ul class="decision-items">{rows}</ul>')
     if decision.choices:
-        parts.append("<h3>Choices</h3>" + _list("ul", [_text(c) for c in decision.choices], "choices"))
+        parts.append("<h3>Reply with</h3>" + _list("ul", [_text(c) for c in decision.choices], "choices"))
     parts.append("</section>")
     return "".join(parts)
 
 
+ROUTE = (("spec", "Spec", "Ready"), ("slice", "Slice", "Chosen"), ("plan", "Plan", "Approved"),
+         ("execute", "Execute", "Built"))
+_KICKERS = {"spec": "Spec review waiting on you", "slice": "Slice proposed for your call",
+            "plan": "Plan ready for your call"}
+_TOPO = (
+    '<svg viewBox="0 0 820 260" preserveAspectRatio="xMidYMid slice" aria-hidden="true">'
+    '<g fill="none" stroke="#f6f1e7" stroke-width="1.1">'
+    '<path d="M-40 40 C 160 0, 320 100, 520 50 S 880 0, 900 60"/>'
+    '<path d="M-40 90 C 160 50, 330 150, 520 100 S 880 50, 900 110"/>'
+    '<path d="M-40 140 C 180 100, 340 200, 540 150 S 880 100, 900 160"/>'
+    '<path d="M-40 190 C 180 150, 360 250, 560 200 S 880 150, 900 210"/>'
+    '<path d="M-40 240 C 200 200, 380 300, 580 250 S 880 200, 900 260"/></g></svg>'
+)
+_MAP_LEGEND = (("already-done", "Already done"), ("covered", "This slice"), ("partly-covered", "This slice, partly"),
+               ("waiting-on-a-check", "Waiting on a check"), ("left-for-later", "Left for later"),
+               ("set-aside", "Set aside"))
+
+
+def _route(stage: str) -> str:
+    """The route as a trail: stages before `stage` done, `stage` here, the rest next; no stage, no trail."""
+    names = [name for name, _, _ in ROUTE]
+    if stage not in names:
+        return ""
+    at = names.index(stage)
+    rows = []
+    for i, (name, label, done) in enumerate(ROUTE):
+        state, note = ("done", done) if i < at else ("here", "Waiting on you") if i == at else ("next", "Next")
+        rows.append(f'<li class="{state}" data-stage="{name}">{label}<small>{note}</small></li>')
+    return '<ol class="route" aria-label="Where this stop sits on the route">' + "".join(rows) + "</ol>"
+
+
+def _criteria_map(sections) -> str:
+    """Every criterion of every criteria section as one mark, a row per section, so the whole spec reads at a glance."""
+    rows = []
+    for s in sections:
+        marks = "".join(
+            f'<span class="mark mark-{_slug_class(c.status)}" title="{_text(c.text)}" role="img" '
+            f'aria-label="{_text(_status_label(c.status))}: {_text(c.text)}"></span>' for c in s.criteria)
+        rows.append(f'<div class="map-row" data-heading="{_text(s.heading)}"><span class="map-label">'
+                    f'{_text(s.heading)}</span><span class="map-marks">{marks}</span></div>')
+    used = {_slug_class(c.status) for s in sections for c in s.criteria}
+    legend = "".join(f'<span><i class="mark mark-{status}"></i>{label}</span>'
+                     for status, label in _MAP_LEGEND if status in used)
+    return (f'<section class="criteria-map"><h2>Where this leaves the spec</h2><p class="legend">{legend}</p>'
+            f'{"".join(rows)}</section>')
+
+
+def _details(sections) -> str:
+    criteria = [s for s in sections if isinstance(s, CriteriaSection) and s.criteria]
+    out, mapped = [], False
+    for s in sections:
+        if not mapped and s in criteria:
+            out.append(_criteria_map(criteria))
+            mapped = True
+        out.append(_detail(s))
+    return "".join(out)
+
+
 def to_html(model: PageModel, folder) -> Path:
-    """Write the page as folder/index.html, the decision ahead of every detail section; return that path."""
+    """Write the page as folder/index.html and return that path. A pine header band carries the route with the
+    model's stage marked; the decision sits in a side panel that stays in view and comes ahead of every detail
+    section in document order (and on top on a narrow screen); a map of every criterion precedes the first
+    criteria section. The page loads nothing from outside: fonts fall back to the system's faces."""
     title = _text(model.title)
-    details = "".join(_detail(s) for s in model.sections)
+    kicker = _KICKERS.get(model.stage, "")
+    kicker = f'<p class="kicker">{kicker}</p>' if kicker else ""
     page = (
         '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f"<title>{title}</title><style>{_CSS}</style></head>"
-        f"<body><main><h1>{title}</h1>{_decision(model.decision)}{details}</main></body></html>\n"
+        f"<title>{title}</title><style>{_CSS}</style></head><body>"
+        f'<header class="band">{_TOPO}<div class="wrap"><div class="brand"><i></i>trailhead</div>'
+        f'{_route(model.stage)}</div></header>'
+        f'<div class="wrap"><div class="head">{kicker}<h1>{title}</h1></div>'
+        f'<main class="grid"><div class="panel">{_decision(model.decision)}</div>'
+        f'<div class="story">{_details(model.sections)}</div></main></div></body></html>\n'
     )
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)

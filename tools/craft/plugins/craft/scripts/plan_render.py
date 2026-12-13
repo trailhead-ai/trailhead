@@ -457,7 +457,7 @@ def page_model(*, parent: str, title: str, tasks: list[dict], calls: list[dict],
         sections.append(stop_page.NoteSection(HEAD_GIVEN_BACK, " ".join(
             f"{plain(g['entry'])}: {plain(g['reason'])}" for g in given_back)))
     return stop_page.PageModel(f"Plan stop: {plain(title)}", stop_page.Decision(tuple(items), tuple(choices)),
-                               tuple(sections))
+                               tuple(sections), stage="plan")
 
 
 # -- gathering ----------------------------------------------------------------

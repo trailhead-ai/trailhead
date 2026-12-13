@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slice stop 8 · Run attended execute on the engine</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --paper:#f6f1e7; --paper-2:#efe8da; --sheet:#fbf8f2; --ink:#201d18; --ink-soft:#4a4338; --muted:#7a705f;
+  --pine:#2f4a3c; --pine-soft:#3d5a4a; --pine-wash:#e2e8e1;
+  --blaze:#c9572a; --blaze-soft:#e08a5f; --blaze-wash:#f5e1d5;
+  --line:#d8cfbd; --topo:#cdbfa6;
+  --halt:#9b3426;
+  --sans:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --serif:"Fraunces",Georgia,"Times New Roman",serif;
+  --mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,monospace;
+}
+@media (prefers-color-scheme:dark){:root{
+  --paper:#1a1f1b; --paper-2:#20271f; --sheet:#232a25; --ink:#ede7db; --ink-soft:#c9c0b1; --muted:#a59c8d;
+  --pine:#9cc2aa; --pine-soft:#b4d3bf; --pine-wash:#2a3a30;
+  --blaze:#e08a5f; --blaze-soft:#eba57f; --blaze-wash:#3d2a1f; --line:#38413a; --topo:#2f3a32; --halt:#e6897a;
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.6 var(--sans);-webkit-font-smoothing:antialiased}
+a{color:var(--pine);text-decoration:none;border-bottom:1px solid var(--line)}
+a:hover{color:var(--blaze);border-color:var(--blaze-soft)}
+:focus-visible{outline:2px solid var(--blaze);outline-offset:3px;border-radius:3px}
+code{font-family:var(--mono);font-size:.85em}
+h1,h2,h3{font-family:var(--serif);font-weight:500;letter-spacing:-.01em;line-height:1.15}
+.wrap{max-width:72rem;margin:0 auto;padding:0 1.5rem}
+
+/* Header band: pine, with the Trailhead contour lines */
+.band{position:relative;background:var(--pine);color:#f6f1e7;overflow:hidden}
+.band svg.topo{position:absolute;inset:0;width:100%;height:100%;opacity:.22;pointer-events:none}
+.band .wrap{position:relative;padding-top:1.4rem;padding-bottom:2.2rem}
+.band a{color:#f6f1e7;border-color:rgba(246,241,231,.35)}
+.band a:hover{color:#f3c3a6;border-color:#f3c3a6}
+.mark{display:flex;align-items:center;gap:.65rem;font-family:var(--serif);font-weight:600;font-size:1.1rem}
+.mark i{width:.7rem;height:.7rem;background:var(--blaze);border-radius:2px;transform:rotate(45deg);box-shadow:0 0 0 4px rgba(201,87,42,.3)}
+
+/* The slice loop as a trail with markers; this stop is the blaze */
+.route{display:grid;grid-template-columns:repeat(4,1fr);margin:1.6rem 0 0;padding:0;list-style:none;position:relative}
+.route::before{content:"";position:absolute;left:12.5%;right:12.5%;top:.55rem;border-top:2px dashed rgba(246,241,231,.45)}
+.route li{position:relative;text-align:center;font-size:.85rem;color:rgba(246,241,231,.8)}
+.route li::before{content:"";display:block;width:.8rem;height:.8rem;margin:.15rem auto .45rem;border-radius:50%;background:#f6f1e7}
+.route li.done::before{background:#f6f1e7}
+.route li.next::before{background:transparent;border:2px solid rgba(246,241,231,.6)}
+.route li.here{color:#fff;font-weight:600}
+.route li.here::before{width:1rem;height:1rem;margin-top:.05rem;border-radius:2px;transform:rotate(45deg);background:var(--blaze);box-shadow:0 0 0 5px rgba(201,87,42,.35)}
+.route small{display:block;font-weight:400;opacity:.8}
+
+/* Title block */
+.head{padding:2.4rem 0 1.6rem;border-bottom:1px solid var(--line)}
+.head .kicker{color:var(--blaze);font-weight:600;font-size:.95rem;margin:0 0 .6rem}
+.head h1{font-size:clamp(1.75rem,3.4vw,2.5rem);margin:0;max-width:28ch;text-wrap:balance}
+.head p{font-size:1.1rem;color:var(--ink-soft);max-width:58ch;margin:.9rem 0 0;text-wrap:pretty}
+
+/* Main grid: the story on the left, your call pinned on the right */
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 21rem;gap:2.5rem;padding:2rem 0 4rem}
+.grid > aside{position:sticky;top:1rem;align-self:start}
+section{margin-bottom:2.75rem}
+section h2{font-size:1.5rem;margin:0 0 .35rem}
+.sub{color:var(--muted);margin:0 0 1.1rem;font-size:.95rem;max-width:62ch}
+
+/* Your call */
+.call{background:var(--sheet);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.call .top{background:var(--pine-wash);padding:1.1rem 1.2rem}
+.call .top p{margin:0;color:var(--ink-soft);font-size:.9rem}
+.call .top h2{font-size:2rem;color:var(--pine);margin:.1rem 0 .4rem}
+.call ul{list-style:none;margin:0;padding:.9rem 1.2rem;display:grid;gap:.45rem;font-size:.9rem;border-bottom:1px solid var(--line)}
+.call li{display:grid;grid-template-columns:1rem 1fr;gap:.5rem;align-items:start}
+.call li i{width:.6rem;height:.6rem;border-radius:50%;margin-top:.45rem;background:var(--pine)}
+.call li i.w{background:var(--blaze)}
+.opts{padding:1rem 1.2rem 1.2rem;display:grid;gap:.5rem}
+.opt{display:flex;justify-content:space-between;align-items:center;gap:.75rem;width:100%;font:inherit;text-align:left;cursor:pointer;border-radius:9px;padding:.65rem .85rem;border:1px solid var(--line);background:transparent;color:var(--ink)}
+.opt span small{display:block;color:var(--muted);font-size:.8rem}
+.opt.primary{background:var(--pine);border-color:var(--pine);color:#f6f1e7}
+.opt.primary span small{color:rgba(246,241,231,.8)}
+.opt:hover{border-color:var(--blaze-soft)}
+.opt em{font-style:normal;font-size:.75rem;opacity:.8;white-space:nowrap}
+.hint{font-size:.8rem;color:var(--muted);margin:.2rem 0 0}
+
+/* What happens at launch: the behaviour this slice delivers */
+.launch{display:grid;grid-template-columns:repeat(4,1fr);gap:.75rem}
+.case{background:var(--sheet);border:1px solid var(--line);border-radius:12px;padding:.95rem 1rem;display:flex;flex-direction:column;gap:.45rem}
+.case .who{font-size:.85rem;color:var(--muted)}
+.case .out{font-family:var(--serif);font-size:1.25rem;font-weight:500;line-height:1.2}
+.case.go .out{color:var(--pine)}
+.case.stop .out{color:var(--halt)}
+.case.warn .out{color:var(--blaze)}
+.case p{margin:0;font-size:.86rem;color:var(--ink-soft)}
+.case .ac{margin-top:auto}
+.ac{display:inline-block;font-size:.75rem;font-weight:600;border-radius:999px;padding:.05rem .55rem;background:var(--pine-wash);color:var(--pine);border:1px solid transparent}
+.ac.f{background:var(--blaze-wash);color:var(--blaze)}
+.ac.none{background:transparent;color:var(--muted);border-color:var(--line);font-weight:500}
+
+/* The build route: tasks as waypoints along a trail */
+.trail{position:relative;margin:0;padding:0 0 0 2.6rem;list-style:none}
+.trail::before{content:"";position:absolute;left:.7rem;top:.8rem;bottom:1.2rem;border-left:2px dashed var(--topo)}
+.wp{position:relative;margin-bottom:1rem}
+.wp::before{content:"";position:absolute;left:-2.25rem;top:1.15rem;width:.9rem;height:.9rem;border-radius:50%;background:var(--paper);border:2px solid var(--pine)}
+.wp.gate::before{border-radius:2px;transform:rotate(45deg);background:var(--blaze);border-color:var(--blaze);box-shadow:0 0 0 4px var(--blaze-wash)}
+.wp details{background:var(--sheet);border:1px solid var(--line);border-radius:12px}
+.wp.gate details{border-color:var(--blaze-soft)}
+.wp summary{cursor:pointer;list-style:none;padding:.9rem 1.1rem;display:grid;gap:.35rem}
+.wp summary::-webkit-details-marker{display:none}
+.wp .step{font-size:.8rem;color:var(--muted)}
+.wp .step b{color:var(--blaze);font-weight:600}
+.wp h3{font-size:1.15rem;margin:0}
+.wp .tags{display:flex;flex-wrap:wrap;gap:.35rem}
+.wp .more{padding:0 1.1rem 1rem;font-size:.92rem;color:var(--ink-soft);display:grid;gap:.5rem}
+.wp .more p{margin:0}
+.wp .split{font-size:.82rem;color:var(--muted);margin:-.4rem 0 .6rem 0}
+
+/* Review rows */
+.rows{display:grid;gap:.6rem}
+.row{background:var(--sheet);border:1px solid var(--line);border-radius:12px}
+.row summary{cursor:pointer;list-style:none;padding:.8rem 1rem;display:grid;grid-template-columns:2.4rem 1fr auto;gap:.75rem;align-items:baseline}
+.row summary::-webkit-details-marker{display:none}
+.row .id{font-family:var(--serif);font-weight:600;color:var(--blaze);font-size:1.1rem}
+.row .t{font-weight:500}
+.row .t small{display:block;color:var(--muted);font-weight:400;font-size:.85rem}
+.pill{font-size:.75rem;font-weight:600;border-radius:999px;padding:.1rem .6rem;white-space:nowrap}
+.pill.ok{background:var(--pine-wash);color:var(--pine)}
+.pill.w{background:var(--blaze-wash);color:var(--blaze)}
+.row .body{padding:0 1rem 1rem 4.15rem;font-size:.92rem;color:var(--ink-soft);display:grid;gap:.5rem}
+.row .body p{margin:0}
+.vs{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
+.vs div{background:var(--paper-2);border-radius:8px;padding:.55rem .7rem;font-size:.88rem}
+.vs div.won{background:var(--pine-wash);color:var(--ink)}
+.vs b{display:block;font-size:.8rem;font-weight:600;color:var(--muted)}
+.row .assume{color:var(--blaze)}
+.bar{display:flex;gap:.5rem;justify-content:flex-end;margin:-2.2rem 0 .9rem}
+.bar button{font:inherit;font-size:.8rem;border:1px solid var(--line);background:transparent;color:var(--ink-soft);border-radius:6px;padding:.15rem .6rem;cursor:pointer}
+
+.changed{background:var(--blaze-wash);border-radius:12px;padding:.9rem 1.1rem;font-size:.92rem;color:var(--ink-soft)}
+.changed b{color:var(--ink)}
+.changed ul{margin:.4rem 0 0;padding-left:1.1rem}
+
+footer{border-top:1px solid var(--line);padding:1.2rem 0 2.5rem;font-size:.85rem;color:var(--muted);display:flex;gap:1.5rem;flex-wrap:wrap}
+
+@media (max-width:960px){.grid{grid-template-columns:1fr}.grid > aside{position:static;order:-1}.launch{grid-template-columns:1fr 1fr}}
+@media (max-width:560px){.launch,.vs{grid-template-columns:1fr}.route small{display:none}.row .body{padding-left:1rem}.bar{margin-top:0;justify-content:flex-start}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+.items{display:grid;gap:.7rem}
+.item{background:var(--sheet);border:1px solid var(--line);border-radius:12px}
+.item summary{cursor:pointer;list-style:none;padding:.9rem 1.1rem;display:grid;grid-template-columns:2.4rem 1fr auto;gap:.8rem;align-items:baseline}
+.item summary::-webkit-details-marker{display:none}
+.item .num{font-family:var(--serif);font-weight:600;font-size:1.5rem;line-height:1;color:var(--blaze)}
+.item h3{font-size:1.15rem;margin:0}
+.item .body{padding:0 1.1rem 1.1rem 4.3rem;display:grid;gap:.65rem;font-size:.93rem;color:var(--ink-soft)}
+.item .what{margin:0;color:var(--ink)}
+.item .risk,.item .rec{border-left:3px solid var(--blaze-soft);padding:.1rem 0 .1rem .8rem}
+.item .rec{border-color:var(--pine)}
+.item .risk b,.item .rec b{display:block;font-size:.8rem;color:var(--muted);font-weight:600}
+.item .behind{margin:0;font-size:.82rem;color:var(--muted)}
+.howto{font-size:.88rem;color:var(--ink-soft);padding:1rem 1.2rem;border-bottom:1px solid var(--line);margin:0}
+.howto b{color:var(--pine)}
+.buildline{background:var(--paper-2);border-radius:10px;padding:.75rem 1rem;font-size:.92rem;margin:0 0 1.1rem}
+.choices{margin:1rem 0 0;padding:0;list-style:none;display:grid;gap:.4rem;font-size:.9rem}
+.choices li{display:grid;grid-template-columns:13rem 1fr;gap:1rem;padding:.5rem 0;border-top:1px solid var(--line)}
+.choices b{font-weight:600}
+@media (max-width:560px){.item .body{padding-left:1.1rem}.choices li{grid-template-columns:1fr;gap:.1rem}}
+
+.mapkey{display:flex;flex-wrap:wrap;gap:1rem;font-size:.85rem;color:var(--muted);margin:.8rem 0 1rem}
+.mapkey span{display:inline-flex;align-items:center;gap:.4rem}
+.progress{display:flex;height:.8rem;border-radius:999px;overflow:hidden;background:var(--paper-2);border:1px solid var(--line)}
+.progress i{display:block;height:100%}
+.progress .done,.sq.done{background:var(--pine)}
+.progress .now,.sq.now{background:var(--blaze)}
+.progress .wait{background:var(--blaze-soft)}
+.sq{display:inline-block;width:.95rem;height:.95rem;border-radius:3px;border:1.5px solid var(--pine);cursor:pointer;padding:0;vertical-align:middle}
+.sq.now{border-color:var(--blaze);transform:rotate(45deg) scale(.85)}
+.sq.later{background:transparent;border-color:var(--topo)}
+.sq.wait{background:transparent;border-color:var(--blaze);border-style:dashed}
+.sq.sel{box-shadow:0 0 0 3px var(--blaze-wash),0 0 0 4px var(--blaze)}
+.map{display:grid;gap:.55rem;margin-top:1.2rem}
+.maprow{display:grid;grid-template-columns:13rem 1fr;gap:1rem;align-items:center}
+.maprow .nm{font-size:.88rem;color:var(--ink-soft)}
+.maprow .sqs{display:flex;flex-wrap:wrap;gap:.3rem}
+.readout{margin-top:1rem;background:var(--sheet);border:1px solid var(--line);border-radius:10px;padding:.8rem 1rem;font-size:.92rem;min-height:3.2rem;color:var(--ink-soft)}
+.readout b{color:var(--ink)}
+.covers{list-style:none;padding:0;margin:0;display:grid;gap:.5rem}
+.covers li{background:var(--sheet);border:1px solid var(--line);border-left:4px solid var(--blaze);border-radius:10px;padding:.65rem .9rem;font-size:.93rem}
+.covers small{display:block;color:var(--muted);font-size:.8rem;margin-top:.15rem}
+.tryit{background:var(--pine-wash);border-radius:12px;padding:1rem 1.2rem;font-size:.97rem;margin:0}
+.others{list-style:none;padding:0;margin:0;display:grid;gap:.45rem}
+.others li{display:grid;grid-template-columns:14rem 5rem 1fr;gap:1rem;align-items:center;font-size:.9rem;padding:.45rem 0;border-top:1px solid var(--line)}
+.others .bar{display:flex;gap:2px;margin:0}
+.others .bar i{width:.55rem;height:.55rem;border-radius:2px;border:1.5px solid var(--topo)}
+.others small{color:var(--muted)}
+.chosen{background:var(--sheet);border:1px solid var(--blaze-soft);border-radius:10px;padding:.8rem 1rem;margin-bottom:.8rem;font-size:.93rem}
+.chosen b{color:var(--blaze)}
+.items .item .why{margin:0;font-size:.9rem;border-left:3px solid var(--pine);padding-left:.8rem}
+.writes{list-style:none;margin:0;padding:.9rem 1.2rem;display:grid;gap:.45rem;font-size:.88rem;border-top:1px solid var(--line)}
+.writes b{display:block;font-size:.8rem;color:var(--muted);font-weight:600}
+.flist{list-style:none;padding:0;margin:.4rem 0 0;display:grid;gap:.3rem;font-size:.88rem}
+.flist li{display:grid;grid-template-columns:3.2rem 1fr;gap:.6rem}
+.flist .u{color:var(--blaze);font-weight:600}
+details.fold{background:var(--sheet);border:1px solid var(--line);border-radius:12px;padding:.2rem 1.1rem .9rem}
+details.fold summary{cursor:pointer;padding:.7rem 0 .3rem;font-weight:500}
+@media (max-width:640px){.maprow{grid-template-columns:1fr;gap:.3rem}.others li{grid-template-columns:1fr auto}.others small{grid-column:1/-1}}
+
+.call li{display:grid;grid-template-columns:1rem 1fr;gap:.5rem;align-items:start}
+.call .writes li{display:block}
+.decide{border-top:1px dashed var(--line);padding-top:.8rem;display:grid;gap:.55rem}
+.decide .lbl{font-size:.8rem;color:var(--muted);font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:.4rem}
+.chips label{cursor:pointer;font-size:.86rem;border:1px solid var(--line);border-radius:999px;padding:.25rem .75rem;background:var(--paper);color:var(--ink-soft);user-select:none}
+.chips input{position:absolute;opacity:0;pointer-events:none}
+.chips label:has(input:checked){background:var(--pine);border-color:var(--pine);color:#f6f1e7}
+.chips label.push:has(input:checked){background:var(--blaze);border-color:var(--blaze)}
+.chips label.ask:has(input:checked){background:var(--ink-soft);border-color:var(--ink-soft)}
+.chips label:has(input:focus-visible){outline:2px solid var(--blaze);outline-offset:2px}
+.decide textarea{font:inherit;font-size:.9rem;width:100%;min-height:3.6rem;border:1px solid var(--line);border-radius:8px;padding:.5rem .65rem;background:var(--sheet);color:var(--ink);resize:vertical;display:none}
+.decide textarea.on{display:block}
+.pill.mine{background:var(--blaze);color:#f6f1e7}
+.pill.q{background:var(--ink-soft);color:var(--paper)}
+.answer{padding:1rem 1.2rem;display:grid;gap:.6rem;border-bottom:1px solid var(--line)}
+.answer h3{font-size:1.05rem;margin:0}
+.answer .overall{display:flex;gap:.4rem}
+.answer .status{font-size:.85rem;color:var(--ink-soft);margin:0}
+.answer .status.q{color:var(--blaze)}
+.answer pre{margin:0;white-space:pre-wrap;font-family:var(--mono);font-size:.8rem;line-height:1.5;background:var(--paper-2);border-radius:8px;padding:.65rem .75rem;max-height:16rem;overflow:auto}
+.answer .row2{display:flex;gap:.5rem;align-items:center}
+.answer button.copybtn{font:inherit;font-size:.9rem;font-weight:600;background:var(--pine);color:#f6f1e7;border:0;border-radius:8px;padding:.5rem 1rem;cursor:pointer}
+.answer button.reset{font:inherit;font-size:.82rem;background:transparent;border:0;color:var(--muted);cursor:pointer;text-decoration:underline}
+.answer .note{font-size:.8rem;color:var(--muted);margin:0}
+</style>
+</head>
+<body>
+<header class="band">
+  <svg class="topo" viewBox="0 0 820 260" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <g fill="none" stroke="#f6f1e7" stroke-width="1.1">
+      <path d="M-40 40 C 160 0, 320 100, 520 50 S 880 0, 900 60"/>
+      <path d="M-40 90 C 160 50, 330 150, 520 100 S 880 50, 900 110"/>
+      <path d="M-40 140 C 180 100, 340 200, 540 150 S 880 100, 900 160"/>
+      <path d="M-40 190 C 180 150, 360 250, 560 200 S 880 150, 900 210"/>
+      <path d="M-40 240 C 200 200, 380 300, 580 250 S 880 200, 900 260"/>
+    </g>
+  </svg>
+  <div class="wrap">
+    <div class="mark"><i></i>trailhead</div>
+    <ol class="route" aria-label="Where this stop sits in the slice loop">
+      <li class="done"><a href="http://127.0.0.1:7313/records/trailhead/spec/craft-runs-a-spec-from-slice-to-merge-in-one-session-that-only-decides">Spec</a><small>Ready</small></li>
+      <li class="here">Slice<small>Waiting on you</small></li>
+      <li class="next">Plan<small>Next</small></li>
+      <li class="next">Execute<small>Then</small></li>
+    </ol>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="head">
+    <p class="kicker">Slice proposed for your call</p>
+    <h1>Run attended execute on the engine</h1>
+    <p>You run <code>/craft:execute</code> on an approved slice and the build runs on the run engine. Your session only runs engine commands, starts the workers the engine names, and asks you, as slice and plan already do.</p>
+  </div>
+
+  <div class="grid">
+    <main>
+      <section aria-labelledby="h-try">
+        <h2 id="h-try">How you’ll try it</h2>
+        <p class="tryit">Run <code>/craft:execute</code> on an approved slice from the camp workspace root. The session does only three things: run engine commands, start the executor and review workers the engine names, and ask you at stops. The run’s history lists every step, and a plan you haven’t approved is refused before anything is built.</p>
+      </section>
+
+      <section aria-labelledby="h-map">
+        <h2 id="h-map">Where this leaves the spec</h2>
+        <p class="sub">93 of 126 criteria are already done. This slice partly covers 5 more and leaves 27 for later. Select a square to read its criterion.</p>
+        <div class="progress" role="img" aria-label="93 done, 5 in this slice, 1 waiting, 27 left">
+          <i class="done" style="width:73.81%"></i><i class="now" style="width:3.97%"></i><i class="wait" style="width:0.79%"></i>
+        </div>
+        <div class="mapkey"><span><i class="sq done"></i>Already done</span><span><i class="sq now"></i>This slice</span><span><i class="sq wait"></i>Waiting on a check</span><span><i class="sq later"></i>Left for later</span></div>
+        <div class="map">
+          <div class="maprow"><span class="nm">The deciding session</span><span class="sqs"><button type="button" class="sq now" data-id="AC1" data-st="Partly covered" data-text="During an attended run, the operator's session takes no action other than running the run engine's commands, starting workers and asking the operator." aria-label="AC1, partly covered"></button><button type="button" class="sq later" data-id="AC80" data-st="Left for later" data-text="During an attended run, the operator's session reads only worker reports and the run engine's output, never a record body, source file or other tool output, except while the run waits at a stop the run marks open, when the session may read records, specs and code until the operator answers." aria-label="AC80, left for later"></button><button type="button" class="sq now" data-id="AC2" data-st="Partly covered" data-text="The operator's session never loads a ritual's procedure: its instructions state only which worker each step starts and what each report outcome leads to." aria-label="AC2, partly covered"></button><button type="button" class="sq now" data-id="AC3" data-st="Partly covered" data-text="An attended run loads none of the unattended-mode rules." aria-label="AC3, partly covered"></button><button type="button" class="sq done" data-id="AC4" data-st="Already done" data-text="Each decision the session makes is recorded when it is made." aria-label="AC4, already done"></button><button type="button" class="sq done" data-id="AC5" data-st="Already done" data-text="An answer the operator gives during a run is recorded word for word in the run directory, and its event links to it rather than carrying the text." aria-label="AC5, already done"></button><button type="button" class="sq done" data-id="AC6" data-st="Already done" data-text="No worker a run starts starts another worker." aria-label="AC6, already done"></button><button type="button" class="sq done" data-id="AC7" data-st="Already done" data-text="Every worker a run starts returns a short report: its outcome, a summary of at most three lines, any decision it needs with its recommendation, and links to the files it wrote." aria-label="AC7, already done"></button><button type="button" class="sq done" data-id="AC8" data-st="Already done" data-text="A claim a record write rests on, such as work being committed or a branch being pushed, arrives with evidence a script produced rather than a statement in prose." aria-label="AC8, already done"></button><button type="button" class="sq done" data-id="AC9" data-st="Already done" data-text="A worker whose report is missing, malformed or contradicted by its own evidence is started once more." aria-label="AC9, already done"></button><button type="button" class="sq done" data-id="AC10" data-st="Already done" data-text="A second such failure in an attended run leaves the task blocked with its reason." aria-label="AC10, already done"></button><button type="button" class="sq done" data-id="AC81" data-st="Already done" data-text="A second such failure in an attended run tells the operator the reason the task is blocked." aria-label="AC81, already done"></button><button type="button" class="sq later" data-id="AC11" data-st="Left for later" data-text="A second such failure in an unattended run parks the run as stuck and leaves the task's status as it was." aria-label="AC11, left for later"></button><button type="button" class="sq done" data-id="AC12" data-st="Already done" data-text="Every worker runs on Sonnet unless a Sonnet attempt at that step has been seen to fail." aria-label="AC12, already done"></button><button type="button" class="sq done" data-id="AC13" data-st="Already done" data-text="A one-off request the operator makes mid-run is carried out by a forked worker where the harness supports forks." aria-label="AC13, already done"></button><button type="button" class="sq done" data-id="AC14" data-st="Already done" data-text="Where the harness does not support forks, the same request is carried out by an ordinary worker." aria-label="AC14, already done"></button><button type="button" class="sq done" data-id="AC116" data-st="Already done" data-text="At the slice stop and the plan stop, a script publishes the stop's full message as a page scoped to the run's workspace." aria-label="AC116, already done"></button><button type="button" class="sq done" data-id="AC117" data-st="Already done" data-text="When a stop's page is published, the operator's session shows only what needs the operator's decision, the choices open to them and the page's link, and neither reads nor retypes the full message." aria-label="AC117, already done"></button><button type="button" class="sq done" data-id="AC118" data-st="Already done" data-text="When a stop's page cannot be published, or the run is outside a camp workspace, the stop says so and the session shows the full message in the terminal." aria-label="AC118, already done"></button><button type="button" class="sq later" data-id="AC122" data-st="Left for later" data-text="When a slice or plan stop is shown again in the same run, after a redirection, answer, override or change request, its page marks each item added, removed or changed since the stop's previous page." aria-label="AC122, left for later"></button><button type="button" class="sq later" data-id="AC123" data-st="Left for later" data-text="On a stop's page, the items unchanged since the stop's previous page are set back so that the changed ones stand out." aria-label="AC123, left for later"></button><button type="button" class="sq later" data-id="AC124" data-st="Left for later" data-text="The first page of a stop in a run carries no change marks." aria-label="AC124, left for later"></button><button type="button" class="sq done" data-id="AC125" data-st="Already done" data-text="A stop's page is built from the stop's structured content, not by rendering its message as Markdown: a slice page shows the criteria the slice covers against the rest of the spec, and a plan page shows each planned task with what it delivers, the calls a worker made on its own, council Criticals by disposition and parked questions as distinct visual elements." aria-label="AC125, already done"></button><button type="button" class="sq wait" data-id="AC126" data-st="Waiting on a check" data-text="A stop's page opens with what needs the operator's decision, ahead of the detail behind it." aria-label="AC126, waiting on a check"></button></span></div>
+          <div class="maprow"><span class="nm">The run engine</span><span class="sqs"><button type="button" class="sq done" data-id="AC15" data-st="Already done" data-text="Each ritual on the engine is defined by a data file listing its steps and, for each outcome a step's report can carry, the step that follows." aria-label="AC15, already done"></button><button type="button" class="sq done" data-id="AC16" data-st="Already done" data-text="Given a run's history, the engine names the next action (start a worker with its pointers, ask the operator, run a script step, or park) the same way for every ritual." aria-label="AC16, already done"></button><button type="button" class="sq done" data-id="AC17" data-st="Already done" data-text="A step file that holds a variable, condition or expression is refused before any run starts on it." aria-label="AC17, already done"></button><button type="button" class="sq done" data-id="AC18" data-st="Already done" data-text="A repeated step advances through a script step that returns the next item, and the run moves past the loop when it returns none." aria-label="AC18, already done"></button><button type="button" class="sq done" data-id="AC19" data-st="Already done" data-text="No step file or engine script names a harness; starting a worker goes through trailhead's harness seam." aria-label="AC19, already done"></button><button type="button" class="sq done" data-id="AC20" data-st="Already done" data-text="A record name read from a record or the log that fails the safe-name shape stops the run with the reason, before it reaches any command." aria-label="AC20, already done"></button></span></div>
+          <div class="maprow"><span class="nm">The event log</span><span class="sqs"><button type="button" class="sq done" data-id="AC21" data-st="Already done" data-text="Every step a run takes (a worker started, a report's outcome, a decision, an operator answer, a recommendation an unattended run took, a preparation step) is written as an event." aria-label="AC21, already done"></button><button type="button" class="sq done" data-id="AC22" data-st="Already done" data-text="Each event names its format version, run, kind, host, workspace, session, ritual, step and spec, and its task once one exists." aria-label="AC22, already done"></button><button type="button" class="sq done" data-id="AC82" data-st="Already done" data-text="An event reader skips any event whose format version it does not know." aria-label="AC82, already done"></button><button type="button" class="sq done" data-id="AC23" data-st="Already done" data-text="Each event carries the time since the run's previous event." aria-label="AC23, already done"></button><button type="button" class="sq done" data-id="AC83" data-st="Already done" data-text="Each event carries the tokens, per model, that the operator's session and every worker that finished used since the run's previous event." aria-label="AC83, already done"></button><button type="button" class="sq done" data-id="AC84" data-st="Already done" data-text="An event whose token cost cannot be read says so, and the cost is never estimated." aria-label="AC84, already done"></button><button type="button" class="sq done" data-id="AC24" data-st="Already done" data-text="Each machine appends events only to its own file in the operator's personal vault, and those files travel with the vault's normal sync." aria-label="AC24, already done"></button><button type="button" class="sq done" data-id="AC85" data-st="Already done" data-text="No event is ever changed or removed." aria-label="AC85, already done"></button><button type="button" class="sq done" data-id="AC25" data-st="Already done" data-text="Lore's index never lists the event files as records." aria-label="AC25, already done"></button><button type="button" class="sq done" data-id="AC26" data-st="Already done" data-text="A run's full reports and evidence stay in its local run directory, linked from its events." aria-label="AC26, already done"></button><button type="button" class="sq done" data-id="AC27" data-st="Already done" data-text="Inside a camp workspace a run directory lives in that workspace outside every member's worktree." aria-label="AC27, already done"></button><button type="button" class="sq done" data-id="AC86" data-st="Already done" data-text="Inside a camp workspace a run directory is removed when the workspace is torn down." aria-label="AC86, already done"></button><button type="button" class="sq done" data-id="AC28" data-st="Already done" data-text="Outside a camp workspace a run directory lives under the user's cache directory, readable only by the user." aria-label="AC28, already done"></button><button type="button" class="sq done" data-id="AC87" data-st="Already done" data-text="Outside a camp workspace a run directory is removed when the run closes." aria-label="AC87, already done"></button><button type="button" class="sq done" data-id="AC29" data-st="Already done" data-text="When the log and the records disagree, the run goes by the records." aria-label="AC29, already done"></button><button type="button" class="sq done" data-id="AC88" data-st="Already done" data-text="When the log and the records disagree, the run tells the operator what disagreed." aria-label="AC88, already done"></button><button type="button" class="sq done" data-id="AC89" data-st="Already done" data-text="A failed event write stops the run and tells the operator the reason." aria-label="AC89, already done"></button><button type="button" class="sq done" data-id="AC90" data-st="Already done" data-text="An event reader skips an incomplete last line in an event file and reports it." aria-label="AC90, already done"></button><button type="button" class="sq done" data-id="AC91" data-st="Already done" data-text="The event writer runs every event through the credential scrub before writing it, and refuses an event that still matches." aria-label="AC91, already done"></button><button type="button" class="sq later" data-id="AC30" data-st="Left for later" data-text="Starting a docket entry in a new workspace records which record the workspace is for." aria-label="AC30, left for later"></button></span></div>
+          <div class="maprow"><span class="nm">Resuming</span><span class="sqs"><button type="button" class="sq done" data-id="AC31" data-st="Already done" data-text="The resume command in a fresh session says in a few lines where an open run stands before it continues." aria-label="AC31, already done"></button><button type="button" class="sq done" data-id="AC92" data-st="Already done" data-text="The resume command in a fresh session continues an open run from where it stopped." aria-label="AC92, already done"></button><button type="button" class="sq done" data-id="AC32" data-st="Already done" data-text="Resume continues correctly from a run waiting for a merge." aria-label="AC32, already done"></button><button type="button" class="sq done" data-id="AC93" data-st="Already done" data-text="Resume continues correctly from a run waiting on the operator." aria-label="AC93, already done"></button><button type="button" class="sq done" data-id="AC94" data-st="Already done" data-text="Resume continues correctly from a run interrupted part-way through a step." aria-label="AC94, already done"></button><button type="button" class="sq done" data-id="AC95" data-st="Already done" data-text="A step that changes something outside the run (opening a pull request, pushing a branch, creating a record) first checks whether that change already exists and adopts it, so resuming after an interruption never makes it twice." aria-label="AC95, already done"></button><button type="button" class="sq done" data-id="AC33" data-st="Already done" data-text="On resume, a step whose report exists and validates is not repeated." aria-label="AC33, already done"></button><button type="button" class="sq done" data-id="AC34" data-st="Already done" data-text="With more than one open run in the workspace, resume names them and stops without choosing." aria-label="AC34, already done"></button><button type="button" class="sq later" data-id="AC35" data-st="Left for later" data-text="A ritual started with no record named takes the one record whose next step is that ritual." aria-label="AC35, left for later"></button><button type="button" class="sq later" data-id="AC96" data-st="Left for later" data-text="A ritual started with no record named says which record it took before doing any work." aria-label="AC96, left for later"></button><button type="button" class="sq later" data-id="AC36" data-st="Left for later" data-text="A ritual started with no record named, when none or several records qualify, names the candidates and stops." aria-label="AC36, left for later"></button></span></div>
+          <div class="maprow"><span class="nm">One run, slice to merge</span><span class="sqs"><button type="button" class="sq done" data-id="AC37" data-st="Already done" data-text="Once execute has built a slice, the run opens its pull request." aria-label="AC37, already done"></button><button type="button" class="sq done" data-id="AC38" data-st="Already done" data-text="While a slice's pull request is open, the run parks and starts no further slice on that spec." aria-label="AC38, already done"></button><button type="button" class="sq done" data-id="AC39" data-st="Already done" data-text="Once that pull request has merged, resuming the run offers the spec's next slice." aria-label="AC39, already done"></button><button type="button" class="sq done" data-id="AC98" data-st="Already done" data-text="When a slice's pull request is closed without merging, resuming the run tells the operator and asks whether to rebuild the slice or stop the run." aria-label="AC98, already done"></button><button type="button" class="sq done" data-id="AC40" data-st="Already done" data-text="When the spec's slice loop is complete, the run ends by handing the operator the distill command for that spec." aria-label="AC40, already done"></button><button type="button" class="sq later" data-id="AC41" data-st="Left for later" data-text="Before execute starts on a branch behind its base in an attended run, the operator is told whether another session is live in the workspace." aria-label="AC41, left for later"></button><button type="button" class="sq later" data-id="AC97" data-st="Left for later" data-text="In an attended run, a branch behind its base is rebased only once the operator confirms." aria-label="AC97, left for later"></button><button type="button" class="sq later" data-id="AC42" data-st="Left for later" data-text="An unattended run that finds its branch behind its base parks with that reason." aria-label="AC42, left for later"></button><button type="button" class="sq later" data-id="AC43" data-st="Left for later" data-text="Workspace setup still pending when a step needs it is completed as a run step before that step starts." aria-label="AC43, left for later"></button><button type="button" class="sq later" data-id="AC44" data-st="Left for later" data-text="When a run parks for a merge and the operator's session holds more than 100K tokens of context, the run suggests clearing the session and resuming after the merge, and leaves the session as it is." aria-label="AC44, left for later"></button><button type="button" class="sq later" data-id="AC45" data-st="Left for later" data-text="One slice, from its proposal to its merged pull request, adds no more than 20K tokens to the operator's session on the reference spec, with no redirection and no revision." aria-label="AC45, left for later"></button><button type="button" class="sq later" data-id="AC46" data-st="Left for later" data-text="A slice-to-merge cycle on the reference spec uses less in total than the same cycle run as one fresh session per ritual, as the cost report reads it. *Stopgap: trailhead/task/a-slice-to-merge-cycle-s-total-usage-is-compared-with-fresh-sessions-per-ritual-by-a-script.*" aria-label="AC46, left for later"></button></span></div>
+          <div class="maprow"><span class="nm">Stop one: the slice</span><span class="sqs"><button type="button" class="sq done" data-id="AC47" data-st="Already done" data-text="The worker that proposes a slice writes nothing to any record." aria-label="AC47, already done"></button><button type="button" class="sq done" data-id="AC48" data-st="Already done" data-text="The proposal the operator sees opens with what they will be able to do once the slice is built." aria-label="AC48, already done"></button><button type="button" class="sq done" data-id="AC99" data-st="Already done" data-text="The proposal says, after what the operator will be able to do, how to try it." aria-label="AC99, already done"></button><button type="button" class="sq done" data-id="AC100" data-st="Already done" data-text="The proposal says what is left of the spec once the slice is built." aria-label="AC100, already done"></button><button type="button" class="sq done" data-id="AC49" data-st="Already done" data-text="The proposal names each criterion assigned to the slice by its own words with its number." aria-label="AC49, already done"></button><button type="button" class="sq done" data-id="AC101" data-st="Already done" data-text="The proposal says why the slice was chosen over the other surfaces." aria-label="AC101, already done"></button><button type="button" class="sq done" data-id="AC50" data-st="Already done" data-text="When the slice ritual would end without a proposal (the spec is complete, waiting on something outside, or stopped early), the operator sees that result." aria-label="AC50, already done"></button><button type="button" class="sq done" data-id="AC102" data-st="Already done" data-text="When the slice ritual ends without a proposal, its writes are made only after the operator confirms." aria-label="AC102, already done"></button><button type="button" class="sq done" data-id="AC51" data-st="Already done" data-text="A redirection the operator gives in their own words goes to a fresh proposal worker, which returns a new proposal that follows it or says why it cannot." aria-label="AC51, already done"></button><button type="button" class="sq done" data-id="AC52" data-st="Already done" data-text="On confirmation, the slice task record is created carrying the confirmed claim word for word." aria-label="AC52, already done"></button><button type="button" class="sq done" data-id="AC53" data-st="Already done" data-text="When the spec has changed since the proposal was derived, in its content or by another slice being opened on it, nothing is created." aria-label="AC53, already done"></button><button type="button" class="sq done" data-id="AC103" data-st="Already done" data-text="When the spec has changed since the proposal was derived, the operator is told what changed." aria-label="AC103, already done"></button><button type="button" class="sq done" data-id="AC104" data-st="Already done" data-text="When the spec has changed since the proposal was derived, a fresh proposal is offered." aria-label="AC104, already done"></button><button type="button" class="sq done" data-id="AC54" data-st="Already done" data-text="Each confirmed criterion's text is read from the spec by its number." aria-label="AC54, already done"></button><button type="button" class="sq done" data-id="AC105" data-st="Already done" data-text="Nothing is created when the proposal names a criterion the spec does not hold or quotes one differently." aria-label="AC105, already done"></button><button type="button" class="sq done" data-id="AC55" data-st="Already done" data-text="Building out a confirmed slice again after its task record was created adopts that record rather than refusing on it as another open slice." aria-label="AC55, already done"></button></span></div>
+          <div class="maprow"><span class="nm">Stop two: the plan</span><span class="sqs"><button type="button" class="sq done" data-id="AC56" data-st="Already done" data-text="The council reviewers are started from the operator's session, each with pointers only." aria-label="AC56, already done"></button><button type="button" class="sq done" data-id="AC57" data-st="Already done" data-text="After a slice is planned, the operator sees each planned task with a one-line statement of what it delivers." aria-label="AC57, already done"></button><button type="button" class="sq done" data-id="AC106" data-st="Already done" data-text="After a slice is planned, the operator sees each call a worker decided on its own, marked as such." aria-label="AC106, already done"></button><button type="button" class="sq done" data-id="AC107" data-st="Already done" data-text="After a slice is planned, the operator sees each council Critical with its disposition and a recommendation for how to address it." aria-label="AC107, already done"></button><button type="button" class="sq done" data-id="AC108" data-st="Already done" data-text="After a slice is planned, the operator sees each parked question." aria-label="AC108, already done"></button><button type="button" class="sq done" data-id="AC58" data-st="Already done" data-text="Approval clears the plan's awaiting-approval mark." aria-label="AC58, already done"></button><button type="button" class="sq done" data-id="AC109" data-st="Already done" data-text="After approval the run continues into execute in the same session." aria-label="AC109, already done"></button><button type="button" class="sq now" data-id="AC59" data-st="Partly covered" data-text="A plan a worker wrote is not treated as ready to build by execute or by any unattended consumer that reads plan outcomes until the operator approves it or, in an unattended run, the run records its decision to approve it." aria-label="AC59, partly covered"></button><button type="button" class="sq done" data-id="AC60" data-st="Already done" data-text="An answer to a parked question goes to a revision worker, which records it on the plan and returns a fresh plan summary." aria-label="AC60, already done"></button><button type="button" class="sq done" data-id="AC61" data-st="Already done" data-text="An override of a decision a worker made on its own goes to a revision worker, which applies it to the plan and returns a fresh plan summary." aria-label="AC61, already done"></button><button type="button" class="sq done" data-id="AC62" data-st="Already done" data-text="A change request goes to a revision worker, which applies it to the plan and returns a fresh plan summary." aria-label="AC62, already done"></button><button type="button" class="sq done" data-id="AC63" data-st="Already done" data-text="The operator can disposition a council Critical as accepted as a risk or disputed, with their reason." aria-label="AC63, already done"></button><button type="button" class="sq done" data-id="AC110" data-st="Already done" data-text="The plan shows an operator's disposition in the operator's form, never in the form an unattended run gives its own decisions." aria-label="AC110, already done"></button><button type="button" class="sq done" data-id="AC64" data-st="Already done" data-text="A revision that adds or removes a planned task, or changes which tasks one depends on, is followed by a council review of what the revision changed, started from the operator's session, before the fresh summary is shown." aria-label="AC64, already done"></button><button type="button" class="sq done" data-id="AC65" data-st="Already done" data-text="A revision that adds or removes no planned task and changes no task's dependencies returns its fresh summary without a council review, even when it rewords a task or applies a requested fix." aria-label="AC65, already done"></button><button type="button" class="sq done" data-id="AC66" data-st="Already done" data-text="A revision that reshapes the plan marks it council-pending before changing any task." aria-label="AC66, already done"></button><button type="button" class="sq done" data-id="AC111" data-st="Already done" data-text="Approval is refused while the council-pending mark stands, including after the revision worker fails." aria-label="AC111, already done"></button><button type="button" class="sq done" data-id="AC112" data-st="Already done" data-text="A plan left council-pending by a failed revision can, from the plan stop, be revised again or have its council review run again." aria-label="AC112, already done"></button><button type="button" class="sq done" data-id="AC119" data-st="Already done" data-text="When a slice is planned, a worker weighs the plan against the slice it serves and recommends one next move, either approving it as good enough to build or one named revision, answer or override, with its reason." aria-label="AC119, already done"></button><button type="button" class="sq done" data-id="AC120" data-st="Already done" data-text="The plan stop opens with that recommendation, ahead of the choices open to the operator." aria-label="AC120, already done"></button><button type="button" class="sq done" data-id="AC121" data-st="Already done" data-text="After a revision, the fresh plan summary carries a fresh recommendation for the next move." aria-label="AC121, already done"></button></span></div>
+          <div class="maprow"><span class="nm">Cheap workers</span><span class="sqs"><button type="button" class="sq done" data-id="AC67" data-st="Already done" data-text="No agent in a run reads a spec's full body; scripts read it and give each step only the parts that step decides on." aria-label="AC67, already done"></button><button type="button" class="sq done" data-id="AC68" data-st="Already done" data-text="No agent composes a write to a spec's body: it supplies only the new content, and a script reads the spec, places the content and writes it back." aria-label="AC68, already done"></button><button type="button" class="sq done" data-id="AC113" data-st="Already done" data-text="The script that writes a spec's body refuses the write when the spec changed since it was read." aria-label="AC113, already done"></button><button type="button" class="sq done" data-id="AC69" data-st="Already done" data-text="A worker loads only the procedure for its own step." aria-label="AC69, already done"></button></span></div>
+          <div class="maprow"><span class="nm">One version of each ritual</span><span class="sqs"><button type="button" class="sq now" data-id="AC70" data-st="Partly covered" data-text="Slice, plan and execute started in an attended session, from any entry point, run on the engine." aria-label="AC70, partly covered"></button><button type="button" class="sq later" data-id="AC71" data-st="Left for later" data-text="At a decision point, an unattended run takes its recommendation and records it, without waiting on a person." aria-label="AC71, left for later"></button><button type="button" class="sq later" data-id="AC72" data-st="Left for later" data-text="An unattended run parks any call that would change the spec instead of taking its recommendation." aria-label="AC72, left for later"></button><button type="button" class="sq later" data-id="AC73" data-st="Left for later" data-text="An unattended run ends with one typed outcome." aria-label="AC73, left for later"></button><button type="button" class="sq later" data-id="AC74" data-st="Left for later" data-text="An unattended slice, plan or execute run ends its stage with an outcome the Ranger hub's outcome reader accepts, or one that reader refuses with a named reason." aria-label="AC74, left for later"></button></span></div>
+          <div class="maprow"><span class="nm">History and cost</span><span class="sqs"><button type="button" class="sq later" data-id="AC75" data-st="Left for later" data-text="The history command prints a timeline of events, filtered by spec, task, workspace or time range." aria-label="AC75, left for later"></button><button type="button" class="sq later" data-id="AC76" data-st="Left for later" data-text="The cost command totals time and tokens grouped by ritual, spec, task or week." aria-label="AC76, left for later"></button><button type="button" class="sq later" data-id="AC77" data-st="Left for later" data-text="The history command prints machine-readable output when asked." aria-label="AC77, left for later"></button><button type="button" class="sq later" data-id="AC114" data-st="Left for later" data-text="The cost command prints machine-readable output when asked." aria-label="AC114, left for later"></button></span></div>
+          <div class="maprow"><span class="nm">Evals</span><span class="sqs"><button type="button" class="sq later" data-id="AC78" data-st="Left for later" data-text="Every eval case covering slice, plan, execute, drive or unattended runs is either replaced by an ordinary test of the engine or a step file, when it checks ordering or routing, or kept because it judges what an agent produced." aria-label="AC78, left for later"></button><button type="button" class="sq later" data-id="AC115" data-st="Left for later" data-text="Each slice records which way each of its eval cases went." aria-label="AC115, left for later"></button><button type="button" class="sq later" data-id="AC79" data-st="Left for later" data-text="Every kept eval case passes, graded where its behaviour now happens." aria-label="AC79, left for later"></button></span></div>
+        </div>
+        <div class="readout" aria-live="polite">Select a square to read its criterion.</div>
+      </section>
+
+      <section aria-labelledby="h-covers">
+        <h2 id="h-covers">What this slice covers</h2>
+        <p class="sub">All five are partly covered: other entry points still run slice inline, and the unattended half of the approval gate comes later.</p>
+        <ul class="covers">
+          <li>During an attended run, the operator's session takes no action other than running the run engine's commands, starting workers and asking the operator. (AC1)</li>
+          <li>The operator's session never loads a ritual's procedure: its instructions state only which worker each step starts and what each report outcome leads to. (AC2)</li>
+          <li>An attended run loads none of the unattended-mode rules. (AC3)</li>
+          <li>A plan a worker wrote is not treated as ready to build by execute or by any unattended consumer that reads plan outcomes until the operator approves it or, in an unattended run, the run records its decision to approve it. (AC59)</li>
+          <li>Slice, plan and execute started in an attended session, from any entry point, run on the engine. (AC70)</li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="h-rev">
+        <h2 id="h-rev">Calls you may want to reverse</h2>
+        <p class="sub">Choices the worker made on its own. Keep them, push back, or ask, and your answer builds itself in the side panel.</p>
+        <div class="items">
+          <details class="item" open>
+            <summary><span class="num">1</span><h3>Execute moves to the engine without its start and hand-off behaviours</h3><span class="pill w">Worker’s call</span></summary>
+            <div class="body"><p class="what">Execute runs on the engine, but checking a branch that’s behind its base, finishing workspace setup, and suggesting a fresh session at a merge come in a later slice.</p><p class="why">Execute on the engine is complete without them, and each is a new behaviour layered on top.</p><div class="decide" data-item="1">
+  <span class="lbl">Your call on item 1</span>
+  <div class="chips"><label class=""><input type="radio" name="item1" value="accept" checked data-kind="pick" data-say="" data-default="1">Keep the call</label><label class="push"><input type="radio" name="item1" value="push" data-kind="push" data-say="" data-default="0">Push back</label><label class="ask"><input type="radio" name="item1" value="ask" data-kind="ask" data-say="" data-default="0">Ask a question</label></div>
+  <textarea aria-label="Your words on item 1" placeholder=""></textarea>
+</div></div>
+          </details>
+          <details class="item">
+            <summary><span class="num">2</span><h3>Reading at an open stop is left out</h3><span class="pill w">Worker’s call</span></summary>
+            <div class="body"><p class="what">The criterion that lets your session read records, specs and code while a run waits at a stop is not in this slice.</p><p class="why">Its new wording needs changes to the slice and plan sessions as well, so it isn’t specific to execute. It overlaps with the stop-page spec. <a href="http://127.0.0.1:7313/records/trailhead/spec/craft-s-review-stops-speak-at-design-level-and-stay-open-for-questions">See the stop-page spec</a>.</p><div class="decide" data-item="2">
+  <span class="lbl">Your call on item 2</span>
+  <div class="chips"><label class=""><input type="radio" name="item2" value="accept" checked data-kind="pick" data-say="" data-default="1">Keep the call</label><label class="push"><input type="radio" name="item2" value="push" data-kind="push" data-say="" data-default="0">Push back</label><label class="ask"><input type="radio" name="item2" value="ask" data-kind="ask" data-say="" data-default="0">Ask a question</label></div>
+  <textarea aria-label="Your words on item 2" placeholder=""></textarea>
+</div></div>
+          </details>
+          <details class="item">
+            <summary><span class="num">3</span><h3>One urgent security finding is carried on a judged overlap</h3><span class="pill w">Worker’s call</span></summary>
+            <div class="body"><p class="what">The finding on plan approval rides with the approval gate this slice builds.</p><p class="why">The worker couldn’t read the finding’s text, and the lines it points at have moved. If the gate is built without touching plan approval, this finding may not belong here.</p><div class="decide" data-item="3">
+  <span class="lbl">Your call on item 3</span>
+  <div class="chips"><label class=""><input type="radio" name="item3" value="accept" checked data-kind="pick" data-say="" data-default="1">Keep the call</label><label class="push"><input type="radio" name="item3" value="push" data-kind="push" data-say="" data-default="0">Push back</label><label class="ask"><input type="radio" name="item3" value="ask" data-kind="ask" data-say="" data-default="0">Ask a question</label></div>
+  <textarea aria-label="Your words on item 3" placeholder=""></textarea>
+</div></div>
+          </details>
+        </div>
+      </section>
+
+      <section aria-labelledby="h-why">
+        <h2 id="h-why">Why this over the rest</h2>
+        <p class="chosen"><b>You asked for execute next</b>, and the code agrees: slice and plan already run on the engine, and execute is the one ritual that doesn’t.</p>
+        <ul class="others">
+          <li><span>Unattended runs</span><span class="bar"><i></i><i></i><i></i><i></i><i></i><i></i></span><small>6 left. Runs that take their own recommendations and park instead of waiting on you.</small></li>
+          <li><span>Execute’s start and hand-off</span><span class="bar"><i></i><i></i><i></i><i></i></span><small>4 left. Branch behind its base, pending workspace setup, clearing a large session at a merge park.</small></li>
+          <li><span>Starting with no record named</span><span class="bar"><i></i><i></i><i></i><i></i></span><small>4 left. A ritual picks the one record whose next step it is.</small></li>
+          <li><span>History and cost commands</span><span class="bar"><i></i><i></i><i></i><i></i></span><small>4 left. Timelines and totals from the event log.</small></li>
+          <li><span>Stop pages</span><span class="bar"><i></i><i></i><i></i></span><small>3 left. Change marks when a stop is shown again. One more is waiting on a check.</small></li>
+          <li><span>Eval cases</span><span class="bar"><i></i><i></i><i></i></span><small>3 left. Each kept or replaced by an ordinary test.</small></li>
+          <li><span>Usage measurement</span><span class="bar"><i></i><i></i></span><small>2 left. The token budget for one slice, and the comparison with fresh sessions.</small></li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="h-fold">
+        <h2 id="h-fold">Findings it takes on</h2>
+        <details class="fold">
+          <summary>10 recorded findings ride with this slice, 2 of them urgent</summary>
+          <ul class="flist">
+            <li><span class="u">F35</span><span>The run engine (integrity) <span class="pill w">urgent</span></span></li>
+            <li><span class="u">F38</span><span>Plan approval, kept by you <span class="pill w">urgent</span></span></li>
+            <li><span class="">F9</span><span>The run engine</span></li>
+            <li><span class="">F23</span><span>The run engine</span></li>
+            <li><span class="">F36</span><span>The run engine</span></li>
+            <li><span class="">F37</span><span>The run engine</span></li>
+            <li><span class="">F42</span><span>Run folders outside a git checkout; brings three more files into the slice</span></li>
+            <li><span class="">F11</span><span>The run folder</span></li>
+            <li><span class="">F13</span><span>The run folder</span></li>
+            <li><span class="">F34</span><span>The worker guard: executors must write the repository, which it refuses today</span></li>
+          </ul>
+        </details>
+      </section>
+    </main>
+
+    <aside aria-label="Your call">
+      <div class="call">
+        <div class="top"><p>Proposed slice</p><h2>Confirm?</h2><p>Partly covers 5 criteria and takes on 10 findings. The rest of execute’s behaviour and the unattended runs come later.</p></div>
+        <div class="answer" aria-label="Your answer">
+  <h3>Your answer</h3>
+  <div class="chips overall"><label><input type="radio" name="overall" value="go" checked>Write the slice</label><label class="push"><input type="radio" name="overall" value="stop">Stop the run</label></div>
+  <p class="status" aria-live="polite"></p>
+  <pre class="out"></pre>
+  <div class="row2"><button type="button" class="copybtn">Copy answer</button><button type="button" class="reset">Reset</button></div>
+  <p class="note">Paste it into the session. The run shows you what it understood before it writes anything.</p>
+</div><p class="howto">You can also just type your answer in the session, or ask anything first; the run waits.</p>
+        <ul class="writes">
+          <li><b>Going ahead writes</b>A new slice task carrying this claim word for word</li>
+          <li>The 10 findings, folded into that task</li>
+          <li>The spec’s ledger, brought up to date for the stop-pages slice</li>
+        </ul>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<footer class="wrap">
+  <span>Run 20261212t021819z-190e1b, stop 8</span>
+  <a href="http://127.0.0.1:7313/records/trailhead/spec/craft-runs-a-spec-from-slice-to-merge-in-one-session-that-only-decides">Spec</a>
+  <a href="http://127.0.0.1:7313/records/trailhead/spec/craft-s-review-stops-speak-at-design-level-and-stay-open-for-questions">Stop-page spec</a></footer>
+
+<script>
+const out = document.querySelector('.readout');
+document.querySelectorAll('.sq[data-id]').forEach(b => {
+  const show = () => { out.innerHTML = '<b>' + b.dataset.id + '</b>, ' + b.dataset.st.toLowerCase() + ': ' + b.dataset.text.replace(/&/g,'&amp;').replace(/</g,'&lt;'); };
+  b.addEventListener('mouseenter', show);
+  b.addEventListener('focus', show);
+  b.addEventListener('click', () => { document.querySelectorAll('.sq.sel').forEach(x => x.classList.remove('sel')); b.classList.add('sel'); show(); });
+});
+</script>
+<script>
+(() => {
+  const out = document.querySelector('.answer .out'), status = document.querySelector('.answer .status');
+  const items = [...document.querySelectorAll('.decide')];
+  const placeholder = {push:'Say what should change and why.', ask:'What do you want to know first?', other:'Say what you want instead.'};
+  function pillFor(d){
+    const det = d.closest('details'); if (!det) return;
+    const pill = det.querySelector('summary .pill'); if (!pill) return;
+    if (!pill.dataset.orig) { pill.dataset.orig = pill.textContent; pill.dataset.cls = pill.className; }
+    const sel = d.querySelector('input:checked');
+    if (sel.dataset.default === '1') { pill.textContent = pill.dataset.orig; pill.className = pill.dataset.cls; }
+    else if (sel.dataset.kind === 'ask') { pill.textContent = 'Asking'; pill.className = 'pill q'; }
+    else { pill.textContent = 'Changing'; pill.className = 'pill mine'; }
+  }
+  function compose(){
+    const stop = document.querySelector('input[name=overall][value=stop]').checked;
+    const qs = [], changes = [];
+    items.forEach(d => {
+      const n = d.dataset.item, sel = d.querySelector('input:checked'), ta = d.querySelector('textarea');
+      const words = ta.value.trim();
+      ta.classList.toggle('on', sel.dataset.kind === 'push' || sel.dataset.kind === 'ask' || sel.dataset.kind === 'other');
+      ta.placeholder = placeholder[sel.dataset.kind] || '';
+      pillFor(d);
+      if (sel.dataset.kind === 'ask') qs.push('On item ' + n + ': ' + (words || '(your question)'));
+      else if (sel.dataset.kind === 'push' || sel.dataset.kind === 'other') changes.push('Item ' + n + ': ' + (words || '(your words)'));
+      else if (sel.dataset.say) changes.push(sel.dataset.say);
+    });
+    let text, st, cls = '';
+    if (stop) { text = 'stop'; st = 'Ends the run here. Nothing is written.'; }
+    else if (qs.length) {
+      text = 'Before I answer, a question' + (qs.length > 1 ? 's' : '') + ':\n' + qs.map(q => '- ' + q).join('\n');
+      if (changes.length) text += '\n\nI am leaning toward these changes:\n' + changes.map(c => '- ' + c).join('\n');
+      st = 'A question, not an answer: the run stays at this stop until you answer.'; cls = 'q';
+    } else if (changes.length) {
+      text = 'Not yet. Please change these:\n' + changes.map(c => '- ' + c).join('\n');
+      st = changes.length + ' change' + (changes.length > 1 ? 's' : '') + '. The worker revises and the stop is shown again.';
+    } else { text = 'go'; st = 'Accepts everything as it stands.'; }
+    out.textContent = text; status.textContent = st; status.className = 'status ' + cls;
+  }
+  document.addEventListener('input', e => { if (e.target.closest('.decide, .answer')) compose(); });
+  document.addEventListener('change', e => { if (e.target.closest('.decide, .answer')) compose(); });
+  document.querySelector('.answer .copybtn').addEventListener('click', async e => {
+    const b = e.currentTarget;
+    try { await navigator.clipboard.writeText(out.textContent); b.textContent = 'Copied'; }
+    catch { const r = document.createRange(); r.selectNodeContents(out); getSelection().removeAllRanges(); getSelection().addRange(r); b.textContent = 'Press Cmd-C'; }
+    setTimeout(() => b.textContent = 'Copy answer', 1500);
+  });
+  document.querySelector('.answer .reset').addEventListener('click', () => {
+    document.querySelectorAll('.decide input[data-default="1"], input[name=overall][value=go]').forEach(i => i.checked = true);
+    document.querySelectorAll('.decide textarea').forEach(t => t.value = '');
+    compose();
+  });
+  compose();
+})();
+</script>
+</body>
+</html>

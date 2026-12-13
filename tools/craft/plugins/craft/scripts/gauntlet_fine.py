@@ -545,4 +545,4 @@ def page_model(*, title, spec, gist, edits, classes, notice=(), supersedes=None,
              *([f"{HEAD_PREDECESSOR}:", *_predecessor_lines(supersedes)] if supersedes else [])]
     shown = tuple(stop_page.DesignEdit(plain(e["before"], lines=True), plain(e["after"], lines=True)) for e in edits)
     return stop_page.PageModel(f"Spec review stop: {plain(title)}", stop_page.Decision(tuple(items), tuple(_choices())),
-                               (stop_page.EditsSection("Edits to the spec, before and after", shown),))
+                               (stop_page.EditsSection("Edits to the spec, before and after", shown),), stage="spec")

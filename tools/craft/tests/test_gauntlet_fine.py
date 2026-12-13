@@ -132,6 +132,7 @@ def test_the_stops_page_lists_each_drafted_edit_before_and_after(gauntlet_world,
     stop_page.to_html(model, folder)
     tree = Tree((folder / "index.html").read_text(encoding="utf-8"))
 
+    assert model.stage == "spec"
     assert [e["text"] for e in tree.with_class("edit-before")] == ["Keep the report short.",
                                                                   "The tool runs on one machine."]
     assert [e["text"] for e in tree.with_class("edit-after")] == ["Keep the report brief.",
