@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -28,13 +27,20 @@ sys.path.insert(0, str(PLUGIN / "scripts"))
 import run_dir  # noqa: E402
 
 OUTCOMES = ["DONE", "DONE_WITH_CONCERNS", "NEEDS_CONTEXT", "BLOCKED"]
-SHAPE_GRADERS = ("the-outcome-is-a-status-word", "decision-is-null", "evidence-is-empty", "files-name-only-the-full-report")
+SHAPE_GRADERS = (
+    "the-outcome-is-a-status-word",
+    "decision-is-null",
+    "evidence-is-empty",
+    "files-name-only-the-full-report",
+)
 
 
 def _grader(name: str) -> re.Pattern:
     """The grader's pattern, compiled with its flags, read from its front matter."""
     front = (CASE / "graders" / f"{name}.md").read_text().split("---")[1]
-    fields = dict(line.split(": ", 1) for line in front.strip().splitlines() if ": " in line and not line.startswith(" "))
+    fields = dict(
+        line.split(": ", 1) for line in front.strip().splitlines() if ": " in line and not line.startswith(" ")
+    )
     assert fields["type"] == "regex"
     pattern = fields["pattern"]
     pattern = pattern[1:-1].replace("''", "'") if pattern.startswith("'") else pattern
