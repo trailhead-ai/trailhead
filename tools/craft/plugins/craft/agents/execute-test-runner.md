@@ -30,3 +30,11 @@ gives (write it with a shell redirect), as `{outcome, summary, decision, files, 
 result line and, copied exactly from the queue's `done` line, `head=<sha> clean=<true|false>`, then
 `queued=<minutes>`; a PASS or FAIL without them is not a gate result. A report with no file is a
 failed attempt.
+
+The other three fields have fixed shapes, and the run refuses a report that strays from them.
+`decision` is `null`, unless there is a choice only the operator can make; then it is an object with
+exactly `question`, `options` (a list of at least two) and `recommendation` (copied exactly from one
+of the options). It is never a string restating your outcome. `files` names only files you wrote
+inside the attempt folder, never a repository path you read or changed: here that is `[]`, since the
+report is the only file you write there. `evidence` is an empty list `[]`: no execute step asks for
+a claim, and a sentence or an object there is refused.
