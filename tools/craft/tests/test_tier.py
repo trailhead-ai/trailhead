@@ -182,3 +182,21 @@ def test_the_tier_of_a_run_only_goes_up_and_keeps_the_reason_for_each_raise(tmp_
     assert kept["tier"] == "sensitive"
     assert kept["reason"] == "now emails real users"
     assert tier.current(tmp_path)["tier"] == "sensitive"
+
+
+_DECISIONS_WITH_A_TIER_SHAPED_LINE = "## Decisions\n\n- Tier: trivial — a decision entry, not a statement\n\n"
+
+
+def test_a_tier_stated_outside_decisions_still_counts_when_a_decisions_entry_looks_like_one():
+    body = f"## Problem\n\nx\n\n{_DECISIONS_WITH_A_TIER_SHAPED_LINE}## Notes\n\nTier: sensitive — sends email\n"
+    assert tier.stated(body) == ("sensitive", "sends email")
+
+
+def test_a_tier_line_only_inside_decisions_states_nothing():
+    assert tier.stated(f"## Problem\n\nx\n\n{_DECISIONS_WITH_A_TIER_SHAPED_LINE}") is None
+
+
+def test_a_body_with_two_decisions_headings_is_a_named_error():
+    body = f"{_DECISIONS_WITH_A_TIER_SHAPED_LINE}## Other\n\nx\n\n## Decisions\n\n- again\n"
+    with pytest.raises(tier.TierError, match="Decisions"):
+        tier.stated(body)

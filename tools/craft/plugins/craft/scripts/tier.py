@@ -23,7 +23,8 @@ real users"); the classifier never matches it, and the stop advisor reads it fro
   reason names the surface and the paths;
 - no record, or a record whose block is missing or malformed, makes every change sensitive: when what a mistake
   costs is unknown, it is treated as costly;
-- the tier the work stated when it was captured (a `Tier: <tier> — <reason>` line in the task or spec body) is a
+- the tier the work stated when it was captured (a `Tier: <tier> — <reason>` line in the task or spec body, outside
+  its `## Decisions` section, which is set aside; two such headings are an error) is a
   floor, so a diff never lowers it. Stated trivial stays trivial only while the diff is one small change (at most
   TRIVIAL_LINES changed lines over at most TRIVIAL_FILES files; a pure rename counts no lines); past that it is
   normal. With nothing stated, a change that touches no surface is normal.
