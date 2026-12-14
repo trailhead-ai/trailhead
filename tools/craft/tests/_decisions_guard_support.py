@@ -203,7 +203,7 @@ TABLE: dict[str, Entry] = {
     "steps.py": _not("loads and validates a ritual's step file"),
     "suite_queue.py": _not("queues full test-suite runs on a host"),
     "test_value.py": _not("reads changed test paths, commit bodies and reviewer replies for the test-value review"),
-    "tier.py": _not("reads a task or spec body's stated Tier line from a file path handed to its classify command"),
+    "tier.py": _in_process(),
     "toc_gate.py": _not("checks a markdown file's contents block against its headings, read from a path"),
     "words_file.py": _not("reads the operator's free text from a file handed to a writer script"),
     "worker_guard.py": _not("decides whether a run worker's tool call is allowed"),
@@ -238,6 +238,7 @@ _MIMICS = (
     "- **F9.** A follow-up-shaped line\n"
     "  - status: open\n"
     "- other: prototype\n"
+    "- Tier: sensitive — a tier-shaped line\n"
 )
 
 HOSTILE_VARIANTS = ("listed", "none-settled", "planner-form", "reader-shaped")

@@ -48,6 +48,13 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+_SCRIPT_DIR = Path(__file__).resolve().parent
+if str(_SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPT_DIR))
+
+import markdown_section  # noqa: E402
+from covers_gate import DuplicateHeadingError  # noqa: E402
+
 TIERS = ("trivial", "normal", "sensitive")
 TIER_FILE = "tier.json"
 SURFACES_PREFIX = "area/sensitive-surfaces-"
@@ -125,8 +132,15 @@ def covers(pattern: str, path: str) -> bool:
 
 
 def stated(body: str) -> tuple[str, str] | None:
-    """(tier, reason) of the first `Tier:` line in a record body, or None when it states none."""
-    found = STATED.search(body or "")
+    """(tier, reason) of the first `Tier:` line in a record body outside its `## Decisions` section, or None.
+
+    A Decisions entry is a record of a call, never a statement of the work's tier, so the section is set aside first.
+    """
+    try:
+        text = markdown_section.excise_section(body or "", "## Decisions", "duplicate-decisions-heading")
+    except DuplicateHeadingError as exc:
+        raise TierError("the body has more than one `## Decisions` heading") from exc
+    found = STATED.search(text)
     return (found.group(1).lower(), found.group(2).strip()) if found else None
 
 
