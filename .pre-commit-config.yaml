@@ -55,6 +55,18 @@ repos:
         entry: scripts/inert-test-gate
         files: (^|/)test_[^/]*\.py$
 
+  # Prose wrap gate — refuse a craft skill or agent document whose prose is off
+  # the wrap column. Runs only on the documents a commit touches, and names
+  # wrap_prose.py as the fix; tools/craft/tests/test_craft_prose_wrap_contract.py
+  # runs the same gate over the whole tree, so a commit and a suite run agree.
+  - repo: local
+    hooks:
+      - id: wrap-gate
+        name: wrap gate (craft prose sits on the wrap column)
+        language: system
+        entry: python3 tools/craft/plugins/craft/scripts/wrap_gate.py
+        files: ^tools/craft/plugins/craft/(skills|agents)/.*\.md$
+
   # PEP 8 style enforcement via ruff (pycodestyle E/W + pyflakes F).
   # Rules and line-length are configured in pyproject.toml ([tool.ruff]).
   - repo: https://github.com/astral-sh/ruff-pre-commit
