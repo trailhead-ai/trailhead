@@ -68,7 +68,7 @@ the exit is 3, the status is `written` and the block says the write was not conf
 
     spec/<id>
     Checker drops and merges:        (non-held drops and merges, with the checker run id)
-    Awaiting your answer:            (held or security entries the checker gave a drop or merge verdict)
+    Awaiting your answer:            (held entries the checker gave a drop or merge verdict)
     Unchecked:                       (entries the checker gave no usable verdict, or an unsafe merge)
     status: written | nothing-written | left-unchecked <reason-code>
 
@@ -408,7 +408,7 @@ def _final_rows(moves, text: str) -> list[dict]:
     for m in moves:
         r = m.row
         info = {"id": m.entry_id, "kind": r.kind, "reason": r.reason, "merge_into": r.merge_into, "run": r.run,
-                "held": r.held or r.security, "security": r.security, "code": r.code}
+                "held": r.held, "security": r.security, "code": r.code}
         if r.kind == "unchecked" and r.shape:
             info["code"] = f"{r.code} ({r.shape})"
         if m.entry_id in unsafe:

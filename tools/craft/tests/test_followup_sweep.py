@@ -839,6 +839,16 @@ def test_a_spec_left_unchecked_counts_every_item_it_sent_toward_the_summary_warn
     assert out.splitlines()[0] == "Warning: 2 of 3 items sent to the checker came back unchecked."
 
 
+def test_a_security_entry_the_checker_drops_without_holding_it_is_listed_with_the_drops(lore, tmp_path, capsys):
+    s = Sweep(lore, tmp_path, five())
+    s.rows(row("F1", "drop", SECURITY_TEXT, security=True, held=False))
+    code, out, err = s.apply(capsys)
+    assert code == 0, err
+    heads = [line for line in out.splitlines() if line and not line.startswith(" ") and line.endswith(":")]
+    assert any(h.startswith("Checker drops") for h in heads)
+    assert not any(h.startswith("Awaiting") for h in heads)
+
+
 def test_the_block_lists_drops_with_their_run_id_held_entries_awaiting_the_operator_and_unchecked_entries(
     lore, tmp_path, capsys
 ):

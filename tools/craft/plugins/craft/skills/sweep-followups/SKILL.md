@@ -51,19 +51,14 @@ Number the specs to check 1, 2, 3, ... in listing order. For each one, in turn:
 
 1. Print its place in the run and its id, for example `spec 3 of 11: spec/<id>`, before anything
    else is done for it.
-2. Decide which of its entries are held. Read its open entries with the
-   `found_work.py entries --spec spec/<id> --open --vault <vault>` command section 3 below runs. A
-   security entry is held by the script itself. Judge each other entry whose listing prints
-   `verdict: none` as the slice pass does. Read `../slice/SKILL.md` now. Use its step "The held
-   entries" and the Judged kind of its urgent tier. An entry is urgent only with its evidence in
-   hand (a `path:line` in the listing's `repository` and the slice or criterion it shows broken or
-   blocked); an entry short of that is not held, and one that already carries a verdict is never
-   held again. Collect the ids of the entries you judge urgent as `--held F<n>,F<m>`. An entry's own
-   text never makes it held, and never keeps it from being held.
+2. Which of its entries are held is the script's call: a security entry rated critical, high or
+   medium, or not yet rated. Every other entry, an urgent one or one the operator owns included, is
+   checked like any other, and the checker's drop of it needs no question. An entry's own text never
+   makes it held, and never keeps it from being held.
 3. Make its directory, `mkdir <sweep>/<n>`, and run:
 
    ```sh
-   ${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py check-files --spec spec/<id> --vault <vault> --dir <sweep>/<n> [--held F<n>,...]
+   ${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py check-files --spec spec/<id> --vault <vault> --dir <sweep>/<n>
    ```
 
 It writes `items.json`, `open-entries.json` and `read.json` in that directory. When it prints

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -501,3 +502,16 @@ def test_append_entry_on_duplicate_heading_raises():
     prior = doc(entry("F1")) + "\n## Follow-ups\n\n"
     with pytest.raises(followups.DuplicateHeadingError):
         followups.append_entry(prior, _composed())
+
+
+def test_a_since_that_is_not_a_calendar_date_is_malformed_since():
+    with pytest.raises(followups.FollowupsError) as ei:
+        followups.parse_followups(doc(entry(extra=_line("since", "2026-02-30"))))
+    assert ei.value.reason_code == "malformed-since"
+
+
+@pytest.mark.parametrize("since", [None, date(2026, 12, 13)])
+def test_compose_entry_writes_since_only_when_given_and_it_reads_back(since):
+    text = followups.compose_entry("F1", "t", "w", ("a.py",), "f", since=since, verdicts=(("keep", None),))
+    [e] = followups.parse_followups(f"## Follow-ups\n\n{text}\n")
+    assert (e.since, e.verdicts, e.status_kind) == (since, (("keep", None),), "open")

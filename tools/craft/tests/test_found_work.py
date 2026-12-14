@@ -611,6 +611,28 @@ def test_a_security_finding_replaced_text_reaches_the_failure_print(capsys, tmp_
     assert "security finding — see location" in out
 
 
+@pytest.mark.parametrize(
+    "severity, refused",
+    [("high", True), ("medium", True), (None, True), ("low", False), ("informational", False)],
+    ids=["high", "medium", "unrated", "low", "informational"],
+)
+def test_the_checker_drops_a_security_finding_only_when_it_is_rated_below_medium(capsys, tmp_path, severity, refused):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+    rating = {"severity": severity, "category": "other"} if severity else {}
+    doc = decision(
+        decision="checker-dropped",
+        finding={"security": True, "where": ["src/x.py:12"], **rating},
+        check={"verdict": "drop", "reason": "the input is never user supplied", "run": RUN},
+    )
+    code, _, err = run_decide(doc, lore, capsys)
+    if refused:
+        assert code == 1 and reason_of(err) == "drop-needs-operator"
+        assert entries(lore) == []
+    else:
+        assert code == 0, err
+        assert len(bodies(lore, "found-work")) == 1
+
+
 # --- a deferred security finding records its severity and category ------------
 
 
@@ -1761,6 +1783,11 @@ def statuses(body):
     return {e.id: (e.status_kind, e.status_detail) for e in fu.parse_followups(body)}
 
 
+def without_since(text):
+    """`text` without the `since:` lines a reopen stamps (that stamp is tested on its own)."""
+    return "\n".join(ln for ln in text.split("\n") if not ln.startswith("  - since: "))
+
+
 def changed_lines(before, after):
     b, a = before.split("\n"), after.split("\n")
     assert len(a) == len(b)
@@ -1784,7 +1811,7 @@ def test_each_transition_changes_exactly_the_named_entries_status_lines(
     lore = spec_lore(tmp_path, body, tasks=BUILT, task_bodies={"c1": task_body(delivers)})
     code, out, err = run_entry(transition(kind, ("F1", "F3")), lore, capsys)
     assert code == 0, err
-    diff = changed_lines(body, spec_now(lore))
+    diff = changed_lines(body, without_since(spec_now(lore)))
     assert [y for _, y in diff] == [line, line]
     assert statuses(spec_now(lore)) == {"F1": expected, "F2": ("open", None), "F3": expected}
     assert [ln.split(" | ")[0] for ln in bodies(lore, "found-work")] == [f"found-work: {decision_kind}"] * 2
@@ -1805,7 +1832,7 @@ def test_a_transition_on_an_entry_with_check_lines_lands_and_leaves_them_byte_id
     code, out, err = run_entry(transition(kind), lore, capsys)
     assert code == 0, err
     now = spec_now(lore)
-    assert [y for _, y in changed_lines(body, now)] == [line]
+    assert [y for _, y in changed_lines(body, without_since(now))] == [line]
     assert CHECK_LINES in now
     import followups as fu
     first = fu.parse_followups(now)[0]
@@ -3212,6 +3239,28 @@ def test_a_drop_needs_the_operator_when_either_the_found_or_the_title_marks_a_se
         assert statuses(spec_now(lore))["F1"] == ("dropped", DROP_REASON)
 
 
+def security_rated_md(n, severity):
+    return security_md(n) + (f"  - severity: {severity}\n" if severity else "")
+
+
+@pytest.mark.parametrize(
+    "severity, needs_operator",
+    [("critical", True), ("medium", True), (None, True), ("low", False), ("informational", False)],
+    ids=["critical", "medium", "unrated", "low", "informational"],
+)
+def test_a_security_finding_needs_the_operator_to_drop_it_only_when_rated_medium_or_above_or_unrated(
+    capsys, tmp_path, severity, needs_operator,
+):
+    lore = spec_lore(tmp_path, spec_body(security_rated_md(1, severity)), statuses=TARGETS)
+    code, _, err = run_entry(transition("drop", reason=DROP_REASON), lore, capsys)
+    if needs_operator:
+        assert code == 1 and reason_of(err) == "drop-needs-operator"
+        assert update_calls(lore) == []
+    else:
+        assert code == 0, err
+        assert statuses(spec_now(lore))["F1"][0] == "dropped"
+
+
 @pytest.mark.parametrize(
     "title, needs_operator",
     [(SECURITY_TITLE, True), ("Tidy the parser", False)],
@@ -4566,28 +4615,13 @@ def test_check_files_marks_a_security_entry_held_and_security_with_its_location_
     assert (rated_item["security"], rated_item["held"], rated_item["severity"]) == (True, True, "high")
 
 
-def test_check_files_holds_the_entry_the_held_flag_names(capsys, tmp_path):
-    lore = spec_lore(tmp_path, spec_body(entry_md(1), entry_md(2)))
-    code, out, err, d = run_check_files(lore, capsys, tmp_path, "--held", "F2")
+@pytest.mark.parametrize("severity, held", [("medium", True), ("low", False), ("informational", False)])
+def test_check_files_holds_a_security_entry_only_when_it_is_rated_medium_or_above(capsys, tmp_path, severity, held):
+    lore = spec_lore(tmp_path, spec_body(security_md(1) + f"  - severity: {severity}\n"))
+    code, out, err, d = run_check_files(lore, capsys, tmp_path)
     assert code == 0, err
-    assert [(i["id"], i["held"]) for i in read_json(d, "items.json")] == [("F1", False), ("F2", True)]
-
-
-@pytest.mark.parametrize("held", ["F9", "f1", "F01", "F1,", "F1,F9"])
-def test_check_files_refuses_a_held_id_that_names_no_open_entry_and_writes_no_file(capsys, tmp_path, held):
-    lore = spec_lore(tmp_path, spec_body(entry_md(1), entry_md(2, extra="  - verdict: keep\n")))
-    code, out, err, d = run_check_files(lore, capsys, tmp_path, "--held", held)
-    assert (code, reason_of(err)) == (1, "malformed-input")
-    assert list(d.iterdir()) == []
-
-
-@pytest.mark.parametrize("verdict", ["  - verdict: keep\n", "  - verdict: kept by operator\n",
-                                     "  - verdict: drop: checker chk-0a1b2c3d: a duplicate\n"])
-def test_check_files_ignores_a_held_id_naming_an_open_entry_that_already_carries_a_verdict(capsys, tmp_path, verdict):
-    lore = spec_lore(tmp_path, spec_body(entry_md(1), entry_md(2, extra=verdict)))
-    code, out, err, d = run_check_files(lore, capsys, tmp_path, "--held", "F1,F2")
-    assert code == 0, err
-    assert [(i["id"], i["held"]) for i in read_json(d, "items.json")] == [("F1", True)]
+    (item,) = read_json(d, "items.json")
+    assert (item["security"], item["held"]) == (True, held)
 
 
 def test_check_files_with_nothing_unchecked_says_so_and_writes_an_empty_items_file(capsys, tmp_path):
@@ -6517,6 +6551,18 @@ CHECK_ROWS = [
 ]
 
 
+@pytest.mark.parametrize(
+    "severity, status_kind", [("high", "open"), (None, "open"), ("low", "dropped"), ("informational", "dropped")],
+)
+def test_a_checker_drop_of_a_security_entry_lands_only_when_it_is_rated_below_medium(
+    capsys, tmp_path, severity, status_kind
+):
+    lore = spec_lore(tmp_path, spec_body(security_md(1) + (f"  - severity: {severity}\n" if severity else "")))
+    code, out, err = run_entry(cdoc(crow(1, "drop", reason="the guard exists")), lore, capsys)
+    assert code == 0, err
+    assert entries_of(lore)["F1"].status_kind == status_kind
+
+
 @pytest.mark.parametrize("row,status,verdicts,kind,why,added,removed", CHECK_ROWS)
 def test_check_writes_the_lines_and_status_each_verdict_calls_for_in_one_write(
     capsys, tmp_path, row, status, verdicts, kind, why, added, removed
@@ -7229,3 +7275,312 @@ def test_parse_log_keeps_each_entrys_capture_time_and_none_when_it_does_not_pars
     )
     assert [(e.title, e.at) for e in fw.parse_log(log)] == [
         ("A", datetime(2026, 11, 7, 8, 9, 10, tzinfo=timezone.utc)), ("B", None)]
+
+
+
+# --- the staleness clock: since stamps, expiry, restoring an expired entry -----
+
+import followups as _fu  # noqa: E402
+
+NOW = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
+TODAY = NOW.date()
+
+
+def _entry_map(lore):
+    return {e.id: e for e in _fu.parse_followups(spec_now(lore))}
+
+
+@pytest.mark.parametrize(
+    "now,stamped",
+    [
+        (datetime(2026, 3, 1, 23, 30, tzinfo=timezone.utc), date(2026, 3, 1)),
+        (datetime(2026, 3, 2, 1, 0, tzinfo=timezone(timedelta(hours=5))), date(2026, 3, 1)),
+    ],
+    ids=["utc", "utc-day-of-an-offset-clock"],
+)
+def test_a_deferral_stamps_since_with_the_utc_day_of_the_clock_it_is_given(capsys, tmp_path, now, stamped):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+    doc = decision(decision="deferred")
+    code = fw.main(["decide", "--session", "build"], stdin=json.dumps(doc), runner=lore, now=now)
+    assert code == 0, capsys.readouterr().err
+    assert (_entry_map(lore)["F2"].since, _entry_map(lore)["F1"].since) == (stamped, None)
+
+
+@pytest.mark.parametrize("day", [date(2026, 4, 4), date(2027, 1, 2)])
+def test_a_restore_stamps_the_new_entry_since_with_today(capsys, tmp_path, day):
+    lore = restore_lore(tmp_path)
+    code = fw.main(["entry", "--session", "build", "--vault", VAULT],
+                   stdin=json.dumps(transition("restore", ("F2",), reason="needed after all")), runner=lore,
+                   now=datetime(day.year, day.month, day.day, 9, tzinfo=timezone.utc))
+    assert code == 0, capsys.readouterr().err
+    assert _entry_map(lore)["F7"].since == day
+
+
+@pytest.mark.parametrize("prior_since", [None, "2026-01-01"], ids=["none", "older"])
+def test_a_reopen_rewrites_since_to_today(capsys, tmp_path, prior_since):
+    extra = f"  - since: {prior_since}\n" if prior_since else ""
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, status="folded into task/p", extra=extra), entry_md(2)))
+    code = fw.main(["entry", "--session", "build", "--vault", VAULT], stdin=json.dumps(transition("reopen")),
+                   runner=lore, now=NOW)
+    assert code == 0, capsys.readouterr().err
+    got = _entry_map(lore)
+    assert (got["F1"].status_kind, got["F1"].since, got["F2"].since) == ("open", TODAY, None)
+
+
+def test_reopen_abandoned_rewrites_since_to_today_on_the_entries_it_reopens(tmp_path):
+    lore = spec_lore(tmp_path, spec_body(
+        entry_md(1, status="folded into task/p", extra="  - since: 2025-01-01\n"),
+        entry_md(2, status="folded into task/q", extra="  - since: 2025-01-01\n"),
+    ), statuses={"p": "dropped", "q": "in-progress"})
+    code, _, err = fw.reopen_abandoned("spec/s", lore, SID, vault=VAULT, today=date(2026, 7, 7))
+    assert code == 0, err
+    got = _entry_map(lore)
+    assert (got["F1"].status_kind, got["F1"].since) == ("open", date(2026, 7, 7))
+    assert (got["F2"].status_kind, got["F2"].since) == ("folded", date(2025, 1, 1))
+
+
+def add_created_parent(lore, name, created):
+    """A slice parent of spec s whose sidecar `created-at` reads `created`."""
+    _setup(lore, ["record", "create", "--kind", "task", "--title", name, "--status", "done", "--vault", VAULT,
+                  "--label", "craft/slice-parent=", "--related", "spec=s"], "# Parent\n")
+    shown = json.loads(_setup(lore, ["record", "show", f"task/{name}", "--vault", VAULT, "--json"]).stdout)
+    shown["sidecar"]["created-at"] = created
+    lore.inject(lambda a, s: _is(a, "record", "show", f"task/{name}"), returncode=0, stdout=json.dumps(shown))
+
+
+def expire_lore(tmp_path, *entries, created=("2020-01-01T00:00:00Z",)):
+    """A spec of `entries` with one slice parent per `created` stamp (by default one, older than any `since`)."""
+    lore = spec_lore(tmp_path, spec_body(*entries))
+    for i, stamp in enumerate(created):
+        add_created_parent(lore, f"p{i}", stamp)
+    del lore.calls[:]
+    return lore
+
+
+def run_expire(lore, capsys, *extra, now=NOW, vault=True):
+    args = ["expire-stale", "--spec", "spec/s", "--session", "slice", "--session-id", SID,
+            *(["--vault", VAULT] if vault else []), *extra]
+    code = fw.main(args, runner=lore, now=now)
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def since(day):
+    return f"  - since: {day}\n"
+
+
+def expired_lines(out):
+    return [ln for ln in out.splitlines() if ln.startswith("expired: ")]
+
+
+def test_an_entry_awaiting_the_operators_answer_on_a_checker_drop_never_expires(capsys, tmp_path):
+    waiting = since("2026-01-01") + f"  - verdict: drop: checker {RUN}: a duplicate\n"
+    lore = expire_lore(tmp_path, entry_md(1, extra=waiting), entry_md(2, extra=since("2026-01-01")),
+                       created=["2026-05-31T00:00:00Z"] * 3)
+    code, out, err = run_expire(lore, capsys)
+    assert code == 0, err
+    got = _entry_map(lore)
+    assert (got["F1"].status_kind, got["F2"].status_kind) == ("open", "dropped")
+
+
+@pytest.mark.parametrize("created, status_kind", [((), "open"), (["2025-01-01T00:00:00Z"], "dropped")],
+                         ids=["no-slice-parent", "one-slice-parent"])
+def test_an_entry_of_a_spec_with_no_slice_parent_never_expires_so_it_stays_restorable(
+    capsys, tmp_path, created, status_kind
+):
+    lore = expire_lore(tmp_path, entry_md(1, extra=since("2025-01-01")), created=created)
+    code, out, err = run_expire(lore, capsys)
+    assert code == 0, err
+    assert _entry_map(lore)["F1"].status_kind == status_kind
+
+
+def test_expire_stamps_today_on_every_open_entry_without_since_and_expires_none_of_them(capsys, tmp_path):
+    lore = expire_lore(
+        tmp_path, entry_md(1), entry_md(2, status="folded into task/x"), entry_md(3, status="dropped: nowhere: no"),
+        entry_md(4, extra=since("2026-06-01")), entry_md(5),
+        created=["2026-05-31T00:00:00Z"] * 4,
+    )
+    code, out, err = run_expire(lore, capsys)
+    assert code == 0, err
+    got = _entry_map(lore)
+    assert {k: (e.status_kind, e.since) for k, e in got.items()} == {
+        "F1": ("open", TODAY), "F2": ("folded", None), "F3": ("dropped", None),
+        "F4": ("open", TODAY), "F5": ("open", TODAY),
+    }
+    assert expired_lines(out) == [] and len(update_calls(lore)) == 1
+    assert bodies(lore, "found-work") == []
+
+
+@pytest.mark.parametrize(
+    "created,expires",
+    [
+        (["2026-05-09T23:59:59Z", "2026-05-10T00:00:00Z", "2026-05-20T10:00:00Z"], False),
+        (["2026-05-10T00:00:00Z", "2026-05-20T10:00:00Z", "2026-05-31T10:00:00Z"], True),
+        (["2026-05-10T00:00:00Z", "2026-05-11T00:00:00Z", "2026-05-12T00:00:00Z", "2026-05-13T00:00:00Z"], True),
+    ],
+    ids=["two-on-or-after", "three-on-or-after", "four-on-or-after"],
+)
+def test_an_open_entry_expires_once_three_slice_parents_were_created_on_or_after_its_since(
+    capsys, tmp_path, created, expires
+):
+    lore = expire_lore(tmp_path, entry_md(1, extra=since("2026-05-10")), entry_md(2, extra=since("2026-05-31")),
+                       created=created)
+    code, out, err = run_expire(lore, capsys)
+    assert code == 0, err
+    got = _entry_map(lore)
+    n = sum(c[:10] >= "2026-05-10" for c in created)
+    status = ("dropped", f"nowhere: stale: open since 2026-05-10, {n} slices since") if expires else ("open", None)
+    assert (got["F1"].status_kind, got["F1"].status_detail) == status
+    assert got["F2"].status_kind == "open"
+    assert len(expired_lines(out)) == (1 if expires else 0)
+
+
+@pytest.mark.parametrize("age,expires", [(55, False), (56, True)])
+def test_an_open_entry_expires_once_fifty_six_days_have_passed_since_it(capsys, tmp_path, age, expires):
+    started = TODAY - timedelta(days=age)
+    lore = expire_lore(tmp_path, entry_md(1, extra=since(started)))
+    code, out, err = run_expire(lore, capsys)
+    assert code == 0, err
+    e = _entry_map(lore)["F1"]
+    expected = ("dropped", f"nowhere: stale: open since {started}, {age} days since") if expires else ("open", None)
+    assert (e.status_kind, e.status_detail) == expected
+    assert (update_calls(lore) != []) == expires
+
+
+def test_an_expiry_logs_an_entry_expired_decision_and_prints_one_line_per_expired_entry(capsys, tmp_path):
+    lore = expire_lore(tmp_path, entry_md(1, title=f"Tidy {SECRET} now", extra=since("2026-01-01")),
+                       entry_md(2, title="Second", extra=since("2026-02-02")), entry_md(3, extra=since("2026-05-30")))
+    code, out, err = run_expire(lore, capsys)
+    assert code == 0, err
+    assert [ln.split(" | ")[0] + " | " + ln.split(" | ")[2] for ln in bodies(lore, "found-work")] == [
+        "found-work: entry-expired | record: spec/s#F1", "found-work: entry-expired | record: spec/s#F2"]
+    assert phases(lore)[0] == ("found-work", "Slice")
+    lines = expired_lines(out)
+    assert lines[1] == "expired: spec/s#F2 | Second | open since 2026-02-02, 119 days since"
+    assert lines[0].startswith("expired: spec/s#F1 | Tidy ") and SECRET not in lines[0]
+    assert len(update_calls(lore)) == 1
+
+
+@pytest.mark.parametrize(
+    "severity,held",
+    [(None, True), ("critical", True), ("high", True), ("medium", True), ("low", False), ("informational", False)],
+)
+def test_a_stale_security_entry_is_held_unless_rated_low_or_informational(capsys, tmp_path, severity, held):
+    rating = f"  - severity: {severity}\n" if severity else ""
+    lore = expire_lore(tmp_path, entry_md(1, title="SQLI-DETAIL", found="security finding — see location",
+                                          where=("src/x.py",), extra=since("2026-01-01") + rating))
+    code, out, err = run_expire(lore, capsys)
+    assert code == 0, err
+    assert _entry_map(lore)["F1"].status_kind == ("open" if held else "dropped")
+    assert expired_lines(out) == ([] if held else [
+        "expired: spec/s#F1 | Security finding at src/x.py | open since 2026-01-01, 151 days since"])
+    assert not [ln for ln in expired_lines(out) if "SQLI-DETAIL" in ln]
+
+
+def test_nothing_to_stamp_or_expire_writes_and_captures_nothing(capsys, tmp_path):
+    lore = expire_lore(tmp_path, entry_md(1, extra=since("2026-05-30")), entry_md(2, status="dropped: nowhere: no"))
+    code, out, err = run_expire(lore, capsys)
+    assert (code, out, update_calls(lore), entries(lore)) == (0, "", [], [])
+
+
+@pytest.mark.parametrize("fault", ["search", "created-at"])
+def test_a_failed_slice_parent_lookup_still_stamps_and_expires_by_days_then_exits_2(capsys, tmp_path, fault):
+    lore = expire_lore(tmp_path, entry_md(1), entry_md(2, extra=since("2026-01-01")),
+                       entry_md(3, extra=since("2026-05-20")), created=["2026-05-25T00:00:00Z"])
+    if fault == "search":
+        lore.inject(["search"], stderr="boom")
+    else:
+        add_created_parent(lore, "bad", "not a time")
+    code, out, err = run_expire(lore, capsys, "--vault", VAULT)
+    assert (code, reason_of(err)) == (2, "lookup-failed")
+    got = _entry_map(lore)
+    assert [(k, e.status_kind, e.since) for k, e in got.items()] == [
+        ("F1", "open", TODAY), ("F2", "dropped", date(2026, 1, 1)), ("F3", "open", date(2026, 5, 20))]
+    assert len(expired_lines(out)) == 1
+
+
+@pytest.mark.parametrize("args,code", [
+    (["--spec", "spec/a b"], "unsafe-id"), (["--spec", "task/x"], "unsafe-id"),
+    (["--spec", "spec/s", "--vault", "../x"], "malformed-input")])
+def test_expire_stale_refuses_unusable_arguments_and_runs_nothing(capsys, tmp_path, args, code):
+    lore = expire_lore(tmp_path, entry_md(1))
+    got = fw.main(["expire-stale", "--session", "slice", *args], runner=lore, now=NOW)
+    out = capsys.readouterr()
+    assert (got, out.out, reason_of(out.err)) == (1, "", code)
+    assert argvs(lore) == []
+
+
+@pytest.mark.parametrize("reason", ["nowhere: stale: open since 2026-01-01, 3 slices since", "nowhere: stale: gone"])
+def test_a_manual_drop_under_the_stale_prefix_is_refused_and_writes_nothing(capsys, tmp_path, reason):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1)))
+    before = spec_now(lore)
+    code, out, err = run_entry(transition("drop", reason=reason), lore, capsys)
+    assert (code, out, reason_of(err)) == (1, "", "reserved-stale-prefix")
+    assert spec_now(lore) == before and entries(lore) == []
+
+
+STALE = "dropped: nowhere: stale: open since 2026-01-01, 3 slices since"
+
+
+def test_restorable_lists_a_stale_drop_as_expired_with_its_title_and_reason(capsys, tmp_path):
+    lore = restorable_lore(tmp_path, entry_md(1, title="Old work", status=STALE),
+                           entry_md(2, status="dropped: nowhere: not needed"))
+    code, out, err = run_restorable(lore, capsys, "--entries", "F1,F2")
+    assert code == 0, err
+    assert out.splitlines()[0] == "restorable: spec/s | parent: task/p | 1"
+    assert "  outcome: expired" in block(out, "F1")
+    lines, o, c = fence_span(out, "F1")
+    assert lines[o + 1:c] == ["  title: Old work", "  reason: open since 2026-01-01, 3 slices since"]
+    assert "not restorable: F2 not-a-checker-drop" in out.splitlines()
+
+
+def test_restorable_does_not_list_a_stale_drop_that_has_a_live_restored_copy(capsys, tmp_path):
+    lore = restorable_lore(tmp_path, entry_md(1, status=STALE), copy_of(2, 1))
+    code, out, err = run_restorable(lore, capsys, "--entries", "F1")
+    assert code == 0, err
+    assert out.splitlines() == ["restorable: spec/s | parent: task/p | 0", "not restorable: F1 already-restored F2"]
+
+
+@pytest.mark.parametrize("answer", [None, "yes, still needed"], ids=["no-answer", "answered"])
+def test_a_restore_of_a_stale_drop_needs_the_operators_answer(capsys, tmp_path, answer):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, status=STALE)))
+    doc = transition("restore", ("F1",), reason="needed after all")
+    if answer:
+        doc["operator_answer"] = answer
+    code, out, err = run_entry(doc, lore, capsys)
+    if answer is None:
+        assert (code, reason_of(err), len(_entry_map(lore))) == (1, "restore-needs-operator", 1)
+    else:
+        assert code == 0, err
+        assert (_entry_map(lore)["F2"].status_kind, _entry_map(lore)["F2"].found) == ("open", "restored from F1")
+        assert bodies(lore, "found-work")[0].endswith(f'(operator answered: "{answer}")')
+
+
+def test_a_stale_drop_restored_once_and_closed_is_refused_already_restored(capsys, tmp_path):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, status=STALE), copy_of(2, 1, status="done by task/x")))
+    code, out, err = run_entry(answered_restore(), lore, capsys)
+    assert (code, reason_of(err)) == (1, "already-restored")
+
+
+def test_the_slice_report_tells_the_operator_which_entries_expired(capsys, tmp_path):
+    lore = expire_lore(tmp_path, entry_md(1, title="Old work", extra=since("2026-01-01")))
+    assert run_expire(lore, capsys)[0] == 0
+    code, out, err = fw.main(["report", "--session", "slice", "--session-id", SID], runner=lore), *capsys.readouterr()
+    assert code == 0, err
+    assert [ln for ln in out.splitlines() if "spec/s#F1" in ln][0].startswith("Expired spec/s#F1: Old work")
+
+
+
+def test_a_failed_expiry_write_exits_3_naming_its_code_and_prints_no_expired_line(capsys, tmp_path):
+    lore = expire_lore(tmp_path, entry_md(1), entry_md(2, extra=since("2026-01-01")))
+    lore.inject(["record", "update"], stderr="error: disk")
+    code, out, err = run_expire(lore, capsys)
+    assert (code, reason_of(err), expired_lines(out)) == (3, "write-failed", [])
+
+
+def test_an_unreadable_spec_is_returned_as_a_failure_not_raised(tmp_path):
+    lore = expire_lore(tmp_path, entry_md(1))
+    lore.inject(lambda a, s: _is(a, "record", "show", "spec/s"), stderr="boom")
+    got, text, err = fw.expire_stale("spec/s", lore, SID, vault=VAULT, today=TODAY)
+    assert (got, text, err[-1]) == (2, "", "reason-code: spec-unreadable")
+    assert update_calls(lore) == []

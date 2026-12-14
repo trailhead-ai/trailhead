@@ -2505,12 +2505,12 @@ found-work question and does not take the action the question would have guarded
 Under the driver, a finding whose fix would change the spec, cannot be undone or lies outside the
 allowed actions **ends the run**: nothing is decided `deferred`, no entry is opened, and the build
 phase stops and hands the question to the driver's `found-work-question` escalation, as
-`../drive/SKILL.md` says. An urgent entry is never dropped.
+`../drive/SKILL.md` says. A held entry is never dropped.
 
 Under `--unattended` without the driver, and in a slice pass's stuck close, a finding that a trigger
 covers is decided `deferred`, so it becomes an open entry in the spec's follow-ups section, with a
 reason that begins with the trigger in the words the escalation rule's "No one to answer" section
-gives. An urgent entry is never dropped. Each such finding is listed first in the completion report,
+gives. A held entry is never dropped. Each such finding is listed first in the completion report,
 among what needs the operator.
 
 **Check before writing for later.** Each sorting pass (an executor's concerns, the drift-gate's
@@ -2563,7 +2563,7 @@ before the write it decides:
 | `keep` | the item's own decision with `check: {"verdict": "keep", "run": <run_id>}`. |
 | `unchecked` | the item's own decision with `check: {"unchecked": <reason_code>}`. |
 
-A held item is a security finding, an urgent item or an item the operator owns. Its `check` is
+A held item is a security finding rated critical, high or medium, or not yet rated. Its `check` is
 `{"verdict": "drop", "reason": <reason>, "run": <run_id>}` (a merge is carried as a drop whose
 reason begins `merged into F<n>: ` and names the entry), and `checker-dropped` on it is refused
 `reason-code: drop-needs-operator`. Send `held: true` on every held item's decision, since a drop

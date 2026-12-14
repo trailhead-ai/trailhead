@@ -35,6 +35,13 @@ behaves the same way: sandboxed, it stops with `eval-gate: sandboxed` and nothin
 
 ## Write and run a case, step by step
 
+A new case and a red baseline are needed only when a change adds, removes or changes a
+**decision point** of the prose: something an agent following it would now do differently. A change
+that only rewords (no decision point added, removed or changed) adds no case and takes no baseline:
+cite the existing case or cases that measure the file (its entries in the corpus's
+`eval-gate.json`) in the task or pull request, and let the gate run them. The steps below are for a
+change to a decision point.
+
 1. **Pick the prose and its plugin.** The prose must ship in a plugin
    (`tools/<tool>/plugins/<tool>/skills/`, `agents/`). The runner loads only the
    plugin under test. Prose outside a plugin has no route; see
@@ -380,8 +387,8 @@ the run reports success either way.
 
 ## The baseline
 
-A new case is run against the prose **before** the change it guards, and it must
-go **red**. That red is recorded in the results log, the way earlier slices
+A new case, written because a change adds, removes or changes a decision point, is run
+against the prose **before** the change it guards, and it must go **red**. That red is recorded in the results log, the way earlier slices
 pre-registered a case and recorded its red baseline. A baseline that comes back
 green is recorded as green, and the case is then a guard rather than a detector,
 which the case's `expected.md` should say before the run.
@@ -531,6 +538,15 @@ because ignoring it produced a wrong read at least once.
 - **A subagent inherits the user's rulesets.** Where a case drives a subagent, the
   baseline arm may already carry a user-level ruleset; probe before trusting a
   baseline.
+
+## Retiring cases
+
+A case whose measured prose is gone, or that guards the same decision point of the same prose as
+another case, is retired by the `/craft:retire-evals` skill. Its script,
+`tools/craft/plugins/craft/scripts/eval_retire.py`, lists the mechanical candidates and the case
+count per measured file, and deletes a case with its mapping entry, refusing a removal that would
+leave a measured file with no core case. Each case is retired with a stated reason, carried in the
+commit message, and comes back from git history if it is needed again.
 
 ## Corpus hygiene
 

@@ -30,8 +30,10 @@ gate refuses a proposed body that:
     - changes a check line of an existing entry: its prior `verdict:` lines must be a
       prefix of the proposed ones (a later call is a new line appended after them), and a
       `severity:` or `category:` it already had must stay equal; a missing one may be added
-    - carries a malformed entry, a task target that is not `task/<id>`, or a
-      `where:` path that is not repository-relative
+    - carries a malformed entry, a task target that is not `task/<id>`, a
+      `where:` path that is not repository-relative, or a `since:` that is not a
+      calendar date (an entry's `since:` line may be added or rewritten freely: it
+      is the entry's staleness clock, not part of its origin or check)
     - differs from the prior anywhere outside `## Follow-ups`
     - creates the section anywhere but the end of the body (a section the prior
       already had may stay where it is)
@@ -51,8 +53,8 @@ Exit codes:
     1  violation — `reason:` names the entry id or section and the fix. Stable
        `reason-code:` tokens: removed-entry, duplicate-entry-id,
        drop-without-reason, settled-entry-changed, entry-origin-changed,
-       entry-check-changed, malformed-entry, malformed-task-id, path-outside-repository,
-       duplicate-followups-heading, change-outside-followups, section-not-at-end.
+       entry-check-changed, malformed-entry, malformed-since, malformed-task-id,
+       path-outside-repository, duplicate-followups-heading, change-outside-followups, section-not-at-end.
     2  could not certify — empty-stdin, non-utf8-stdin, stdin-too-large,
        unterminated-masked-region (the proposed body ends inside an open fence
        or comment), unreadable-prior, malformed-prior (not a JSON object

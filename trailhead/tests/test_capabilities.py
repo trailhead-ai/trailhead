@@ -184,6 +184,8 @@ class TestCraftInventory:
         # an open run in a fresh session from where its session stopped. adapt
         # carries a slice forward after the operator changes its spec mid-run,
         # revising or dropping the unbuilt tasks the change touches.
+        # retire-evals prunes the plugin eval corpora of cases that no longer
+        # earn their cost, retiring each with a stated reason.
         m = load_manifest(_CRAFT_MANIFEST)
         assert set(m.skills) == {
             "polish",
@@ -205,6 +207,7 @@ class TestCraftInventory:
             "restore-followups",
             "resume",
             "adapt",
+            "retire-evals",
         }
 
     def test_shared_not_selectable(self):

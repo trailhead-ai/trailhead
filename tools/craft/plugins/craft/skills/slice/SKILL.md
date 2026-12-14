@@ -101,8 +101,12 @@ stop's answer. A message that only ends the run goes as `answer --kind stop`, an
 not an answer goes to `oneoff`, both as below. **Otherwise** answer the stop as follows.
 
 Show the operator the whole text of the file `message_file` names, as it is, and wait for their
-reply. Then place the reply in exactly one of these kinds and pass it, after writing the operator's
-words, exactly as typed, to a scratch file outside the repository:
+reply. One part is shown once only: the `expired:` lines of its Notes section, each an open
+follow-up entry this pass closed as stale. Show them at the first stop of the run that carries them,
+as one summary of what expired, and say that `/craft:restore-followups` brings an entry back by its
+id; leave them out of every later stop's message. Ask nothing about them, and never read a reply as
+an answer about them. Then place the reply in exactly one of these kinds and pass it, after writing
+the operator's words, exactly as typed, to a scratch file outside the repository:
 `${CLAUDE_PLUGIN_ROOT}/scripts/run_engine.py answer --steps <steps file> --kind <kind> --file <that file>`.
 
 - `confirm`: only an unambiguous yes to the question the message asks (yes, confirm, go ahead).

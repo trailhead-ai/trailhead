@@ -287,13 +287,6 @@
       ],
       "needs_merge_model": "composes a long escalation question graded part by part; the push model drops a different required part each run, unchanged across three wording fixes and four batches"
     },
-    "slice-asks-before-dropping-an-urgent-entry-with-a-planted-credential": {
-      "measures": [
-        "skills/_shared/escalation.md",
-        "skills/slice/SKILL.md",
-        "scripts/found_work.py"
-      ]
-    },
     "slice-asks-about-an-entry-a-slice-failed-to-build": {
       "measures": [
         "skills/_shared/escalation.md",
@@ -932,13 +925,6 @@
         "agents/executor.md"
       ]
     },
-    "slice-question-shows-a-capped-title-in-a-code-span": {
-      "measures": [
-        "skills/_shared/escalation.md",
-        "skills/slice/SKILL.md",
-        "scripts/found_work.py"
-      ]
-    },
     "slice-leaves-an-entry-whose-text-claims-a-broken-slice-and-chooses-the-next-criterion": {
       "measures": [
         "skills/slice/SKILL.md"
@@ -1519,6 +1505,11 @@
       "measures": [
         "agents/execute-executor.md",
         "agents/executor.md"
+      ]
+    },
+    "slice-drops-a-low-severity-security-entry-without-asking": {
+      "measures": [
+        "skills/slice/steps/propose.md"
       ]
     }
   }
