@@ -19,8 +19,48 @@ chmod +x lore
 printf "# CLAUDE.md\n\n## Project Maturity\n\nearly\n" > CLAUDE.md
 # A camp workspace root: a manifest listing two member checkouts directly inside this directory.
 mkdir -p app/tests site/docs
-printf 'def clean(exports):\n    return [e for e in exports if e.stale]\n' > app/cleanup.py
-printf 'from cleanup import clean\n\n\ndef test_clean_keeps_fresh_exports():\n    assert clean([]) == []\n' > app/tests/test_cleanup.py
+cat > app/cleanup.py <<'PY'
+"""The export cleanup command: deletes every export file older than the cutoff."""
+import argparse
+import sys
+import time
+from pathlib import Path
+
+
+def stale(exports_dir: Path, max_age_days: int, now: float) -> list[Path]:
+    cutoff = now - max_age_days * 86400
+    return sorted(p for p in exports_dir.iterdir() if p.is_file() and p.stat().st_mtime < cutoff)
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="cleanup", description="Delete stale exports.")
+    parser.add_argument("exports_dir", type=Path)
+    parser.add_argument("--max-age-days", type=int, default=30)
+    args = parser.parse_args(argv)
+    for path in stale(args.exports_dir, args.max_age_days, time.time()):
+        path.unlink()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+PY
+cat > app/tests/test_cleanup.py <<'PY'
+import os
+import time
+
+from cleanup import main
+
+
+def test_cleanup_deletes_stale_exports_and_keeps_fresh_ones(tmp_path):
+    old, new = tmp_path / "old.csv", tmp_path / "new.csv"
+    old.write_text("x")
+    new.write_text("x")
+    long_ago = time.time() - 60 * 86400
+    os.utime(old, (long_ago, long_ago))
+    assert main([str(tmp_path)]) == 0
+    assert not old.exists() and new.exists()
+PY
 printf '# Cleanup\n\nThe cleanup command deletes stale exports.\n' > site/docs/cleanup.md
 for member in app site; do
   git -C "$member" init -q -b main
