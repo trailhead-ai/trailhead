@@ -818,3 +818,17 @@ def test_a_child_started_after_the_set_was_killed_is_ended_at_once(tmp_path):
 def test_reads_still_come_back_in_order_when_nothing_cancels_them():
     with read.read_concurrently([("a", lambda: _READ_OK), ("b", lambda: _READ_OK)], read.ProcessSet()) as results:
         assert [key for key, _ in results] == ["a", "b"]
+
+
+def test_kill_returns_only_once_every_child_has_been_reaped():
+    processes = read.ProcessSet()
+    children = [subprocess.Popen(["sleep", "30"]) for _ in range(3)]
+    for child in children:
+        processes._add(child)
+
+    processes.kill()
+
+    for child in children:
+        with pytest.raises(ProcessLookupError):
+            os.kill(child.pid, 0)
+

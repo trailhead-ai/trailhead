@@ -228,13 +228,16 @@ def read_remote(
     return _unreadable(transport.outcome_detail(outcome))
 
 
+_REAP_SECONDS = 2.0
+
+
 class ProcessSet:
     """The local processes a set of reads started, so they can be ended together.
 
     ``runner`` is a ``transport.BoundedRunner`` that records each child it starts; hand it to
     ``read_local`` / ``read_remote`` as their ``runner``. ``kill`` ends every recorded child that is
-    still running and any child recorded afterwards, so a read that had not yet spawned when ``kill``
-    ran never leaves a process behind.
+    still running, waits for each to be reaped, and ends any child recorded afterwards, so a read
+    that had not yet spawned when ``kill`` ran never leaves a process behind.
     """
 
     def __init__(self) -> None:
@@ -260,6 +263,12 @@ class ProcessSet:
             for process in self._started:
                 if process.poll() is None:
                     process.kill()
+            for process in self._started:
+                # Reap each killed child, so none is left a zombie once camp exits.
+                try:
+                    process.wait(timeout=_REAP_SECONDS)
+                except subprocess.TimeoutExpired:
+                    pass
 
 
 class ConcurrentReads:
@@ -324,3 +333,5 @@ def read_concurrently(
             yield key, box[0]
 
     return ConcurrentReads(results(), processes)
+
+
