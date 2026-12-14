@@ -515,3 +515,22 @@ def test_compose_entry_writes_since_only_when_given_and_it_reads_back(since):
     text = followups.compose_entry("F1", "t", "w", ("a.py",), "f", since=since, verdicts=(("keep", None),))
     [e] = followups.parse_followups(f"## Follow-ups\n\n{text}\n")
     assert (e.since, e.verdicts, e.status_kind) == (since, (("keep", None),), "open")
+
+
+@pytest.mark.parametrize("stage", ["prove", "use", "harden"])
+def test_a_stage_line_parses_into_its_field(stage):
+    assert _parse_one(extra=_line("stage", stage)).stage == stage
+
+
+@pytest.mark.parametrize("extra", [_line("stage", "ship"), _line("stage", "use") + _line("stage", "harden")],
+                         ids=["unknown-stage", "second-stage-line"])
+def test_a_stage_line_outside_the_stages_or_repeated_is_malformed_entry(extra):
+    _refused(doc(entry(extra=extra)), "stage")
+
+
+@pytest.mark.parametrize("stage", [None, "harden"])
+def test_compose_entry_writes_stage_only_when_given_and_it_reads_back(stage):
+    text = followups.compose_entry("F1", "t", "w", ("a.py",), "f", stage=stage)
+    [e] = followups.parse_followups(f"## Follow-ups\n\n{text}\n")
+    assert e.stage == stage
+    assert ("  - stage:" in text) == (stage is not None)

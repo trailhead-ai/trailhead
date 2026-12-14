@@ -285,13 +285,13 @@ def test_a_prepared_spec_reaches_an_end_step_after_the_run_opens_at_prepare(gaun
     assert "reason-code" not in end["message"]
 
 
-def test_the_maturity_of_the_runs_own_repository_reaches_the_inputs_file(gauntlet_world, lore, inputs_written):
-    (gauntlet_world.repo / "CLAUDE.md").write_text("## Project Maturity\n\nprototype\n", encoding="utf-8")
-    seed_spec(lore, SPEC, spec_body() + NO_DECISIONS, status="draft")
+def test_the_stage_the_spec_names_reaches_the_inputs_file(gauntlet_world, lore, inputs_written):
+    seed_spec(lore, SPEC, spec_body() + NO_DECISIONS + "\n## Stage\n\n- Current: Use\n- Since: 2026-11-01\n",
+              status="draft")
 
     walk(gauntlet_world)
 
-    assert json.loads(inputs_written[0])["maturity"]["level"] == "prototype"
+    assert json.loads(inputs_written[0])["stage"] == {"current": "use", "since": "2026-11-01"}
 
 
 def test_a_refused_spec_reaches_the_refusal_end_saying_why_and_writes_no_inputs(gauntlet_world, lore, inputs_written):
@@ -383,7 +383,7 @@ def test_a_review_where_every_reviewer_failed_refuses_collect_and_writes_no_judg
     assert collected[0].judge is None
 
 
-def test_the_judge_inputs_carry_the_spec_the_gate_lines_and_the_maturity_block_the_prepare_step_wrote(
+def test_the_judge_inputs_carry_the_spec_the_gate_lines_and_the_stage_the_prepare_step_wrote(
     gauntlet_world, lore, inputs_written, collected
 ):
     seed_spec(lore, SPEC, spec_body() + NO_DECISIONS, status="draft")
@@ -392,8 +392,8 @@ def test_the_judge_inputs_carry_the_spec_the_gate_lines_and_the_maturity_block_t
 
     prepared, judge = json.loads(inputs_written[0]), collected[0].judge
     assert set(judge) == set(gauntlet_findings.JUDGE_KEYS)
-    assert (judge["spec"], judge["body"], judge["maturity"]) == (
-        prepared["spec"], prepared["body"], prepared["maturity"])
+    assert (judge["spec"], judge["body"], judge["stage"]) == (
+        prepared["spec"], prepared["body"], prepared["stage"])
     assert judge["gate_lines"] == prepared["ready_lines"] + prepared["decision_lines"]
 
 

@@ -165,27 +165,6 @@ Restate the idea in one paragraph using your own words. Confirm with the user be
   time it must match the full-string pattern `^spec/[A-Za-z0-9._-]+$` (no whitespace or newline); a
   name that fails is refused and reported, never substituted, quoted or escaped into the label
 
-**Resolve maturity for every repository the work touches, before Poke at Edges begins** — the same
-enumeration and resolution `brainstorm/SKILL.md` step 1 runs, so step 5 below has a real resolution
-to fill from. Enumerate repositories the same way: in a camp workspace, the member worktrees listed
-in its camp manifest (`manifest.json`); in vanilla usage, the single current repo. A session rooted
-above several repositories with no camp manifest to enumerate them cannot resolve at all — name that
-case explicitly as unresolved-enumeration (step 5 below), never folded silently into the single-repo
-fallback. For each repository the enumeration does reach: when its agent-instruction file does not
-exist, skip the resolver and state `production` directly (piping a nonexistent file yields empty
-stdin, the resolver's own unrelated fail-closed path); when it exists, pipe it into
-`${CLAUDE_PLUGIN_ROOT}/scripts/maturity_resolve.py`. A resolver exit 2 on a file that does exist
-states that repository as `production (resolver failed — treated as unresolved, not a declaration)`
-and continues the rest of the enumeration. State the resolved level per repository before
-continuing.
-
-A dispatched planner run has no user to escalate an unresolved-enumeration to, unlike brainstorm's
-operator escalation. Follow this file's own convention for a dead end an isolated run cannot ask
-about (Orient, "A live candidate produces an escalation"): write the
-`<!-- unresolved-enumeration: ... -->` marker into the drafted spec's `## Maturity` section (step 5
-below), proceed with whatever repositories did resolve, and report the deferral in your returned
-summary rather than blocking on an answer this run cannot get.
-
 ### 2. Poke at Edges
 
 Surface the questions that *would shape the design if answered differently*. Batch them, rank by
@@ -226,12 +205,12 @@ Iterate until the user is satisfied. Skip for backend-only or infra changes.
 Render craft's spec body template (`${CLAUDE_PLUGIN_ROOT}/templates/spec.md`) and fill in the
 sections (see `skills/_shared/note-storage.md` for the underlying `lore record create` mechanics).
 
-Fill in: **Problem** (real problem, why now) · **Objectives** (bulleted, outcome-framed) ·
-**Maturity** (below) · **Acceptance Criteria** (testable, observable) · **Required Interfaces**
-(each boundary the spec implies, and the criteria it must satisfy — its shape too when the operator
-decided one; a boundary left undecided is named without a shape) · **Non-Goals** (explicit scope
-bounds) · **Constraints** (technical/business/timing) · **UI Direction** (omit if no UI surface) ·
-**Open Questions / Risks** · **Decisions** (below) · **Related**
+Fill in: **Problem** (real problem, why now) · **Objectives** (bulleted, outcome-framed) · **Stage**
+(below) · **Acceptance Criteria** (testable, observable) · **Required Interfaces** (each boundary
+the spec implies, and the criteria it must satisfy — its shape too when the operator decided one; a
+boundary left undecided is named without a shape) · **Non-Goals** (explicit scope bounds) ·
+**Constraints** (technical/business/timing) · **UI Direction** (omit if no UI surface) · **Open
+Questions / Risks** · **Decisions** (below) · **Related**
 
 **Write `## Decisions` into every spec, by `skills/brainstorm/SKILL.md` step 6a's rules** — the
 entry shape `- **Dn.** <decision> → <landing>` with the literal arrow `→` and the literal em dash
@@ -253,27 +232,16 @@ with `[withheld]`, never the real value. A name that was decided, such as a comm
 owner, is kept. The saved spec marks each withheld value as `[withheld]`, and the builder gets the
 real value from the operator.
 
-**Fill `## Maturity` from step 1's own resolution** — one `- <camp member name>: <level>` line per
-repository this work touches, naming the level step 1 already resolved for it. Keep the template's
-keep-marked reminder comment in the filled section; strip only the longer pre-fill comment above it.
-Where step 1's enumeration could not reach the repositories at all, write that as the section's
-content instead of a fabricated list — as an HTML comment, not bare prose (bare prose under this
-heading is `malformed-entry`): `<!-- unresolved-enumeration: <what failed> -->`.
+**Fill `## Stage` by `skills/brainstorm/SKILL.md` steps 4a and 6a**: the stage the feature is at,
+the day it entered it, the crudest first version that proves the idea, what it skips and its
+shortcuts, a first version on a sensitive surface kept off it, and a `*Stage: <stage>.*` trailer on
+every criterion. Read those steps rather than duplicating them here. With no operator to agree the
+first version, you choose it, and your returned summary names it as yours and unconfirmed.
 
-**Certify the drafted body before writing it — mirroring `skills/brainstorm/SKILL.md` step 6a
-exactly, not a second dialect of the same check.** Pipe the filled body through the stamp reader
-before `lore record create` runs:
-
-```sh
-printf '%s' "$BODY" | ${CLAUDE_PLUGIN_ROOT}/scripts/maturity_stamp.py
-```
-
-**A non-zero exit refuses the write, always** — nothing is created until the reader exits 0. Name
-the remedy the reader's `reason-code:` stderr token identifies, exactly as `brainstorm/SKILL.md`
-step 6a's own per-reason-code table states it (`empty-stdin`, `invalid-utf8-stdin`,
-`section-absent`, `duplicate-section`, `empty-section`, `unresolved-enumeration`, `malformed-entry`,
-`invalid-level`, `duplicate-member`) — read that table rather than duplicating it here. Once the
-reader exits 0, pipe the same certified body to `lore record create`:
+**Certify the drafted body before writing it**, as `skills/brainstorm/SKILL.md` step 6a does: give
+the filled body to `${CLAUDE_PLUGIN_ROOT}/scripts/spec_stage.py check` before `lore record create`
+runs. A non-zero exit refuses the write; fix what its `reason-code:` names (that step lists each)
+and run it again. Once it exits 0, pipe the same certified body to `lore record create`:
 
 ```sh
 printf '%s' "$BODY" | lore record create --kind spec --title "<topic>" --status draft
@@ -375,41 +343,12 @@ when the parent carries no `## Enumerated states`, this step does nothing.
 
 ### 7. Define Tasks
 
-**Before decomposing, resolve whether migration and backfill work is suppressed for this plan's
-target repository.** Pipe the linked spec's body through the renderer, by the same absolute-path
-convention `skills/plan/steps/design.md`'s migration-bar item uses:
-
-```sh
-lore record show spec/<spec-name> \
-  | ${CLAUDE_PLUGIN_ROOT}/scripts/migration_bar.py [--target-repo <name>]
-```
-
-`--target-repo` names the plan's target repository — the camp member this plan builds against. Omit
-it when the spec's `## Maturity` section names exactly one repository; supply it once the section
-names more than one.
-
-State the resolved level and its basis in your returned summary — a dispatched run has no live
-session for an in-session statement to reach.
-
-When the renderer's block opens with the literal token `— suppressed: migration and backfill`,
-define no migration or backfill task for this plan — unless an acceptance criterion requires
-preserving existing state, in which case name which criterion and keep the task, decomposed
-normally. When the block opens with `— not-suppressed: migration and backfill`, decompose migration
-and backfill work normally. Match the whole token, including the `not-` prefix — a check for the
-bare substring `suppressed: migration and backfill` matches both tokens and misroutes the
-not-suppressed case into suppression.
-
-Both safe directions: on a non-zero exit, decompose migration work normally, and state the
-renderer's own `reason-code:` in your returned summary — that vocabulary is authored by this script,
-not read from repository content. And at any resolved level other than `prototype`, decompose
-migration work normally.
-
-**When migration and backfill tasks are suppressed, write the decision into the plan's `Given
-Axioms` in step 8, as an axiom citing the spec's own `## Maturity` section** — the renderer's
-resolved `target-repo`, `level`, and `basis`, and that it reported `suppressed`; and, where the
-acceptance-criteria carve-out reopened them instead, the criterion that did — cited by its
-identifier, never by quoting the criterion's own text, which is spec-authored prose and is data
-rather than an axiom's ground truth.
+**Before decomposing, read the linked spec's `## Stage` section.** Define migration or backfill work
+only when the plan touches stored data that already exists, or an acceptance criterion requires
+preserving existing state (cite that criterion by its identifier, never by quoting its text). A new
+feature with nothing stored yet gets no migration task, whatever its stage. Build what the stage
+needs and no more: at Prove, the crudest version the criteria allow. State the stage, or that the
+spec names none, as one of the plan's `Given Axioms` in step 8.
 
 Break the feature into buildable tasks. Each task is the component-shaped unit beneath a slice — see
 `skills/_shared/slice.md` for the quality bar a slice must clear and the value floor it's read

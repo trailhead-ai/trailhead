@@ -20,7 +20,7 @@ Usage:
 
     {"decision": "folded"|"deferred"|"separate"|"brainstorm"|"dropped",
      "parent": "task/<id>", "spec": "spec/<id>",
-     "finding": {"title", "what", "where": [paths], "found", "security": bool, "severity", "category"},
+     "finding": {"title", "what", "where": [paths], "found", "security": bool, "severity", "category", "stage"},
      "reason": "<why>", "assumption": "<optional one line>", "held": bool, "check": <check>}
 
 `decision` may also be `checker-dropped` (see "The check object"). Pipeline, in this order, for every decision:
@@ -95,6 +95,10 @@ stripped, then checked against `followups.SEVERITIES` / `followups.CATEGORIES`; 
 field on a finding with `security: false`, is refused `malformed-input` before anything is captured. A deferred
 entry carries them as `  - severity:` / `  - category:` lines, and `restore` copies them onto the entry it appends.
 A retry of a written decision returns the earlier result, so the first severity written stands.
+
+`finding.stage` is optional, on any finding: lowercased and stripped, then checked against `spec_stage.STAGES`; a
+value outside it is refused `malformed-input` before anything is captured. A deferred entry carries it as a
+`  - stage:` line, and `restore` copies it onto the entry it appends.
 
 Validation (refusals, exit 1, `reason-code:` on stderr):
     malformed-input, no-spec (missing or empty `spec`), unsafe-id (parent or spec
@@ -361,8 +365,12 @@ names the spec) were created (sidecar `created-at`, as a UTC day) on or after it
 since` when at least `STALE_DAYS` days have passed since it (decision kind `entry-expired`, its `why` the status
 reason). An entry is never expired while it is held: a security entry (`_is_marked`) rated critical, high or medium,
 or not rated (`_is_security_urgent`), or an entry awaiting the operator's answer on a checker verdict; a security
-entry rated low or informational expires like any other. A spec with no slice parent expires nothing, so every expired
-entry has a slice parent to be restored under. stdout is the result
+entry rated low or informational expires like any other. An entry's clock starts at its `since` unless it carries a
+`stage:` line (`_stage_clocks`): tagged with the spec's current stage, it starts at the later of its `since` and
+the stage's `Since:`; tagged with a stage the spec has not reached, it never expires. A spec with no Stage section
+is read as at Use with no start day. When an open, dated entry carries a stage and the Stage section cannot be read,
+nothing is written and it exits 1 with the section's reason-code. A spec with no slice parent expires nothing, so
+every expired entry has a slice parent to be restored under. stdout is the result
 lines, then one `expired: spec/<id>#F<n> | <title, scrubbed, cut to 80 characters> | open since ...` line per expired
 entry (a security entry's title is `Security finding at <where paths>`, its location only), printed only when the
 write landed. A slice-parent lookup that fails (no `--vault`, a search, read or `created-at` that cannot be read)
@@ -504,6 +512,7 @@ if str(_SCRIPT_DIR) not in sys.path:
 
 import followups  # noqa: E402
 import slice_parents  # noqa: E402
+import spec_stage  # noqa: E402
 from criterion_gate import scrub_credential_shaped  # noqa: E402
 
 GATE_CODES = frozenset(
@@ -535,6 +544,9 @@ GATE_CODES = frozenset(
 REASON_CODES = frozenset(
     {
         "malformed-input",
+        "duplicate-section",
+        "malformed-current",
+        "invalid-stage",
         "no-spec",
         "credential-in-path",
         "unsafe-id",
@@ -685,6 +697,7 @@ class Decision:
     check_text: str | None = None
     verdicts: tuple[tuple[str, str | None], ...] = ()
     since: date | None = None  # the `since:` a `deferred` entry is stamped with
+    stage: str | None = None  # the feature stage the finding matters at, written as the entry's `stage:` line
 
     @property
     def where_text(self) -> str:
@@ -809,6 +822,7 @@ class _Deferral:
                 category=d.category,
                 verdicts=d.verdicts,
                 since=d.since,
+                stage=d.stage,
             )
         except followups.FollowupsError as exc:
             return _failure(record, exc.reason_code)
@@ -1003,6 +1017,17 @@ def _rating_field(finding: dict, name: str, allowed: tuple[str, ...], security: 
     value = _str_field(raw, f"finding.{name}").strip().lower()
     if value not in allowed:
         raise Refusal(f"finding.{name} must be one of {', '.join(allowed)}", "malformed-input")
+    return value
+
+
+def _stage_field(finding: dict) -> str | None:
+    """`finding.stage` lowercased and stripped, or None when absent; refused unless it is one of the stages."""
+    raw = finding.get("stage")
+    if raw is None:
+        return None
+    value = _str_field(raw, "finding.stage").strip().lower()
+    if value not in spec_stage.STAGES:
+        raise Refusal(f"finding.stage must be one of {', '.join(spec_stage.STAGES)}", "malformed-input")
     return value
 
 
@@ -1263,6 +1288,7 @@ def build_decision(raw: str, env=None) -> Decision:
         raise Refusal("finding.security must be a boolean", "malformed-input")
     severity = _rating_field(finding, "severity", followups.SEVERITIES, security)
     category = _rating_field(finding, "category", followups.CATEGORIES, security)
+    stage = _stage_field(finding)
     reason = _str_field(doc.get("reason"), "reason").strip()
     spec = _str_field(doc.get("spec"), "spec").strip()
     assumption = _str_field(doc.get("assumption"), "assumption").strip()
@@ -1333,6 +1359,7 @@ def build_decision(raw: str, env=None) -> Decision:
         assumption=clean(assumption),
         severity=severity,
         category=category,
+        stage=stage,
         check_text=check_text,
         verdicts=verdicts,
     )
@@ -2367,7 +2394,7 @@ def _restored_text(p: Planned) -> str:
         return followups.compose_entry(
             p.new_id, title, what, where, _restored_found(e),
             severity=e.severity, category=e.category, verdicts=(("restored by operator", None),),
-            since=p.move.since,
+            since=p.move.since, stage=e.stage,
         )
     except followups.FollowupsError as exc:
         raise Refusal(f"{e.id} cannot be composed as a new entry", exc.reason_code)
@@ -2856,6 +2883,28 @@ def _stale_reason(
     return None
 
 
+def _stage_clocks(body: str, entries: list[followups.Entry]) -> dict[str, date]:
+    """The day each open, dated entry's staleness clock started, by entry id. An untagged entry, or one tagged with a
+    stage before the spec's current one, counts from its `since`; one tagged with the current stage counts from the
+    later of its `since` and the day that stage began; one tagged with a later stage has no clock and is left out,
+    since nothing it asks for is due yet. A spec with no Stage section is read as at Use with no start day. Raises
+    `spec_stage.StageError` when the section cannot be read and an open, dated entry carries a stage."""
+    dated = [e for e in entries if e.status_kind == "open" and e.since is not None]
+    if not any(e.stage for e in dated):
+        return {e.id: e.since for e in dated}
+    stage = spec_stage.read_stage(body)
+    order = spec_stage.STAGES.index
+    current = order(stage.current) if stage else order("use")
+    clocks = {}
+    for e in dated:
+        rank = current if e.stage is None else order(e.stage)
+        if e.stage is None or rank < current:
+            clocks[e.id] = e.since
+        elif rank == current:
+            clocks[e.id] = max(e.since, stage.since) if stage else e.since
+    return clocks
+
+
 def _expired_line(spec: str, entry: followups.Entry, reason: str) -> str:
     """The operator's line for an expired entry: a security entry shows only its location."""
     if _is_marked(entry):
@@ -2883,7 +2932,15 @@ def expire_stale(
     except Refusal as r:
         code = EXIT_LOOKUP_FAILED if r.reason_code in LOOKUP_CODES | GATE_CODES else EXIT_REFUSED
         return code, "", [f"reason: {r}", f"reason-code: {r.reason_code}"]
-    running = [e for e in entries if e.status_kind == "open" and e.since is not None and not _is_held(e)]
+    try:
+        clocks = _stage_clocks(doc["body"], entries)
+    except spec_stage.StageError as r:
+        return (
+            EXIT_REFUSED,
+            "",
+            [f"reason: the spec's Stage section cannot be read: {r}", f"reason-code: {r.reason_code}"],
+        )
+    running = [e for e in entries if e.id in clocks and not _is_held(e)]
     created, err = None, []
     if running:
         try:
@@ -2897,7 +2954,9 @@ def expire_stale(
         if e.since is None:
             moves.append(Move("stamp", "task/expire-stale", e.id, "", since=day))
             continue
-        reason = None if _is_held(e) else _stale_reason(e.since, day, created, STALE_SLICES, STALE_DAYS)
+        started = clocks.get(e.id)
+        reason = None if started is None or _is_held(e) else _stale_reason(
+            started, day, created, STALE_SLICES, STALE_DAYS)
         if reason is not None:
             status = f"{STALE_PREFIX} {reason}"
             moves.append(Move(

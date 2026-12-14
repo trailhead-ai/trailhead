@@ -13,7 +13,6 @@ import json
 import re
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -29,7 +28,6 @@ import events  # noqa: E402
 import followups  # noqa: E402
 import slice_create as sc  # noqa: E402
 import slice_prepare as prep  # noqa: E402
-import slice_steps  # noqa: E402
 import spec_parts as sp  # noqa: E402
 
 SPEC = "spec/the-spec"
@@ -151,78 +149,6 @@ def test_the_created_parent_is_linked_labelled_and_in_progress(lore, capsys, tmp
     assert (sidecar["status"], sidecar["title"], sidecar["related"]) == (
         "in-progress", "First slice of the thing", {"spec": ["the-spec"]})
     assert sidecar["labels"] == {"craft/slice-parent": "", "craft/slice-run": RUN}
-
-
-def workspace_root(tmp_path, *names):
-    """A camp workspace root: a manifest listing one member directory per name directly inside it."""
-    root = tmp_path / "ws"
-    root.mkdir()
-    for name in names:
-        (root / name).mkdir()
-    manifest = {"group": "grp", "slug": "engine", "members": [{"worktree_path": str(root / n)} for n in names]}
-    (root / "manifest.json").write_text(json.dumps(manifest))
-    return root
-
-
-def stamped_spec(*members):
-    return spec_body(ledger=[]) + "\n## Maturity\n\n" + "".join(f"- {m}: production\n" for m in members)
-
-
-@pytest.mark.parametrize(
-    "stamp, expected",
-    [
-        (("app",), "app"),
-        (("site",), "site"),
-        (("app", "elsewhere"), "app"),
-        (("app", "site"), None),
-        (("elsewhere",), None),
-        ((), None),
-    ],
-    ids=["one-listed", "the-other-listed", "one-listed-and-one-unlisted", "two-listed", "none-listed", "no-stamp"],
-)
-def test_the_created_parent_names_the_one_listed_member_the_specs_maturity_stamp_names(
-    stamp, expected, lore, capsys, tmp_path
-):
-    seed_spec(lore, "the-spec", stamped_spec(*stamp) if stamp else spec_body(ledger=[]))
-    root = workspace_root(tmp_path, "app", "site")
-
-    rc, fields, err = run(lore, capsys, tmp_path, "create", proposal_for(lore, tmp_path), "--repo", str(root))
-
-    assert (rc, fields["outcome"]) == (0, ["created"]), err
-    labels = shown(lore, fields["parent"][0])["sidecar"]["labels"]
-    assert labels.get("craft/member") == expected
-
-
-@pytest.mark.parametrize("where", ["no-repo-option", "plain-directory"])
-def test_the_created_parent_names_no_member_when_the_run_is_not_at_a_workspace_root(where, lore, capsys, tmp_path):
-    seed_spec(lore, "the-spec", stamped_spec("app"))
-    plain = tmp_path / "plain"
-    plain.mkdir()
-    extra = ("--repo", str(plain)) if where == "plain-directory" else ()
-
-    rc, fields, err = run(lore, capsys, tmp_path, "create", proposal_for(lore, tmp_path), *extra)
-
-    assert (rc, fields["outcome"]) == (0, ["created"]), err
-    assert "craft/member" not in shown(lore, fields["parent"][0])["sidecar"]["labels"]
-
-
-def test_the_slice_runs_create_step_hands_slice_create_its_repo_so_the_parent_names_the_member(
-    lore, tmp_path, monkeypatch
-):
-    seed_spec(lore, "the-spec", stamped_spec("app"))
-    root = workspace_root(tmp_path, "app", "site")
-    path = tmp_path / "proposal.json"
-    path.write_text(json.dumps(proposal_for(lore, tmp_path)), encoding="utf-8")
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
-    monkeypatch.setattr(slice_steps, "_proposal", lambda run: path)
-    monkeypatch.setattr(slice_steps, "answer_argv", lambda run: [])
-
-    outcome = slice_steps._create(SimpleNamespace(spec="the-spec", root=run_dir, runid=RUN), lore, str(root))
-
-    assert outcome == "created"
-    stored = json.loads(next(run_dir.glob("create-result*.json")).read_text())
-    assert shown(lore, stored["fields"]["parent"][0])["sidecar"]["labels"]["craft/member"] == "app"
 
 
 def test_the_created_parent_carries_partial_coverage_folds_and_enumerated_states(lore, capsys, tmp_path):

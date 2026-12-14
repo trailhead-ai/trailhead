@@ -114,7 +114,7 @@ def test_a_design_level_summary_stamp_follows_a_finding_level_gauntlet_section_k
               "  Important 2, detail below.\n")
     _make_spec(runner, _body(AUTOMATED) + legacy)
     summary = ["- Spec review (gauntlet, 2026-12-01): reviewers that reported: facts. "
-               "Maturity: production (basis: stamp).",
+               "Stage: use since 2026-11-01.",
                '- Accepted as a risk: the log stays internal — the operator said: "it is a private log"']
     stamp = tmp_path / "summary.md"
     stamp.write_text("\n".join(summary) + "\n")

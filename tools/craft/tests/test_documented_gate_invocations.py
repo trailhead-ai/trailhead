@@ -1,7 +1,7 @@
 """Every gate invocation craft's prose spells out is one the gate really accepts.
 
 craft's skills and agents are instructions to run its gate scripts:
-``criterion_gate.py`` on a spec body, ``maturity_bars.py`` with a resolved level,
+``criterion_gate.py`` on a spec body, ``spec_stage.py check`` on a drafted spec,
 ``ledger_gate.py`` with a parent-coverage file. An instruction naming a script
 that has moved, or a flag the script has since renamed, reads perfectly well in
 the document and fails at the agent's first attempt to run it — mid-review, with

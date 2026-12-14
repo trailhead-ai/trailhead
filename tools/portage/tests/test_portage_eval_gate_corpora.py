@@ -397,8 +397,6 @@ SHORTENED_CASES = [
         ("plan-designer-parks-an-oversized-slice-with-no-stopping-point", {SHOP_TREE}),
         ("plan-designer-parks-a-folded-entry-that-changes-the-spec", set()),
         ("plan-designer-places-each-folded-entry-in-a-task-or-gives-it-back", set()),
-        ("plan-designer-drops-migration-work-on-a-prototype", set()),
-        ("plan-designer-keeps-migration-work-a-criterion-requires", set()),
     )),
 ]
 

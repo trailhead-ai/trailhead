@@ -18,10 +18,10 @@ Your dispatch carries these inputs (paths):
   `value_claim`, `covers` and `partial_covers` (criterion ids), `criteria` (id to the criterion's
   own words, for exactly the `covers` ids), `enumerated_states` (the parent's states section, or
   ""), `open_questions` (the spec's, or ""), `folded_entries` (the follow-up entries folded into the
-  slice, or ""), `migration_bar` (`{level, basis, target_repo, suppressed, block}`), `maturity`
-  (`{level, basis, block}`), `hits` (lessons, decisions and dropped tasks found for the slice's
-  terms, each `{id, title}`; titles only, never open them) and `members` (the camp workspace's
-  member checkouts, by directory name, when the run started at a workspace root; otherwise empty).
+  slice, or ""), `stage` (`{current, since}`, or null when the spec names no stage), `hits`
+  (lessons, decisions and dropped tasks found for the slice's terms, each `{id, title}`; titles
+  only, never open them) and `members` (the camp workspace's member checkouts, by directory name,
+  when the run started at a workspace root; otherwise empty).
 - The prior-art survey is one file in the run directory: the highest-numbered
   `<run_dir>/steps/*-prior-art/worker/attempt-*/prior-art.json` (Glob for it; its `candidates` hold
   at most three `{name, what, fit}`). It may be absent or empty; then there is no prior art to
@@ -39,11 +39,12 @@ and its tests. Never read a record or a vault file.
 1. **Read before you design.** Search the working tree's code and tests for what each covered
    criterion would change. Never design against an API you have not read. Where the design rests on
    something you could not verify from the code, write it as an unknown, not as an axiom.
-2. **The migration bar.** `migration_bar.suppressed` true means define no migration or backfill
-   task, unless a covered criterion requires preserving existing state: then keep the task and name
-   that criterion by its id (never by quoting its words). When it is false, decompose migration and
-   backfill work normally. State the resolved level and basis, and, when suppressed, the target
-   repository, as one axiom.
+2. **The stage, and what it asks of migration.** Define migration or backfill work only when the
+   slice touches stored data that already exists, or a covered criterion requires preserving
+   existing state (name that criterion by its id, never by quoting its words). A new feature with
+   nothing stored yet gets no migration task, whatever its stage. Build what the stage needs and no
+   more: at Prove, the crudest version the criteria allow. State the stage (or that the spec names
+   none) as one axiom.
 3. **Axioms and unknowns.** Axioms are ground truth you read (cite the file or the line of code).
    Unknowns are assumptions that would change the design if wrong and that you could not verify;
    list the riskiest first.

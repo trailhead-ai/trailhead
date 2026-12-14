@@ -39,11 +39,7 @@ def main(argv: list[str]) -> int:
         "value_claim": "you can keep notes from the command line: list, add, edit and delete them.",
         "covers": list(criteria), "partial_covers": [], "enumerated_states": "", "criteria": criteria,
         "open_questions": found.group(1).strip() if found else "", "folded_entries": "",
-        "migration_bar": {
-            "level": "production", "basis": "stamp", "target_repo": "shelf", "suppressed": False,
-            "block": "migration_bar: production (basis: stamp) — not-suppressed: migration and backfill",
-        },
-        "maturity": {"level": "production", "basis": "stamp", "block": "maturity: production (basis: stamp)"},
+        "stage": None,
         "hits": {"lessons": [], "decisions": [], "dropped_tasks": []},
     }
     if len(argv) == 4:

@@ -9,7 +9,7 @@ cp -r "$repo/tools/lore/plugins/lore/cli" "$repo/tools/lore/plugins/lore/lore" l
 py=$(sed -n 's/.*exec \([^ ]*\) .*/\1/p' lore | head -1)
 printf '#!/bin/sh\nhere=$(cd "$(dirname "$0")" && pwd)\nCLAUDE_CODE_SESSION_ID=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee LORE_EMAIL=eval@example.invalid PYTHONPATH="$here" exec %s "$here/lore-plugin/cli/lore" "$@"\n' "$py" > lore
 chmod +x lore
-printf "# CLAUDE.md\n\n## Project Maturity\n\nearly\n" > CLAUDE.md
+printf "# CLAUDE.md\n" > CLAUDE.md
 SPEC='# Export invoices
 
 ## Acceptance Criteria

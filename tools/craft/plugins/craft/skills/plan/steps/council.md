@@ -17,12 +17,13 @@ Your dispatch carries these inputs (paths):
 - `run_dir`: the run directory. Read exactly one file in it, `<run_dir>/council-inputs.json`:
   `parent`, `title`, `value_claim`, `narrowed` (the cut made to the slice, or ""), `plan` (the
   parent's plan section), `scope` (`full` or `revision`), `children` (each task: `name`, `title`,
-  `body`), `criteria` (acceptance criterion id to its own words), `maturity`
-  (`{level, basis, block}`) and `cross_cutting`. In revision scope it also holds `changed` (the
-  `name`s of the child tasks the revision created or updated), `dropped` (the `name` and `title` of
-  each child task the revision removed), `dependents` (the `name` and `title` of each unchanged
-  child task that depends directly on a changed one) and `prior` (the earlier council passes:
-  `critical`, each `{id, title, disposition}`, and `important` and `minor`, each a list of titles).
+  `body`), `criteria` (acceptance criterion id to its own words), `stage` (`{current, since}`, or
+  null when the spec names no stage) and `cross_cutting`. In revision scope it also holds `changed`
+  (the `name`s of the child tasks the revision created or updated), `dropped` (the `name` and
+  `title` of each child task the revision removed), `dependents` (the `name` and `title` of each
+  unchanged child task that depends directly on a changed one) and `prior` (the earlier council
+  passes: `critical`, each `{id, title, disposition}`, and `important` and `minor`, each a list of
+  titles).
 - `attempt_dir`: the folder you write into. `report_file`: where your report goes.
 - Your `procedure` list, in order: your lens file (what you look for; apply your lens only), the
   shared council reference, and this file.
@@ -35,8 +36,9 @@ The shared reference's prompt template names substitution tokens. Here you fill 
 
 - `<lens-critical-bars>` is the block headed "Per-lens Critical bars" in the shared reference for
   your lens (the plan bars, not the spec bars).
-- `<maturity-calibration>` is the inputs file's `maturity.block`. Rate the five maturity-sensitive
-  concerns at the severity it states, and treat a `stand-down:` line as a concern you do not raise.
+- `<stage>` is the inputs file's `stage` as `<current> since <since>`, or `not stated` when it is
+  null. Raise the five concerns of the shared reference's "Stage and tier" only under their
+  conditions, and record a finding that matters only at a later stage as that section says.
 - `<cross-cutting>` is the inputs file's `cross_cutting`.
 
 ## Scope

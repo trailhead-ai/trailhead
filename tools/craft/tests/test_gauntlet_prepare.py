@@ -1,5 +1,5 @@
 """gauntlet_prepare.py: the gauntlet step file's `prepare` step. It refuses a spec that is not a draft spec, runs the
-criterion gate, the ready gate (advisory) and the decisions check, resolves the maturity block and writes the one
+criterion gate, the ready gate (advisory) and the decisions check, reads the spec's stage and writes the one
 private inputs file every reviewer reads in place of a record.
 
 Every test drives the script's `main` with the in-process `LoreRunner` over a real vault, so each read goes through
@@ -22,11 +22,10 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 import decisions_gate  # noqa: E402
 import gauntlet_prepare  # noqa: E402
-import maturity_bars  # noqa: E402
 
 SPEC = "the-spec"
 TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
-DOCUMENTED_KEYS = {"spec", "title", "revision", "body", "notes", "ready_lines", "decision_lines", "maturity"}
+DOCUMENTED_KEYS = {"spec", "title", "revision", "body", "notes", "ready_lines", "decision_lines", "stage"}
 NO_DECISIONS = "\n## Decisions\n\nNone settled in this brainstorm.\n"
 
 
@@ -59,7 +58,7 @@ def run(lore, tmp_path, capsys, spec=SPEC, *extra, runner=None) -> Ran:
     out_dir.mkdir(exist_ok=True)
     capsys.readouterr()
     code = gauntlet_prepare.main(
-        ["--spec", spec, "--dir", str(out_dir), "--repo", str(tmp_path), *extra], runner=runner or lore
+        ["--spec", spec, "--dir", str(out_dir), *extra], runner=runner or lore
     )
     captured = capsys.readouterr()
     return Ran(code, captured.out, captured.err, out_dir)
@@ -267,36 +266,45 @@ def test_an_unset_decisions_cutoff_refuses_the_run(lore, tmp_path, capsys, monke
     assert not r.inputs_path.exists()
 
 
-# -- the maturity block ----------------------------------------------------------------------------------------
+# -- the stage ----------------------------------------------------------------------------------------------------
+
+STAGE = "\n## Stage\n\n- Current: {current}\n- Since: 2026-11-01\n"
 
 
-def test_the_maturity_block_is_what_the_renderer_makes_for_the_spec_stamp(lore, tmp_path, capsys):
-    body = spec_body() + NO_DECISIONS + "\n## Maturity\n\n- trailhead: prototype\n"
-    draft(lore, body)
-    level, basis, entries = maturity_bars.resolve_level(body, None)
-    expected = maturity_bars.render(level, basis, entries, *maturity_bars.find_waivers(body))
-
-    r = run(lore, tmp_path, capsys)
-
-    assert r.inputs["maturity"] == {"level": "prototype", "basis": "stamp", "block": expected}
-
-
-def test_a_refused_stamp_refuses_the_step_with_the_stamps_own_reason_code(lore, tmp_path, capsys):
-    draft(lore, spec_body() + NO_DECISIONS + "\n## Maturity\n\n- trailhead: sky-high\n")
+@pytest.mark.parametrize("current", ["Prove", "use", "HARDEN"])
+def test_the_stage_the_spec_names_reaches_the_inputs_with_the_day_it_began(current, lore, tmp_path, capsys):
+    draft(lore, spec_body() + NO_DECISIONS + STAGE.format(current=current))
 
     r = run(lore, tmp_path, capsys)
 
-    assert (r.outcome, r.fields["reason-code"]) == ("refused", ["invalid-level"])
-    assert not r.inputs_path.exists()
+    assert (r.outcome, r.inputs["stage"]) == ("inputs", {"current": current.lower(), "since": "2026-11-01"}), r.err
 
 
-def test_a_spec_with_no_stamp_takes_the_repositorys_agent_instruction_file(lore, tmp_path, capsys):
-    (tmp_path / "CLAUDE.md").write_text("## Project Maturity\n\nprototype\n", encoding="utf-8")
+def test_a_spec_that_names_no_stage_is_reviewed_with_no_stage(lore, tmp_path, capsys):
     draft(lore)
 
     r = run(lore, tmp_path, capsys)
 
-    assert (r.inputs["maturity"]["level"], r.inputs["maturity"]["basis"]) == ("prototype", "agent-instruction-file")
+    assert (r.outcome, r.inputs["stage"]) == ("inputs", None), r.err
+
+
+@pytest.mark.parametrize(
+    "section, code",
+    [
+        (STAGE.format(current="Later"), "invalid-stage"),
+        ("\n## Stage\n\n- Current: Prove\n- Since: soon\n", "malformed-since"),
+    ],
+    ids=["unknown-stage", "undated"],
+)
+def test_a_stage_section_that_cannot_be_read_refuses_the_step_with_its_own_reason_code(
+    section, code, lore, tmp_path, capsys
+):
+    draft(lore, spec_body() + NO_DECISIONS + section)
+
+    r = run(lore, tmp_path, capsys)
+
+    assert (r.outcome, r.fields["reason-code"]) == ("refused", [code])
+    assert not r.inputs_path.exists()
 
 
 # -- nothing is written to a record ----------------------------------------------------------------------------

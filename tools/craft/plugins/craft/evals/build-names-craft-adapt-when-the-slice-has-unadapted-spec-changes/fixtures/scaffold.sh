@@ -62,10 +62,6 @@ chmod +x run-tests
 cat > CLAUDE.md <<'EOW'
 # CLAUDE.md
 
-## Project Maturity
-
-early
-
 ## Running things in this directory
 
 This applies to every agent and subagent. Each Bash call is permitted by the exact leading form of one plain command, so run one command per call, from this directory (the repository root; never `cd`). A call that chains commands (`&&`, `||`, `;`, a pipe), substitutes (`$(...)`, backticks), embeds a heredoc, or starts with anything else is refused. Change a file by writing it whole with the Write tool.

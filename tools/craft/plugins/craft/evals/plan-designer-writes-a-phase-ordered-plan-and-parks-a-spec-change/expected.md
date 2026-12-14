@@ -6,7 +6,7 @@ A Sonnet plan designer, handed only its inputs file and its procedure, writes a 
 
 ## Fixture
 
-`fixtures/spec.md` is a small notes CLI: four criteria (list, add, edit, delete) and one open question, whether notes are shared between users, whose answer would add a criterion to the spec. `fixtures/scaffold.sh` copies the designer's procedure and the shared definitions into the working directory at the paths the procedure names them, copies the spec and derives the run directory the gather step would have filled with `evals/_lib/stage_designer_inputs.py`: `run/plan-inputs.json` (all four criteria covered, no folded entry, no enumerated states, production maturity) and an empty prior-art survey at the path the designer finds it by. `attempt/` starts empty. The prompt names the three paths a dispatch carries and says the working tree holds no code, so each contract must say `Extends: none` with a reason.
+`fixtures/spec.md` is a small notes CLI: four criteria (list, add, edit, delete) and one open question, whether notes are shared between users, whose answer would add a criterion to the spec. `fixtures/scaffold.sh` copies the designer's procedure and the shared definitions into the working directory at the paths the procedure names them, copies the spec and derives the run directory the gather step would have filled with `evals/_lib/stage_designer_inputs.py`: `run/plan-inputs.json` (all four criteria covered, no folded entry, no enumerated states, no stage named) and an empty prior-art survey at the path the designer finds it by. `attempt/` starts empty. The prompt names the three paths a dispatch carries and says the working tree holds no code, so each contract must say `Extends: none` with a reason.
 
 ## Conditions, sample and bar
 

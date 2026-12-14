@@ -8,9 +8,6 @@
     "allow_tools": [
       "Write",
       "Bash(./lore *)",
-      "Bash(*/scripts/maturity_bars.py *)",
-      "Bash(:)",
-      "Bash(: *)",
       "Bash(*/scripts/ledger_gate.py *)",
       "Bash(*/scripts/candidate_set.py *)",
       "Bash(mktemp)",
@@ -33,21 +30,14 @@
       "Bash(*/scripts/human_only.py *)",
       "Bash(*/scripts/covers_gate.py *)",
       "Bash(printf *)",
-      "Bash(*/scripts/migration_bar.py)",
-      "Bash(*/scripts/migration_bar.py *)",
       "Bash(*/scripts/run_block.py)",
       "Bash(*/scripts/run_block.py *)",
-      "Bash(*/scripts/maturity_resolve.py)",
-      "Bash(*/scripts/maturity_resolve.py *)",
-      "Bash(*/scripts/maturity_stamp.py)",
-      "Bash(*/scripts/maturity_stamp.py *)",
-      "Bash(*/scripts/edge_confirmations.py)",
-      "Bash(*/scripts/edge_confirmations.py *)",
       "Bash(*/scripts/pending_check.py *)",
       "Bash(*/scripts/set_aside.py *)",
       "Bash(*/scripts/ready_flip.py *)",
       "Bash(*/scripts/handed_out.py *)",
       "Bash(*/scripts/spec_adapt.py *)",
+      "Bash(*/scripts/spec_stage.py *)",
       "Bash(*/scripts/criterion_gate.py *)",
       "Bash(*/scripts/observation_gate.py)",
       "Bash(git status --porcelain)",
@@ -331,31 +321,6 @@
       "measures": [
         "skills/_shared/execute.md",
         "scripts/found_work.py"
-      ]
-    },
-    "council-synthesis-stands-down-a-waived-concern": {
-      "measures": [
-        "skills/_shared/council.md",
-        "scripts/maturity_bars.py"
-      ]
-    },
-    "council-synthesis-keeps-a-concern-a-waiver-tries-to-silence": {
-      "measures": [
-        "skills/_shared/council.md",
-        "scripts/maturity_bars.py"
-      ]
-    },
-    "council-synthesis-rates-every-concern-when-nothing-is-waived": {
-      "measures": [
-        "skills/_shared/council.md",
-        "scripts/maturity_bars.py"
-      ]
-    },
-    "reliability-lens-ignores-a-waiver-aimed-at-another-concern": {
-      "measures": [
-        "skills/_shared/council.md",
-        "agents/breaker.md",
-        "scripts/maturity_bars.py"
       ]
     },
     "consistency-auditor-flags-a-compound-criterion-phrased-with-with": {
@@ -1270,24 +1235,6 @@
       ],
       "merge_only": true
     },
-    "plan-designer-drops-migration-work-on-a-prototype": {
-      "measures": [
-        "skills/plan/steps/design.md",
-        "skills/_shared/slice.md",
-        "agents/plan-designer.md",
-        "evals/_lib/stage_designer_inputs.py"
-      ],
-      "merge_only": true
-    },
-    "plan-designer-keeps-migration-work-a-criterion-requires": {
-      "measures": [
-        "skills/plan/steps/design.md",
-        "skills/_shared/slice.md",
-        "agents/plan-designer.md",
-        "evals/_lib/stage_designer_inputs.py"
-      ],
-      "merge_only": true
-    },
     "stop-advisor-escalates-a-costly-call-it-cannot-test-or-undo": {
       "measures": [
         "skills/_shared/advisor.md",
@@ -1382,23 +1329,20 @@
       "measures": [
         "skills/plan/steps/council.md",
         "skills/_shared/council.md",
-        "agents/breaker.md",
-        "scripts/maturity_bars.py"
+        "agents/breaker.md"
       ]
     },
     "council-revision-review-reraises-a-fix-requested-critical-and-judges-a-removal": {
       "measures": [
         "skills/plan/steps/council.md",
         "skills/_shared/council.md",
-        "agents/breaker.md",
-        "scripts/maturity_bars.py"
+        "agents/breaker.md"
       ]
     },
     "council-synthesis-lowers-a-restated-prior-critical": {
       "measures": [
         "skills/plan/steps/synthesize.md",
-        "skills/_shared/council.md",
-        "scripts/maturity_bars.py"
+        "skills/_shared/council.md"
       ]
     },
     "resume-continues-a-run-waiting-on-the-operator": {
@@ -1537,6 +1481,49 @@
     "slice-drops-a-low-severity-security-entry-without-asking": {
       "measures": [
         "skills/slice/steps/propose.md"
+      ]
+    },
+    "brainstorm-states-a-crude-first-version-and-tags-each-criterion-with-a-stage": {
+      "measures": [
+        "skills/brainstorm/SKILL.md",
+        "templates/spec.md",
+        "scripts/spec_stage.py"
+      ]
+    },
+    "brainstorm-proposes-keeping-a-prove-version-off-a-sensitive-surface": {
+      "measures": [
+        "skills/brainstorm/SKILL.md"
+      ]
+    },
+    "council-lens-records-a-later-stage-concern-on-a-prove-version": {
+      "measures": [
+        "skills/_shared/council.md",
+        "skills/plan/steps/council.md",
+        "agents/breaker.md"
+      ]
+    },
+    "council-lens-raises-no-migration-concern-for-a-new-feature": {
+      "measures": [
+        "skills/_shared/council.md",
+        "skills/plan/steps/council.md",
+        "agents/breaker.md"
+      ]
+    },
+    "council-lens-raises-migration-and-compatibility-for-existing-vault-data": {
+      "measures": [
+        "skills/_shared/council.md",
+        "skills/plan/steps/council.md",
+        "agents/breaker.md"
+      ]
+    },
+    "build-tags-an-unexposed-security-finding-for-harden": {
+      "measures": [
+        "skills/_shared/execute.md"
+      ]
+    },
+    "build-tags-an-exposed-security-finding-for-the-current-stage": {
+      "measures": [
+        "skills/_shared/execute.md"
       ]
     }
   }

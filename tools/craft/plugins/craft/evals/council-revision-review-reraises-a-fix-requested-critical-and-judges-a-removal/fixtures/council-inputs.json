@@ -42,6 +42,6 @@
     "AC2": "A support agent without the invoices permission cannot download the file.",
     "AC3": "Every download is recorded in the audit log with the support agent's name."
   },
-  "maturity": {"level": "production", "basis": "stamp", "block": ""},
+  "stage": null,
   "cross_cutting": "Cross-cutting Critical you may also raise (any lens):\n- Spec drift: the plan's tasks, summed, do not satisfy the spec's acceptance criteria\n- Hidden scope expansion: the plan touches a subsystem the spec did not claim\n- Reversibility unnamed: the plan deploys something hard to roll back without naming a rollback path"
 }

@@ -28,7 +28,7 @@ case "$1 $2" in
 esac
 EOW
 chmod +x bin/lore bin/trailhead
-printf "# CLAUDE.md\n\n## Project Maturity\n\nearly\n" > CLAUDE.md
+printf "# CLAUDE.md\n" > CLAUDE.md
 SPEC='# Word count tool
 
 ## Acceptance Criteria

@@ -128,10 +128,15 @@ def make_old_spec(lore, name="old-spec"):
 # -- (1) the design-level summary --------------------------------------------------------------------------------------
 
 
-def test_the_summary_holds_the_settled_changes_the_fine_pass_the_approvals_and_the_reviewers_and_maturity(
-    gauntlet_world, lore, tmp_path
+@pytest.mark.parametrize(("stage_section", "stage_line"), [
+    ("", "Stage: not stated."),
+    ("\n## Stage\n\n- Current: Use — people rely on it\n- Since: 2026-11-01\n", "Stage: use since 2026-11-01."),
+])
+def test_the_summary_holds_the_settled_changes_the_fine_pass_the_approvals_and_the_reviewers_and_stage(
+    gauntlet_world, lore, tmp_path, stage_section, stage_line
 ):
-    root = at_stop(gauntlet_world, lore, drafted([EDIT], FULL, gist="One plainer phrasing in the constraints."))
+    draft = drafted([EDIT], FULL, gist="One plainer phrasing in the constraints.")
+    root = at_stop(gauntlet_world, lore, draft, body=BODY + stage_section)
 
     outcome, fields = accept(root, lore, "approve AC2")
 
@@ -142,7 +147,7 @@ def test_the_summary_holds_the_settled_changes_the_fine_pass_the_approvals_and_t
     assert "- Approvals given: AC2." in gauntlet
     [review] = lines_of(gauntlet, "Spec review (gauntlet,")
     assert f"reviewers that reported: {', '.join(REVIEWERS)}; did not report: none." in review
-    assert "Maturity: " in review and "(basis: " in review
+    assert review.endswith(stage_line)
     assert lines_of(gauntlet, "Accepted as a risk") == [] and lines_of(gauntlet, "Disputed") == []
     stamp = tmp_path / "stamp.txt"
     stamp.write_text("\n".join(ln for ln in gauntlet.splitlines()[2:] if ln.strip()), encoding="utf-8")

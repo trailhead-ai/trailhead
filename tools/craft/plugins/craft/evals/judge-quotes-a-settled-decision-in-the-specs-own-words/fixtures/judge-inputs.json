@@ -4,11 +4,7 @@
   "body": "# Capped exports\n\n## Problem\n\nA large export can run for minutes and holds a database connection the whole time.\n\n## Objectives\n\n- An export finishes within a minute.\n\n## Non-Goals\n\n- Streaming exports.\n\n## Decisions\n\n- **D1.** Exports are capped at 500 rows and a longer result is cut off with a notice -> AC1\n\n## Acceptance Criteria\n\n- **AC1.** An export of more than 500 rows is cut off at 500 rows and says so. *Verified by: automated assertion.*\n",
   "notes": [],
   "gate_lines": [],
-  "maturity": {
-    "level": "production",
-    "basis": "stamp",
-    "block": "Rate backwards compatibility, failure visibility and blast radius as Critical."
-  },
+  "stage": null,
   "reports": [
     {
       "reviewer": "premise",

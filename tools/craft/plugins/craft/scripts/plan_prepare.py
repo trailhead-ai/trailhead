@@ -8,12 +8,8 @@ which way the step goes.
 `P` is the slice parent's task name, bare or `task/<name>`; it must match the safe-name shape with no `..` segment
 and no leading `-` (give such a value as `--parent=<value>`). `DIR` is the run directory the inputs file lands in.
 `R` is where the run started: a repository the plan builds in, or a camp workspace root (a directory whose
-`manifest.json` lists a member checkout directly inside it, run_dir.workspace_root), which is not itself a repository.
-In a repository, its `CLAUDE.md`, when it has one, is the agent-instruction file the maturity resolution falls back
-on, and its directory name is the migration bar's target repository when the spec's stamp names several. At a
-workspace root the workspace's own `CLAUDE.md` is never read: the target is the one workspace member the spec's
-`## Maturity` stamp names, and that member's `CLAUDE.md` is the agent-instruction file; when the stamp names no
-member, or more than one, there is no target and no agent-instruction file.
+`manifest.json` lists a member checkout directly inside it, run_dir.workspace_root), which is not itself a repository;
+at a workspace root the inputs list its members.
 
 The outcome is the first stdout line, `outcome: <name>`, and the exit code is 0 for every outcome, a refusal
 included, so the engine branches on the line alone. Exit 2 (stderr `plan_prepare.py: reason-code: ...`) is a
@@ -28,8 +24,8 @@ decides:
               remedy names `/craft:execute task/<parent>`), write-interrupted (the parent carries
               `craft/plan-write-run`: an earlier run began writing the plan and did not finish, and the remedy names
               that run so it is resumed and the plan is never routed to execute), covers-malformed,
-              criterion-not-found, a stamp or agent-instruction-file refusal from the maturity and migration
-              renderers, and search-failed.
+              criterion-not-found, the stage reader's own code on a `## Stage` section it cannot read
+              (duplicate-section, malformed-current, invalid-stage, malformed-since), and search-failed.
     pending   the parent carries `craft/plan-council-pending` (this decides before the approval mark).
     stop      the parent carries `craft/plan-awaiting-approval`.
     design    neither mark, and nothing planned yet.
@@ -65,9 +61,8 @@ listing writes nothing.
     open_questions     the spec's `## Open Questions` text ("" when absent)
     folded_entries     the entries folded into the parent, as found_work.py `entries --folded-into` prints them
                        ("" when none)
-    migration_bar      {level, basis, target_repo, suppressed, block}: migration_bar.py's resolution; `suppressed`
-                       is true only when the block's whole token is `suppressed:`, never `not-suppressed:`
-    maturity           {level, basis, block}: maturity_bars.py's calibration block for the spec
+    stage              {current, since}: the stage the spec's `## Stage` section names and the day it began
+                       (spec_stage.as_input), or null for a spec with no such section
     hits               {lessons, decisions, dropped_tasks}: each a list of {id, title} from `lore search` on the
                        title's terms, at most HIT_LIMIT per list
     members            the directory names of the workspace members, in manifest order, when `R` is a camp
@@ -97,12 +92,10 @@ import checklist_gather  # noqa: E402
 import covers_gate  # noqa: E402
 import followup_gather as gather  # noqa: E402
 import found_work  # noqa: E402
-import maturity_bars  # noqa: E402
 import markdown_section  # noqa: E402
-import maturity_stamp  # noqa: E402
-import migration_bar  # noqa: E402
 import run_dir  # noqa: E402
 import spec_parts as sp  # noqa: E402
+import spec_stage  # noqa: E402
 import spec_write as sw  # noqa: E402
 from gate_plumbing import Refusal, emit_refusal, safe  # noqa: E402
 
@@ -112,7 +105,7 @@ PRIOR_ART_FILE = "prior-art-inputs.json"
 PRIOR_ART_KEYS = ("title", "value_claim")
 INPUT_KEYS = (
     "parent", "title", "spec", "value_claim", "covers", "partial_covers", "enumerated_states", "criteria",
-    "open_questions", "folded_entries", "migration_bar", "maturity", "hits", "members",
+    "open_questions", "folded_entries", "stage", "hits", "members",
 )
 PARENT_LABEL = "craft/slice-parent"
 AWAITING_LABEL = "craft/plan-awaiting-approval"
@@ -124,7 +117,6 @@ HIT_LIMIT = 10
 TERM_LIMIT = 5
 _TERM_RE = re.compile(r"[A-Za-z0-9]{4,}")
 _FOLD_REF_RE = re.compile(r"^spec/([^#\s]+)#(F[1-9][0-9]*)$")
-_BAR_TOKEN_RE = re.compile(r"— (not-suppressed|suppressed): ")
 _REASON_RE = re.compile(r"reason-code: ([a-z0-9-]+)")
 _HIT_QUERIES = (
     ("lessons", "lesson", "kind:lesson"),
@@ -229,55 +221,12 @@ def workspace_members(repo: str | None) -> list[str]:
     return list(dict.fromkeys(Path(p).name for p in listed[1] if Path(p).parent == found[0]))
 
 
-def _stamped(spec_body: str) -> list[str]:
+def stage_of(spec_body: str) -> dict | None:
+    """The spec's stage as the plan and council inputs carry it; refused when its `## Stage` section cannot be read."""
     try:
-        return list(maturity_stamp.parse_entries(spec_body))
-    except maturity_stamp.StampError:
-        return []
-
-
-def _repo_files(repo: str | None, spec_body: str) -> tuple[str | None, str | None]:
-    """(agent-instruction file, target repository name) for the run started at `repo` (see the module docstring)."""
-    if not repo:
-        return None, None
-    members = workspace_members(repo)
-    if members:
-        targets = [m for m in _stamped(spec_body) if m in members]
-        if len(targets) != 1:
-            return None, None
-        repo = str(Path(repo) / targets[0])
-    path = Path(repo) / "CLAUDE.md"
-    return (str(path) if path.is_file() else None), Path(repo).resolve().name
-
-
-def _migration_bar(spec_body: str, agent_file: str | None, repo_name: str | None) -> dict:
-    try:
-        try:
-            level, basis, target = migration_bar.resolve_target_level(spec_body, None, agent_file)
-        except migration_bar.RenderError as err:
-            if err.reason_code != "target-repo-required" or repo_name is None:
-                raise
-            level, basis, target = migration_bar.resolve_target_level(spec_body, repo_name, agent_file)
-    except (migration_bar.RenderError, maturity_bars.RenderError) as err:
-        raise _refused(err.reason_code, "repair the spec's Maturity section or the repository's CLAUDE.md")
-    block = migration_bar.render(level, basis, target)
-    token = _BAR_TOKEN_RE.search(block)
-    return {
-        "level": level,
-        "basis": basis,
-        "target_repo": target,
-        "suppressed": bool(token) and token.group(1) == "suppressed",
-        "block": block,
-    }
-
-
-def _maturity(spec_body: str, agent_file: str | None) -> dict:
-    try:
-        level, basis, entries = maturity_bars.resolve_level(spec_body, agent_file)
-    except maturity_bars.RenderError as err:
-        raise _refused(err.reason_code, "repair the spec's Maturity section or the repository's CLAUDE.md")
-    waived, notices = maturity_bars.find_waivers(spec_body)
-    return {"level": level, "basis": basis, "block": maturity_bars.render(level, basis, entries, waived, notices)}
+        return spec_stage.as_input(spec_body)
+    except spec_stage.StageError as err:
+        raise _refused(err.reason_code, "repair the spec's Stage section with /lore:correct")
 
 
 def _terms(title: str) -> list[str]:
@@ -392,9 +341,7 @@ def _decide(runner, env, args, out_dir: Path) -> _Outcome:
         )
     covers, partial = _ids(body, "Covers"), _ids(body, "Partially covers")
     criteria = _criteria(read.body, covers)
-    agent_file, repo_name = _repo_files(args.repo, read.body)
-    bar = _migration_bar(read.body, agent_file, repo_name)
-    maturity = _maturity(read.body, agent_file)
+    stage = stage_of(read.body)
     title = gather.sanitize_title(str(sidecar.get("title", name)))
     hits = _hits(runner, title)
     folded, fold_failure = _fold(runner, env, spec, name, vault, body)
@@ -403,7 +350,7 @@ def _decide(runner, env, args, out_dir: Path) -> _Outcome:
         "covers": covers, "partial_covers": partial,
         "enumerated_states": _lines(sp._section_text(body, STATES_HEADING)), "criteria": criteria,
         "open_questions": _lines(sp._section_text(read.body, sp.OPEN_QUESTIONS_HEADING)),
-        "folded_entries": _folded_text(runner, spec, name, vault), "migration_bar": bar, "maturity": maturity,
+        "folded_entries": _folded_text(runner, spec, name, vault), "stage": stage,
         "hits": hits, "members": workspace_members(args.repo),
     }
     if outcome == "design" and not args.gather:

@@ -42,7 +42,7 @@ goes through the same free-text clean-up.
 Subcommands.
 
 enabled reads the "## Test-Value Review" section of an agent-instruction file with the
-section reader the maturity declaration uses (fence-masked, case-insensitive heading, a
+shared section reader, heading_sections.py (fence-masked, case-insensitive heading, a
 repeated heading is ambiguous). It prints "test-value: on" when the file or the section is
 absent or the section says on, and "test-value: off" when it says off. Anything else,
 including an ambiguous section, prints "test-value: off" with "reason-code:
@@ -320,7 +320,7 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 from criterion_gate import scrub_credential_shaped  # noqa: E402
-from maturity_resolve import _extract_sections  # noqa: E402
+from heading_sections import extract_sections  # noqa: E402
 
 MAX_STDIN_BYTES = 256 * 1024
 MAX_TEXT_CHARS = 300
@@ -663,7 +663,7 @@ def _switch_reading(path: str | Path) -> tuple[str, bool]:
         text = Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError:
         text = ""
-    sections = _extract_sections(text, _REVIEW_HEADING_RE)
+    sections = extract_sections(text, _REVIEW_HEADING_RE)
     if not sections:
         return "on", False
     value = _normalize_ws(sections[0]).strip("`*_. ").lower() if len(sections) == 1 else ""
@@ -948,7 +948,7 @@ def _parse_matrix(section: str) -> tuple[list[str], dict[str, str]]:
 
 def cmd_matrix(args, stdin, runner) -> int:
     text = _read_stdin(stdin, "input-too-large")
-    sections = _extract_sections(text, _MATRIX_HEADING_RE)
+    sections = extract_sections(text, _MATRIX_HEADING_RE)
     if not sections:
         raise _Refusal("missing-matrix", "no '## Test-by-mutation matrix' section")
     if len(sections) > 1:
@@ -1654,7 +1654,7 @@ def _checked_test_name(name: str) -> str:
 
 
 def _section_rows(record: str) -> list[list[str]]:
-    sections = _extract_sections(record, _FINDINGS_HEADING_RE)
+    sections = extract_sections(record, _FINDINGS_HEADING_RE)
     if len(sections) > 1:
         raise _Refusal("malformed-record", "the '## Test-Value Findings' section appears more than once")
     rows = []

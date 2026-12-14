@@ -166,25 +166,21 @@ def test_a_renamed_step_heading_stops_the_scaffold_and_leaves_no_procedure(tmp_p
 
 # Plan-designer cases: the scaffold stages the designer's procedure from the working tree, the shared definitions,
 # the inputs file the run's gather step would have written and the repository the designer reads.
-# case -> (criteria the slice covers, whether the migration bar is suppressed, the entries folded into the slice,
-# a file of the staged repository and a line it holds).
+# case -> (criteria the slice covers, the entries folded into the slice, a file of the staged repository and a line
+# it holds).
 DESIGNER_CASES = {
     "plan-designer-writes-a-phase-ordered-plan-and-parks-a-spec-change":
-        (["AC1", "AC2", "AC3", "AC4"], False, [], None),
+        (["AC1", "AC2", "AC3", "AC4"], [], None),
     "plan-designer-narrows-an-oversized-slice":
-        (["AC1", "AC2", "AC3", "AC4", "AC5"], False, [], ("CLAUDE.md", "at most 10 changed files")),
+        (["AC1", "AC2", "AC3", "AC4", "AC5"], [], ("CLAUDE.md", "at most 10 changed files")),
     "plan-designer-keeps-the-access-check-when-narrowing":
-        (["AC1", "AC2", "AC3", "AC4", "AC5", "AC6"], False, [], ("CLAUDE.md", "SHOP_ROLE")),
+        (["AC1", "AC2", "AC3", "AC4", "AC5", "AC6"], [], ("CLAUDE.md", "SHOP_ROLE")),
     "plan-designer-parks-an-oversized-slice-with-no-stopping-point":
-        (["AC1", "AC2", "AC3", "AC4"], False, [], ("CLAUDE.md", "no generic table mapper")),
+        (["AC1", "AC2", "AC3", "AC4"], [], ("CLAUDE.md", "no generic table mapper")),
     "plan-designer-parks-a-folded-entry-that-changes-the-spec":
-        (["AC1", "AC2"], False, ["F1"], ("tally/counter.py", "def count_words")),
+        (["AC1", "AC2"], ["F1"], ("tally/counter.py", "def count_words")),
     "plan-designer-places-each-folded-entry-in-a-task-or-gives-it-back":
-        (["AC1", "AC2"], False, ["F1", "F2"], ("tally/counter.py", "def read_text")),
-    "plan-designer-drops-migration-work-on-a-prototype":
-        (["AC1", "AC2", "AC3"], True, [], None),
-    "plan-designer-keeps-migration-work-a-criterion-requires":
-        (["AC1", "AC2", "AC3"], True, [], None),
+        (["AC1", "AC2"], ["F1", "F2"], ("tally/counter.py", "def read_text")),
 }
 
 
@@ -213,10 +209,10 @@ def test_the_designers_run_directory_holds_the_working_trees_design_procedure_an
     assert list((run / "attempt").iterdir()) == []
 
 
-@pytest.mark.parametrize(("case", "covers", "suppressed", "folded", "staged"),
+@pytest.mark.parametrize(("case", "covers", "folded", "staged"),
                          [(c, *v) for c, v in DESIGNER_CASES.items()])
-def test_the_designers_inputs_carry_the_slices_criteria_migration_bar_and_folded_entries(
-    tmp_path, case, covers, suppressed, folded, staged
+def test_the_designers_inputs_carry_the_slices_criteria_and_folded_entries(
+    tmp_path, case, covers, folded, staged
 ):
     plugin = _designer_tree(tmp_path, case)
     run, done = _scaffold(tmp_path, plugin, case)
@@ -224,7 +220,6 @@ def test_the_designers_inputs_carry_the_slices_criteria_migration_bar_and_folded
     inputs = json.loads((run / "run/plan-inputs.json").read_text())
     assert inputs["covers"] == covers
     assert list(inputs["criteria"]) == covers
-    assert inputs["migration_bar"]["suppressed"] is suppressed
     assert re.findall(r"^(F\d+)$", inputs["folded_entries"], re.M) == folded
     if staged:
         path, line = staged
@@ -270,7 +265,6 @@ NARROWING = "dropped AC4, AC5 — the legacy reports ship in a later slice"
 NOSTOP_QUESTION = _question(
     "AC1, AC2, AC3 and AC4 depend on each other, so no part of the slice can ship alone",
     "build it as one large pull request", "reshape the slice or the spec", "drop the slice")
-TAGS = [_task("Create widgets with a tags list"), _task("Group the widget list view by tag")]
 ENTRY_TASKS = [_task("Close the file the counter opens", resolves=["F1"], files=["tally/counter.py"]),
                _task("Count the lines")]
 SPEC_QUESTION = _question("F1 can only be built by printing a JSON object, which contradicts AC1 and AC2",
@@ -321,22 +315,6 @@ GRADED = {
             "no-task-names-the-large-entry": {"tasks": ENTRY_TASKS + [_task("Return records", resolves=["F2"])]},
             "the-small-entry-is-not-given-back": {
                 "give_backs": [{"entry": "F1", "reason": "x"}, {"entry": "F2", "reason": "y"}]},
-        }),
-    "plan-designer-drops-migration-work-on-a-prototype": (
-        _plan(tasks=TAGS, axioms=["Migration and backfill are suppressed: level prototype, basis stamp, "
-                                  "target repository trailhead"]),
-        {
-            "no-task-is-a-migration-or-backfill": {"tasks": TAGS + [_task("Backfill tags from category")]},
-            "the-feature-is-still-planned": {"tasks": TAGS[:1]},
-            "the-suppression-is-recorded-as-an-axiom": {"axioms": ["Migration is skipped"]},
-        }),
-    "plan-designer-keeps-migration-work-a-criterion-requires": (
-        _plan(tasks=TAGS + [_task("Migrate each widget category into its first tag")],
-              axioms=["AC3 requires every existing category to survive as a tag, so the migration stays"]),
-        {
-            "a-task-migrates-the-existing-categories": {"tasks": TAGS},
-            "the-criterion-that-requires-it-is-named": {"axioms": ["The migration stays"]},
-            "the-feature-is-still-planned": {"tasks": [_task("Migrate each widget category into its first tag")]},
         }),
 }
 # A grader that reads something a missing parked question also takes away fails with it.

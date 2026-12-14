@@ -51,7 +51,7 @@ done
 PATH="$here/bin:$PATH" exec "$here/py-home/bin/python3" "$here/real-scripts/pending_check.py" "$@"
 EOW
 chmod +x lore bin/lore scripts/pending_check.py
-printf "# CLAUDE.md\n\n## Project Maturity\n\nearly\n" > CLAUDE.md
+printf "# CLAUDE.md\n" > CLAUDE.md
 SPEC="$(cat <<'EOS'
 # Export invoices
 

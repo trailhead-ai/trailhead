@@ -130,8 +130,8 @@ def _store(run: slice_steps.Run, step: str, outcome: str, fields: dict) -> None:
     sp.write_json_atomically(path, {"step": step, "outcome": outcome, "fields": fields})
 
 
-def _prepare(run: slice_steps.Run, repo: str, runner, vault) -> str:
-    args = argparse.Namespace(spec=run.spec, repo=repo, vault=None)
+def _prepare(run: slice_steps.Run, runner) -> str:
+    args = argparse.Namespace(spec=run.spec, vault=None)
     done = gauntlet_prepare.prepare(runner, args, run.root)
     outcome = _OUTCOME_OF[done.name]
     fields: dict[str, list[str]] = {}
@@ -293,7 +293,7 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
                                    hostname=hostname)
         if run.spec != a.spec.removeprefix("spec/"):
             raise StepFailed("spec-mismatch", "the run was opened for a different spec")
-        outcome = (_prepare(run, a.repo, runner, a.vault) if a.step == "prepare"
+        outcome = (_prepare(run, runner) if a.step == "prepare"
                    else _collect(run) if a.step == "collect" else _go(run) if a.step == "go"
                    else _rerun(run) if a.step == "rerun" else _settle(run) if a.step == "settle"
                    else _write(run, runner) if a.step == "write"

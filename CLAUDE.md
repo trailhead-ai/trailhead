@@ -53,19 +53,6 @@ text travels beside it as `OFL.txt` (SHA-256
 `0e441ae9f18ad0c294cc5b6ae3974c2db1614cab220598578b1b58c4cc334485`). Any further
 third-party file in a published page needs its own entry here.
 
-## Project Maturity
-
-production
-
-This repository has real users and real data, reachable from outside any preview
-agreement — the standard-of-care level craft's rituals calibrate their rigor
-against (backwards compatibility, migration paths, rollback, blast radius) for
-work that touches this repository.
-
-Caution for future edits to this section: keep this rationale from naming a
-different level in passing — doing so makes the whole declaration ambiguous
-and silently defaults back to production regardless of intent.
-
 ## Commands
 
 Requires **Python 3.11+**, **zero third-party runtime deps** (stdlib only). The

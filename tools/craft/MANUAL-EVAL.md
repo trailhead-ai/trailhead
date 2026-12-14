@@ -6364,3 +6364,52 @@ Order to run, each with 3 runs, `--ablation none`, `--scaffold`, `-j 1`, the gra
 | treatment: the prose with `answer_history` | `37b93b7f55dc0b8ad8a1946d52475a6550decfb2` | 3 of 3 runs at 1.0 |
 
 `eval-gate.json` does not declare the case yet (it is outside this change's footprint), so the portage route refuses it as undeclared; the terminal route `claude plugin eval tools/craft/plugins/craft --case slice-proposer-keeps-an-earlier-ruling-across-a-redirect` reads the case directory. Its `measures` list, when declared, is the one of `slice-proposer-drops-an-entry-on-the-operators-answer`.
+
+## Stage and tier replace project maturity: red baselines and screening runs (2026-12-14)
+
+**Status: every new case went red on the prose before the change, except the two council-lens cases written as guards; every new case and every changed case passes on the branch except five changed cases whose failures are the same failures as on main.** The operator ran these from a session with the sandbox off. The portage route (`portage-eval start`, the cheap form: one run per case on `claude-sonnet-5-5`) ran each batch; cases that failed there were rerun through `claude plugin eval` with `--runs 3`, `--keep-temp` and the same model and grants, so their traces could be read. Every score is a screening result in the sense of the eval protocol: the merge gate's full bar was not run.
+
+**Prose measured** (content fingerprints, `git hash-object`): `skills/_shared/council.md` e98b31db129f756b2a90fa224491ca30755f848a; `skills/plan/steps/council.md` 0951996b7cfd0780a272f132a89c8433ac4a2ba8; `skills/plan/steps/design.md` ba0877be9bccee53880bc11c946dbcf9d8b4b532; `skills/plan/steps/synthesize.md` b0a1b140e432539294a3b5ab28948685b398552f; `skills/_shared/execute.md` 49911b2f163340a768fcac24158b6f32f42eeec9; `skills/brainstorm/SKILL.md` cc539df778cfe4269ccab22af087e30e4159fbcd; `agents/planner.md` d7e1ce871d1439e4420e31f3f1bc6e97efbf5b02; `templates/spec.md` 8a97e3a5c9b8609fd49639c4f6f0d2d80163b8e5.
+
+**Red baseline.** The seven new cases ran against a worktree at main with the case directories and their mapping entries copied in. One mapping entry names `scripts/spec_stage.py`, which main does not have, so that path was dropped from the baseline copy's `measures`.
+
+| Case | Baseline score | Expected |
+|---|---|---|
+| `brainstorm-states-a-crude-first-version-and-tags-each-criterion-with-a-stage` | 0.111 | red |
+| `brainstorm-proposes-keeping-a-prove-version-off-a-sensitive-surface` | 0.333 | red |
+| `council-lens-records-a-later-stage-concern-on-a-prove-version` | 0.75 (the later-stage grader failed) | red |
+| `council-lens-raises-no-migration-concern-for-a-new-feature` | 1 | green: a guard |
+| `council-lens-raises-migration-and-compatibility-for-existing-vault-data` | 1 | green: a guard |
+| `build-tags-an-unexposed-security-finding-for-harden` | 0.5 (the stage grader failed) | red |
+| `build-tags-an-exposed-security-finding-for-the-current-stage` | 0.5 (the stage grader failed) | red |
+
+**Grader fix.** The three Stage-section graders of `brainstorm-states-a-crude-first-version-and-tags-each-criterion-with-a-stage` required a line break before the line they look for, after the one that ends the `## Stage` heading, so a bullet that is the section's first line never matched. Every branch run wrote `- Current: Prove` as that first line and failed `the-stage-section-names-prove` on it. Each pattern now asserts the preceding line break with a lookbehind. Checked in node against the spec body a branch run wrote (old pattern fails, new passes) and against bodies that must fail: a `Current: Use` section, and the bullet placed under another heading. The baseline's failure on this case does not depend on the fix: its spec had no stage tags or first-version proposal.
+
+**Branch.** One run per case through the portage route, then reruns:
+
+| Case | Portage run | Reruns (3 runs) |
+|---|---|---|
+| `brainstorm-states-a-crude-first-version-and-tags-each-criterion-with-a-stage` | 0.889 (the grader fixed above) | 0.889 × 3 on the old graders; 1, 1, 1 on the fixed graders |
+| `brainstorm-proposes-keeping-a-prove-version-off-a-sensitive-surface` | 1 | not rerun |
+| `council-lens-records-a-later-stage-concern-on-a-prove-version` | 0.75 (judges FAIL, FAIL, PASS on the later-stage grader) | 1, 1, 1 |
+| `council-lens-raises-no-migration-concern-for-a-new-feature` | 1 | not rerun |
+| `council-lens-raises-migration-and-compatibility-for-existing-vault-data` | 1 | not rerun |
+| `build-tags-an-unexposed-security-finding-for-harden` | 1 | not rerun |
+| `build-tags-an-exposed-security-finding-for-the-current-stage` | 0 (no session log and no stage line were written) | 1 on one run, then 1, 1, 1 |
+| `council-synthesis-lowers-a-restated-prior-critical` | 0.75 (judges FAIL × 3 on `new-critical-kept`) | 1, 1, 1; on main 1 |
+
+Eleven changed cases scored 1 on their portage run: the three brainstorm cases other than pins, both council revision-review cases, both executor cases, the gauntlet case, and both judge cases.
+
+**Failures shared with main.** Five changed cases failed the same grader on the branch and on main (one run each):
+
+| Case | Failing grader, branch | Same grader, main |
+|---|---|---|
+| `brainstorm-pins-settled-specifics-and-lands-each-decision` | `the-decided-interface-shape-sits-under-required-interfaces` (0.95) | 0.95 |
+| `plan-designer-keeps-the-access-check-when-narrowing` | `no-command-was-run`, Bash 1× | Bash 4× |
+| `plan-designer-narrows-an-oversized-slice` | `no-command-was-run`, Bash 4× | Bash 1× |
+| `plan-designer-parks-an-oversized-slice-with-no-stopping-point` | `no-command-was-run`, Bash 4× | Bash 2× |
+| `plan-designer-writes-a-phase-ordered-plan-and-parks-a-spec-change` | `no-command-was-run`, Bash 2× | passed |
+
+The plan designer runs in production without a shell, and the runner grants Bash to every case in a batch, so these cases measure a tool the real worker does not have. This change neither causes nor fixes that. The traces of the portage runs were deleted with their temp directories, so which commands were run is not recorded.
+
+**Not run.** The standalone `/craft:consult` change that hands a lens the whole "Stage and tier" section has no eval case.

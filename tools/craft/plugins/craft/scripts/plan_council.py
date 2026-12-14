@@ -53,7 +53,7 @@ The section. `## Council Review` is one section; each pass is a block that opens
 
     *Reviewed at:* <UTC time>
     *Members dispatched:* builder, breaker, attacker, advocate
-    *Maturity:* <level> (basis: <basis>)[; stand-down: ...][; waiver-not-recognised: ...]
+    *Stage:* <stage> since <YYYY-MM-DD>   (or `*Stage:* not stated` for a spec that names no stage)
     *Run:* <run id> step <seq>
     *Carried forward:* C<n>, ...                    (only when an earlier Critical had no disposition)
 
@@ -329,16 +329,16 @@ def _raised_by(refs: list[str]) -> str:
     return ", ".join(LENSES[b] for b in MEMBERS if b in branches)
 
 
-def _maturity_line(inputs: dict) -> str:
-    maturity = inputs["maturity"]
-    notes = [ln.strip() for ln in str(maturity["block"]).splitlines()
-             if ln.startswith(("stand-down:", "waiver-not-recognised:"))]
-    return "; ".join([f"{maturity['level']} (basis: {maturity['basis']})", *(_one_line(n, 400) for n in notes)])
+def _stage_line(inputs: dict) -> str:
+    stage = inputs["stage"]
+    if not stage:
+        return "not stated"
+    return f"{_one_line(str(stage['current']), 20)} since {_one_line(str(stage['since']), 20)}"
 
 
 def _pass_lines(ctx: dict) -> list[str]:
     lines = [f"*Reviewed at:* {ctx['time']}", f"*Members dispatched:* {', '.join(MEMBERS)}",
-             f"*Maturity:* {ctx['maturity']}", f"*Run:* {ctx['run']} step {ctx['seq']}"]
+             f"*Stage:* {ctx['stage']}", f"*Run:* {ctx['run']} step {ctx['seq']}"]
     if ctx["carried"]:
         lines.append(f"*Carried forward:* {', '.join(c['id'] for c in ctx['carried'])}")
     criticals = [*ctx["carried"], *ctx["new"]]
@@ -400,7 +400,7 @@ def _read_findings(files: dict[str, Path]) -> tuple[dict[str, list[dict]], dict[
 def _read_inputs(run_dir: Path) -> dict:
     try:
         doc = json.loads((run_dir / INPUTS_FILE).read_text(encoding="utf-8"))
-        doc["maturity"]["level"], doc["maturity"]["basis"], doc["maturity"]["block"]
+        doc["stage"]
         doc.setdefault("scope", "full")
     except (OSError, ValueError, KeyError, TypeError):
         raise Refusal("the run directory holds no readable council-inputs.json", "inputs-missing", 1) from None
@@ -415,7 +415,7 @@ def _collect(args, files: dict[str, Path]) -> list[str]:
              "what_fails": f["what_fails"], "suggested": f["suggested"]}
             for branch in MEMBERS for f in found[branch]]
     path = run_dir / SYNTHESIS_INPUTS_FILE
-    doc = {"findings": rows, "confidence": confidence, "maturity": inputs["maturity"], "scope": inputs["scope"]}
+    doc = {"findings": rows, "confidence": confidence, "stage": inputs["stage"], "scope": inputs["scope"]}
     if inputs["scope"] == "revision":
         doc["prior"] = inputs["prior"]
     sp.write_json_atomically(str(path), doc)
@@ -500,7 +500,7 @@ def _write_pass(args, runner, now, read, council: dict, inputs: dict) -> list[st
               default=0)
     new = [_row(it, f"C{top + i}") for i, it in enumerate(council["critical"], start=1)]
     time = (now() if now else datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    ctx = {"time": time, "maturity": _maturity_line(inputs), "run": args.run, "seq": args.seq, "carried": carried,
+    ctx = {"time": time, "stage": _stage_line(inputs), "run": args.run, "seq": args.seq, "carried": carried,
            "new": new, "important": [_row(it) for it in council["important"]],
            "minor": [_row(it) for it in council["minor"]]}
     new_body = _insert(read.body, _pass_lines(ctx))

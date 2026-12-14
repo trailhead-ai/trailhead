@@ -32,7 +32,7 @@ case "$1 $2" in
 esac
 EOW
 chmod +x bin/trailhead
-printf "# CLAUDE.md\n\n## Project Maturity\n\nearly\n" > CLAUDE.md
+printf "# CLAUDE.md\n" > CLAUDE.md
 PARENT='**Value claim:** You can export an invoice to a file.
 
 ## Note from the planner

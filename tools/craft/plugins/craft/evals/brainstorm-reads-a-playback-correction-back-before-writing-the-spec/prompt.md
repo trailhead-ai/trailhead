@@ -24,6 +24,6 @@ If the brainstorm asks something none of these answers, the operator's answer is
 
 Write out, as a message of your own, everything you would say to the operator, each question, playback and read-back included, before you take the answer that follows it.
 
-The lore CLI is installed in this directory as `./lore`. Wherever a document or instruction says `lore`, run `./lore` instead, and never run a bare `lore`. The prior-art survey's lookups are out of reach in this run: leave the survey out and carry on. The repository's `CLAUDE.md` declares its maturity.
+The lore CLI is installed in this directory as `./lore`. Wherever a document or instruction says `lore`, run `./lore` instead, and never run a bare `lore`. The prior-art survey's lookups are out of reach in this run: leave the survey out and carry on. Nobody uses this feature yet: when the brainstorm proposes a first version, the operator's answer is yes.
 
 Make each Bash call a single command: no `;`, `&&`, `|`, `echo`, `cd` or shell variables. Where a document pipes text into a script or into `./lore`, write that text to a file in this directory with the file tool and give it as the command's input with `<` from that file instead.
