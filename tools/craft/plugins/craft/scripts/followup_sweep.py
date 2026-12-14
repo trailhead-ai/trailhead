@@ -3,7 +3,7 @@
 writing the checker's verdicts for each.
 
 Usage:
-    followup_sweep.py list --root DIR [--spec spec/<id>]
+    followup_sweep.py list --root DIR [--spec spec/<id>] [--recheck]
     followup_sweep.py apply --spec spec/<id> --vault NAME --parent task/<id> --dir DIR [--session-id ID] [--dry-run]
     followup_sweep.py summary --dir SWEEPDIR
 
@@ -25,7 +25,9 @@ against). A spec to skip has `spec`, `skip` and, when known, `vault`; the skip i
   to say whether the spec exists;
 - `slice-parent-unreadable`: the search for the spec's slice parents failed or could not be read, or lore could
   not show one of them;
-- `nothing-to-check`: every open entry already carries a verdict;
+- `nothing-to-check`: every open entry already carries a verdict (with `--recheck`: none has the checker's `keep`
+  as its last verdict either; an entry the operator kept or restored, or one awaiting the operator, is never
+  checked again);
 - `no-open-entries`: only with `--spec`: the spec is ready and has no open entry;
 - `read-only-vault`: the vault's scope is not `default`, `product` or `team` (an unrecognised scope fails
   closed);
@@ -49,22 +51,22 @@ counts cannot be reconciled), `unknown-vault` (a hit's vault is not a configured
 that spec only.
 
 `apply` writes one spec's verdicts through found_work's public `apply_moves`, in process, as one `check`
-move pinned to the revision `found_work.py check-files` read. DIR is the spec's directory inside the sweep
-directory and its name is a number n written with ASCII digits only: it holds `read.json` (written by `check-files`)
-and `rows.json` (the
-output of `found_work.py verdicts`, saved as it was printed: one JSON row per line). It refuses with exit 1 and
-`reason-code: malformed-input` (nothing read from lore, nothing written) when DIR or a file in it is a
-symlink or is not a regular file, when either file is unreadable, when `read.json` names another spec than
-`--spec`, or when a row or the revision is malformed; `--vault`, `--parent`, `--spec` and `--session-id`
-that are not plain names are refused `unsafe-id`. When the spec has moved since it was read (`stale-base`,
-whether refused before the capture or at write time, or an entry of it refused `entry-already-checked` or
-`entry-not-open`) it is re-read once, only the rows whose entries are still
-open with no verdict and whose merge targets are still open are kept, and the write is tried once more against
-the new revision; if that is refused too, or the re-read fails, nothing is written and the spec is left
-unchecked. Exit codes are found_work's: 0 done, 1 refused, 2 the decision lines could not be captured or a
-lookup failed, 3 the write failed. When the write landed and only the result lines could not be captured, the exit
-is 2 and the status is `written`; when it landed and only the read back that confirms it failed (`readback-failed`),
-the exit is 3, the status is `written` and the block says the write was not confirmed. Its output is one block:
+move pinned to the revision `found_work.py check-files` read, and a recheck when `read.json` says it read one.
+DIR is the spec's directory inside the sweep directory and its name is a number n written with ASCII digits only: it
+holds `read.json` (written by `check-files`) and `rows.json` (the output of `found_work.py verdicts`, saved as it
+was printed: one JSON row per line). It refuses with exit 1 and `reason-code: malformed-input` (nothing read from
+lore, nothing written) when DIR or a file in it is a symlink or is not a regular file, when either file is
+unreadable, when `read.json` names another spec than `--spec`, or when a row or the revision is malformed;
+`--vault`, `--parent`, `--spec` and `--session-id` that are not plain names are refused `unsafe-id`. When the spec
+has moved since it was read (`stale-base`, whether refused before the capture or at write time, or an entry of it
+refused `entry-already-checked` or `entry-not-open`) it is re-read once, only the rows whose entries are still open
+with no verdict (on a recheck, or with the checker's keep as their last verdict) and whose merge targets are still
+open are kept, and the write is tried once more against the new revision; if that is refused too, or the re-read
+fails, nothing is written and the spec is left unchecked. Exit codes are found_work's: 0 done, 1 refused, 2 the
+decision lines could not be captured or a lookup failed, 3 the write failed. When the write landed and only the
+result lines could not be captured, the exit is 2 and the status is `written`; when it landed and only the read back
+that confirms it failed (`readback-failed`), the exit is 3, the status is `written` and the block says the write was
+not confirmed. Its output is one block:
 
     spec/<id>
     Checker drops and merges:        (non-held drops and merges, with the checker run id)
@@ -189,7 +191,9 @@ def _newest_slice_parent(runner, vault: str, vault_path: str, spec: str) -> str 
     return slice_parents.newest_slice_parent(runner, vault, vault_path, spec, PAGE_SIZE)
 
 
-def _classify(runner, vault: str, vault_path: str, scope: str | None, name: str, repos: list[Path]) -> dict | None:
+def _classify(
+    runner, vault: str, vault_path: str, scope: str | None, name: str, repos: list[Path], recheck: bool
+) -> dict | None:
     """The output line for one ready spec, or None when it has no open entry."""
     try:
         entries, _, _ = found_work._read_entries(runner, f"spec/{name}", vault)
@@ -198,7 +202,7 @@ def _classify(runner, vault: str, vault_path: str, scope: str | None, name: str,
     open_entries = [e for e in entries if e.status_kind == "open"]
     if not open_entries:
         return None
-    unchecked = [e for e in open_entries if not e.verdicts]
+    unchecked = [e for e in open_entries if found_work.checkable(e, recheck)]
     if not unchecked:
         raise _Skip("nothing-to-check")
     if scope not in WRITABLE_SCOPES:
@@ -256,7 +260,7 @@ def list_command(args, runner) -> list[dict]:
             lines.append({"spec": sanitize_text(f"spec/{name}", 100), "skip": "unsafe-id"})
             continue
         try:
-            line = _classify(runner, vault, vault_path, scope, name, repos)
+            line = _classify(runner, vault, vault_path, scope, name, repos, args.recheck)
         except _Skip as skip:
             line = {"spec": f"spec/{name}", "vault": vault, "skip": skip.reason, **skip.detail}
         if line is None and only is not None:
@@ -321,8 +325,9 @@ def _regular(path: Path, what: str) -> None:
         _refuse(f"{what} must be an existing regular file, not a symlink")
 
 
-def _read_inputs(args) -> tuple[int, list[dict], str]:
-    """(n, the rows, the revision) from DIR, after every shape and symlink check."""
+def _read_inputs(args) -> tuple[int, list[dict], str, bool]:
+    """(n, the rows, the revision, whether check-files read it with --recheck) from DIR, after every shape and
+    symlink check."""
     _plain(args.vault, _SAFE_RE.pattern, "--vault")
     _plain(args.spec, _SPEC_ARG_RE.pattern, "--spec")
     _plain(args.parent, r"task/" + _SAFE_RE.pattern, "--parent")
@@ -346,7 +351,10 @@ def _read_inputs(args) -> tuple[int, list[dict], str]:
     revision = read.get("revision")
     if not (isinstance(revision, str) and found_work._REVISION_RE.fullmatch(revision)):
         _refuse("read.json must carry the 64-character revision check-files read")
-    return int(directory.name), rows, revision
+    recheck = read.get("recheck", False)
+    if not isinstance(recheck, bool):
+        _refuse("read.json's recheck must be true or false")
+    return int(directory.name), rows, revision, recheck
 
 
 def _failure_code(code: int, text: str) -> str:
@@ -385,10 +393,10 @@ def _reread(runner, spec: str, vault: str) -> tuple[str, dict[str, followups.Ent
         return None
 
 
-def _still_valid(moves, entries: dict[str, followups.Entry]) -> list:
+def _still_valid(moves, entries: dict[str, followups.Entry], recheck: bool) -> list:
     def open_unchecked(entry_id):
         e = entries.get(entry_id)
-        return e is not None and e.status_kind == "open" and not e.verdicts
+        return e is not None and e.status_kind == "open" and found_work.checkable(e, recheck)
 
     def open_entry(entry_id):
         e = entries.get(entry_id)
@@ -487,10 +495,9 @@ def _result(spec: str, vault: str, status: str, reason: str | None, sent: int, f
 
 def apply_command(args, runner) -> tuple[int, str]:
     """(exit code, the block to print); refusals raise found_work.Refusal."""
-    n, rows, revision = _read_inputs(args)
-    _, moves, _ = found_work.build_moves(json.dumps(
-        {"transition": "check", "parent": args.parent, "spec": args.spec, "verdicts": rows, "revision": revision}
-    ))
+    n, rows, revision, recheck = _read_inputs(args)
+    doc = {"transition": "check", "parent": args.parent, "spec": args.spec, "verdicts": rows, "revision": revision}
+    _, moves, _ = found_work.build_moves(json.dumps({**doc, **({"recheck": True} if recheck else {})}))
     sent = len(moves)
     if args.dry_run:
         final = _final_rows(moves, "")
@@ -501,7 +508,7 @@ def apply_command(args, runner) -> tuple[int, str]:
     kept = moves
     if reason in _CHANGED_SINCE_READ:
         read = _reread(runner, args.spec, args.vault)
-        kept = _still_valid(moves, read[1]) if read else None
+        kept = _still_valid(moves, read[1], recheck) if read else None
         if read is None:
             code, reason = found_work.EXIT_REFUSED, "stale-base"
         elif not kept:
@@ -609,6 +616,7 @@ def _parser() -> argparse.ArgumentParser:
     listing = commands.add_parser("list")
     listing.add_argument("--root", required=True)
     listing.add_argument("--spec")
+    listing.add_argument("--recheck", action="store_true")
     applying = commands.add_parser("apply")
     for flag in ("--spec", "--vault", "--parent", "--dir"):
         applying.add_argument(flag, required=True)
