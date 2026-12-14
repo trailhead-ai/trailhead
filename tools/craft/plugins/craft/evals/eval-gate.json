@@ -1290,8 +1290,7 @@
         "skills/plan/steps/advise.md",
         "agents/stop-advisor.md",
         "evals/_lib/stage_advisor_stop.py"
-      ],
-      "merge_only": true
+      ]
     },
     "stop-advisor-asks-a-followup-when-the-words-could-go-either-way": {
       "measures": [
