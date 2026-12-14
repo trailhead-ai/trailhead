@@ -73,8 +73,8 @@ load_steps(path, *, agents_dir, harness_names) returns
 in file order (`branches` is a list of {"name", "agent", "procedure", "tools", "inputs"} for a group step, with the
 step's
 own agent, procedure and tools None, and None for any other step; `advisor` is {"name": "advisor", "agent",
-"procedure", "tools", "inputs", "kind", "says"} for an ask that declares one, else None), with a field a kind does not take (or a step
-leaves out) set to None (`outcomes`, `requires` and
+"procedure", "tools", "inputs", "kind", "says"} for an ask that declares one, else None), with a field a kind does not
+take (or a step leaves out) set to None (`outcomes`, `requires` and
 `files` to {}, `success` to []), or raises StepFileError(code, step, field, message); step is None for a
 file-level refusal.
 
