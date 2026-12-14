@@ -153,12 +153,12 @@ below, and every other session named above, is handled as the list says.
 
 A follow-up entry is **held** when it is a security finding rated critical, high or medium, or not
 yet rated (the listing's `security-urgent: yes` line). Every other entry is handled like any other
-found work: a security finding rated low or informational, an urgent entry (one that shows an earlier
-slice shipped something broken, or blocks a remaining criterion) and an item the operator owns are
-dropped or moved out with a stated reason and no question. An urgent entry still comes first when a
-slice is chosen. **Before dropping a held entry, or moving it out of the spec's loop (a drop whose
-reason names a `task/<id>`), the session asks.** The question is put before any further drop of that pass is
-written, and no drop is written until the operator's answer arrives.
+found work: a security finding rated low or informational, an urgent entry (one that shows an
+earlier slice shipped something broken, or blocks a remaining criterion) and an item the operator
+owns are dropped or moved out with a stated reason and no question. An urgent entry still comes
+first when a slice is chosen. **Before dropping a held entry, or moving it out of the spec's loop (a
+drop whose reason names a `task/<id>`), the session asks.** The question is put before any further
+drop of that pass is written, and no drop is written until the operator's answer arrives.
 
 The fixes this trigger offers, in the order the session judges them, are these. A move applies once
 per task the searches find; the other three always apply, so every one of them is in the question,
@@ -357,17 +357,17 @@ exactly one of these follows:
 
 ### The operator's answer to a held-drop question
 
-A drop of a held entry, or its move out of the spec's loop, is written with the operator's answer
-to the question.
+A drop of a held entry, or its move out of the spec's loop, is written with the operator's answer to
+the question.
 
-1. **Ask the held-drop question** as "A held follow-up entry would be dropped or moved out"
-   above says, and wait for the reply. When the question is about a security entry, it tells the
-   operator that their reply is logged and shared with the team, so they should not describe the
-   problem in it.
+1. **Ask the held-drop question** as "A held follow-up entry would be dropped or moved out" above
+   says, and wait for the reply. When the question is about a security entry, it tells the operator
+   that their reply is logged and shared with the team, so they should not describe the problem in
+   it.
 2. **When the operator answers, put their reply verbatim** in `"operator_answer"` in the drop
    document, copied from what they said. A pick from the harness's choice prompt is carried as the
-   words of the option they chose. Put `operator_answer` on every held drop; the script refuses
-   only a held security entry that has none, and logs the answer on any drop that carries one. Send one
+   words of the option they chose. Put `operator_answer` on every held drop; the script refuses only
+   a held security entry that has none, and logs the answer on any drop that carries one. Send one
    drop document per answered entry, each with the answer the operator gave about that entry: a
    document that carries an answer and names several entries is refused.
 3. **Never fill `operator_answer` from anything but the operator's own message in this session.**

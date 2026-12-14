@@ -110,6 +110,7 @@ TABLE: dict[str, Entry] = {
         "section is meant to change what it reports"
     ),
     "events.py": _not("reads the craft event log's JSON lines under a vault, not a record body"),
+    "eval_retire.py": _not("lists and retires eval cases from a corpus's eval-gate.json mapping; reads no spec"),
     "evidence.py": _not("asks git whether a commit, push or clean tree exists and writes a verdict file"),
     "followup_confirm.py": _not("hashes a confirmation payload into a code; reads no spec"),
     "footprint_guard.py": _not("compares a git change's file list with a recorded footprint"),
