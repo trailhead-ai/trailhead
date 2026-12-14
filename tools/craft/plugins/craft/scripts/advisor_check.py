@@ -92,7 +92,12 @@ def _calls(value) -> list[dict]:
             if not isinstance(call[key], str) or not call[key].strip() or len(call[key]) > QUESTION_MAX:
                 raise _Bad("call-shape", f"a call's {key} must be a non-empty text")
         odds = call["odds"]
-        if isinstance(odds, bool) or not isinstance(odds, (int, float)) or not math.isfinite(odds) or not 0 <= odds <= 1:
+        if (
+            isinstance(odds, bool)
+            or not isinstance(odds, (int, float))
+            or not math.isfinite(odds)
+            or not 0 <= odds <= 1
+        ):
             raise _Bad("call-shape", "a call's odds must be a number from 0 to 1")
         if call["cost"] not in COSTS:
             raise _Bad("call-shape", f"a call's cost must be one of {' '.join(COSTS)}")
@@ -139,7 +144,8 @@ def _pairs(value, keys: tuple[str, ...], what: str, code: str = "advisor-file-sh
 
 def _escalation(doc: dict, inputs: dict) -> None:
     if set(doc) != ESCALATION_KEYS:
-        raise _Bad("advisor-file-shape", f"escalation.json must have exactly the keys {' '.join(sorted(ESCALATION_KEYS))}")
+        keys = " ".join(sorted(ESCALATION_KEYS))
+        raise _Bad("advisor-file-shape", f"escalation.json must have exactly the keys {keys}")
     _text(doc["proposal"], "proposal", limit=QUESTION_MAX)
     reasons = _pairs(doc["reasons"], ("claim", "rests_on"), "the reasons", "reason-shape")
     if not 1 <= len(reasons) <= REASONS_MAX:

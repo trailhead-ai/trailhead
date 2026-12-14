@@ -6144,7 +6144,10 @@ CALL = {"call": "accept C1", "rested_on": "the plan's own test contract", "odds"
 ESCALATION = {
     "proposal": "keep the export's old file names",
     "reasons": [
-        {"claim": "scripts outside the team read the export folder by name", "rests_on": "lesson/export-folder-readers"},
+        {
+            "claim": "scripts outside the team read the export folder by name",
+            "rests_on": "lesson/export-folder-readers",
+        },
         {"claim": "a rename cannot be taken back once those scripts break", "rests_on": "the slice's own criteria"},
     ],
     "alternatives": [{"option": "rename them now", "cost": "every outside script that reads the folder breaks"}],

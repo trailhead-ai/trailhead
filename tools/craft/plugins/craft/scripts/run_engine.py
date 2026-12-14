@@ -1595,7 +1595,8 @@ class Engine:
             if outcome not in ADVISOR_OUTCOMES:
                 continue
             try:
-                doc = json.loads(run_dir.read_regular_text(self.advisor_file(e["seq"], e["step"], e["attempt"], outcome)))
+                advisor_path = self.advisor_file(e["seq"], e["step"], e["attempt"], outcome)
+                doc = json.loads(run_dir.read_regular_text(advisor_path))
             except REPORT_UNREADABLE:
                 continue
             if isinstance(doc, dict):
@@ -1667,7 +1668,8 @@ class Engine:
     def perform_advised(self, action, sf, state):
         """Record the answer the advisor wrote as the stop's answer: its own when the operator gave no words at this
         visit, else the operator's, with their words kept beside it."""
-        doc = json.loads(run_dir.read_regular_text(self.advisor_file(state.seq, state.step, action["attempt"], "decided")))
+        decided_path = self.advisor_file(state.seq, state.step, action["attempt"], "decided")
+        doc = json.loads(run_dir.read_regular_text(decided_path))
         raw = doc["text"].encode("utf-8")
         rel = self.store("answers", f"{state.seq:04d}-{doc['kind']}", raw)
         data = {"akind": doc["kind"], "outcome": doc["kind"], "answerpath": rel, "answersha": events.short_hash(raw)}
@@ -1916,7 +1918,9 @@ class Engine:
         code = failed[-1]["data"]["reason"]
         return {
             "reason_code": code,
-            "remedy": run_dir.remedy_for(code, [ADVISOR_CHECK] if branch == ADVISOR_BRANCH else step["file_checks"].values()),
+            "remedy": run_dir.remedy_for(
+                code, [ADVISOR_CHECK] if branch == ADVISOR_BRANCH else step["file_checks"].values()
+            ),
             "detail": failed[-1]["data"].get("detail"),
         }
 

@@ -658,7 +658,9 @@ def _call(cost: str, decided: bool) -> dict:
 
 
 ESCALATION = {"proposal": "start a new notes file on the first run and leave the old one alone",
-              "reasons": [{"claim": "overwriting users' notes cannot be undone", "rests_on": "the slice's own criteria"}],
+              "reasons": [
+                  {"claim": "overwriting users' notes cannot be undone", "rests_on": "the slice's own criteria"},
+              ],
               "alternatives": [{"option": "overwrite the old file", "cost": "users lose notes for good"}],
               "needs": "judgment", "why_not_self": "No record says what may happen to users' files.",
               "reply_mode": "one-reply", "records": [], "unsure": "What users expect.", "findings": [],

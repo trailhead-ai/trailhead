@@ -37,7 +37,9 @@ import run_engine  # noqa: E402
 STEPS = PLUGIN / "skills" / "slice" / "steps.json"
 ESCALATION = {
     "proposal": "finish this slice pass",
-    "reasons": [{"claim": "nothing is left to slice from the spec right now", "rests_on": "the slice run's check of the spec"}],
+    "reasons": [
+        {"claim": "nothing is left to slice from the spec right now", "rests_on": "the slice run's check of the spec"},
+    ],
     "alternatives": [{"option": "leave the pass open", "cost": "the spec keeps waiting on a slice with nothing in it"}],
     "needs": "judgment",
     "why_not_self": "Finishing the pass closes the spec's slice loop for now.",
