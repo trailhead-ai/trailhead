@@ -148,11 +148,12 @@ directory is a git work tree: a run is found through `--repo`, and the records t
                 Finishing appends the task's row to the parent's `## Run Metrics` table, appends the rows
                 `test_value.py log matrix` prints for the executor's full report to `## Test-Value Findings` (the
                 one-row fallback when it refuses), and sets a child task `done`; a standalone task is the run's own
-                root, so it stays `in-progress` for the close to set `done`. Outcomes: `absorbed`, `concerns` (the
-                build status was DONE_WITH_CONCERNS: field `concerns` is the report's summary, for the step file to
-                show the operator), `review`, `refused`.
+                root, so it stays `in-progress` for the close to set `done`. Outcomes: `absorbed` (a
+                DONE_WITH_CONCERNS build also adds a "Done with concerns (<task>): <summary>" note to the parent,
+                which the close lists in its report, and carries the summary as field `concerns`; the run does not
+                stop for it), `review`, `refused`.
     settle      after a review verdict (PASS, or the DRIFT or BLOCKED the operator confirmed): finishes the task as
-                absorb does, with the verdict in the Drift-Gate column. Outcomes `absorbed`, `concerns`, `refused`.
+                absorb does, with the verdict in the Drift-Gate column. Outcomes `absorbed`, `refused`.
     A run that stops at a worker's second failure or at an operator stop leaves the task `ready` and marked: running
     execute again on the same parent resumes at that task, which pick returns again and mark finds already marked.
 
@@ -192,8 +193,8 @@ directory is a git work tree: a run is found through `--repo`, and the records t
                       executor dispatched more than once, or a DONE_WITH_CONCERNS report naming duplication) ticks
                       Phase 2
                       as "skipped — single leaf, no trigger"; `overflow` after SIMPLIFY_PASSES changing passes ticks
-                      Phase 2
-                      and is routed to an ask, so successive gates never reach the engine's step-visit cap.
+                      Phase 2 with a note the close's report shows, and the run goes on to the test-value phase
+                      without a stop, so successive gates never reach the engine's step-visit cap.
     simplify-check    re-runs footprint_guard.py itself on a clean tree. `changed` (guard exit 0, a commit made)
                       re-enters
                       the gate; `unchanged` (no commit, a BLOCKED simplifier included: field `flagged`) and `reverted`
@@ -318,7 +319,9 @@ directory is a git work tree: a run is found through `--repo`, and the records t
     An ask step of the step file names this script as its `render` and the script is run with `--step` set to the ask's
     own name (ASKS below): its whole stdout is the operator's message. The message is the ask's lead sentence, then the
     fields the step that sent the run there left in the run directory (a refusal's `reason-code` and `remedy`, the
-    executor's `concerns`, the `members` to choose from), then the answers the ask accepts, read from the step file.
+    `members` to choose from), then the whole report of the latest worker behind the stop (ASK_WORKERS: its full
+    report when it wrote one, else its report's summary; at `build-parked`, the reason each failed build attempt
+    was refused and whatever report it left), then the answers the ask accepts, read from the step file.
     An ask step prints no `{"outcome": ...}` line and stores no result.
 
 REASON_CODES names every reason-code a refusal can carry; the step file routes the outcome, and a stop says the
@@ -374,8 +377,8 @@ OUTCOMES = {
     "pick": ("item", "none", "unfinished", "more"),
     "mark": ("marked", "marked-unknown", "refused"),
     "feed": ("fed", "refused"),
-    "absorb": ("absorbed", "concerns", "review", "refused"),
-    "settle": ("absorbed", "concerns", "refused"),
+    "absorb": ("absorbed", "review", "refused"),
+    "settle": ("absorbed", "refused"),
     "end-begin": ("gate", "simplify", "test-value", "correctness", "flow-out", "refused"),
     "gate-check": ("green", "stale"),
     "simplify-prepare": ("ready", "skipped", "overflow", "refused"),
@@ -1733,6 +1736,8 @@ def _finish(
         body = _table_insert(body, test_value.FINDINGS_HEADING, header[2:], rows)
     for line in surface:
         body = _add_note(body, f"Security-surface ({item}): {line}")
+    if status == "DONE_WITH_CONCERNS":
+        body = _add_note(body, f"{CONCERNS_NOTE} ({item}): {gap_task.scrubbed(summary, 400)}")
     refused = _write_body(runner, read.vault, name, read.body, body, "record-write-failed")
     if refused:
         return refused
@@ -1745,7 +1750,7 @@ def _finish(
             }
     fields = {"item": [item], "band": [band], "status": [status], "review": [verdict]}
     if status == "DONE_WITH_CONCERNS":
-        return "concerns", {**fields, "concerns": [gap_task.scrubbed(summary, 400)]}
+        fields["concerns"] = [gap_task.scrubbed(summary, 400)]
     return "absorbed", fields
 
 
@@ -3715,6 +3720,8 @@ def _report_lines(
         metrics_line,
         f"measurement tally: {len(tally)} line(s) recorded in the parent",
     ]
+    concerns = [ln.removeprefix("- ") for ln in body.splitlines() if ln.startswith(f"- {CONCERNS_NOTE} (")]
+    lines += concerns
     head = [*operator, ""] if operator else [f"Closed task/{name}; the branch {branch} is not pushed yet."]
     tail = ["", *decisions] if decisions else []
     return [gap_task.scrubbed(ln, 600) if ln else "" for ln in [*head, *lines, *tail]]
@@ -3905,6 +3912,8 @@ END_STEPS = {
 
 
 SELF_STEP_FILE = _SCRIPT_DIR.parent / "skills" / "execute" / "steps.json"
+#: The note a task finished DONE_WITH_CONCERNS leaves on the parent; the close lists each one in its report.
+CONCERNS_NOTE = "Done with concerns"
 ASKS = {
     "target": (
         "The workspace names no design doc, the task carries no craft/member label and the workspace holds several "
@@ -3924,16 +3933,6 @@ ASKS = {
         "that is done. Answer stop to end this run.",
         (),
     ),
-    "absorb-concerns": (
-        "The executor finished the task with concerns, shown below, and the task is done. Read them, "
-        "then answer confirm to go on to the next task, or stop to end the run.",
-        ("absorb",),
-    ),
-    "settle-concerns": (
-        "The executor finished the task with concerns, shown below, and the task is done. Read them, "
-        "then answer confirm to go on to the next task, or stop to end the run.",
-        ("settle",),
-    ),
     "review-ask": (
         "The per-task review found drift or was blocked; its report is the last worker report. Answer "
         "confirm to accept the task as built and settle it, redirect to mark the task and build it again, or "
@@ -3947,10 +3946,9 @@ ASKS = {
         ("gate-check", "cleanup-check", "fix-gate-check"),
     ),
     "simplify-ask": (
-        "The simplify phase could not finish: the simplifier needs context, or it changed the tree for "
-        "the most passes the run allows. Answer confirm to go on to the test-value phase with the tree as "
-        "it stands, or stop to end the run.",
-        ("simplify-prepare",),
+        "The simplify phase could not finish: the simplifier needs context. Answer confirm to go on to the "
+        "test-value phase with the tree as it stands, or stop to end the run.",
+        (),
     ),
     "round-ask": (
         "The correctness or security review needs your decision: a finding is for you (one with a trigger "
@@ -3980,6 +3978,86 @@ ASKS = {
     ),
 }
 SHOWN = 400
+#: The worker steps whose latest report a stop shows: the workers whose outcome can send the run to that stop.
+ASK_WORKERS = {
+    "need-help": ("prove", "build"),
+    "build-parked": ("build",),
+    "review-ask": ("review",),
+    "gate-ask": ("gate", "gate-cleanup", "gate-fix"),
+    "simplify-ask": ("simplify",),
+    "round-ask": ("correctness", "security", "fix", "recheck-correctness", "recheck-security"),
+    "flow-ask": ("flow-out-record",),
+}
+#: How much of a worker's report a stop shows: lines, and characters per line.
+REPORT_LINES, REPORT_WIDTH = 400, 600
+
+
+def _report_text(folder: Path) -> str:
+    """The worker report in `folder` as the operator reads it: its full report when it wrote one, else the summary
+    and decision of its report file; empty when it left neither."""
+    try:
+        return run_dir.read_regular_text(folder / "full.md")
+    except OSError:
+        pass
+    try:
+        found = json.loads(run_dir.read_regular_text(folder / run_dir.REPORT_FILE))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(found, dict):
+        return ""
+    parts = [str(found.get("summary") or "")]
+    if found.get("decision"):
+        parts.append("Decision: " + json.dumps(found["decision"]))
+    return "\n\n".join(p for p in parts if p)
+
+
+def _shown(text: str) -> list[str]:
+    lines = text.strip("\n").split("\n")
+    kept = [gap_task.scrubbed(ln, REPORT_WIDTH) if ln.strip() else "" for ln in lines[:REPORT_LINES]]
+    return kept + ([f"({len(lines) - REPORT_LINES} more lines not shown)"] if len(lines) > REPORT_LINES else [])
+
+
+def _latest_worker(run: slice_steps.Run, steps: tuple[str, ...]) -> tuple[str, int] | None:
+    """(step, seq) of the latest visit to any of `steps`, or None when none was entered."""
+    entered = [(e["seq"], e["step"]) for e in run.state.events if slice_steps._kind(e) == "step-entered"]
+    found = [(seq, step) for seq, step in entered if step in steps]
+    return (max(found)[1], max(found)[0]) if found else None
+
+
+def _worker_lines(run: slice_steps.Run, name: str) -> list[str]:
+    """The report of the latest worker behind the stop `name`, and at a parked build why each attempt failed."""
+    latest = _latest_worker(run, ASK_WORKERS.get(name, ()))
+    if latest is None:
+        return []
+    step, seq = latest
+    folder_of = lambda attempt: run.root / run_dir.STEPS_DIR / f"{seq:04d}-{step}" / "worker" / f"attempt-{attempt}"  # noqa: E731
+    lines = []
+    if name == "build-parked":
+        failed = [
+            e
+            for e in run.state.events
+            if slice_steps._kind(e) == "attempt-verdict"
+            and e["seq"] == seq
+            and e.get("branch") == "worker"
+            and e["data"].get("verdict") != "valid"
+        ]
+        if failed:
+            lines.append("Why the build parked:")
+            for e in sorted(failed, key=lambda e: e["attempt"]):
+                lines.append(f"- attempt {e['attempt']}: {e['data'].get('verdict')} ({e['data'].get('reason')})")
+            lines.append("")
+        attempts = sorted(e["attempt"] for e in failed) or [1]
+        text = _report_text(folder_of(attempts[-1]))
+        if text:
+            lines += [f"What attempt {attempts[-1]} of the build left:", "", *_shown(text), ""]
+        return lines
+    found = slice_steps.latest_attempt(run, step)
+    if found is None:
+        return []
+    text = _report_text(found[0])
+    if not text:
+        return []
+    return [f"The {step} worker's report ({found[1]}):", "", *_shown(text), ""]
 
 
 def _render_ask(run: slice_steps.Run, name: str) -> str:
@@ -3999,6 +4077,7 @@ def _render_ask(run: slice_steps.Run, name: str) -> str:
             for value in values if isinstance(values, list) else [values]:
                 lines.append(f"- {key}: {gap_task.scrubbed(str(value), SHOWN)}")
         lines.append("")
+    lines += _worker_lines(run, name)
     try:
         outcomes = json.loads(SELF_STEP_FILE.read_text(encoding="utf-8"))
         accepted = next(s for s in outcomes["steps"] if s["name"] == name)["outcomes"]
