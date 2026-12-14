@@ -63,9 +63,12 @@ Never read a record or a vault file.
    entries open the slice carries urgent work, riding with a remaining criterion that changes the
    same files (it covers or partly covers at least one), or made of urgent entries alone when none
    does (no `covers`, no `partial_covers`, `folds` naming the group).
-3. **A security entry is never dropped or moved out unasked.** Judging an urgent entry to drop, or
-   to move out to a task, is a question for the operator (`needs-decision`), as is any other call
-   that would change the spec. An answer in `answer_history` that ruled on the entry is that ask
+3. **A held entry is never dropped or moved out unasked.** An entry is held when it is a security
+   finding rated critical, high or medium, or not yet rated (`security_urgent` true). Judging a held
+   entry to drop, or to move out to a task, is a question for the operator (`needs-decision`), as is
+   any other call that would change the spec. Every other entry, a security finding rated low or
+   informational and an urgent entry included, is dropped or moved out as item 7 says, with a stated
+   reason and no question. An answer in `answer_history` that ruled on the entry is that ask
    already answered: carry the ruling out, and ask only about an entry nothing in `answer_history`
    ruled on.
 4. **Entries the slice must not rebuild.** An open entry that an earlier entries-only slice (a done
@@ -84,8 +87,8 @@ Never read a record or a vault file.
 7. **Fold** exactly the open entries whose `where` paths include a file the slice changes, or a
    directory that holds one (read the code the criteria point at). The overlap decides, never the
    entry's text. An entry that fits no slice (another system, or too open) may be dropped through
-   `entry_moves`, with a reason beginning `nowhere:` or naming the task that holds the work; an
-   urgent one is never dropped without the operator.
+   `entry_moves`, with a reason beginning `nowhere:` or naming the task that holds the work; a
+   held one (item 3) is never dropped without the operator.
 8. **Stuck parents.** Carry `slice-inputs.json`'s `close_stuck` into the proposal's `close_stuck`
    entries (`{parent, entries: [{criterion, check, how, changed_behaviour}]}`) from what the stuck
    parent's body records.

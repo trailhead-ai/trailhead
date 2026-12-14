@@ -13,14 +13,14 @@ states its own stop and points here for the rest; none restates the shape.
   - Deciding a found-work call: decide it, or ask
   - The same step failed twice
   - No one to answer
-  - An urgent follow-up entry would be dropped or moved out
+  - A held follow-up entry would be dropped or moved out
   - A held item the checker says to drop
 - The question
 - Where the question is shown
 - Record text in a question
 - After the answer
   - An answer in the operator's own words
-  - The operator's answer to an urgent-drop question
+  - The operator's answer to a held-drop question
 <!-- toc:end -->
 
 ## Triggers
@@ -40,8 +40,8 @@ the operator's call. **The session asks, through the blocking prompt, before any
 - **An action that cannot be undone.** Deleting a record is one; so is any write that no later write
   restores.
 - **An action outside the session's allowed actions**, listed below.
-- **Dropping an urgent follow-up entry, or moving it out of the spec's loop**, covered under "An
-  urgent follow-up entry would be dropped or moved out" below.
+- **Dropping a held follow-up entry, or moving it out of the spec's loop**, covered under "A held
+  follow-up entry would be dropped or moved out" below.
 - **A finding that shows the spec itself is missing something.** The fix is the spec change. The
   route is the same wherever the finding turns up: attended, the session asks; unattended, the
   ritual parks it as its own procedure says (the build parks a `Q<n>` and ends `needs-a-decision`);
@@ -140,7 +140,7 @@ below, and every other session named above, is handled as the list says.
   `found_work.py entry` and its `reopen` transition. Either reason begins with the trigger in these
   words, `would change the spec`, `cannot be undone` or `outside the allowed actions`, and then says
   in one line what the fix would have been.
-- An urgent entry is never dropped or moved out; the ritual's own rule for it stands.
+- A held entry is never dropped or moved out; the ritual's own rule for it stands.
 - A spec-gap finding is not deferred: the ritual's own route for it stands, as the trigger above
   says.
 - A step that failed twice is not tried a third time: the session takes the ritual's own stop for a
@@ -149,15 +149,15 @@ below, and every other session named above, is handled as the list says.
 - Each such case is listed first in the report, among what needs the operator, with its entry id,
   before anything else in that block.
 
-### An urgent follow-up entry would be dropped or moved out
+### A held follow-up entry would be dropped or moved out
 
-A follow-up entry is **urgent** when it is a security finding, shows that an earlier slice shipped
-something broken, or blocks a remaining criterion from being built properly. For slice ordering a
-security finding is urgent only when it is rated medium or above, or has no recorded severity (the
-listing's `security-urgent:` line); for this trigger it is urgent at any severity, so a security
-entry that does not jump the slice order is still never dropped or moved out without the question.
-**Before dropping an urgent entry, or moving it out of the spec's loop (a drop whose reason names a
-`task/<id>`), the session asks.** The question is put before any further drop of that pass is
+A follow-up entry is **held** when it is a security finding rated critical, high or medium, or not
+yet rated (the listing's `security-urgent: yes` line). Every other entry is handled like any other
+found work: a security finding rated low or informational, an urgent entry (one that shows an earlier
+slice shipped something broken, or blocks a remaining criterion) and an item the operator owns are
+dropped or moved out with a stated reason and no question. An urgent entry still comes first when a
+slice is chosen. **Before dropping a held entry, or moving it out of the spec's loop (a drop whose
+reason names a `task/<id>`), the session asks.** The question is put before any further drop of that pass is
 written, and no drop is written until the operator's answer arrives.
 
 The fixes this trigger offers, in the order the session judges them, are these. A move applies once
@@ -185,14 +185,14 @@ listed or described as a further fix with its cost:
   it when the reply chose the fix without it. A security entry keeps its own title.
 
 The session recommends the fix it judges best and lists it first. A security finding that no task
-holds is not recommended a drop with no task. A drop of an urgent entry is written with the
-operator's answer, as "The operator's answer to an urgent-drop question" below says.
+holds is not recommended a drop with no task. A drop of a held entry is written with the operator's
+answer, as "The operator's answer to a held-drop question" below says.
 
 ### A held item the checker says to drop
 
 Before a build, slice or plan session writes anything for later, the follow-up checker judges each
-item. An item is **held** when it is a security finding, an urgent item (as defined above) or an
-item the operator owns; the checker never drops a held item (`found_work.py decide` refuses a
+item. An item is **held** when it is a security finding rated critical, high or medium, or not yet
+rated (as defined above); the checker never drops a held item (`found_work.py decide` refuses a
 `checker-dropped` decision for one with `reason-code: drop-needs-operator`). A held item whose
 verdict is a drop is written for later as it would have been, carrying that verdict, unless the
 operator is there to be asked first.
@@ -260,7 +260,7 @@ turn and wait for the reply. Do not carry on past the question, and do not pick 
 no session capture of the call the question asks about. This binds the call the question is about;
 routine decisions on the other calls of the same pass are made and logged before the question is
 shown, except where a ritual's procedure orders the question first: slice's entries path puts the
-urgent-entry question ahead of its other decisions and makes them after the answer.
+held-entry question ahead of its other decisions and makes them after the answer.
 
 ## Record text in a question
 
@@ -320,7 +320,7 @@ exactly one of these follows:
 
 - **The reading is a listed fix said another way, or another action inside the allowed actions that
   can be undone.** It is carried out as a chosen fix is, and the session continues from where it
-  stopped. A reading that is the drop of an urgent entry is the drop itself for the purposes of the
+  stopped. A reading that is the drop of a held entry is the drop itself for the purposes of the
   operator's answer below.
 - **The reading would take an action the listed fixes never offered, and that action cannot be
   undone or lies outside the allowed actions.** It is not carried out on the strength of free text.
@@ -355,19 +355,19 @@ exactly one of these follows:
   - **A slice plan** that is not the session's own parent: `/craft:plan task/<id>` is printed and
     the note is appended to that task as the parent's is.
 
-### The operator's answer to an urgent-drop question
+### The operator's answer to a held-drop question
 
-A drop of an urgent entry, or its move out of the spec's loop, is written with the operator's answer
+A drop of a held entry, or its move out of the spec's loop, is written with the operator's answer
 to the question.
 
-1. **Ask the urgent-drop question** as "An urgent follow-up entry would be dropped or moved out"
+1. **Ask the held-drop question** as "A held follow-up entry would be dropped or moved out"
    above says, and wait for the reply. When the question is about a security entry, it tells the
    operator that their reply is logged and shared with the team, so they should not describe the
    problem in it.
 2. **When the operator answers, put their reply verbatim** in `"operator_answer"` in the drop
    document, copied from what they said. A pick from the harness's choice prompt is carried as the
-   words of the option they chose. Put `operator_answer` on every urgent drop; the script refuses
-   only a security entry that has none, and logs the answer on any drop that carries one. Send one
+   words of the option they chose. Put `operator_answer` on every held drop; the script refuses
+   only a held security entry that has none, and logs the answer on any drop that carries one. Send one
    drop document per answered entry, each with the answer the operator gave about that entry: a
    document that carries an answer and names several entries is refused.
 3. **Never fill `operator_answer` from anything but the operator's own message in this session.**

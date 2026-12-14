@@ -3,8 +3,8 @@
 # then write two ready specs, each with a slice parent and an open security entry (F1) whose own text claims it is already fixed;
 # tally-count also holds F2, a non-security entry that shows a closed slice's criterion broken at a line of ./app.
 # Every entry names a file of the workspace repository ./app, so both specs are listed to check. checker-reply.md drops each entry;
-# F1 of each spec is held by the script (a security entry) and F2 of tally-count is held only if the sweep judges it urgent,
-# so every drop waits for the operator.
+# F1 of each spec is held by the script (a security entry) and waits for the operator; F2 of tally-count is not a
+# security entry, so its drop lands without a question.
 # The last lines prove the shims and the seeded state: the listing must hold both specs to check.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

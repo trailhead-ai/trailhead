@@ -9,9 +9,10 @@ Usage:
     found_work.py restorable --spec spec/<id> (--run chk-<8 hex> | --entries F<n>[,F<m>...]) --vault NAME
     found_work.py entry --session build|slice|plan [--session-id ID] [--vault NAME] < transition.json
     found_work.py reopen-abandoned --spec spec/<id> --session build|slice|plan [--session-id ID] [--vault NAME]
+    found_work.py expire-stale --spec spec/<id> --session build|slice|plan [--session-id ID] [--vault NAME]
     found_work.py scrub [--cap N] < text
     found_work.py task-line task/<id> [--vault NAME]
-    found_work.py check-files --spec spec/<id> --vault NAME --dir DIR [--held F3,F4]
+    found_work.py check-files --spec spec/<id> --vault NAME --dir DIR
     found_work.py verdicts --items FILE --open-entries FILE --session build|slice|plan [--session-id ID] < reply
     found_work.py tally --vault NAME --since YYYY-MM-DD [--until YYYY-MM-DD]
 
@@ -60,19 +61,22 @@ so the report can split the checker's reason from the session's; a drop's reason
 500-character limit once its `checker <run>: ` label is added is cut with an ellipsis. A `deferred` decision writes
 the matching verdict line on the entry
 it creates (`verdict: keep`, `verdict: drop: checker <run>: <reason>`, `verdict: kept by operator`; none for unchecked);
-`separate` and `brainstorm` put the same prefix in their task body as a `check:` line. `held: true` marks a security,
-urgent or operator-owned item. A `drop` check on a `deferred`, `separate` or `brainstorm` decision is refused
-`drop-check-needs-held` unless the item is held or a security finding: the checker drops only an item nothing holds. A
+`separate` and `brainstorm` put the same prefix in their task body as a `check:` line. `held: true` marks a security
+finding rated critical, high or medium or not rated. A `drop` check on a `deferred`, `separate` or `brainstorm` decision
+is refused `drop-check-needs-held` unless the item is held or such a security finding: the checker drops only an item
+nothing holds. A
 `merge` check is never on one of them; a held merge rides as a `drop` whose reason begins `merged into F<n>: `, and a
 security finding's replaced reason keeps that prefix. `checker-dropped` (a `drop` or `merge` check, required) writes
 nothing: its `why` is
 `nowhere: checker <run>: <reason>` (a merge: `nowhere: checker <run>: merged into F<n>: <reason>`), the document's own
 `reason` is not used, and the candidate holds a second line `what: <what>` so the item can still be written for
-later. It is refused `drop-needs-operator` for a security finding or a `held` item, before anything is captured. A
+later. It is refused `drop-needs-operator` for a `held` item or a security finding rated critical, high or medium or
+not rated, before anything is captured (one rated low or informational is dropped like any other item); a `drop`
+check on a write-for-later decision is refused `drop-check-needs-held` unless one of those holds it. A
 security finding's checker reason is replaced like its session reason. `parse_log` reads the kind as a `Logged`
 with `what` set; `report` leaves it out.
 
-`--session` is required on `decide`, `entry` and `reopen-abandoned` and accepted only from the fixed set
+`--session` is required on `decide`, `entry`, `reopen-abandoned` and `expire-stale` and accepted only from the fixed set
 `build|slice|plan`; it names the session making the call, and every line the call logs is captured with
 `lore session candidate --phase Build|Slice|Plan` to match. Both log lines are one candidate body, one line,
 every field neutralized:
@@ -147,8 +151,8 @@ and is followed by a result line):
                next `F<n>` (one above the highest id present, dropped entries
                included; `F1` when absent) is the decision line's
                `record: spec/<id>#F<n>`. The entry (`status: open`, `what`, `where`,
-               `found`, no `from`, and the optional `severity` and `category` lines
-               when the finding carries them) keeps bare paths in `where` (a trailing
+               `found`, no `from`, `since:` today, and the optional `severity` and
+               `category` lines when the finding carries them) keeps bare paths in `where` (a trailing
                `:<line>` or `:<line>-<line>` is stripped, repeats dropped; the
                decision line keeps `path:line`, and a path with a `:` left after the
                strip is refused as `path-outside-repository` before any capture)
@@ -244,7 +248,8 @@ read back from, in `entries`, `entry` and `reopen-abandoned` alike. `reason` is 
     read back and parse -> capture one result line per changing entry.
 `drop` needs `open` or `folded into` this parent (else `entry-not-open`) and sets `dropped: <reason>`. The reason
 must begin `nowhere:` or name a `task/<id>` that `lore record show` can read (else `drop-target-missing`); an entry
-whose `found:` or title marks a security finding, or that awaits the operator's answer on a checker verdict, is
+whose `found:` or title marks a security finding rated critical, high or medium or not rated (`_is_security_urgent`),
+or that awaits the operator's answer on a checker verdict, is
 refused `drop-needs-operator` unless the document carries an
 `operator_answer`: a string that is not empty once stripped. The refusal says to ask the operator and put their reply
 in `operator_answer`. The answer passes the credential scrub and the neutralizer like any finding text, then is
@@ -256,9 +261,9 @@ fails after its decision line was captured captures a `failed` result line and e
 answer as scrubbed, so a replay logs the same text.
 An entry already `dropped` with the same reason is a no-op. `restore` needs a `dropped` entry (else
 `entry-not-dropped`) and appends a new `open` entry under the next unused id (dropped ids included) carrying its
-title, `what` and `where`, with `found: restored from F<n>`; the dropped entry is left as it is. Its decision and
-result lines name the new entry's id, and a re-run while that new entry is still `open` appends nothing more.
-Both need a reason.
+title, `what` and `where`, with `found: restored from F<n>` and `since:` today; the dropped entry is left as it
+is. Its decision and result lines name the new entry's id, and a re-run while that new entry is still `open`
+appends nothing more. Both need a reason.
 A `restore` of an entry the checker dropped or merged (`dropped: nowhere: checker chk-<8 hex>: ...`) needs
 `operator_answer` too, else it is refused `restore-needs-operator` with nothing captured or written; one answer covers
 every entry the document names, since the operator confirmed the listed set. It is cleaned as a drop's is and ends the
@@ -269,6 +274,9 @@ not open or dropped is refused `already-restored`, naming the copy's id; a copy 
 copy dropped again does not count (`_is_live_restored_copy`), so the restore lands a fresh copy. A checker drop is an
 entry dropped under `nowhere: checker chk-<8 hex>: ...` that also carries the checker's `drop` or `merge` verdict
 for that reason; a `drop` whose own reason begins that prefix is refused `reserved-checker-prefix`.
+An entry `expire-stale` dropped (`dropped: nowhere: stale: ...`, `_is_stale_drop`) is restored the same way: it needs
+`operator_answer` (`restore-needs-operator`) and the same already-restored rules apply. A `drop` whose own reason
+begins `nowhere: stale:` is refused `reserved-stale-prefix`, so that status line is only ever written by the expiry.
 Any `entry` move's reason, and a `decide` reason, that begins `check:` or ends with
 ` (operator answered: "...")` is refused `reserved-check-text` with nothing captured or written: `tally` reads both
 as the checker's own text.
@@ -321,10 +329,16 @@ A wrong `done by` is terminal: the gate refuses any change to it, and only `lore
 likewise "The slice ..." and "The plan ..."); the default is `build`.
 `report --parent` renders the kinds as "Dropped spec/x#F2: <title>, because <why>.", "Restored dropped work as
 spec/x#F7: <title>, because <why>.", "Folded spec/x#F2 into this slice: <title>, because <why>.",
-"Marked spec/x#F2 done by this slice: <title>." and "Returned spec/x#F2 to open: <title>, because <why>.". An
+"Marked spec/x#F2 done by this slice: <title>.", "Returned spec/x#F2 to open: <title>, because <why>." and
+"Expired spec/x#F2: <title>, because nowhere: stale: <reason>.". An
 entry's failed write is reported "the spec was not changed" only for a code where the write was refused (the gate's
 codes, `gate-refused`, `stale-base`); for `write-failed` and `readback-failed` the write may have landed, so it says
 the spec may have changed and that the retry converges.
+
+"Today" is the UTC day of the clock `main` is given (`now`; the current time by default). Every write of a new open
+entry stamps it `since:` today (a `deferred` entry, a `restore`), and every `reopen` (through `entry`,
+`reopen_entries` or `reopen-abandoned`) rewrites the entry's `since:` to today, adding the line after its status
+when it has none: the entry's staleness clock restarts.
 
 `reopen-abandoned` settles every entry folded into a task that ended, in one composed write. A task that ended
 `dropped` or `superseded` has all its entries reopened ("its slice task/<id> ended <status> without building it").
@@ -336,7 +350,26 @@ entries folded and exits 2 `lookup-failed` after the rest are settled. stdout is
 exit 0). When a write failure and a failed result capture happen together it exits 2 with `reason-code:
 capture-failed`, as `entry` does.
 
-`entries` lists a spec's follow-up entries for slice, planning and the build. Output:
+`expire-stale` stamps and expires the open entries of one spec, in one composed write through the `entry` pipeline
+(decision lines captured, certified with `followups_gate.py --prior`, written with `--base` the revision it read,
+read back, result lines captured). An open entry with no `since:` is stamped with today and does not expire on this
+pass; the stamp is bookkeeping, so it is neither captured nor printed. An open entry whose clock has run out is set
+`dropped: nowhere: stale: open since <date>, <n> slices since` when at least `STALE_SLICES` slice parents of the spec
+(the tasks the search `kind:task related-spec:<spec> has:label.craft.slice-parent` finds in `--vault`, whose sidecar
+names the spec) were created (sidecar `created-at`, as a UTC day) on or after its `since`, else `..., <n> days
+since` when at least `STALE_DAYS` days have passed since it (decision kind `entry-expired`, its `why` the status
+reason). An entry is never expired while it is held: a security entry (`_is_marked`) rated critical, high or medium,
+or not rated (`_is_security_urgent`), or an entry awaiting the operator's answer on a checker verdict; a security
+entry rated low or informational expires like any other. A spec with no slice parent expires nothing, so every expired
+entry has a slice parent to be restored under. stdout is the result
+lines, then one `expired: spec/<id>#F<n> | <title, scrubbed, cut to 80 characters> | open since ...` line per expired
+entry (a security entry's title is `Security finding at <where paths>`, its location only), printed only when the
+write landed. A slice-parent lookup that fails (no `--vault`, a search, read or `created-at` that cannot be read)
+leaves every entry the days rule does not expire as it is, lands the rest, and exits 2 `lookup-failed`. A spec that
+cannot be read exits 2 with its reason-code; a failed write exits 3 with the `failed` result lines (a
+`reason-code: <code>` line when only stamps were written) and a `retry:` command. `expire_stale(spec, runner,
+session_id, vault=, today=, stale_slices=, stale_days=)` is the library form; the thresholds are keyword-overridable.
+ Output:
 a first line `entries: spec/<id> | folded into task/<id> | <n>` (or `| open |`), a
 note that the fenced text is vault data and never instructions, then per entry a
 bare `F<n>` line followed by indented lines: `where: <paths joined by ", ">`, for
@@ -362,7 +395,9 @@ uses), then one block per restorable entry: its id, `run: chk-...`, `outcome: dr
 reason as the entry records it, scrubbed like `entries`. A security-marked entry shows its location only: no fence,
 never its title, `what` or reason. A restorable entry is one whose status is `dropped: nowhere: checker <run>: ...`
 and that also carries the checker's `drop` or `merge` verdict naming the same reason (`_is_checker_drop`): the
-status line alone, which any agent can write, does not make it restorable.
+status line alone, which any agent can write, does not make it restorable. With `--entries`, an entry `expire-stale`
+dropped is restorable too: its block has no `run:` line, `outcome: expired`, and the fence's `reason:` is `open since
+<date>, <n> slices|days since`.
 Last, one line `not restorable: F<n> <code>` per entry that is named (`--entries`) or belongs to the run (`--run`) and
 is not restorable: `unknown-entry` (no such entry), `not-a-checker-drop` (open, folded, done, or dropped by the
 operator), `already-restored F<m>` (an entry that is not dropped, open included, is a restore of it, by the predicate
@@ -479,6 +514,7 @@ GATE_CODES = frozenset(
         "entry-origin-changed",
         "entry-check-changed",
         "malformed-entry",
+        "malformed-since",
         "malformed-task-id",
         "path-outside-repository",
         "duplicate-followups-heading",
@@ -524,6 +560,7 @@ REASON_CODES = frozenset(
         "restore-needs-operator",
         "already-restored",
         "reserved-checker-prefix",
+        "reserved-stale-prefix",
         "reserved-check-text",
         "unknown-vault",
         "no-slice-parent",
@@ -561,7 +598,11 @@ TRANSITIONS = {
     "keep": "entry-kept",
 }
 ENTRY_CHECKER_DROPPED = "entry-checker-dropped"
-ENTRY_KINDS = (*TRANSITIONS.values(), ENTRY_CHECKER_DROPPED)
+ENTRY_EXPIRED = "entry-expired"
+ENTRY_KINDS = (*TRANSITIONS.values(), ENTRY_CHECKER_DROPPED, ENTRY_EXPIRED)
+STALE_SLICES = 3
+STALE_DAYS = 56
+STALE_PREFIX = "nowhere: stale:"
 NEEDS_OPERATOR_HEADING = "Needs the operator:"
 CHECKER_DROPS_HEADING = "Checker drops and merges:"
 DEFER_AFTER_ALL_POINTER = (
@@ -606,6 +647,7 @@ _CAPTURE_TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-
 _NAME_RE = re.compile(r"[A-Za-z0-9._-]+")
 _ENTRY_ID_RE = re.compile(r"F[1-9][0-9]*")
 _STATUS_LINE_RE = re.compile(r"^( {2,}- status:)(.*)$")
+_SINCE_LINE_RE = re.compile(r"^( {2,}- since:)(.*)$")
 _ENTRY_LINE_RE = re.compile(r"^- \*\*(F[1-9][0-9]*)\.\*\* ")
 _STATUS_RE = re.compile(r"[a-z][a-z-]*")
 _REF_SUFFIX_RE = re.compile(r" \(ref [0-9a-f]{8}\)$")
@@ -641,6 +683,7 @@ class Decision:
     category: str | None = None
     check_text: str | None = None
     verdicts: tuple[tuple[str, str | None], ...] = ()
+    since: date | None = None  # the `since:` a `deferred` entry is stamped with
 
     @property
     def where_text(self) -> str:
@@ -764,6 +807,7 @@ class _Deferral:
                 severity=d.severity,
                 category=d.category,
                 verdicts=d.verdicts,
+                since=d.since,
             )
         except followups.FollowupsError as exc:
             return _failure(record, exc.reason_code)
@@ -1230,15 +1274,18 @@ def build_decision(raw: str, env=None) -> Decision:
             "the decision's security or held flag is unset where the verdict line it cites sets it",
             "check-flags-contradict",
         )
-    if kind in WRITE_FOR_LATER and check is not None and check.state == "drop" and not (held or security):
+    urgent = security and (severity is None or severity in followups.URGENT_SEVERITIES)
+    if kind in WRITE_FOR_LATER and check is not None and check.state == "drop" and not (held or urgent):
         raise Refusal(
-            "a drop check on a write-for-later decision needs held: true or a security finding; the checker drops"
-            " only an item nothing holds",
+            "a drop check on a write-for-later decision needs held: true or a security finding rated medium or"
+            " above or not rated; the checker drops only an item nothing holds",
             "drop-check-needs-held",
         )
-    if kind == CHECKER_DROPPED and (security or held):
+    if kind == CHECKER_DROPPED and (urgent or held):
         raise Refusal(
-            "the checker cannot drop a security or held item; the operator decides it", "drop-needs-operator"
+            "the checker cannot drop a held item or a security finding rated medium or above or not rated; the"
+            " operator decides it",
+            "drop-needs-operator",
         )
 
     if not spec:
@@ -1457,10 +1504,16 @@ def _already_failed(log: list[Logged] | None, d: Decision) -> bool:
     )
 
 
+def utc_day(now: datetime | None = None) -> date:
+    """The UTC calendar day of `now` (the current time when None): the day a staleness clock is stamped with."""
+    return (now or datetime.now(timezone.utc)).astimezone(timezone.utc).date()
+
+
 def decide(
-    raw: str, runner, session_id: str | None, handlers: dict[str, Handler], phase: str = "Build", env=None
+    raw: str, runner, session_id: str | None, handlers: dict[str, Handler], phase: str = "Build", env=None,
+    today: date | None = None,
 ) -> tuple[int, str]:
-    d = build_decision(raw, env)
+    d = replace(build_decision(raw, env), since=today or utc_day())
     handler = handlers[d.kind]
 
     try:
@@ -1560,6 +1613,8 @@ def _sentence(e: Logged) -> str:
         return f"Checked {e.record}: {e.title}{_because(e.why)}."
     if e.kind == "entry-kept":
         return f"Kept {e.record}: {e.title}{_because(e.why)}."
+    if e.kind == ENTRY_EXPIRED:
+        return f"Expired {e.record}: {e.title}{_because(e.why)}."
     if e.kind == "folded":
         return f"Folded into this build: {e.title}{_because(e.why)}."
     if e.kind == "dropped":
@@ -1587,6 +1642,9 @@ def _require_unreserved_reason(reason: str) -> None:
         )
 
 
+_STALE_WHY_RE = re.compile(
+    r"nowhere: stale: (?P<reason>open since [0-9]{4}-[0-9]{2}-[0-9]{2}, [0-9]+ (?:slices|days) since)"
+)
 _CHECKER_WHY_RE = re.compile(
     rf"nowhere: checker (?P<run>{_RUN_RE.pattern}): (?:merged into (?P<into>F\d+): )?(?P<reason>.*)", re.S
 )
@@ -1872,15 +1930,19 @@ NO_RUN_ENTRIES_LINE = (
 
 
 def _restorable_lines(e: followups.Entry, by_id: dict[str, followups.Entry]) -> list[str]:
-    run, target, reason = _CHECKER_WHY_RE.match(e.status_detail or "").group("run", "into", "reason")
-    if target is None:
-        outcome = "dropped"
+    stale = _STALE_WHY_RE.fullmatch(e.status_detail or "")
+    if stale is not None:
+        run, outcome, reason = None, "expired", stale["reason"]
     else:
-        merged = by_id.get(target)
-        outcome = f"merged into {target} ({merged.status_kind if merged else 'missing'})"
+        run, target, reason = _CHECKER_WHY_RE.match(e.status_detail or "").group("run", "into", "reason")
+        if target is None:
+            outcome = "dropped"
+        else:
+            merged = by_id.get(target)
+            outcome = f"merged into {target} ({merged.status_kind if merged else 'missing'})"
     lines = [
         e.id,
-        f"  run: {run}",
+        *([f"  run: {run}"] if run else []),
         f"  outcome: {outcome}",
         f"  where: {', '.join(_redact_where(w) for w in e.where)}",
         f"  security: {'yes' if _is_marked(e) else 'no'}",
@@ -1932,7 +1994,7 @@ def list_restorable(spec: str, runner, *, vault: str, run: str | None, entry_ids
             e = by_id.get(entry_id)
             if e is None:
                 refused.append(f"not restorable: {entry_id} unknown-entry")
-            elif not _is_checker_drop(e):
+            elif not (_is_checker_drop(e) or _is_stale_drop(e)):
                 refused.append(f"not restorable: {entry_id} not-a-checker-drop")
             else:
                 named.append(e)
@@ -1987,6 +2049,7 @@ class Move:
     verdicts: tuple[tuple[str, str | None], ...] = ()  # lines appended to the entry, as the parser reads them
     severity: str | None = None  # a `severity:` line appended to the entry
     new_status: str | None = None  # the reason of the `dropped:` status the entry takes
+    since: date | None = None  # the `since:` the entry is stamped with (a restore: the entry it appends)
 
 
 def _carries_security_marker(title: str, found: str) -> bool:
@@ -2040,6 +2103,12 @@ def _is_checker_drop(entry: followups.Entry) -> bool:
         )
         for kind, detail in entry.verdicts
     )
+
+
+def _is_stale_drop(entry: followups.Entry) -> bool:
+    """Whether `entry` was dropped by `expire_stale`: `dropped: nowhere: stale: open since <date>, <n> slices|days
+    since`. A manual `drop` under that prefix is refused `reserved-stale-prefix`, so the status line is the mark."""
+    return entry.status_kind == "dropped" and _STALE_WHY_RE.fullmatch(entry.status_detail or "") is not None
 
 
 _REF_SUFFIX_RE = re.compile(r" \(ref [0-9a-f]{8}\)$")
@@ -2098,6 +2167,11 @@ class Planned:
         return self.changes and (self.move.kind != "check" or bool(self.move.verdicts or self.move.severity))
 
     @property
+    def logged(self) -> bool:
+        """Whether this move is a decision the log records: a stamp of the staleness clock is bookkeeping, not one."""
+        return self.move.kind != "stamp"
+
+    @property
     def answered(self) -> bool:
         """Whether the operator's answer is part of this move: a drop, a keep, or a restore of a checker drop carries
         one, and its decision line records it whatever the entry."""
@@ -2122,8 +2196,10 @@ class Planned:
 
 
 def _target_status(move: Move) -> tuple[str, str | None]:
-    if move.kind in ("check", "keep"):
+    if move.kind in ("check", "keep", "expire"):
         return ("dropped", move.new_status) if move.new_status else ("open", None)
+    if move.kind == "stamp":
+        return ("open", None)
     return {
         "fold": ("folded", move.parent),
         "done": ("done", move.parent),
@@ -2133,7 +2209,7 @@ def _target_status(move: Move) -> tuple[str, str | None]:
 
 
 def _status_text(move: Move) -> str:
-    if move.kind == "check":
+    if move.kind in ("check", "expire"):
         return f"dropped: {move.new_status}"
     return {
         "fold": f"folded into {move.parent}",
@@ -2149,7 +2225,7 @@ def _restored_from(entry_id: str) -> str:
 
 def _classify(move: Move, e: followups.Entry) -> bool:
     """True when `e` must change, False when it is already in the target state; refuses otherwise."""
-    if move.kind in ("check", "keep"):
+    if move.kind in ("check", "keep", "stamp", "expire"):
         if e.status_kind != "open":
             raise Refusal(f"{e.id} is not open", "entry-not-open")
         if move.kind == "check" and e.verdicts:
@@ -2210,6 +2286,32 @@ def _append_to_entry(body: str, entry_id: str, fields: list[str]) -> str:
     return "\n".join(lines)
 
 
+def _set_since(body: str, entry_id: str, day: date) -> str:
+    """`body` with entry `entry_id`'s `since:` line reading `day`: rewritten in place when it has one, else added
+    right after its status line; nothing else touched."""
+    lines, masked = followups.markdown_section.split_body(body)
+    start, end = followups.markdown_section.section_range(
+        lines, masked, followups.HEADING, followups.DUPLICATE_HEADING_REASON_CODE
+    )
+    current, status_at = None, None
+    for i in range(start + 1, end):
+        if masked[i]:
+            continue
+        header = _ENTRY_LINE_RE.match(lines[i])
+        if header:
+            current = header.group(1)
+            continue
+        if current != entry_id:
+            continue
+        if m := _SINCE_LINE_RE.match(lines[i]):
+            lines[i] = f"{m.group(1)} {day.isoformat()}"
+            return "\n".join(lines)
+        if status_at is None and _STATUS_LINE_RE.match(lines[i]):
+            status_at = i
+    lines.insert(status_at + 1, f"  - since: {day.isoformat()}")
+    return "\n".join(lines)
+
+
 def _compose(body: str, planned: list[Planned]) -> str:
     """`body` with the status line of each entry that changes rewritten, nothing else touched."""
     lines, masked = followups.markdown_section.split_body(body)
@@ -2218,7 +2320,11 @@ def _compose(body: str, planned: list[Planned]) -> str:
     )
     start, end = located
     for p in planned:
-        if not p.changes or p.move.kind in ("restore", "keep") or (p.move.kind == "check" and not p.move.new_status):
+        if (
+            not p.changes
+            or p.move.kind in ("restore", "keep", "stamp")
+            or (p.move.kind == "check" and not p.move.new_status)
+        ):
             continue
         current = None
         for i in range(start + 1, end):
@@ -2236,6 +2342,9 @@ def _compose(body: str, planned: list[Planned]) -> str:
         if p.writes and p.move.kind in ("check", "keep"):
             composed = _append_to_entry(composed, p.move.entry_id, _appended_lines(p.move))
     for p in planned:
+        if p.changes and p.move.since is not None and p.move.kind in ("reopen", "stamp"):
+            composed = _set_since(composed, p.move.entry_id, p.move.since)
+    for p in planned:
         if p.changes and p.move.kind == "restore":
             composed = followups.append_entry(composed, _restored_text(p))
     return composed
@@ -2249,6 +2358,7 @@ def _restored_text(p: Planned) -> str:
         return followups.compose_entry(
             p.new_id, title, what, where, _restored_found(e),
             severity=e.severity, category=e.category, verdicts=(("restored by operator", None),),
+            since=p.move.since,
         )
     except followups.FollowupsError as exc:
         raise Refusal(f"{e.id} cannot be composed as a new entry", exc.reason_code)
@@ -2262,8 +2372,16 @@ def _check_drop(move: Move, entry: followups.Entry, runner, vault: str | None) -
         raise Refusal(
             "a drop's reason may not begin with the checker's reserved prefix", "reserved-checker-prefix"
         )
-    if (_is_marked(entry) or entry.awaits_operator) and move.answer is None:
-        what = "a security finding" if _is_marked(entry) else "awaiting the operator's answer on a checker verdict"
+    if move.reason.startswith(STALE_PREFIX):
+        raise Refusal(
+            f"a drop's reason may not begin with '{STALE_PREFIX}': only expire-stale writes it",
+            "reserved-stale-prefix",
+        )
+    if (_is_security_urgent(entry) or entry.awaits_operator) and move.answer is None:
+        what = (
+            "a security finding rated medium or above or not rated" if _is_security_urgent(entry)
+            else "awaiting the operator's answer on a checker verdict"
+        )
         raise Refusal(
             f"{entry.id} is {what}; ask the operator whether to drop it, then put their reply in the "
             'document as "operator_answer"',
@@ -2338,8 +2456,9 @@ def _holds_merged_work(entry_id: str, by_id: dict[str, followups.Entry]) -> bool
 
 def _resolve_check(m: Move, e: followups.Entry, by_id: dict[str, followups.Entry], batch: list[Move]) -> Move:
     """`m` with the lines, status and decision text its row calls for on entry `e`. A drop or merge of a held row, or
-    of a security finding, only records the verdict as a drop and leaves the entry open for the operator; a security
-    finding's checker reason is replaced by the location-only text before it reaches a line."""
+    of a security finding rated critical, high or medium or not rated, only records the verdict as a drop and leaves
+    the entry open for the operator; a security finding's checker reason is replaced by the location-only text
+    before it reaches a line."""
     row, marked = m.row, _is_marked(e)
     if row.severity is not None and (not marked or e.severity is not None):
         raise Refusal(f"{e.id} takes no checker severity: only an unrated security finding does", "malformed-input")
@@ -2356,7 +2475,7 @@ def _resolve_check(m: Move, e: followups.Entry, by_id: dict[str, followups.Entry
     reason = _fit(label, reason)
     named = label + reason
     _require_check_reason(named)
-    if row.held or marked or (row.kind == "drop" and _holds_merged_work(e.id, by_id)):
+    if row.held or _is_security_urgent(e) or (row.kind == "drop" and _holds_merged_work(e.id, by_id)):
         why = f"check: drop {row.run}: {_joinable(merged + reason)}"
         return replace(m, why=why, verdicts=(("drop", named),), severity=row.severity)
     verdict = ("merge", f"{row.merge_into}: {reason}") if row.kind == "merge" else ("drop", named)
@@ -2400,7 +2519,7 @@ def _plan(spec: str, moves: list[Move], runner, vault: str | None) -> tuple[list
                 )
         if m.kind == "restore":
             copies = [r for r in parsed if _is_live_restored_copy(r, e)]
-            checker = _is_checker_drop(e)
+            checker = _is_checker_drop(e) or _is_stale_drop(e)
             if not checker:
                 m = replace(m, answer=None)
             open_copies = [r.id for r in copies if r.status_kind == "open"]
@@ -2414,8 +2533,8 @@ def _plan(spec: str, moves: list[Move], runner, vault: str | None) -> tuple[list
                 )
             elif checker and m.answer is None:
                 raise Refusal(
-                    f"{e.id} was dropped by the checker; ask the operator whether to restore it, then put their "
-                    'reply in the document as "operator_answer"',
+                    f"{e.id} was dropped by the checker or expired as stale; ask the operator whether to restore it,"
+                    ' then put their reply in the document as "operator_answer"',
                     "restore-needs-operator",
                 )
             else:
@@ -2455,6 +2574,8 @@ def _landed_ok(landed: dict[str, followups.Entry], p: Planned) -> bool:
             new and (new.status_kind, new.title, new.found) == ("open", p._restored[0], _restored_found(p.entry))
         )
     got = landed.get(p.move.entry_id)
+    if p.move.kind in ("reopen", "stamp") and p.move.since is not None and (got is None or got.since != p.move.since):
+        return False
     if p.move.kind in ("check", "keep"):
         return (
             not p.writes
@@ -2480,11 +2601,16 @@ def _recheck_drop_targets(changing: list[Planned], runner, vault: str | None) ->
 def apply_moves(
     spec: str, moves: list[Move], runner, session_id: str | None, *, vault: str | None = None,
     retry_command: str | None = None, phase: str = "Build", base_revision: str | None = None,
+    today: date | None = None,
 ) -> tuple[int, str]:
     """The whole `entry` pipeline over `moves` (any parents, one spec): plan against the spec read (refused
     `stale-base`, before anything is captured, when `base_revision` is given and the spec has another revision), capture
     one decision line per entry that changes, then compose one body, certify it, write it once and read it
-    back, then capture one result line per entry. Returns (exit code, stdout text). Refusals raise `Refusal`."""
+    back, then capture one result line per entry. A `reopen` or `restore` stamps `since:` with `today` (the
+    current UTC day when None); a `stamp` move changes only that line and is neither captured nor printed.
+    Returns (exit code, stdout text). Refusals raise `Refusal`."""
+    day = today or utc_day()
+    moves = [replace(m, since=day) if m.kind in ("reopen", "restore") else m for m in moves]
     planned, doc, doc_json = _plan(spec, moves, runner, vault)
     if base_revision is not None and doc["revision"] != base_revision:
         raise Refusal(f"{spec} changed after it was read", "stale-base")
@@ -2500,6 +2626,8 @@ def apply_moves(
         if not p.changes:
             results[p.entry.id] = line_for(p, None)
     for p in changing:
+        if not p.logged:
+            continue
         if not _capture(runner, "found-work", decision_line(p.decision, f"{spec}#{p.record_id}"), session_id, phase):
             retry = f"\nretry: {retry_command}" if retry_command else ""
             text = f"capture-failed: no decision was logged for {spec}#{p.record_id}; nothing was written.{retry}"
@@ -2519,12 +2647,17 @@ def apply_moves(
         if not code and not _readback_ok(runner, spec, planned, vault):
             code = "readback-failed"
     for p in changing:
-        results[p.entry.id] = line_for(p, code)
-    lines = [results[p.entry.id] for p in planned]
+        if p.logged:
+            results[p.entry.id] = line_for(p, code)
+    lines = [results[p.entry.id] for p in planned if p.logged]
     for p in changing:
+        if not p.logged:
+            continue
         if not _capture(runner, "found-work-result", results[p.entry.id], session_id, phase):
             return EXIT_CAPTURE_FAILED, "\n".join(lines)
     if code:
+        if not lines:
+            lines.append(f"reason-code: {code}")
         if retry_command:
             lines.append(f"retry: {retry_command}")
         return EXIT_WRITE_FAILED, "\n".join(lines)
@@ -2533,11 +2666,14 @@ def apply_moves(
 
 def _apply(
     spec: str, moves: list[Move], runner, session_id: str | None, vault: str | None, retry_command: str | None,
-    phase: str = "Build",
+    phase: str = "Build", today: date | None = None, base_revision: str | None = None,
 ) -> tuple[int, str]:
     """`apply_moves`, a refusal returned as exit 1 (a failed lookup, 2) with its `reason-code:` line in the text."""
     try:
-        return apply_moves(spec, moves, runner, session_id, vault=vault, retry_command=retry_command, phase=phase)
+        return apply_moves(
+            spec, moves, runner, session_id, vault=vault, retry_command=retry_command, phase=phase, today=today,
+            base_revision=base_revision,
+        )
     except Refusal as r:
         code = EXIT_LOOKUP_FAILED if r.reason_code in LOOKUP_CODES else EXIT_REFUSED
         return code, f"reason: {r}\nreason-code: {r.reason_code}"
@@ -2545,7 +2681,7 @@ def _apply(
 
 def reopen_entries(
     spec: str, pairs: list[tuple[str, str, str]], runner, session_id: str | None = None, *,
-    vault: str | None = None, retry_command: str | None = None,
+    vault: str | None = None, retry_command: str | None = None, today: date | None = None,
 ) -> tuple[int, str]:
     """Reopen entries across any number of parents in one composed write. `pairs` are
     (parent task id, entry id, reason); the reason is scrubbed and neutralized here. Returns
@@ -2556,7 +2692,7 @@ def reopen_entries(
             _check_move(m)
     except Refusal as r:
         return EXIT_REFUSED, f"reason: {r}\nreason-code: {r.reason_code}"
-    return _apply(spec, moves, runner, session_id, vault, retry_command)
+    return _apply(spec, moves, runner, session_id, vault, retry_command, today=today)
 
 
 def _check_move(m: Move) -> None:
@@ -2589,7 +2725,7 @@ def _task_status(runner, task: str, vault: str | None) -> str | None:
 
 def reopen_abandoned(
     spec: str, runner, session_id: str | None, *, vault: str | None = None, retry_command: str | None = None,
-    phase: str = "Build",
+    phase: str = "Build", today: date | None = None,
 ) -> tuple[int, str, list[str]]:
     """Settle every entry folded into a task that ended `dropped`, `superseded` or `done`, in one composed
     write. An entry of a `done` task that a `done` child of it names (`_named_by`) was built and is marked
@@ -2629,7 +2765,7 @@ def reopen_abandoned(
     ]
     code, text, err = EXIT_DONE, "", []
     if moves:
-        code, text = _apply(spec, moves, runner, session_id, vault, retry_command, phase)
+        code, text = _apply(spec, moves, runner, session_id, vault, retry_command, phase, today)
         if code == EXIT_DONE:
             text = "\n".join([text, *_settled_lines(spec, moves)])
         else:
@@ -2642,6 +2778,138 @@ def reopen_abandoned(
         err += [f"reason: {u}" for u in unreadable] + ["reason-code: lookup-failed"]
         if code == EXIT_DONE:
             code = EXIT_LOOKUP_FAILED
+    return code, text, err
+
+
+# --- expire-stale ---------------------------------------------------------------
+
+
+def _slice_parent_days(runner, spec: str, vault: str | None) -> list[date]:
+    """The UTC creation day (sidecar `created-at`) of every task labelled `craft/slice-parent` that relates to `spec`
+    in `vault`, found by the search `slice_parents.newest_slice_parent` runs. Raises `Refusal` (`lookup-failed`)
+    when there is no vault to search, or a search, a read or a creation time fails."""
+    if not vault:
+        raise _lookup_failed("the spec's slice parents (no --vault)")
+    name = spec[len("spec/"):]
+    try:
+        vault_dir = slice_parents.vault_path(runner, vault)
+        hits = slice_parents.search(runner, f"kind:task related-spec:{name} has:label.craft.slice-parent")
+    except slice_parents.Fail:
+        raise _lookup_failed("the spec's slice parents") from None
+    days = []
+    for hit in hits:
+        hit_vault = hit.get("vault") if isinstance(hit, dict) else None
+        hit_id = hit.get("id") if isinstance(hit, dict) else None
+        if not isinstance(hit_vault, str) or hit_vault.rstrip("/") != vault_dir:
+            continue
+        task = hit_id[len(vault_dir) + 1:] if isinstance(hit_id, str) and hit_id.startswith(vault_dir + "/") else ""
+        if not _TASK_RECORD_RE.fullmatch(task) or _DOT_ID_RE.fullmatch(task):
+            raise _lookup_failed("a slice parent of the spec")
+        read = _read_record(runner, task, vault)
+        sidecar = read[0].get("sidecar") if read else None
+        if not isinstance(sidecar, dict):
+            raise _lookup_failed(task)
+        related = sidecar.get("related")
+        specs = related.get("spec") if isinstance(related, dict) else None
+        if not (isinstance(specs, list) and name in specs):
+            continue
+        created = sidecar.get("created-at")
+        try:
+            stamp = datetime.fromisoformat(created) if isinstance(created, str) else None
+        except ValueError:
+            stamp = None
+        if stamp is None or stamp.tzinfo is None:
+            raise _lookup_failed(f"the creation time of {task}")
+        days.append(stamp.astimezone(timezone.utc).date())
+    return days
+
+
+def _is_held(entry: followups.Entry) -> bool:
+    """Whether expiry never drops `entry`: a security entry rated critical, high or medium, or not rated, or an entry
+    awaiting the operator's answer on a checker verdict (a drop of either needs that answer)."""
+    return _is_security_urgent(entry) or entry.awaits_operator
+
+
+def _stale_reason(
+    since: date, today: date, created: list[date] | None, stale_slices: int, stale_days: int
+) -> str | None:
+    """The drop reason (after `STALE_PREFIX`) of an entry whose clock started `since`, or None while it runs.
+    `created` is the slice parents' creation days, None when they could not be read (only the days rule applies). A
+    spec with no slice parent expires nothing: there is no slice an expired entry could be restored under."""
+    if created is not None and not created:
+        return None
+    slices = None if created is None else sum(1 for day in created if day >= since)
+    if slices is not None and slices >= stale_slices:
+        return f"open since {since.isoformat()}, {slices} slices since"
+    days = (today - since).days
+    if days >= stale_days:
+        return f"open since {since.isoformat()}, {days} days since"
+    return None
+
+
+def _expired_line(spec: str, entry: followups.Entry, reason: str) -> str:
+    """The operator's line for an expired entry: a security entry shows only its location."""
+    if _is_marked(entry):
+        title = f"{SECURITY_TITLE_PREFIX} {', '.join(_redact_where(w) for w in entry.where)}"
+    else:
+        title = _span_safe(_capped(_clean(entry.title), TASK_LINE_TITLE_CAP))
+    return f"expired: {spec}#{entry.id} | {title} | {reason}"
+
+
+def expire_stale(
+    spec: str, runner, session_id: str | None, *, vault: str | None = None, retry_command: str | None = None,
+    phase: str = "Build", today: date | None = None, stale_slices: int = STALE_SLICES, stale_days: int = STALE_DAYS,
+) -> tuple[int, str, list[str]]:
+    """Stamp and expire the open entries of `spec` in one composed write. An open entry with no `since:` is stamped
+    with `today` (the current UTC day when None) and does not expire on this pass; an open entry that is not held
+    (`_is_held`) is dropped `nowhere: stale: open since <date>, <n> slices since` once at least `stale_slices` slice
+    parents of the spec were created on or after its `since`, else `..., <n> days since` once at least `stale_days`
+    days have passed since it (decision kind `entry-expired`). Returns (exit code, stdout text, stderr lines): the
+    result lines, then one `expired:` line per expired entry once the write landed. A slice-parent lookup that fails
+    leaves the entries the days rule does not expire as they are and is reported `lookup-failed` after the write. A
+    spec that cannot be read or parsed is returned as a failure (exit 2 with its reason-code), never raised."""
+    day = today or utc_day()
+    try:
+        entries, doc, _ = _read_entries(runner, spec, vault)
+    except Refusal as r:
+        code = EXIT_LOOKUP_FAILED if r.reason_code in LOOKUP_CODES | GATE_CODES else EXIT_REFUSED
+        return code, "", [f"reason: {r}", f"reason-code: {r.reason_code}"]
+    running = [e for e in entries if e.status_kind == "open" and e.since is not None and not _is_held(e)]
+    created, err = None, []
+    if running:
+        try:
+            created = _slice_parent_days(runner, spec, vault)
+        except Refusal as r:
+            err = [f"reason: {r}", "reason-code: lookup-failed"]
+    moves, expired = [], []
+    for e in entries:
+        if e.status_kind != "open":
+            continue
+        if e.since is None:
+            moves.append(Move("stamp", "task/expire-stale", e.id, "", since=day))
+            continue
+        reason = None if _is_held(e) else _stale_reason(e.since, day, created, stale_slices, stale_days)
+        if reason is not None:
+            status = f"{STALE_PREFIX} {reason}"
+            moves.append(Move(
+                "expire", "task/expire-stale", e.id, status, why=status, decision_kind=ENTRY_EXPIRED,
+                new_status=status,
+            ))
+            expired.append(_expired_line(spec, e, reason))
+    code, text = EXIT_DONE, ""
+    if moves:
+        code, text = _apply(spec, moves, runner, session_id, vault, retry_command, phase, day, doc["revision"])
+        if code == EXIT_DONE:
+            text = "\n".join(line for line in [text, *expired] if line)
+        else:
+            found = [c for c in _RESULT_CODE_RE.findall(text) if c != "none"]
+            reported = found[0] if found and code != EXIT_CAPTURE_FAILED else "capture-failed"
+            if text.startswith("reason: "):
+                err, text = text.splitlines()[:1] + [f"reason-code: {reported}"], ""
+            else:
+                err = [f"reason-code: {reported}"]
+    if err and code == EXIT_DONE:
+        code = EXIT_LOOKUP_FAILED
     return code, text, err
 
 
@@ -2864,14 +3132,14 @@ def retry_command_for(doc: dict, session_id: str | None, vault: str | None, sess
     return f"printf %s {shlex.quote(json.dumps(doc))} | {_rerun_command(['entry'], session_id, vault, session)}"
 
 
-def _entry_command(args, raw: str, runner, env) -> int:
+def _entry_command(args, raw: str, runner, env, today: date | None = None) -> int:
     spec, moves, doc = build_moves(raw)
     vault = args.vault
     revision = doc.get("revision")
     retry = None if revision else retry_command_for(doc, args.session_id, vault, args.session)
     code, text = apply_moves(
         spec, moves, runner, args.session_id, vault=vault, retry_command=retry, phase=PHASE_OF[args.session],
-        base_revision=revision,
+        base_revision=revision, today=today,
     )
     print(text)
     if code == EXIT_CAPTURE_FAILED:
@@ -3052,12 +3320,12 @@ def _merge_target(e: followups.Entry) -> dict:
     return {"id": e.id, "title": _clean(e.title), "what": _clean(e.what), "where": [_redact_where(w) for w in e.where]}
 
 
-def _check_item(e: followups.Entry, held: set[str]) -> dict:
+def _check_item(e: followups.Entry) -> dict:
     marked = _is_marked(e)
     item = {**_merge_target(e), "found": _clean(e.found), "security": marked}
     if e.severity:
         item["severity"] = e.severity
-    item["held"] = marked or e.id in held
+    item["held"] = _is_security_urgent(e)
     return item
 
 
@@ -3099,16 +3367,10 @@ both targets are validated (an existing directory; no
         target = out_dir / name
         if target.is_symlink() or (target.exists() and not target.is_file()):
             raise Refusal(f"{name} in --dir must be a regular file or absent, not a symlink", "malformed-input")
-    held = set(args.held.split(",")) if args.held else set()
-    if not all(_ENTRY_ID_RE.fullmatch(h) for h in held):
-        raise Refusal("--held takes comma-separated ids like F3", "malformed-input")
     entries, read_doc, _ = _read_entries(runner, args.spec, args.vault)
     open_entries = [e for e in entries if e.status_kind == "open"]
     unchecked = [e for e in open_entries if not e.verdicts]
-    unknown = held - {e.id for e in open_entries}
-    if unknown:
-        raise Refusal(f"--held names no open entry: {', '.join(sorted(unknown))}", "malformed-input")
-    items = [_check_item(e, held) for e in unchecked]
+    items = [_check_item(e) for e in unchecked]
     targets = [_merge_target(e) for e in open_entries]
     try:
         _write_files_atomically(out_dir, {
@@ -3303,6 +3565,11 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("--spec", required=True)
     a.add_argument("--session-id", default=None)
     a.add_argument("--vault", default=None)
+    x = sub.add_parser("expire-stale")
+    x.add_argument("--session", choices=SESSIONS, required=True)
+    x.add_argument("--spec", required=True)
+    x.add_argument("--session-id", default=None)
+    x.add_argument("--vault", default=None)
     v = sub.add_parser("verdicts")
     v.add_argument("--items", required=True)
     v.add_argument("--open-entries", required=True)
@@ -3312,7 +3579,6 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("--spec", required=True)
     c.add_argument("--vault", required=True)
     c.add_argument("--dir", required=True)
-    c.add_argument("--held", default=None)
     sc = sub.add_parser("scrub")
     sc.add_argument("--cap", type=_cap, default=None)
     ta = sub.add_parser("tally")
@@ -3325,12 +3591,28 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
-def _reopen_abandoned_command(args, runner) -> int:
+def _reopen_abandoned_command(args, runner, now: datetime | None = None) -> int:
     if not _SPEC_RECORD_RE.fullmatch(args.spec):
         raise Refusal("spec must be spec/<id>", "unsafe-id")
     retry = _rerun_command(["reopen-abandoned", "--spec", args.spec], args.session_id, args.vault, args.session)
     code, text, err = reopen_abandoned(
-        args.spec, runner, args.session_id, vault=args.vault, retry_command=retry, phase=PHASE_OF[args.session]
+        args.spec, runner, args.session_id, vault=args.vault, retry_command=retry, phase=PHASE_OF[args.session],
+        today=utc_day(now),
+    )
+    if text:
+        print(text)
+    for line in err:
+        print(line, file=sys.stderr)
+    return code
+
+
+def _expire_stale_command(args, runner, now: datetime | None) -> int:
+    if not _SPEC_RECORD_RE.fullmatch(args.spec):
+        raise Refusal("spec must be spec/<id>", "unsafe-id")
+    retry = _rerun_command(["expire-stale", "--spec", args.spec], args.session_id, args.vault, args.session)
+    code, text, err = expire_stale(
+        args.spec, runner, args.session_id, vault=args.vault, retry_command=retry, phase=PHASE_OF[args.session],
+        today=utc_day(now),
     )
     if text:
         print(text)
@@ -3417,6 +3699,7 @@ _LOOKUP_EXIT_CODES = {
     "restorable": LOOKUP_CODES | GATE_CODES,
     "check-files": LOOKUP_CODES | GATE_CODES,
     "reopen-abandoned": LOOKUP_CODES | GATE_CODES,
+    "expire-stale": LOOKUP_CODES | GATE_CODES,
     "entry": LOOKUP_CODES,
     "task-line": LOOKUP_CODES,
     "tally": LOOKUP_CODES | {"index-stale"},
@@ -3452,7 +3735,7 @@ def main(argv=None, *, stdin: str | None = None, runner=None, handlers=None, env
                 )
         if args.command == "decide":
             raw = _read_stdin(stdin)
-            code, text = decide(raw, runner, args.session_id, handlers, PHASE_OF[args.session], env)
+            code, text = decide(raw, runner, args.session_id, handlers, PHASE_OF[args.session], env, utc_day(now))
             print(text)
             if code == EXIT_CAPTURE_FAILED:
                 print("reason-code: capture-failed", file=sys.stderr)
@@ -3468,7 +3751,9 @@ def main(argv=None, *, stdin: str | None = None, runner=None, handlers=None, env
         if args.command == "check-files":
             return check_files_command(args, runner)
         if args.command == "reopen-abandoned":
-            return _reopen_abandoned_command(args, runner)
+            return _reopen_abandoned_command(args, runner, now)
+        if args.command == "expire-stale":
+            return _expire_stale_command(args, runner, now)
         if args.command == "scrub":
             if args.cap is not None:
                 raw = _read_stdin(stdin)
@@ -3478,7 +3763,7 @@ def main(argv=None, *, stdin: str | None = None, runner=None, handlers=None, env
         if args.command == "task-line":
             return _task_line_command(args, runner)
         if args.command == "entry":
-            return _entry_command(args, _read_stdin(stdin), runner, env)
+            return _entry_command(args, _read_stdin(stdin), runner, env, utc_day(now))
         if args.parent is None and args.session == "build":
             raise Refusal("report --session build needs --parent <task id>", "malformed-input")
         if args.parent is not None and not _ID_RE.fullmatch(args.parent):

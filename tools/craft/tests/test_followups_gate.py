@@ -585,3 +585,11 @@ def test_reason_scrubs_credential_shaped_entry_text(tmp_path):
     assert res.returncode == 1
     assert secret not in res.stderr.decode()
     assert "[redacted]" in reason_of(res)
+
+
+def test_a_since_line_rewritten_in_an_unsettled_entry_is_certified(tmp_path):
+    prior = with_section(entry(status="folded into task/x", extra="  - since: 2026-01-01\n"), entry("F2"))
+    proposed = with_section(entry(status="folded into task/x", extra="  - since: 2026-12-13\n"), entry("F2"))
+    accepted(gate(prior, proposed, tmp_path))
+
+

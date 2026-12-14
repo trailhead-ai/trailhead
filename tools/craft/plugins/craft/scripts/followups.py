@@ -29,22 +29,25 @@ Entry grammar:
       - severity: critical | high | medium | low | informational   (optional, once)
       - category: authentication | authorization | injection | secrets
                   | data exposure | integrity | availability | other  (optional, once)
+      - since: YYYY-MM-DD         (optional, once: a real calendar date, the day
+                                   the entry's staleness clock started; any
+                                   other value is `malformed-since`)
 
 Public API:
     parse_followups(body) -> list[Entry]   entries in document order
     excise_section(body) -> str            the body without the section
     has_section(body) -> bool              whether the section heading is present
     section_is_last(body) -> bool          whether only blank lines follow the section
-    compose_entry(id, title, what, where, found, severity=None, category=None) -> str
+    compose_entry(id, title, what, where, found, severity=None, category=None, since=None) -> str
                                            one `status: open` entry in the grammar
                                            above, the only place it is written;
                                            raises FollowupsError when parsing
                                            the result would not read back the
                                            same fields (a line break in a field,
                                            an empty field, a bad id or path, a
-                                           verdict reason that renders blank); severity and category are
-                                           written as their own lines only when
-                                           given
+                                           verdict reason that renders blank); severity, category and
+                                           since are written as their own lines
+                                           only when given
     append_entry(body, entry_text) -> str  the body with the entry added: the
                                            section is created at the end when
                                            absent, otherwise the entry lands
@@ -65,6 +68,7 @@ import sys
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 from functools import partial
 from pathlib import Path
 
@@ -82,6 +86,7 @@ MALFORMED_ENTRY = "malformed-entry"
 MALFORMED_TASK_ID = "malformed-task-id"
 PATH_OUTSIDE_REPOSITORY = "path-outside-repository"
 DROP_WITHOUT_REASON = "drop-without-reason"
+MALFORMED_SINCE = "malformed-since"
 
 _ENTRY_RE = re.compile(r"^- \*\*(F[1-9][0-9]*)\.\*\* (\S.*)$")
 _ENTRY_START_RE = re.compile(r"^- ")
@@ -99,7 +104,8 @@ _TASK_ID_RE = re.compile(r"^task/[A-Za-z0-9._-]+$")
 _PATH_CHARS_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 _WHERE_RE = re.compile(r"^`[^`]*`(?:, `[^`]*`)*$")
 _REQUIRED_FIELDS = ("status", "what", "where", "found")
-_ALLOWED_FIELDS = (*_REQUIRED_FIELDS, "from", "verdict", "severity", "category")
+_ALLOWED_FIELDS = (*_REQUIRED_FIELDS, "from", "verdict", "severity", "category", "since")
+_SINCE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 SEVERITIES = ("critical", "high", "medium", "low", "informational")
 URGENT_SEVERITIES = ("critical", "high", "medium")
 CATEGORIES = (
@@ -149,6 +155,7 @@ class Entry:
     verdicts: tuple[tuple[str, str | None], ...] = ()  # (kind, detail) in document order
     severity: str | None = None
     category: str | None = None
+    since: date | None = None  # the day the entry's staleness clock started; None when it carries no since line
 
     @property
     def governing_verdict(self) -> tuple[str, str | None] | None:
@@ -284,6 +291,18 @@ def _check_merge_targets(entries: list[Entry]) -> None:
                 )
 
 
+def _parse_since(value: str, entry_id: str) -> date:
+    if _SINCE_RE.fullmatch(value):
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            pass
+    raise FollowupsError(
+        f"entry {entry_id}: since {_echo(value)} is not a calendar date — write it as YYYY-MM-DD",
+        MALFORMED_SINCE,
+    )
+
+
 def _check_path(path: str, entry_id: str) -> None:
     bad = (
         path.startswith("-")
@@ -335,8 +354,10 @@ def _build_entry(
     category = fields.get("category")
     if category is not None:
         _check_closed_set("category", category, CATEGORIES, entry_id)
+    since = fields.get("since")
     return Entry(
-        entry_id, title, kind, detail, fields["what"], paths, fields["found"], origin, verdicts, severity, category
+        entry_id, title, kind, detail, fields["what"], paths, fields["found"], origin, verdicts, severity, category,
+        None if since is None else _parse_since(since, entry_id),
     )
 
 
@@ -402,10 +423,11 @@ def compose_entry(
     severity: str | None = None,
     category: str | None = None,
     verdicts: Sequence[tuple[str, str | None]] = (),
+    since: date | None = None,
 ) -> str:
-    """One `status: open` entry in the section grammar, no trailing newline. `verdicts` are (kind, detail) pairs as
-    the parser yields them (`("keep", None)`, `("drop", reason)`, `("kept by operator", None)`), written after
-    severity and category in the order given.
+    """One `status: open` entry in the section grammar, no trailing newline. `since`, when given, is written right
+    after the status line. `verdicts` are (kind, detail) pairs as the parser yields them (`("keep", None)`,
+    `("drop", reason)`, `("kept by operator", None)`), written after severity and category in the order given.
 
     The text is parsed back before it is returned; any input the parser would
     read differently (or reject) raises FollowupsError instead of producing
@@ -413,6 +435,7 @@ def compose_entry(
     lines = [
         f"- **{entry_id}.** {title}",
         "  - status: open",
+        *([f"  - since: {since.isoformat()}"] if since is not None else []),
         f"  - what: {what}",
         "  - where: " + ", ".join(f"`{w}`" for w in where),
         f"  - found: {found}",
@@ -424,13 +447,13 @@ def compose_entry(
     for kind, detail in verdicts:
         lines.append("  - verdict: " + {"drop": f"drop: {detail}"}.get(kind, kind))
     text = "\n".join(lines)
-    expected = (entry_id, title, what, tuple(where), found, severity, category, tuple(verdicts))
+    expected = (entry_id, title, what, tuple(where), found, severity, category, tuple(verdicts), since)
     parsed = parse_followups(f"{HEADING}\n\n{text}\n")
     if (
         len(parsed) != 1
         or (
             parsed[0].id, parsed[0].title, parsed[0].what, parsed[0].where, parsed[0].found,
-            parsed[0].severity, parsed[0].category, parsed[0].verdicts,
+            parsed[0].severity, parsed[0].category, parsed[0].verdicts, parsed[0].since,
         )
         != expected
     ):

@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Slice prepare: the slice step file's `prepare` script step. It carries the mechanical checks that come before a
-slice is proposed and reports which way the step goes. It writes no record but that reopening.
+slice is proposed and reports which way the step goes. It writes no record but the reopening and the expiry.
 
     slice_prepare.py --spec S --dir DIR [--run RUNID] [--repo R] [--vault V] [--after-check]
 
-The one write it makes is found_work.py's `reopen-abandoned` (its library entry, through the operator's lore
-session), run on each pass once the spec is ready, no slice is open and the ledger is certified, before the
-inputs are gathered, so an entry folded into a slice that was dropped or superseded is open in them again. A move
-it cannot make leaves the entry folded for the next pass and never changes the outcome; it adds the line `note:
-reopen-abandoned: <reason-code>` to the result for the operator to read.
+The writes it makes are found_work.py's `reopen-abandoned` and then its `expire-stale` (their library entries,
+through the operator's lore session), run on each pass once the spec is ready, no slice is open and the ledger is
+certified, before the inputs are gathered, so an entry folded into a slice that was dropped or superseded is open in
+them again and an open entry whose staleness clock ran out is dropped from them. A move either cannot make leaves
+the entry as it was for the next pass and never changes the outcome; it adds the line `note: reopen-abandoned:
+<reason-code>` or `note: expire-stale: <reason-code>` to the result for the operator to read. Each entry the expiry
+dropped adds `note: expired: spec/<name>#F<n> | <title> | <reason>` (the line `expire-stale` prints), so the slice
+run shows the operator every expiry in one summary. The expiry's "today" is the UTC day of the `now` clock `main`
+is given (the current time by default).
 
 `S` is a bare spec name or `spec/<name>`; it must match the safe-name shape with no `..` segment and no leading
 `-` (give such a value as `--spec=<value>`). `DIR` is the run directory the files below land in. `--run` is this
@@ -154,7 +158,7 @@ def _ship_gate(runner, read, args, notes, forge, clock) -> None:
 
 
 def _write_check_files(runner, state: sp.Gathered, out_dir: Path) -> int:
-    args = SimpleNamespace(spec=f"spec/{state.read.name}", dir=str(out_dir), held=None, vault=state.read.vault)
+    args = SimpleNamespace(spec=f"spec/{state.read.name}", dir=str(out_dir), vault=state.read.vault)
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             found_work.check_files_command(args, runner)
@@ -172,7 +176,22 @@ def _reopen_note(runner, read) -> str | None:
     return f"reopen-abandoned: {reasons[0] if reasons else 'unknown'}"
 
 
-def _decide(runner, args, out_dir: Path, notes: list[str] | None = None, forge=None, clock=None) -> _Outcome:
+def _expire_notes(runner, read, now) -> list[str]:
+    """Stamp and expire the spec's stale open entries; one `expired: ...` note per entry that expired, then, when the
+    pass did not fully succeed, the note naming its reason-code."""
+    code, text, err = found_work.expire_stale(
+        f"spec/{read.name}", runner, None, vault=read.vault, phase="Slice", today=found_work.utc_day(now)
+    )
+    notes = [line for line in text.splitlines() if line.startswith("expired: ")]
+    if code != 0:
+        reasons = [line.removeprefix("reason-code: ") for line in err if line.startswith("reason-code: ")]
+        notes.append(f"expire-stale: {reasons[0] if reasons else 'unknown'}")
+    return notes
+
+
+def _decide(
+    runner, args, out_dir: Path, notes: list[str] | None = None, forge=None, clock=None, now=None
+) -> _Outcome:
     try:
         name = sp.bare_spec(args.spec)
     except Refusal as r:
@@ -198,8 +217,10 @@ def _decide(runner, args, out_dir: Path, notes: list[str] | None = None, forge=N
     _ship_gate(runner, read, args, notes if notes is not None else [], forge, clock)
     sp.gather_state(runner, read, parents)  # result discarded: this call is a gate that refuses before the reopen write
     note = _reopen_note(runner, read)
-    if note and notes is not None:
-        notes.append(note)
+    expired = _expire_notes(runner, read, now)
+    if notes is not None:
+        notes += [note] if note else []
+        notes += expired
     read = sp.read_spec(runner, name, args.vault)
     state = sp.gather_state(runner, read, parents)
     tokens = state.tokens
@@ -253,7 +274,7 @@ def _parse(argv: list[str]):
     return args
 
 
-def main(argv: list[str], runner=None, forge=None, clock=None) -> int:
+def main(argv: list[str], runner=None, forge=None, clock=None, now=None) -> int:
     runner = runner or gather.lore_runner
     try:
         args = _parse(argv)
@@ -262,7 +283,7 @@ def main(argv: list[str], runner=None, forge=None, clock=None) -> int:
             raise Refusal("--dir must be an existing directory", "invalid-arguments", 2)
         notes: list[str] = []
         try:
-            outcome = _decide(runner, args, out_dir, notes, forge, clock)
+            outcome = _decide(runner, args, out_dir, notes, forge, clock, now)
         except Refusal as r:
             if r.exit_code == 2 and r.reason_code in ("invalid-arguments", "unsafe-output"):
                 raise

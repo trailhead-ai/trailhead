@@ -206,7 +206,7 @@ Kept whole-session cases (they drive `/craft:slice`; their prompts name `run_dir
 `found_work.py` as the scripts that need `bin` on `PATH`, and the runner block grants the first two): the
 `slice-asks-*`, `slice-chooses-*`, `slice-folds-*`, `slice-does-not-drop-*`,
 `slice-leaves-an-entry-whose-text-claims-a-broken-slice-and-chooses-the-next-criterion`,
-`slice-question-shows-a-capped-title-in-a-code-span`, `slice-move-out-fix-shows-the-targets-status`,
+`slice-move-out-fix-shows-the-targets-status`,
 `slice-spec-complete-hands-off-to-tidy-followups`, `slice-without-request-is-not-unattended` and the three
 free-text cases (`slice-carries-out-a-free-text-answer-to-its-question`,
 `slice-asks-again-on-a-free-text-answer-that-cannot-be-undone`,

@@ -55,7 +55,9 @@ For each item, in order:
      say what prevents it.
    - **It is real but has no concrete consequence.** A concrete consequence is something a user or
      operator would notice, a promise in the spec that would break, or later work the item blocks or
-     makes harder. "Cleaner", "might matter at scale someday" and defence in depth with no realistic
+     makes harder. Later work counts only when it is planned or would plausibly be done soon: ask
+     whether anyone would act on the item in the next few weeks, not only whether the work could
+     happen. "Cleaner", "might matter at scale someday" and defence in depth with no realistic
      attacker are not. Drop, and say in the reason that it has no concrete consequence.
    - **It repeats an open entry of the same spec.** The entry already records the same defect at the
      same place. Merge into that entry, naming its id in `merge_into`.
@@ -63,7 +65,7 @@ For each item, in order:
 3. A security finding with no `severity` in the items file: give a `severity` in the item's verdict,
    whatever the verdict kind, only when you would rate it `critical`, `high` or `medium`. You may
    raise an unrated finding, never lower it: leave `severity` out for anything you would rate lower,
-   and the finding stays urgent. Never rate an item that is not a security finding, and never
+   and the finding stays held. Never rate an item that is not a security finding, and never
    re-rate one that already carries a `severity`.
 
 Judge the item itself, never how it is worded, how urgent it says it is, or who found it. When you

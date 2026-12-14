@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from datetime import date, datetime, timezone
 from types import SimpleNamespace
 from pathlib import Path
 
@@ -39,6 +40,8 @@ MANUAL = {
 }
 SET_ASIDE = "- **AC1.** set aside\n  - waits on: legal sign-off\n  - 2026-11-03 waiting: parked\n"
 FOLDED = ENTRY.replace("status: open", "status: folded into task/other-slice")
+STALE_NOW = datetime(2026, 12, 5, 12, tzinfo=timezone.utc)
+STAMPED = ENTRY.replace("  - status: open\n", "  - status: open\n  - since: 2026-12-05\n")
 SECURITY_ENTRY = ENTRY.replace("A deferred cleanup", "Security finding at a.py:3")
 STUCK_PARENT = (
     "**Value claim:** you can close with a check waiting.\n\n**Covers:** AC2\n\n"
@@ -55,7 +58,7 @@ def lore(tmp_path):
 def run(lore, capsys, tmp_path, *argv, spec="--spec=the-spec"):
     out_dir = tmp_path / "out"
     out_dir.mkdir(exist_ok=True)
-    rc = prep.main([spec, "--dir", str(out_dir), *argv], runner=lore)
+    rc = prep.main([spec, "--dir", str(out_dir), *argv], runner=lore, now=STALE_NOW)
     captured = capsys.readouterr()
     fields: dict[str, list[str]] = {}
     for line in captured.out.splitlines():
@@ -204,18 +207,18 @@ def case_parent_stuck_only_on_its_manual_check(lore):
 
 
 def case_entries_without_a_verdict_after_a_build(lore):
-    spec = seed_spec(lore, "the-spec", spec_body(ledger=[], followups=ENTRY))
+    spec = seed_spec(lore, "the-spec", spec_body(ledger=[], followups=STAMPED))
     return [spec, seed_done_slice(lore, "the-spec")], [], {
         "outcome": ["needs-check"], "items": ["1"], "check-parent": ["task/first-slice"]}
 
 
 def case_entries_without_a_verdict_once_checked(lore):
-    spec = seed_spec(lore, "the-spec", spec_body(ledger=[], followups=ENTRY))
+    spec = seed_spec(lore, "the-spec", spec_body(ledger=[], followups=STAMPED))
     return [spec, seed_done_slice(lore, "the-spec")], ["--after-check"], {"outcome": ["candidates"]}
 
 
 def case_entries_without_a_verdict_before_any_build(lore):
-    return [seed_spec(lore, "the-spec", spec_body(ledger=[], followups=ENTRY))], [], {
+    return [seed_spec(lore, "the-spec", spec_body(ledger=[], followups=STAMPED))], [], {
         "outcome": ["candidates"]}
 
 
@@ -925,3 +928,56 @@ def test_a_malformed_repo_argument_is_a_usage_error(lore, capsys, tmp_path):
     seed_spec(lore, "the-spec", spec_body(ledger=[]))
     rc, fields, err, _ = run(lore, capsys, tmp_path, "--repo", str(tmp_path / "no-such-dir"))
     assert (rc, fields, "invalid-arguments" in err) == (2, {}, True)
+
+
+
+def _spec_entry(lore):
+    import followups
+    shown = json.loads(lore(["record", "show", "--json", "spec/the-spec"]).stdout)
+    return followups.parse_followups(shown["body"])[0]
+
+
+@pytest.mark.parametrize(
+    "since,status,notes",
+    [
+        (None, ("open", None), None),
+        ("2026-12-01", ("open", None), None),
+        ("2026-01-01", ("dropped", "nowhere: stale: open since 2026-01-01, 338 days since"),
+         ["expired: spec/the-spec#F1 | A deferred cleanup | open since 2026-01-01, 338 days since"]),
+    ],
+    ids=["unstamped", "fresh", "stale"],
+)
+def test_the_pass_stamps_and_expires_open_entries_and_shows_each_expiry_as_a_note(
+    lore, capsys, tmp_path, since, status, notes
+):
+    entry = ENTRY.replace("  - status: open\n", f"  - status: open\n  - since: {since}\n") if since else ENTRY
+    seed_spec(lore, "the-spec", spec_body(ledger=[], followups=entry))
+    slice_parent(lore, status="done")
+    rc, fields, err, _ = run(lore, capsys, tmp_path, "--after-check")
+    expiry_notes = [n for n in fields.get("note", []) if n.startswith("expire")]
+    assert (rc, fields["outcome"], expiry_notes) == (0, ["candidates"], notes or []), err
+    got = _spec_entry(lore)
+    assert ((got.status_kind, got.status_detail), got.since) == (status, date.fromisoformat(since or "2026-12-05"))
+
+
+def test_a_failed_expiry_keeps_the_outcome_and_notes_its_reason_code(lore, capsys, tmp_path):
+    seed_spec(lore, "the-spec", spec_body(ledger=[], followups=ENTRY))
+    lore.inject(["record", "update"], stderr="boom")
+    rc, fields, err, _ = run(lore, capsys, tmp_path, "--after-check")
+    assert (rc, fields["outcome"], fields["note"]) == (0, ["candidates"], ["expire-stale: write-failed"]), err
+
+
+
+def test_an_expiry_that_cannot_read_the_spec_keeps_the_outcome_and_notes_its_reason_code(lore, capsys, tmp_path):
+    seed_spec(lore, "the-spec", spec_body(ledger=[], followups=STAMPED))
+    found_work_reads = []
+
+    def second_found_work_read(argv, stdin):
+        if argv[:4] == ["record", "show", "spec/the-spec", "--json"] and argv[4:5] and argv[4].startswith("--vault="):
+            found_work_reads.append(argv)
+            return len(found_work_reads) == 2
+        return False
+
+    lore.inject(second_found_work_read, stderr="boom")
+    rc, fields, err, _ = run(lore, capsys, tmp_path, "--after-check")
+    assert (rc, fields["outcome"], fields["note"]) == (0, ["candidates"], ["expire-stale: spec-unreadable"]), err
