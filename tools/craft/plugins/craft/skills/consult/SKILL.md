@@ -61,9 +61,10 @@ sending each member its prompt (never ship a literal `<token>`):
 - `<cross-cutting>` → the empty string (the cross-cutting plan-drift block is planning-only; consult
   reviews a standalone question, not a plan)
 - `<stage>` → the stage of the feature the question is about, as `<current> since <since>` when the
-  user or a spec in the context names it, otherwise `not stated`. Members raise the five concerns of
-  `_shared/council.md`'s "Stage and tier" only under their conditions there, and record a finding
-  that matters only at a later stage as that section says.
+  user or a spec in the context names it, otherwise `not stated`, followed by the whole of
+  `_shared/council.md`'s "Stage and tier" section. A member never reads `_shared/council.md`, so the
+  conditions under which it raises the five concerns, and how it records a finding that matters only
+  at a later stage, reach it only through this token.
 
 The shared template's "the synthesizer may strip your role label" line applies here: members write
 in a voice that stands on content, not on the role tag.
