@@ -331,7 +331,9 @@ def _raised_by(refs: list[str]) -> str:
 
 def _stage_line(inputs: dict) -> str:
     stage = inputs["stage"]
-    return f"{_one_line(str(stage['current']), 20)} since {_one_line(str(stage['since']), 20)}" if stage else "not stated"
+    if not stage:
+        return "not stated"
+    return f"{_one_line(str(stage['current']), 20)} since {_one_line(str(stage['since']), 20)}"
 
 
 def _pass_lines(ctx: dict) -> list[str]:

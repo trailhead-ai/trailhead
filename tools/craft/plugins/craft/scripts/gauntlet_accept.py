@@ -31,10 +31,10 @@ gone, or the spec was changed by someone else after this step began a write) wri
 fine stop. A write lore rejects fails the step (`StepFailed`, exit 2) with nothing retried here. `accepted` carries
 `report`, the lines the run's end message shows.
 
-The summary lines, one bullet each: the reviewers that reported and the spec's stage, the design changes settled, the fine
-pass, the approvals given, and one line for each design change the operator accepted as a risk or disputed, quoting
-their own reason when they gave one (never a reason they did not give). Every text is one line, credential-redacted,
-with no control character.
+The summary lines, one bullet each: the reviewers that reported and the spec's stage, the design changes settled,
+the fine pass, the approvals given, and one line for each design change the operator accepted as a risk or disputed,
+quoting their own reason when they gave one (never a reason they did not give). Every text is one line,
+credential-redacted, with no control character.
 """
 
 from __future__ import annotations

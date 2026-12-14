@@ -4,8 +4,9 @@ file, so a reviewer is handed that file's path and nothing else.
 
     council_inputs.py --parent P --dir DIR [--scope full|revision --apply-result FILE]
 
-`P` is the slice parent's task name, bare or `task/<name>`. `DIR` is the run directory the file lands in. The outcome is the first stdout line, `outcome: <name>`, and the exit code is 0 for every
-outcome. Exit 2 (stderr `council_inputs.py: reason-code: ...`) is a script that could not run.
+`P` is the slice parent's task name, bare or `task/<name>`. `DIR` is the run directory the file lands in. The
+outcome is the first stdout line, `outcome: <name>`, and the exit code is 0 for every outcome. Exit 2 (stderr
+`council_inputs.py: reason-code: ...`) is a script that could not run.
 
 `--scope` is `full` (the default: the council reviews the whole plan) or `revision` (the council reviews only what
 the revision just applied changed). The plan step adapter decides it from the step that routed into the council step

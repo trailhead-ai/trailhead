@@ -139,7 +139,10 @@ def test_check_certifies_a_staged_spec_with_every_criterion_tagged():
     ("body", "code"),
     [
         ("# A spec\n\n## Acceptance Criteria\n\n" + CRITERIA + "\n", "section-absent"),
-        (_spec(STAGE, CRITERIA + "\n- **AC3.** It survives a restart. *Verified by: manual check.*"), "criterion-untagged"),
+        (
+            _spec(STAGE, CRITERIA + "\n- **AC3.** It survives a restart. *Verified by: manual check.*"),
+            "criterion-untagged",
+        ),
         (_spec("- Current: Prove", CRITERIA), "malformed-since"),
         ("# A spec\n\n## Stage\n\n" + STAGE + "\n", "criteria-absent"),
     ],

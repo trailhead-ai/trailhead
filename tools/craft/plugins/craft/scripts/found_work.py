@@ -369,8 +369,8 @@ entry rated low or informational expires like any other. An entry's clock starts
 `stage:` line (`_stage_clocks`): tagged with the spec's current stage, it starts at the later of its `since` and
 the stage's `Since:`; tagged with a stage the spec has not reached, it never expires. A spec with no Stage section
 is read as at Use with no start day. When an open, dated entry carries a stage and the Stage section cannot be read,
-nothing is written and it exits 1 with the section's reason-code. A spec with no slice parent expires nothing, so every expired
-entry has a slice parent to be restored under. stdout is the result
+nothing is written and it exits 1 with the section's reason-code. A spec with no slice parent expires nothing, so
+every expired entry has a slice parent to be restored under. stdout is the result
 lines, then one `expired: spec/<id>#F<n> | <title, scrubbed, cut to 80 characters> | open since ...` line per expired
 entry (a security entry's title is `Security finding at <where paths>`, its location only), printed only when the
 write landed. A slice-parent lookup that fails (no `--vault`, a search, read or `created-at` that cannot be read)
@@ -2935,7 +2935,11 @@ def expire_stale(
     try:
         clocks = _stage_clocks(doc["body"], entries)
     except spec_stage.StageError as r:
-        return EXIT_REFUSED, "", [f"reason: the spec's Stage section cannot be read: {r}", f"reason-code: {r.reason_code}"]
+        return (
+            EXIT_REFUSED,
+            "",
+            [f"reason: the spec's Stage section cannot be read: {r}", f"reason-code: {r.reason_code}"],
+        )
     running = [e for e in entries if e.id in clocks and not _is_held(e)]
     created, err = None, []
     if running:

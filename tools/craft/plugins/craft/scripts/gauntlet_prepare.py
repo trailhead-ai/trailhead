@@ -20,7 +20,8 @@ unexpected failure. Nothing is written to a record, and a refusal writes no inpu
               unsanctioned verification trailer) or no-acceptance-criteria (no heading at all); the decisions
               check's own code on its exit 2 (decisions-cutoff-unset, missing-created-at, unparseable-created-at,
               duplicate-decisions-heading, ...); the stage reader's own code on a `## Stage` section it cannot
-              read (duplicate-section, malformed-current, invalid-stage, malformed-since). A spec with no `**ACn.**` identifiers is the one criterion
+              read (duplicate-section, malformed-current, invalid-stage, malformed-since). A spec with no `**ACn.**`
+              identifiers is the one criterion
               gate exit 2 that proceeds, with a note that the criterion-content bars were not applied.
 
 The ready gate runs once as advisory output: its `ready-refusal:` lines are kept as input and never stop the run; an

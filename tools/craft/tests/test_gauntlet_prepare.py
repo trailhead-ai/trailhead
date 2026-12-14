@@ -290,7 +290,10 @@ def test_a_spec_that_names_no_stage_is_reviewed_with_no_stage(lore, tmp_path, ca
 
 @pytest.mark.parametrize(
     "section, code",
-    [(STAGE.format(current="Later"), "invalid-stage"), ("\n## Stage\n\n- Current: Prove\n- Since: soon\n", "malformed-since")],
+    [
+        (STAGE.format(current="Later"), "invalid-stage"),
+        ("\n## Stage\n\n- Current: Prove\n- Since: soon\n", "malformed-since"),
+    ],
     ids=["unknown-stage", "undated"],
 )
 def test_a_stage_section_that_cannot_be_read_refuses_the_step_with_its_own_reason_code(
