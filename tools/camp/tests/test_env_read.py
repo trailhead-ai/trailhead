@@ -818,3 +818,56 @@ def test_a_child_started_after_the_set_was_killed_is_ended_at_once(tmp_path):
 def test_reads_still_come_back_in_order_when_nothing_cancels_them():
     with read.read_concurrently([("a", lambda: _READ_OK), ("b", lambda: _READ_OK)], read.ProcessSet()) as results:
         assert [key for key, _ in results] == ["a", "b"]
+
+
+def test_kill_returns_only_once_every_child_has_been_reaped():
+    processes = read.ProcessSet()
+    children = [subprocess.Popen(["sleep", "30"]) for _ in range(3)]
+    try:
+        for child in children:
+            processes._add(child)
+
+        processes.kill()
+
+        for child in children:
+            with pytest.raises(ProcessLookupError):
+                os.kill(child.pid, 0)
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+
+
+def test_kill_waits_for_a_read_that_has_started_a_child_but_not_yet_recorded_it():
+    recorded = threading.Event()
+    release = threading.Event()
+    spawned: list[subprocess.Popen] = []
+
+    class SlowToRecord(read.ProcessSet):
+        def _add(self, process):
+            spawned.append(process)
+            recorded.set()
+            release.wait(10)
+            super()._add(process)
+
+    processes = SlowToRecord()
+    reader = threading.Thread(
+        target=lambda: processes.runner(["sleep", "30"], 60, os.environ, 1000), daemon=True
+    )
+    reader.start()
+    try:
+        assert recorded.wait(10)
+        threading.Timer(0.3, release.set).start()
+
+        processes.kill()
+
+        assert spawned[0].poll() is not None
+    finally:
+        release.set()
+        reader.join(10)
+        if spawned and spawned[0].poll() is None:
+            spawned[0].kill()
+            spawned[0].wait()
+
+

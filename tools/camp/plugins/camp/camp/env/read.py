@@ -77,6 +77,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Literal, TypeVar
@@ -228,24 +229,36 @@ def read_remote(
     return _unreadable(transport.outcome_detail(outcome))
 
 
+_REAP_SECONDS = 2.0
+
+
 class ProcessSet:
     """The local processes a set of reads started, so they can be ended together.
 
     ``runner`` is a ``transport.BoundedRunner`` that records each child it starts; hand it to
     ``read_local`` / ``read_remote`` as their ``runner``. ``kill`` ends every recorded child that is
-    still running and any child recorded afterwards, so a read that had not yet spawned when ``kill``
-    ran never leaves a process behind.
+    still running, then waits (bounded, ``_REAP_SECONDS`` in all) until each has been reaped and
+    every read that was between starting a child and recording it has recorded it and ended it, so
+    a read that had not yet recorded its child when ``kill`` ran never leaves a process behind.
     """
 
     def __init__(self) -> None:
-        self._lock = threading.Lock()
+        self._lock = threading.Condition()
         self._started: list[subprocess.Popen] = []
+        self._running = 0
         self._killed = False
 
     def runner(self, argv, execution_timeout, env, max_stdout_bytes) -> transport.RawResult:
-        return transport.bounded_runner(
-            argv, execution_timeout, env, max_stdout_bytes, on_start=self._add
-        )
+        with self._lock:
+            self._running += 1
+        try:
+            return transport.bounded_runner(
+                argv, execution_timeout, env, max_stdout_bytes, on_start=self._add
+            )
+        finally:
+            with self._lock:
+                self._running -= 1
+                self._lock.notify_all()
 
     def _add(self, process: subprocess.Popen) -> None:
         with self._lock:
@@ -255,11 +268,19 @@ class ProcessSet:
                 self._started.append(process)
 
     def kill(self) -> None:
+        deadline = time.monotonic() + _REAP_SECONDS
         with self._lock:
             self._killed = True
             for process in self._started:
                 if process.poll() is None:
                     process.kill()
+            # A read between Popen and recording its child kills it on recording; wait for it.
+            self._lock.wait_for(lambda: self._running == 0, timeout=max(0.0, deadline - time.monotonic()))
+        for process in self._started:
+            try:
+                process.wait(timeout=max(0.0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                pass
 
 
 class ConcurrentReads:
@@ -324,3 +345,6 @@ def read_concurrently(
             yield key, box[0]
 
     return ConcurrentReads(results(), processes)
+
+
+
