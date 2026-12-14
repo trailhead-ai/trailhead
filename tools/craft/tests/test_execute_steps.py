@@ -1464,7 +1464,7 @@ def test_a_member_label_is_not_read_when_the_run_is_in_a_plain_repository(world,
 # -- the task loop: pick, mark, prove, build, absorb and review, run through the engine with stub workers ----------
 
 LOOP_STEPS_NAMES = ("pick", "mark", "prove", "feed", "build", "absorb", "review", "settle", "need-help", "review-ask")
-LOOP_ENDS = {"end-begin": "done", "run-execute-again": "paused", "absorb-concerns": "pick", "settle-concerns": "pick"}
+LOOP_ENDS = {"end-begin": "done", "run-execute-again": "paused"}
 
 
 def loop_doc():
@@ -1619,14 +1619,19 @@ def test_a_task_is_marked_handed_out_on_the_parent_before_its_executor_starts(wo
     assert claim_labels(lore)["craft/handed-out"] == kid(1)
 
 
-def test_a_done_with_concerns_report_reaches_absorb_with_its_concerns_and_the_task_is_done(world, lore, tmp_path):
-    engine = loop_world(world, lore, tmp_path, kids=1)
+@pytest.mark.parametrize("edits", [None, {kid(1): (3, 20)}], ids=["small-absorbed", "larger-settled"])
+def test_a_done_with_concerns_build_goes_on_without_a_stop_and_its_concerns_are_noted_on_the_parent(
+    world, lore, tmp_path, edits
+):
+    engine = loop_world(world, lore, tmp_path, kids=2)
 
-    end, seen = drive(engine, world.repo, reports={("build", kid(1)): ("DONE_WITH_CONCERNS", "TMPDIR was empty.")})
+    end, seen = drive(
+        engine, world.repo, edits=edits, reports={("build", kid(1)): ("DONE_WITH_CONCERNS", "TMPDIR was empty.")}
+    )
 
-    stored = kept(engine, "absorb-result.json")
-    assert (stored["outcome"], stored["fields"]["concerns"]) == ("concerns", ["TMPDIR was empty."])
-    assert status_of(lore, kid(1)) == "done" and end["step"] == "done"
+    assert end["step"] == "done" and builds(seen) == [kid(1), kid(2)]
+    assert status_of(lore, kid(1)) == "done"
+    assert f"- Done with concerns ({kid(1)}): TMPDIR was empty." in body_of(lore, PLAN).splitlines()
 
 
 def test_a_plan_with_a_done_child_and_a_blocked_child_stops_naming_the_open_task_and_starts_no_end_phase(
@@ -2255,7 +2260,7 @@ def test_a_simplify_that_changes_files_is_gated_again_before_the_next_phase(worl
     assert kept(engine, "round-check-result.json")["fields"]["gates"] == ["2"]
 
 
-def test_a_simplify_that_changes_files_on_two_successive_gates_asks_instead_of_parking_on_the_visit_cap(
+def test_a_simplify_that_changes_files_on_two_successive_gates_goes_on_to_the_reviews_without_a_stop(
     world, lore, tmp_path
 ):
     engine = end_world(world, lore, tmp_path)
@@ -2265,9 +2270,9 @@ def test_a_simplify_that_changes_files_on_two_successive_gates_asks_instead_of_p
 
     action = drive_end(engine)
 
-    assert (action["action"], action["step"]) == ("ask", "simplify-ask")
-    assert engine.phases.seen == ["gate", "simplify", "gate", "simplify", "gate"]
-    assert kept(engine, "simplify-prepare-result.json")["outcome"] == "overflow"
+    assert action["action"] != "ask"
+    assert engine.phases.seen[:5] == ["gate", "simplify", "gate", "simplify", "gate"]
+    assert "simplify" not in engine.phases.seen[5:] and "correctness" in engine.phases.seen
     assert git(world.repo, "rev-parse", "HEAD") != base
     assert "stopped after 2 changing passes" in phase_lines(lore)["2"][1]
 
@@ -4387,10 +4392,6 @@ OBLIGED_ROUTES = [
     ("need-help", "redirect", "mark"),
     ("build", "DONE", "absorb"),
     ("build", "NEEDS_CONTEXT", "need-help"),
-    ("absorb", "concerns", "absorb-concerns"),
-    ("settle", "concerns", "settle-concerns"),
-    ("absorb-concerns", "confirm", "pick"),
-    ("settle-concerns", "confirm", "pick"),
     ("absorb", "review", "review"),
     ("review", "PASS", "settle"),
     ("review", "DRIFT", "review-ask"),
@@ -4402,7 +4403,7 @@ OBLIGED_ROUTES = [
     ("gate", "ERROR", "gate-ask"),
     ("gate-ask", "redirect", "end-begin"),
     ("simplify", "NEEDS_CONTEXT", "simplify-ask"),
-    ("simplify-prepare", "overflow", "simplify-ask"),
+    ("simplify-prepare", "overflow", "tv-prepare"),
     ("correctness", "NEEDS_CONTEXT", "round-ask"),
     ("security", "NEEDS_CONTEXT", "round-ask"),
     ("round-check", "fix", "fix"),
@@ -4506,15 +4507,9 @@ def test_the_target_ask_names_the_members_the_operator_can_choose_from(world, lo
     assert "app" in out and "site" in out
 
 
-def test_the_concerns_ask_shows_the_executor_concerns_and_the_close_ask_the_reason_and_remedy(world, lore, tmp_path):
+def test_the_close_ask_shows_the_reason_and_remedy(world, lore, tmp_path):
     engine = loop_world(world, lore, tmp_path)
-    root = engine.run_root()
-    (root / "absorb-result.json").write_text(
-        json.dumps(
-            {"step": "absorb", "outcome": "concerns", "fields": {"concerns": ["The helper duplicates parse_head."]}}
-        )
-    )
-    (root / "close-result.json").write_text(
+    (engine.run_root() / "close-result.json").write_text(
         json.dumps(
             {
                 "step": "close",
@@ -4524,11 +4519,59 @@ def test_the_concerns_ask_shows_the_executor_concerns_and_the_close_ask_the_reas
         )
     )
 
-    concerns = world.run_step("absorb-concerns")[1]
     closing = world.run_step("close-ask")[1]
 
-    assert "The helper duplicates parse_head." in concerns
     assert "secret-scan" in closing and "remove the secret from a.py" in closing
+
+
+@pytest.mark.parametrize("full", [None, "## Drift\n\nparse_head drops the last line of the file.\n"])
+def test_the_review_stop_shows_the_drift_gate_report_whole(world, lore, tmp_path, full):
+    engine = loop_world(world, lore, tmp_path, kids=1)
+    drift = {("review", kid(1)): ("DRIFT", "Off the plan in one place.")}
+    end, _ = drive(engine, world.repo, edits={kid(1): (3, 20)}, reports=drift)
+    assert end["step"] == "review-ask"
+    if full is not None:
+        (next((engine.run_root() / "steps").glob("*-review/worker/attempt-1")) / "full.md").write_text(full)
+
+    out = world.run_step("review-ask")[1]
+
+    assert (full or "Off the plan in one place.").strip() in out
+
+
+def test_the_need_help_stop_shows_the_builder_report_not_an_earlier_worker(world, lore, tmp_path):
+    engine = loop_world(world, lore, tmp_path, kids=2)
+    end, _ = drive(
+        engine,
+        world.repo,
+        reports={("build", kid(1)): ("DONE", "Built kid one."), ("build", kid(2)): ("BLOCKED", "No TMPDIR here.")},
+    )
+    assert end["step"] == "need-help"
+
+    out = world.run_step("need-help")[1]
+
+    assert "No TMPDIR here." in out and "Built kid one." not in out
+
+
+def test_the_build_parked_stop_says_why_each_build_attempt_failed(world, lore, tmp_path):
+    engine = loop_world(world, lore, tmp_path, kids=1)
+    action = engine.next().json
+    while action["action"] == "worker":
+        assert action["step"] == "build"
+        engine.returned(worker_id=f"w{action['attempt']}")
+        action = engine.next().json
+
+    out = world.run_step("build-parked")[1]
+
+    assert out.count("report-missing") == 2
+
+
+def test_the_close_report_lists_each_task_done_with_concerns(world, lore, tmp_path):
+    noted = BODY + f"\n## End Phases\n\n- Done with concerns ({kid(1)}): TMPDIR was empty.\n"
+    engine = close_world(world, lore, tmp_path, body=noted)
+
+    report = report_of(engine)
+
+    assert f"Done with concerns ({kid(1)}): TMPDIR was empty." in report
 
 
 def test_the_round_ask_says_that_confirming_with_a_trigger_finding_standing_ticks_the_phases_without_the_fix(
@@ -4547,3 +4590,10 @@ def test_the_build_parked_ask_says_to_run_execute_again_on_the_same_parent(world
     out = world.run_step("build-parked")[1]
 
     assert "run execute again on the same parent" in out
+
+
+def test_an_ask_renders_for_a_run_with_no_events_so_a_staged_stop_carries_no_worker_report(tmp_path):
+    message = execute_steps._render_ask(execute_steps.slice_steps.Run(tmp_path, None, "eval"), "target")
+
+    assert message.startswith("# Decision needed at step target")
+    assert "worker's report" not in message

@@ -131,7 +131,6 @@
       "script": "execute_steps.py",
       "outcomes": {
         "absorbed": "pick",
-        "concerns": "absorb-concerns",
         "review": "review",
         "refused": "stopped"
       }
@@ -165,7 +164,6 @@
       "script": "execute_steps.py",
       "outcomes": {
         "absorbed": "pick",
-        "concerns": "settle-concerns",
         "refused": "stopped"
       }
     },
@@ -183,24 +181,6 @@
       "kind": "ask",
       "render": "execute_steps.py",
       "outcomes": {
-        "stop": "stopped"
-      }
-    },
-    {
-      "name": "absorb-concerns",
-      "kind": "ask",
-      "render": "execute_steps.py",
-      "outcomes": {
-        "confirm": "pick",
-        "stop": "stopped"
-      }
-    },
-    {
-      "name": "settle-concerns",
-      "kind": "ask",
-      "render": "execute_steps.py",
-      "outcomes": {
-        "confirm": "pick",
         "stop": "stopped"
       }
     },
@@ -272,7 +252,7 @@
       "outcomes": {
         "ready": "simplify",
         "skipped": "tv-prepare",
-        "overflow": "simplify-ask",
+        "overflow": "tv-prepare",
         "refused": "stopped"
       }
     },
