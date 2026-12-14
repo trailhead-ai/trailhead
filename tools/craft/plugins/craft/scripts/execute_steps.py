@@ -4018,7 +4018,10 @@ def _shown(text: str) -> list[str]:
 
 
 def _latest_worker(run: slice_steps.Run, steps: tuple[str, ...]) -> tuple[str, int] | None:
-    """(step, seq) of the latest visit to any of `steps`, or None when none was entered."""
+    """(step, seq) of the latest visit to any of `steps`, or None when none was entered or the run carries no
+    events (a stop staged outside a run)."""
+    if run.state is None:
+        return None
     entered = [(e["seq"], e["step"]) for e in run.state.events if slice_steps._kind(e) == "step-entered"]
     found = [(seq, step) for seq, step in entered if step in steps]
     return (max(found)[1], max(found)[0]) if found else None

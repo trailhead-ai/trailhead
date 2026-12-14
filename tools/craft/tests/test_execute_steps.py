@@ -4590,3 +4590,10 @@ def test_the_build_parked_ask_says_to_run_execute_again_on_the_same_parent(world
     out = world.run_step("build-parked")[1]
 
     assert "run execute again on the same parent" in out
+
+
+def test_an_ask_renders_for_a_run_with_no_events_so_a_staged_stop_carries_no_worker_report(tmp_path):
+    message = execute_steps._render_ask(execute_steps.slice_steps.Run(tmp_path, None, "eval"), "target")
+
+    assert message.startswith("# Decision needed at step target")
+    assert "worker's report" not in message
