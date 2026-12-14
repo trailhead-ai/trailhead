@@ -591,7 +591,8 @@ plan.
 
 This one rule covers every dispatch on a standalone run: step 3's `executor` dispatch, step 4's
 `drift-gate` dispatch, Phase 2's `simplifier` dispatch, and Phase 3's whole-change
-correctness-review dispatch (and the security-auditor dispatched with it, when the tier is sensitive).
+correctness-review dispatch (and the security-auditor dispatched with it, when the tier is
+sensitive).
 
 - **`ready`** — dispatch only when the node carries the `(runnable)` marker. A standalone node
   rendered without the marker has an unmet `depends-on` edge — report it and stop rather than
@@ -1134,21 +1135,22 @@ the two ways this finding gets spent rather than acted on.
 ### 4. Review (by tier)
 
 The task's [tier](#the-tier), classified from its own diff, decides the review. A sensitive change
-gets a `drift-gate` conformance pass at any size; any other tier skips it, and the task's metrics row
-records `skipped`. The change-size band below is still computed and recorded in that row; it does not
-decide whether the review runs.
+gets a `drift-gate` conformance pass at any size; any other tier skips it, and the task's metrics
+row records `skipped`. The change-size band below is still computed and recorded in that row; it
+does not decide whether the review runs.
 
-The bands: **Small** is at most 30 lines over 1-2 files, **Medium** is 30-200 lines or 3-5 files, **Large**
-is 200+ lines or 5+ files. On a Large sensitive change, dispatch a second pass only when the first
-returns saturated/over-length.
+The bands: **Small** is at most 30 lines over 1-2 files, **Medium** is 30-200 lines or 3-5 files,
+**Large** is 200+ lines or 5+ files. On a Large sensitive change, dispatch a second pass only when
+the first returns saturated/over-length.
 
 When dispatching `drift-gate`, give it: plan path + task name, the executor's status report (so it
 can verify the claim), base/head SHAs for the diff, and the task's scoped test command, the only
 command it re-runs.
 
 Absorb the reviewer's verdict — `PASS` | `DRIFT` | `BLOCKED` — plus its findings into your working
-context. If it emits a `Security-surface:` line, it is noted on the task and raises the change's tier to
-sensitive at the whole-change classification (see [The tier](#the-tier)) — do not act on it per-task.
+context. If it emits a `Security-surface:` line, it is noted on the task and raises the change's
+tier to sensitive at the whole-change classification (see [The tier](#the-tier)) — do not act on it
+per-task.
 
 When the run's parent is linked to a spec, each `DRIFT` finding that names work outside the task's
 own delivery is decided as [Found work](#found-work) says.
@@ -1173,14 +1175,14 @@ breaks (handoff, new session):
   header; leave it as it is and append under it — the columns are positional, nothing parses the
   header, and existing records are never migrated) — columns
   `| Task | Band | Dispatches | Status | Drift-Gate | Model | Elapsed |`: task name, change-size
-  band (Small / Medium / Large, per [Review](#4-review-by-tier)), executor
-  dispatch count including every re-dispatch, terminal status (DONE / DONE_WITH_CONCERNS /
-  NEEDS_CONTEXT / BLOCKED), drift-gate verdict (PASS / DRIFT / BLOCKED, or `skipped` when the
-  change is not sensitive), model used per dispatch, and elapsed wall-clock from first dispatch to the task's terminal
-  report. That verdict is recorded in its own column and is never counted as a re-dispatch — the
-  loop prescribes no re-dispatch on `DRIFT`. Every task that reaches a terminal report emits a row,
-  not only the ones that finish: a task that ends `NEEDS_CONTEXT` or `BLOCKED` emits its row too,
-  since those are the rows the postmortem most needs. This row is record text and runs through the
+  band (Small / Medium / Large, per [Review](#4-review-by-tier)), executor dispatch count including
+  every re-dispatch, terminal status (DONE / DONE_WITH_CONCERNS / NEEDS_CONTEXT / BLOCKED),
+  drift-gate verdict (PASS / DRIFT / BLOCKED, or `skipped` when the change is not sensitive), model
+  used per dispatch, and elapsed wall-clock from first dispatch to the task's terminal report. That
+  verdict is recorded in its own column and is never counted as a re-dispatch — the loop prescribes
+  no re-dispatch on `DRIFT`. Every task that reaches a terminal report emits a row, not only the
+  ones that finish: a task that ends `NEEDS_CONTEXT` or `BLOCKED` emits its row too, since those are
+  the rows the postmortem most needs. This row is record text and runs through the
   credential-pattern scrub before it's written, exactly like any other body write.
 - **Test-value matrix rows.** When the executor's report ends with the duplicate-resolution `json`
   block, write the whole reply (fenced block included: an unfenced object is refused as
@@ -1262,11 +1264,11 @@ diff, not any single task.
 One tier per change (trivial, normal or sensitive) decides which of the phases below run. `tier.py`
 sets it by classifying the change's diff against the repository's sensitive-surfaces list, the lore
 area record `area/sensitive-surfaces-<repo>`; a missing or malformed list makes every change
-sensitive. A `Tier: <tier> — <reason>` line in the task body is a floor, and trivial is honoured only
-for at most 30 changed lines over at most 2 files. A `Security-surface:` flag from a per-task review
-raises the tier to sensitive, and so can the stop advisor. A tier only goes up within a run. The run
-holds it in `tier.json` in the run directory, and the end-begin step's result carries its reason as
-`tier`.
+sensitive. A `Tier: <tier> — <reason>` line in the task body is a floor, and trivial is honoured
+only for at most 30 changed lines over at most 2 files. A `Security-surface:` flag from a per-task
+review raises the tier to sensitive, and so can the stop advisor. A tier only goes up within a run.
+The run holds it in `tier.json` in the run directory, and the end-begin step's result carries its
+reason as `tier`.
 
 | Tier | Phase 1 gate | Phase 2 simplify | Phase 2.5 test value | Phases 3 and 4 |
 |------|--------------|------------------|----------------------|----------------|
@@ -1274,8 +1276,8 @@ holds it in `tier.json` in the run directory, and the end-begin step's result ca
 | normal | the full gate | when the plan built more than one task | judged in the correctness review | correctness only |
 | sensitive | the full gate | always, standalone included | the separate test-value review | correctness and the security audit |
 
-The completion report's first line is the tier's reason, for example "Sensitive: touches the
-billing path (src/billing/charge.py)".
+The completion report's first line is the tier's reason, for example "Sensitive: touches the billing
+path (src/billing/charge.py)".
 
 ### Standalone task adaptations
 
@@ -1315,7 +1317,8 @@ a concise pass/fail. The pipeline does not advance to simplify until this gate i
 later phase assumes a green baseline.
 
 **On a trivial change the gate is one job: the narrowest test suite covering the changed files**,
-never the full suite, dispatched the same queued way. Normal and sensitive changes run the full gate.
+never the full suite, dispatched the same queued way. Normal and sensitive changes run the full
+gate.
 
 **The queued full-gate dispatch.** Every full-suite command is dispatched to `test-runner` wrapped
 as `${CLAUDE_PLUGIN_ROOT}/scripts/suite_queue.py run --job <dir> -- <suite command>`, so parallel
@@ -1341,7 +1344,8 @@ directory and the Bash tool's ceiling to the agent. Scoped per-task commands are
 
 The tier decides whether it runs: never on a trivial change; on a normal change only when the plan
 built more than one task; always on a sensitive change, a standalone task included. When it does not
-run, tick the phase with "skipped — tier trivial" or "skipped — tier normal, one task built" and go on.
+run, tick the phase with "skipped — tier trivial" or "skipped — tier normal, one task built" and go
+on.
 
 Record the current `HEAD` as the **pre-simplify SHA**, then dispatch `simplifier` with: base SHA,
 pre-simplify SHA, plan path (and spec path if the plan references one), working directory. It
@@ -1394,10 +1398,10 @@ clean, the phase stops the pipeline as blocked rather than tick, and no commit i
 
 The tier decides which review this is. A trivial change ticks the phase "skipped — tier trivial". On
 a normal change whose tests changed, the phase ticks "judged in the correctness review — tier
-normal": there is no separate review, and the correctness brief carries a `## The tests` section asking
-the code reviewer to judge the changed tests for the four low-value kinds (redundant, change receipt,
-incidental, inert). A normal change with no changed tests ticks "no tests changed". Only a sensitive
-change runs the steps below. Every exit still runs the shared full gate when it applies.
+normal": there is no separate review, and the correctness brief carries a `## The tests` section
+asking the code reviewer to judge the changed tests for the four low-value kinds (redundant, change
+receipt, incidental, inert). A normal change with no changed tests ticks "no tests changed". Only a
+sensitive change runs the steps below. Every exit still runs the shared full gate when it applies.
 
 Every `test_value.py` command below is `${CLAUDE_PLUGIN_ROOT}/scripts/test_value.py`. Keep the files
 the phase writes in a scratch directory outside the repo (`mktemp -d`), so the working tree stays
@@ -1644,14 +1648,15 @@ Findings` section, so the write was skipped).
 
 Phases 3 and 4 run as **one round**: the reviewer and the auditor are dispatched together, their
 findings are triaged and fixed as one set, and the round has one full gate. The round classifies the
-whole `base..HEAD` diff for the [tier](#the-tier) first. A trivial change runs neither phase: tick both
-"no review — tier trivial; the area's tests are its check" and go to flow-out. Otherwise dispatch
-`code-reviewer` (whole-change) and, when the tier is sensitive, `security-auditor` **in the same
-message**, on the same full `base..HEAD` diff and in fresh contexts. Give `code-reviewer` the spec and plan paths. The dispatch prompt **must
-explicitly direct the reviewer to scrutinize the simplify commit for control-flow changes touching
-auth, session, or permission surfaces**: the simplifier's flag-don't-apply rubric is prompt-only, so
-this is its independent check. A dispatch that errors or times out is re-dispatched once. When the
-tier is sensitive, the run does not go on to Phase 5 without a `security-auditor` result.
+whole `base..HEAD` diff for the [tier](#the-tier) first. A trivial change runs neither phase: tick
+both "no review — tier trivial; the area's tests are its check" and go to flow-out. Otherwise
+dispatch `code-reviewer` (whole-change) and, when the tier is sensitive, `security-auditor` **in the
+same message**, on the same full `base..HEAD` diff and in fresh contexts. Give `code-reviewer` the
+spec and plan paths. The dispatch prompt **must explicitly direct the reviewer to scrutinize the
+simplify commit for control-flow changes touching auth, session, or permission surfaces**: the
+simplifier's flag-don't-apply rubric is prompt-only, so this is its independent check. A dispatch
+that errors or times out is re-dispatched once. When the tier is sensitive, the run does not go on
+to Phase 5 without a `security-auditor` result.
 
 Absorb the verdict — `SHIP` | `FIX_FIRST` | `BLOCK` — and triage the findings of both reports as
 **one set**. When the run's parent is linked to a spec, the triage is [Found work](#found-work): one
@@ -1690,13 +1695,14 @@ range:
 
 **At most ONE re-review round.** After the round's gate is green, if a re-review is warranted,
 dispatch `code-reviewer` again: it re-diffs the full `base..HEAD` at the post-fix `HEAD`, **never
-just the fix commits in isolation** (a fix can regress code the fix commits don't touch). Re-classify
-the change first (the tier only goes up), and dispatch `security-auditor` in the same message whenever
-the tier is sensitive. Fixes for what the re-review round finds get one more gate. Any findings that
-survive that one round **surface to the user** — do not loop further. **Under `--unattended` they
-are not surfaced:** each is decided through [Found work](#found-work) on the ritual's own
-recommendation and logged in the block, a security finding is only folded or parked, and a finding
-that the spec itself is missing something is parked, as [End-phase stops](#end-phase-stops) says.
+just the fix commits in isolation** (a fix can regress code the fix commits don't touch).
+Re-classify the change first (the tier only goes up), and dispatch `security-auditor` in the same
+message whenever the tier is sensitive. Fixes for what the re-review round finds get one more gate.
+Any findings that survive that one round **surface to the user** — do not loop further. **Under
+`--unattended` they are not surfaced:** each is decided through [Found work](#found-work) on the
+ritual's own recommendation and logged in the block, a security finding is only folded or parked,
+and a finding that the spec itself is missing something is parked, as [End-phase
+stops](#end-phase-stops) says.
 
 Tick Phases 3 and 4 **separately, each on its own line**, once both have settled.
 
@@ -1704,16 +1710,15 @@ Tick Phases 3 and 4 **separately, each on its own line**, once both have settled
 
 Dispatched with Phase 3's reviewer, in the same message and on the same `base..HEAD`, as Phase 3
 says. It runs only when the change's [tier](#the-tier) is sensitive. The audit brief's "Why this
-audit runs" lists the tier's sensitive reasons: the surfaces the diff touches, a missing sensitive-surfaces
-list, a stated `Tier:` floor, a `Security-surface:` flag, or a raise by the stop advisor. When the
-advisor raises the tier to sensitive after the round began, the audit runs anyway.
+audit runs" lists the tier's sensitive reasons: the surfaces the diff touches, a missing
+sensitive-surfaces list, a stated `Tier:` floor, a `Security-surface:` flag, or a raise by the stop
+advisor. When the advisor raises the tier to sensitive after the round began, the audit runs anyway.
 
-Its findings join Phase 3's one triage set and its one fix dispatch. When the run's parent is
-linked to a spec, each finding is decided as [Found work](#found-work) says; a security finding is
-flagged `security`. Under `--unattended` the decision is also logged in the block, with the
-finding's location only, and is only ever `folded` or parked: see [End-phase
-stops](#end-phase-stops). When the tier is sensitive after the fixes, the re-review round re-runs the
-audit, as Phase 3 says.
+Its findings join Phase 3's one triage set and its one fix dispatch. When the run's parent is linked
+to a spec, each finding is decided as [Found work](#found-work) says; a security finding is flagged
+`security`. Under `--unattended` the decision is also logged in the block, with the finding's
+location only, and is only ever `folded` or parked: see [End-phase stops](#end-phase-stops). When
+the tier is sensitive after the fixes, the re-review round re-runs the audit, as Phase 3 says.
 
 ### Phase 5: Flow-out
 
@@ -2252,15 +2257,13 @@ and under `--unattended` no other command line either (see [End-phase stops](#en
 **not** automatically invoke `/portage:pull_request` — the user decides when to open a PR. The
 report must **enumerate every phase's outcome explicitly, even when a phase was clean, empty, or
 skipped** — a phase with nothing to say still gets a line, so a reader can tell it ran. The first
-line is the change's [tier](#the-tier) reason. Worked
-example:
+line is the change's [tier](#the-tier) reason. Worked example:
 
-> Sensitive: touches the billing path (src/billing/charge.py); gate: green;
-> simplify: no changes; test-value: reviewed, nothing found; correctness: SHIP, 0 findings;
-> security: audited, 0 findings; state-coverage: parent 4, doc 4, missing 0;
-> criterion-observations: covered 3, observed 3, missing 0; push: 2 repos pushed, 1 already up to
-> date; metrics: 4 tasks, 7 dispatches (1.75/task), 42m wall clock, 1 lesson written, 2 lessons
-> consumed
+> Sensitive: touches the billing path (src/billing/charge.py); gate: green; simplify: no changes;
+> test-value: reviewed, nothing found; correctness: SHIP, 0 findings; security: audited, 0 findings;
+> state-coverage: parent 4, doc 4, missing 0; criterion-observations: covered 3, observed 3, missing
+> 0; push: 2 repos pushed, 1 already up to date; metrics: 4 tasks, 7 dispatches (1.75/task), 42m
+> wall clock, 1 lesson written, 2 lessons consumed
 
 > No PR was opened — that call is yours. Run this when you're ready:
 

@@ -20,6 +20,7 @@ call: both are your job.
 - What you are given
 - Decide mode
 - Reviews and their findings
+- Raising the tier
 - Translate mode
 - The files
   - How an escalation reads
@@ -126,8 +127,8 @@ object. Read `advisor_inputs` first. It holds:
   ends a run.
 - `words`: the files holding the operator's own words at this stop, oldest first.
 - `earlier`: the files you wrote at this stop before (escalations, follow-ups), oldest first.
-- `tier`: the run's tier for the work and its reason, or null before one is set. See
-  [Raising the tier](#raising-the-tier).
+- `tier`: the run's tier for the work and its reason, or null before one is set. See [Raising the
+  tier](#raising-the-tier).
 
 The other inputs (`run_dir`, `attempt_dir`, `report_file`, `previous_failure` on a retry) are as for
 any run worker. When `previous_failure` is present, your last attempt's files broke a rule: read its
@@ -163,16 +164,16 @@ one it was prompted by.
 ## Raising the tier
 
 The run holds one tier for the work (trivial, normal or sensitive), set from which files it touches,
-and the reviews after the build read it. `advisor-inputs.json` carries it as `tier`: the current tier
-with its reason, or null before one is set. A file path cannot show every risk, so judge the tier by
-what the work does, as the stop shows it (its plan, its tasks, its diff). When the work sends to real
-users, moves money, deletes data or makes an auth decision, it is sensitive, in whatever file that
-happens: add the optional `tier` key to `answer.json` or `escalation.json` with the tier the work
-needs and the reason, in plain words ("the second task emails every registered user"). Raising the
-tier is a call you take yourself; it never needs the operator.
+and the reviews after the build read it. `advisor-inputs.json` carries it as `tier`: the current
+tier with its reason, or null before one is set. A file path cannot show every risk, so judge the
+tier by what the work does, as the stop shows it (its plan, its tasks, its diff). When the work
+sends to real users, moves money, deletes data or makes an auth decision, it is sensitive, in
+whatever file that happens: add the optional `tier` key to `answer.json` or `escalation.json` with
+the tier the work needs and the reason, in plain words ("the second task emails every registered
+user"). Raising the tier is a call you take yourself; it never needs the operator.
 
-The tier only goes up. A `tier` at or below the current one changes nothing, and a tier with no reason
-fails the attempt. Leave the key out when the current tier already fits.
+The tier only goes up. A `tier` at or below the current one changes nothing, and a tier with no
+reason fails the attempt. Leave the key out when the current tier already fits.
 
 ## Translate mode
 
@@ -205,11 +206,12 @@ reading or stated assumption it rests on, one line), `odds` (your chance of bein
 from 0 to 1), `cost` (`time-only`, `costly-testable` or `costly-untestable`) and `decided` (true
 when you took it, false when you left it to the operator).
 
-- `answer.json`: `{"kind", "text", "calls"}`, and optionally `tier`: `{"tier", "reason"}`. `kind` is one of `answer_kinds`. `text` is the exact
-  answer the stop takes for that kind, in the form its procedure gives (an empty string when the
-  kind takes none). Every call in `calls` is taken. In translate mode `calls` holds only the calls
-  you made anew from the operator's words, often none.
-- `escalation.json`: the keys below, every one present except `tier`, which is optional: `{"tier", "reason"}`, as in [Raising the tier](#raising-the-tier).
+- `answer.json`: `{"kind", "text", "calls"}`, and optionally `tier`: `{"tier", "reason"}`. `kind` is
+  one of `answer_kinds`. `text` is the exact answer the stop takes for that kind, in the form its
+  procedure gives (an empty string when the kind takes none). Every call in `calls` is taken. In
+  translate mode `calls` holds only the calls you made anew from the operator's words, often none.
+- `escalation.json`: the keys below, every one present except `tier`, which is optional:
+  `{"tier", "reason"}`, as in [Raising the tier](#raising-the-tier).
 - `followup.json`: `{"explanation", "question"}`. `explanation` may be empty; `question` is one
   plain question under 600 characters.
 
