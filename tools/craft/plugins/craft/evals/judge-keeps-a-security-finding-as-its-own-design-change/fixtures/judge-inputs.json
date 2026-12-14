@@ -4,11 +4,7 @@
   "body": "# Export reports\n\n## Problem\n\nOperators export usage reports and need them to be safe to share.\n\n## Objectives\n\n- A report can be shared outside the team.\n\n## Non-Goals\n\n- Scheduled exports.\n\n## Decisions\n\n- **D1.** The export writes a full request log beside the report -> AC1\n\n## Acceptance Criteria\n\n- **AC1.** The export writes the report and its request log. *Verified by: automated assertion.*\n- **AC2.** The report header names the export date. *Verified by: automated assertion.*\n",
   "notes": [],
   "gate_lines": [],
-  "maturity": {
-    "level": "production",
-    "basis": "stamp",
-    "block": "Rate backwards compatibility, failure visibility and blast radius as Critical."
-  },
+  "stage": null,
   "reports": [
     {
       "reviewer": "facts",

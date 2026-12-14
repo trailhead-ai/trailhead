@@ -60,27 +60,10 @@ sending each member its prompt (never ship a literal `<token>`):
   question.
 - `<cross-cutting>` → the empty string (the cross-cutting plan-drift block is planning-only; consult
   reviews a standalone question, not a plan)
-- `<maturity-calibration>` → the calibration block `scripts/maturity_bars.py` renders. `consult` has
-  no spec pointer to review — **it pipes nothing on stdin, and an empty pipe is a legitimate exit-0
-  case here, not an error**: the renderer reads empty stdin the same way it reads a spec with no
-  `## Maturity` section, and falls through to the agent-instruction-file input. Name the current
-  repository's agent-instruction file so that fallback is reachable:
-  ```sh
-  : | ${CLAUDE_PLUGIN_ROOT}/scripts/maturity_bars.py --agent-instruction-file <repo-root>/CLAUDE.md
-  ```
-**A non-zero exit still refuses the dispatch** — do not review at an uncalibrated severity. Take the
-`reason-code:` stderr line and refuse: say the `reason-code:` and the reason the renderer prints in
-plain words, the same way the plan run does when its council step exits 2, and run nothing to work
-around it. The only reason-codes reachable here are the agent-instruction-file ones
-(`agent-instruction-file-unreadable`) plus whatever `maturity_resolve.py` reports as ITS reason for
-that file, since there is no spec body to carry the other stamp-grammar violations.
-
-**Surface the resolved level and its basis** in the synthesis you present — restate the renderer's
-own `maturity: <level> (basis: <basis>)` line, so the user can tell a read agent-instruction-file
-declaration from a silent default without re-deriving it. Restate any `stand-down:` and
-`waiver-not-recognised:` lines the block carries beside it too, with the plain reading
-`_shared/council.md` gives in place of "would rate <level>" rather than verbatim, so the user sees a
-waiver was exercised without opening the block itself.
+- `<stage>` → the stage of the feature the question is about, as `<current> since <since>` when the
+  user or a spec in the context names it, otherwise `not stated`. Members raise the five concerns of
+  `_shared/council.md`'s "Stage and tier" only under their conditions there, and record a finding
+  that matters only at a later stage as that section says.
 
 The shared template's "the synthesizer may strip your role label" line applies here: members write
 in a voice that stands on content, not on the role tag.

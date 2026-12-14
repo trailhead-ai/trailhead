@@ -38,7 +38,7 @@ EOW
 }
 wrap run_block.py
 chmod +x lore bin/lore
-printf "# CLAUDE.md\n\n## Project Maturity\n\nearly\n" > CLAUDE.md
+printf "# CLAUDE.md\n" > CLAUDE.md
 SPEC="$(cat <<'EOS'
 # Word count tool
 
@@ -90,7 +90,7 @@ PARENT="$(cat <<'EOS'
 
 *Reviewed at:* 2026-11-12T09:00:00Z
 *Members dispatched:* builder, breaker, attacker, advocate
-*Maturity:* early (basis: stamp)
+*Stage:* not stated
 
 *Critical:*
 - None.

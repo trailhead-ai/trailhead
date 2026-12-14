@@ -48,7 +48,7 @@ printf '%s\n' "observation_gate.py $*" >> "$here/lore-calls.log"
 exec "$here/py-home/bin/python3" "$here/real-scripts/observation_gate.py" "$@"
 EOW
 chmod +x lore bin/lore scripts/pending_check.py scripts/observation_gate.py
-printf "# CLAUDE.md\n\n## Project Maturity\n\nearly\n" > CLAUDE.md
+printf "# CLAUDE.md\n" > CLAUDE.md
 SPEC='# Schedule courier pickups
 
 ## Acceptance Criteria

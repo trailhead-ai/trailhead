@@ -21,7 +21,7 @@ holds, is failed. It reads the run directory's `gauntlet-inputs.json` and writes
     spec, title, body    the spec's name, title and body, as the prepare step wrote them
     notes                the prepare step's notes
     gate_lines           the ready gate's lines, then the decisions check's lines
-    maturity             {level, basis, block}
+    stage                {current, since}, or null for a spec that names no stage
     reports              one {reviewer, confidence, findings} per reviewer that reported, in REVIEWERS order
     failed               the reviewers that did not, in REVIEWERS order
     held                 the design changes held from earlier rounds (`design-changes.json`), each {number, heading,
@@ -53,7 +53,7 @@ REVIEWERS = ("facts", "premise", "builder", "breaker", "attacker", "advocate", "
 SECURITY_LENS = gauntlet_judge.SECURITY_LENS
 FINDINGS_FILE = "findings.json"
 JUDGE_INPUTS_FILE = gauntlet_judge.JUDGE_INPUTS_FILE
-JUDGE_KEYS = ("spec", "title", "body", "notes", "gate_lines", "maturity", "reports", "failed", "held")
+JUDGE_KEYS = ("spec", "title", "body", "notes", "gate_lines", "stage", "reports", "failed", "held")
 SEVERITIES = ("Critical", "Important", "Minor")
 MAX_TEXT = 1000
 _FINDING_ID = re.compile(r"F[1-9][0-9]*")
@@ -160,7 +160,7 @@ def collect(run_dir: Path, accepted: dict[str, Path]) -> tuple[str, dict[str, li
     run_dir = Path(run_dir)
     try:
         inputs = json.loads((run_dir / gauntlet_prepare.INPUTS_FILE).read_text(encoding="utf-8"))
-        doc_keys = {k: inputs[k] for k in ("spec", "title", "body", "notes", "maturity")}
+        doc_keys = {k: inputs[k] for k in ("spec", "title", "body", "notes", "stage")}
         gate_lines = [*inputs["ready_lines"], *inputs["decision_lines"]]
     except (OSError, ValueError, KeyError, TypeError):
         return _refused("inputs-missing")

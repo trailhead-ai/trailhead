@@ -21,9 +21,12 @@ Public API:
     read_stage(body) -> Stage | None
                                     None when the spec has no `## Stage` section (a spec written before
                                     stages, read as it always was); StageError on a malformed one
-    criterion_stages(body) -> dict  {ACn: stage or None} for every `**ACn.**` criterion
+    criterion_stages(body) -> dict  {ACn: stage or None} for every `**ACn.**` criterion; StageError
+                                    criteria-absent when the body has no `## Acceptance Criteria` section
     is_later(stage, current) -> bool
                                     whether `stage` comes after `current`
+    as_input(body) -> dict | None   {current, since} as the review inputs carry it (since as YYYY-MM-DD), or
+                                    None for a spec with no `## Stage` section; StageError as read_stage
     StageError                      carries a stable `reason_code`
 
 CLI, the certify step brainstorm runs on a drafted spec before it is written:
@@ -31,7 +34,7 @@ CLI, the certify step brainstorm runs on a drafted spec before it is written:
     spec_stage.py check < body
 
 Exit 0 prints `stage: <stage> since <YYYY-MM-DD>`. Exit 2 prints `reason-code: <code>` on stderr, one of
-section-absent, duplicate-section, malformed-current, invalid-stage, malformed-since,
+section-absent, criteria-absent, duplicate-section, malformed-current, invalid-stage, malformed-since,
 invalid-criterion-stage, duplicate-criterion-stage, criterion-untagged (naming every untagged criterion),
 empty-stdin, invalid-utf8-stdin.
 """
@@ -111,7 +114,11 @@ def read_stage(body: str) -> Stage | None:
 
 def criterion_stages(body: str) -> dict[str, str | None]:
     stages: dict[str, str | None] = {}
-    for criterion, text in covers_gate.parse_criteria_with_text(body):
+    try:
+        entries = covers_gate.parse_criteria_with_text(body)
+    except ValueError as err:
+        raise StageError("criteria-absent", str(err)) from err
+    for criterion, text in entries:
         if criterion is None:
             continue
         tags = _TAG_RE.findall(text)
@@ -123,6 +130,11 @@ def criterion_stages(body: str) -> dict[str, str | None]:
 
 def is_later(stage: str, current: str) -> bool:
     return STAGES.index(stage) > STAGES.index(current)
+
+
+def as_input(body: str) -> dict | None:
+    stage = read_stage(body)
+    return None if stage is None else {"current": stage.current, "since": stage.since.isoformat()}
 
 
 def _fail(code: str, message: str) -> int:

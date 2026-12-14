@@ -38,7 +38,7 @@ find the run and is never passed on.
     council   runs council_inputs.py: writes the reviewers' inputs file (`council-inputs.json`). The scope is `revision`
               when the apply step routed into this step (the council then reviews only the tasks the revision
               changed) and `full` otherwise (the first write, or the stop's `council` reply). Outcomes: inputs,
-              refused (a stamp the maturity renderer refuses is one of them).
+              refused (a `## Stage` section the stage reader cannot read is one of them).
     collect   runs plan_council.py `collect` over the `findings.json` each reviewer branch's latest accepted attempt
               of the review step left (found through the run's log): writes the synthesizer's inputs. Outcomes:
               collected, refused.
@@ -299,10 +299,10 @@ def _council_scope(run: slice_steps.Run) -> str:
     return "revision" if at and seen[at - 1] == APPLY_STEP else "full"
 
 
-def _council(run: slice_steps.Run, repo: str, runner, step: str) -> str:
+def _council(run: slice_steps.Run, runner, step: str) -> str:
     if step == COUNCIL_STEP:
         scope = _council_scope(run)
-        argv = ["--parent", run.spec, "--dir", str(run.root), "--repo", repo, "--scope", scope]
+        argv = ["--parent", run.spec, "--dir", str(run.root), "--scope", scope]
         if scope == "revision":
             argv += ["--apply-result", str(run.root / RESULT_FILES[APPLY_STEP])]
         main, what = council_inputs.main, "council_inputs.py"
@@ -439,7 +439,7 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
             elif a.step in ("approve", "dispose"):
                 outcome = _decide(run, runner, a.step)
             elif a.step in ("council", "collect", "record"):
-                outcome = _council(run, a.repo, runner, a.step)
+                outcome = _council(run, runner, a.step)
             else:
                 outcome = _prepare(run, a.repo, runner, env, a.step)
         except Refusal as r:

@@ -256,7 +256,7 @@ def make_run(tmp_path, body=BODY):
         {"id": "F1", "source": r, "severity": "Important", "text": f"{r} found a gap"}]} for r in REVIEWERS]
     (run / "judge-inputs.json").write_text(json.dumps({
         "spec": SPEC, "title": "The spec", "body": body, "reports": reports,
-        "failed": [], "notes": [], "gate_lines": [], "maturity": {}}))
+        "failed": [], "notes": [], "gate_lines": [], "stage": None}))
     (run / "design-changes.json").write_text(json.dumps({"judgement": "m", "numbers": [1], "design_changes": [
         {"number": 1, "heading": "h", "kind": "decides", "does": "d", "why": "w", "edits": [], "findings": []}]}))
     attempt = tmp_path / "attempt"

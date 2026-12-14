@@ -87,7 +87,7 @@ def test_a_table_entry_for_a_file_that_is_not_in_the_directory_is_named():
 # The spec bodies
 # ---------------------------------------------------------------------------
 
-POSITIONS = ("after-maturity", "between-criteria-and-interfaces", "after-slices", "last")
+POSITIONS = ("after-stage", "between-criteria-and-interfaces", "after-slices", "last")
 
 _PROBLEM = """\
 # Spec
@@ -97,11 +97,7 @@ _PROBLEM = """\
 Something is missing.
 """
 
-_MATURITY = """\
-## Maturity
-
-- trailhead: production
-
+_STAGE = """\
 ## Stage
 
 - Current: Prove — nobody uses it yet
@@ -150,7 +146,7 @@ _FOLLOWUPS = """\
 
 # The section the hostile section follows, per position; "last" follows the final section.
 _FOLLOWS = {
-    "after-maturity": 1,
+    "after-stage": 1,
     "between-criteria-and-interfaces": 2,
     "after-slices": 4,
     "last": 6,
@@ -180,7 +176,7 @@ def body(
     """
     parts = [
         _PROBLEM,
-        _MATURITY,
+        _STAGE,
         _CRITERIA,
         _INTERFACES,
         _SLICES,
@@ -213,13 +209,6 @@ def _attempt(call):
         return ("returned", call())
     except Exception as exc:  # the type and message are part of the result
         return ("raised", type(exc).__name__, str(exc))
-
-
-def _maturity_block(text: str) -> str:
-    lines = text.split("\n")
-    start = lines.index("## Maturity")
-    end = next(i for i in range(start + 1, len(lines)) if lines[i].startswith("## "))
-    return "\n".join(lines[start:end]) + "\n"
 
 
 def _criteria_state(tmp: Path) -> list[str]:
@@ -290,7 +279,7 @@ _UNATTENDED_RUN = """\
 # Where the section goes in a slice parent: after the body's first section, between the observations and the
 # attestations, or last.
 _PARENT_ANCHORS = {
-    "after-maturity": "## Criterion observations",
+    "after-stage": "## Criterion observations",
     "between-criteria-and-interfaces": "## Operator attestations",
     "after-slices": "## Operator attestations",
 }
@@ -327,14 +316,10 @@ DRIVERS = {
     ("covers_gate.py", "identifier-only-a-decision-mentions"): (_plain("covers_gate.py", ["--covers", "AC1,AC3"]), 1),
     ("candidate_set.py", "default"): (_drive_with_tmp("candidate_set.py", _criteria_state), 0),
     ("ledger_gate.py", "parent-coverage"): (_drive_with_tmp("ledger_gate.py", _parent_coverage), 0),
-    ("maturity_stamp.py", "default"): (_plain("maturity_stamp.py"), 0),
     ("spec_stage.py", "check"): (_plain("spec_stage.py", ["check"]), 0),
-    ("maturity_bars.py", "default"): (_plain("maturity_bars.py"), 0),
-    ("migration_bar.py", "target-repo"): (_plain("migration_bar.py", ["--target-repo", "trailhead"]), 0),
     ("observation_gate.py", "parent-body"): (_observation, 0),
     ("followups_gate.py", "prior"): (_gate_pair("followups_gate.py", second_followup=True), 0),
     ("waiting_gate.py", "prior"): (_gate_pair("waiting_gate.py", set_aside=True), 0),
-    ("edge_confirmations.py", "maturity-block"): (_plain("edge_confirmations.py", stdin_of=_maturity_block), 0),
     ("run_block.py", "unattended-block"): (_run_block, 0),
     ("tier.py", "stated"): (_in_process(tier.stated), None),
     ("waiting.py", "parse_waiting"): (_in_process(waiting.parse_waiting), None),

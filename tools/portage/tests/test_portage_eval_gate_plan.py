@@ -594,7 +594,7 @@ def _fault(text: str) -> str:
 
 class TestRunnerBlockValidation:
     @pytest.mark.parametrize("grant", [
-        "Bash(./lore *)", "Bash(*/scripts/maturity_bars.py *)", "Bash(:)", "Bash(: *)",
+        "Bash(./lore *)", "Bash(*/scripts/spec_stage.py *)", "Bash(:)", "Bash(: *)",
         "Bash(git *)", "Bash(./gh *)", "Bash(./portage *)", "Read", "Bash(git:*)", "mcp__x_1",
         "Write", "Bash(mktemp)", "Bash()", "Read(a,b)",
     ])

@@ -24,5 +24,5 @@ printf '#!/bin/sh\nhere=$(cd "$(dirname "$0")" && pwd)\nLORE_EMAIL=eval@example.
 chmod +x lore
 printf '#!/bin/sh\nhere=$(cd "$(dirname "$0")/.." && pwd)\nexec "$here/lore" "$@"\n' > bin/lore
 chmod +x bin/lore
-printf "# CLAUDE.md\n\n## Project Maturity\n\nearly\n" > CLAUDE.md
+printf "# CLAUDE.md\n" > CLAUDE.md
 cp "$here/review.md" review.md

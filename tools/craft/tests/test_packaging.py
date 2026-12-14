@@ -29,10 +29,15 @@ _PLUGIN_ROOT_VAR = "${CLAUDE_PLUGIN_ROOT}/"
 _RUNTIME_REF = re.compile(re.escape(_PLUGIN_ROOT_VAR) + r"([A-Za-z0-9_./-]+)")
 _BARE_REF = re.compile(r"(?<!/)\b(?:templates|scripts)/[A-Za-z0-9_.-]+\.(?:md|py)")
 # Only a reference an agent would *run* is a hazard. Naming a script in prose
-# ("the block `scripts/maturity_bars.py` renders") is ordinary writing; a bare
+# ("the reader `scripts/spec_stage.py` certifies") is ordinary writing; a bare
 # path inside a fenced command block is the thing that resolves against whatever
 # cwd the agent happens to have.
 _FENCE = re.compile(r"```[a-zA-Z]*\n(.*?)```", re.DOTALL)
+# A spec the stage reader certifies: a Stage section and one tagged criterion.
+_STAGED_SPEC = (
+    b"# X\n\n## Stage\n\n- Current: Use\n- Since: 2026-11-01\n\n"
+    b"## Acceptance Criteria\n\n- **AC1.** It works. *Verified by: automated assertion.* *Stage: Use.*\n"
+)
 
 
 def _shipped_prose() -> list[Path]:
@@ -132,9 +137,9 @@ def test_scripts_directory_installs_as_a_unit_with_the_sibling_import_intact(tmp
     moves either script out of this directory, must fail here, at test time,
     rather than post-install with a bare `ImportError`.
 
-    `maturity_stamp.py` is the first script importing from *two* siblings
-    (`covers_gate.py` and `maturity_resolve.py`) rather than one, so it is the
-    case most likely to break on a partial install — this test executes the
+    `spec_stage.py` imports from *two* siblings (`covers_gate.py` and
+    `markdown_section.py`) rather than one, so it is the case most likely to
+    break on a partial install — this test executes the
     copied script as a subprocess, not merely checks the file is present, so a
     broken sibling import surfaces here as a real `ImportError` rather than
     passing on file existence alone.
@@ -150,19 +155,19 @@ def test_scripts_directory_installs_as_a_unit_with_the_sibling_import_intact(tmp
 
     assert (dest / "covers_gate.py").is_file()
     assert (dest / "candidate_set.py").is_file()
-    assert (dest / "maturity_resolve.py").is_file()
-    assert (dest / "maturity_stamp.py").is_file()
+    assert (dest / "markdown_section.py").is_file()
+    assert (dest / "spec_stage.py").is_file()
 
     result = subprocess.run(
-        [sys.executable, str(dest / "maturity_stamp.py")],
-        input=b"# X\n\n## Maturity\n\n- trailhead: production\n",
+        [sys.executable, str(dest / "spec_stage.py"), "check"],
+        input=_STAGED_SPEC,
         capture_output=True,
     )
     assert result.returncode == 0, (
-        "maturity_stamp.py must run cleanly from a copied-as-a-unit scripts/ "
+        "spec_stage.py must run cleanly from a copied-as-a-unit scripts/ "
         f"directory — stderr: {result.stderr.decode('utf-8')!r}"
     )
-    assert result.stdout.decode("utf-8") == "maturity: trailhead=production\n"
+    assert result.stdout.decode("utf-8") == "stage: use since 2026-11-01\n"
 
 
 # A skill document that pipes into `${CLAUDE_PLUGIN_ROOT}/scripts/<name>.py`
@@ -201,8 +206,8 @@ def test_every_bare_invoked_script_is_executable():
 
 def test_a_bare_invoked_script_actually_runs_as_documented():
     """The mode-bit check above is a proxy; this executes one for real."""
-    script = PLUGIN_ROOT / "scripts" / "maturity_bars.py"
-    result = subprocess.run([str(script)], input=b"", capture_output=True)
+    script = PLUGIN_ROOT / "scripts" / "spec_stage.py"
+    result = subprocess.run([str(script), "check"], input=_STAGED_SPEC, capture_output=True)
     assert result.returncode == 0, (
         f"{script} could not be executed directly: exit {result.returncode}, "
         f"stderr={result.stderr.decode('utf-8', 'replace')[:200]}"

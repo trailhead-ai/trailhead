@@ -60,7 +60,7 @@ REPORTS = [
 ]
 JUDGE_INPUTS = {
     "spec": SPEC, "title": "The spec", "body": BODY, "notes": [], "gate_lines": [],
-    "maturity": {"level": "production", "basis": "stamp", "block": "the block"},
+    "stage": {"current": "prove", "since": "2026-11-01"},
     "reports": REPORTS, "failed": ["premise"],
 }
 

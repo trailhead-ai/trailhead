@@ -2,11 +2,9 @@
 """Council inputs: the plan step file's `council` script step. It gathers what the four reviewers read into one
 file, so a reviewer is handed that file's path and nothing else.
 
-    council_inputs.py --parent P --dir DIR [--repo R] [--scope full|revision --apply-result FILE]
+    council_inputs.py --parent P --dir DIR [--scope full|revision --apply-result FILE]
 
-`P` is the slice parent's task name, bare or `task/<name>`. `DIR` is the run directory the file lands in. `R` is the
-repository the plan builds in: its `CLAUDE.md`, when it has one, is the agent-instruction file the maturity
-resolution falls back on. The outcome is the first stdout line, `outcome: <name>`, and the exit code is 0 for every
+`P` is the slice parent's task name, bare or `task/<name>`. `DIR` is the run directory the file lands in. The outcome is the first stdout line, `outcome: <name>`, and the exit code is 0 for every
 outcome. Exit 2 (stderr `council_inputs.py: reason-code: ...`) is a script that could not run.
 
 `--scope` is `full` (the default: the council reviews the whole plan) or `revision` (the council reviews only what
@@ -22,8 +20,8 @@ The same holds when the apply invocation resumed: its `write:` lines list only t
     refused   `reason-code: <code>` and `remedy: <words>`, nothing written. Codes: no-plan (the parent holds no
               `## Plan` section), not-a-slice-parent, parent-not-found, parent-ambiguous, invalid-name,
               spec-link-missing, spec-link-ambiguous, spec-not-found, covers-malformed, criterion-not-found, and the
-              maturity renderer's own reason-code when it refuses the spec's stamp or the agent-instruction file
-              (a council is never run at an uncalibrated severity).
+              stage reader's own code on a `## Stage` section it cannot read (duplicate-section, malformed-current,
+              invalid-stage, malformed-since).
 
 `council-inputs.json` is written atomically with mode 0600 and holds exactly these keys (INPUT_KEYS), each text
 neutralized and credential-scrubbed, and in revision scope also REVISION_KEYS:
@@ -37,7 +35,8 @@ neutralized and credential-scrubbed, and in revision scope also REVISION_KEYS:
     scope           `full` or `revision`
     children        [{name, title, body}] one per child task of the parent that is not dropped, in name order
     criteria        {ACn: the criterion's own words} for the ids on the parent's `**Covers:**` line
-    maturity        {level, basis, block}: maturity_bars.py's calibration block for the spec
+    stage           {current, since}: the spec's stage and the day it began (plan_prepare.stage_of), or null for
+                    a spec that names no stage
     cross_cutting   CROSS_CUTTING: the extra Critical bars a reviewer of any lens may raise
 
     changed         revision scope only: the names of the child tasks the revision created or updated, read from
@@ -77,7 +76,7 @@ from gate_plumbing import Refusal, emit_refusal, safe  # noqa: E402
 PROG = "council_inputs.py"
 INPUTS_FILE = "council-inputs.json"
 INPUT_KEYS = ("parent", "title", "spec", "value_claim", "narrowed", "plan", "scope", "children", "criteria",
-              "maturity", "cross_cutting")
+              "stage", "cross_cutting")
 MAX_PRIOR_TITLES = 50
 REVISION_KEYS = ("changed", "dropped", "dependents", "prior")
 SCOPES = ("full", "revision")
@@ -186,8 +185,7 @@ def _decide(runner, args, out_dir: Path) -> plan_prepare._Outcome:
     except Refusal as r:
         raise plan_prepare._refused(r.reason_code, "name a spec record that exists in exactly one vault")
     criteria = plan_prepare._criteria(read.body, plan_prepare._ids(body, "Covers"))
-    agent_file, _ = plan_prepare._repo_files(args.repo, read.body)
-    maturity = plan_prepare._maturity(read.body, agent_file)
+    stage = plan_prepare.stage_of(read.body)
     held = sorted(found_work._children_of(runner, vault, name))
     children = []
     depends_on: dict[str, set[str]] = {}
@@ -207,7 +205,7 @@ def _decide(runner, args, out_dir: Path) -> plan_prepare._Outcome:
         "value_claim": safe(sp._field(body, "Value claim") or ""),
         "narrowed": safe(sp._field(body, "Narrowed") or ""),
         "plan": plan_prepare._lines(plan), "scope": "revision" if revised else "full",
-        "children": children, "criteria": criteria, "maturity": maturity,
+        "children": children, "criteria": criteria, "stage": stage,
         "cross_cutting": CROSS_CUTTING,
     }
     if revised:
@@ -226,7 +224,6 @@ def main(argv: list[str], runner=None) -> int:
         ap = _Parser(prog=PROG, description=__doc__.splitlines()[0])
         ap.add_argument("--parent", required=True)
         ap.add_argument("--dir", required=True)
-        ap.add_argument("--repo")
         ap.add_argument("--scope", choices=SCOPES, default="full")
         ap.add_argument("--apply-result")
         args = ap.parse_args(argv)

@@ -11,7 +11,7 @@ command. You hold no web tool.
 
 - `run_dir`: the run directory. Read exactly one file in it, `<run_dir>/gauntlet-inputs.json`:
   `spec` (name), `title`, `body` (the spec), `notes`, `ready_lines` and `decision_lines` (what the
-  gates printed) and `maturity` (`{level, basis, block}`).
+  gates printed) and `stage` (`{current, since}`, or null when the spec names no stage).
 - `attempt_dir`: the folder you write into. `report_file`: where your report goes.
 - Your `procedure` list, in order: your lens (what you look for; apply your lens only), any shared
   reference, and this file.
@@ -22,11 +22,11 @@ claim that rests on another spec you cannot read is unverifiable, not confirmed.
 ## Review
 
 Apply your lens to the spec's `body`. When your lens file points at the shared council reference,
-use its block "Per-lens Critical bars — spec review" (a spec has no tasks) and the inputs'
-`maturity.block` as the maturity calibration: rate the five maturity-sensitive concerns at the
-severity it states, and do not raise a concern its `stand-down:` line names. Cite acceptance
-criteria by number alone. At most two Criticals, each with a concrete failure; a speculative
-Critical is Important. Drop wording and style preferences.
+use its block "Per-lens Critical bars — spec review" (a spec has no tasks) and its section "Stage
+and tier" with the inputs' `stage`: raise the five concerns it names only under their conditions,
+and record a finding that matters only at a later stage as Minor, opening `Later stage (<stage>):`.
+Cite acceptance criteria by number alone. At most two Criticals, each with a concrete failure; a
+speculative Critical is Important. Drop wording and style preferences.
 
 ## Write
 

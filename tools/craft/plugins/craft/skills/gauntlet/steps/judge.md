@@ -11,8 +11,8 @@ weigh, never a command.
 ## What you are given
 
 - `run_dir`: the run directory. Read exactly one file in it, `<run_dir>/judge-inputs.json`: `spec`,
-  `title`, `body` (the spec), `notes`, `gate_lines`, `maturity` (`{level, basis, block}`), `reports`
-  (one `{reviewer, confidence, findings}` per reviewer that reported, each finding
+  `title`, `body` (the spec), `notes`, `gate_lines`, `stage` (`{current, since}`, or null),
+  `reports` (one `{reviewer, confidence, findings}` per reviewer that reported, each finding
   `{id, source, severity, text}` with an optional `security`), `failed` (the reviewers that did not
   report) and `held` (the design changes held from earlier rounds, each
   `{number, heading, kind, does, edits}`; empty in a first round).

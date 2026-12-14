@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
 """Gauntlet prepare: the gauntlet step file's `prepare` step. It checks the spec may be reviewed, gathers the gate
-lines and the maturity block, and writes the one private file every reviewer reads in place of a record.
+lines and the spec's stage, and writes the one private file every reviewer reads in place of a record.
 
-    gauntlet_prepare.py --spec S --dir DIR [--repo R] [--vault V]
+    gauntlet_prepare.py --spec S --dir DIR [--vault V]
 
 `S` is a bare spec name or `spec/<name>`; it must match the safe-name shape, and an id of another kind (`adr/...`,
-`task/...`) is refused before any lore call. `DIR` is the run directory the inputs file lands in. `R` is the
-repository whose `CLAUDE.md`, when it has one, is the agent-instruction file the maturity resolution falls back on
-(default: the current directory).
+`task/...`) is refused before any lore call. `DIR` is the run directory the inputs file lands in.
 
 The outcome is the first stdout line, `outcome: <name>`, and the exit code is 0 for every outcome, a refusal
 included. Exit 2 (stderr `gauntlet_prepare.py: reason-code: ...`) is a script that could not run: bad usage or an
@@ -21,8 +19,8 @@ unexpected failure. Nothing is written to a record, and a refusal writes no inpu
               stdin-too-large), else integrity-violation (exit 1: an implementation-identifier span or a missing or
               unsanctioned verification trailer) or no-acceptance-criteria (no heading at all); the decisions
               check's own code on its exit 2 (decisions-cutoff-unset, missing-created-at, unparseable-created-at,
-              duplicate-decisions-heading, ...); the maturity renderer's own code (a refused stamp, or an
-              agent-instruction file it cannot read). A spec with no `**ACn.**` identifiers is the one criterion
+              duplicate-decisions-heading, ...); the stage reader's own code on a `## Stage` section it cannot
+              read (duplicate-section, malformed-current, invalid-stage, malformed-since). A spec with no `**ACn.**` identifiers is the one criterion
               gate exit 2 that proceeds, with a note that the criterion-content bars were not applied.
 
 The ready gate runs once as advisory output: its `ready-refusal:` lines are kept as input and never stop the run; an
@@ -40,7 +38,8 @@ neutralized and credential-scrubbed:
     ready_lines     the ready gate's `ready-refusal:` lines
     decision_lines  the decisions check's output lines (`decisions-check: ok`, `decision-finding: ...` or the
                     `decisions-check: skipped ...` line)
-    maturity        {level, basis, block}: maturity_bars.py's calibration block for the spec
+    stage           {current, since}: the stage the spec's `## Stage` section names and the day it began
+                    (spec_stage.as_input), or null for a spec with no such section
 """
 
 from __future__ import annotations
@@ -60,14 +59,13 @@ if str(_SCRIPT_DIR) not in sys.path:
 import criterion_gate  # noqa: E402
 import decisions_gate  # noqa: E402
 import followup_gather as gather  # noqa: E402
-import maturity_bars  # noqa: E402
-import plan_prepare  # noqa: E402
 import spec_parts as sp  # noqa: E402
+import spec_stage  # noqa: E402
 from gate_plumbing import Refusal, clip, emit_refusal, safe  # noqa: E402
 
 PROG = "gauntlet_prepare.py"
 INPUTS_FILE = "gauntlet-inputs.json"
-INPUT_KEYS = ("spec", "title", "revision", "body", "notes", "ready_lines", "decision_lines", "maturity")
+INPUT_KEYS = ("spec", "title", "revision", "body", "notes", "ready_lines", "decision_lines", "stage")
 OTHER_KINDS = ("adr", "task", "lesson", "area")
 DETAIL_MAX = 400
 LEGACY_NOTE = "this spec declares no criterion identifiers, so the criterion-content bars were not applied"
@@ -164,14 +162,11 @@ def _decisions(read: sp.SpecRead) -> list[str]:
     return [safe(line) for line in out.getvalue().splitlines() if line.strip()]
 
 
-def _maturity(read: sp.SpecRead, repo: str) -> dict:
-    agent_file, _ = plan_prepare._repo_files(repo, read.body)
+def _stage(read: sp.SpecRead) -> dict | None:
     try:
-        level, basis, entries = maturity_bars.resolve_level(read.body, agent_file)
-    except maturity_bars.RenderError as err:
-        raise _refused(err.reason_code, "repair the spec's Maturity section or the repository's CLAUDE.md")
-    waived, notices = maturity_bars.find_waivers(read.body)
-    return {"level": level, "basis": basis, "block": maturity_bars.render(level, basis, entries, waived, notices)}
+        return spec_stage.as_input(read.body)
+    except spec_stage.StageError as err:
+        raise _refused(err.reason_code, "repair the spec's Stage section")
 
 
 def prepare(runner, args, out_dir: Path) -> Outcome:
@@ -200,7 +195,7 @@ def _decide(runner, args, out_dir: Path) -> Outcome:
     _criterion_gate(runner, read.body, notes)
     ready_lines = _ready_gate(runner, read.body, notes)
     decision_lines = _decisions(read)
-    maturity = _maturity(read, args.repo)
+    stage = _stage(read)
     doc = {
         "spec": read.name,
         "title": gather.sanitize_title(str(read.sidecar.get("title", read.name))),
@@ -209,7 +204,7 @@ def _decide(runner, args, out_dir: Path) -> Outcome:
         "notes": notes,
         "ready_lines": ready_lines,
         "decision_lines": decision_lines,
-        "maturity": maturity,
+        "stage": stage,
     }
     path = out_dir / INPUTS_FILE
     sp.write_json_atomically(str(path), doc)
@@ -220,11 +215,8 @@ def _parse(argv: list[str]):
     ap = _Parser(prog=PROG, description=__doc__.splitlines()[0])
     ap.add_argument("--spec", required=True)
     ap.add_argument("--dir", required=True)
-    ap.add_argument("--repo", default=".")
     ap.add_argument("--vault")
     args = ap.parse_args(argv)
-    if not Path(args.repo).is_dir():
-        raise Refusal("--repo must be an existing directory", "invalid-arguments", 2)
     return args
 
 

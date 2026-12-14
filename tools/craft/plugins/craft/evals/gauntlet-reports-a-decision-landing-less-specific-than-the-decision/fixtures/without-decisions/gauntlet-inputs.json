@@ -5,9 +5,5 @@
   "notes": [],
   "ready_lines": [],
   "decision_lines": [],
-  "maturity": {
-    "level": "production",
-    "basis": "stamp",
-    "block": "Rate backwards compatibility, failure visibility and blast radius as Critical."
-  }
+  "stage": null
 }

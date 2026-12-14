@@ -1,7 +1,7 @@
 ---
 name: council-synthesizer
 description: |
-  Council synthesizer, started by the plan run after the four reviewers. Reads the synthesis inputs file its dispatch names (the four reviewers' findings and the maturity calibration) and the procedure files its step declares, and writes the combined review (council.json) and a short report into its attempt folder. It cannot start another agent, run lore, use the web or run a shell. Runs on Sonnet.
+  Council synthesizer, started by the plan run after the four reviewers. Reads the synthesis inputs file its dispatch names (the four reviewers' findings and the spec's stage) and the procedure files its step declares, and writes the combined review (council.json) and a short report into its attempt folder. It cannot start another agent, run lore, use the web or run a shell. Runs on Sonnet.
 
   Inputs: the run directory, the attempt folder and the report path.
 

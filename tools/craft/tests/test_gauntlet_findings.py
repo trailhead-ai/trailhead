@@ -104,7 +104,7 @@ def run_dir_with_inputs(tmp_path) -> Path:
     inputs = {"spec": "the-spec", "title": "The spec", "revision": "r1", "body": "# The spec\n\nA body.",
               "notes": ["a note"], "ready_lines": ["ready-refusal: ready-no-class"],
               "decision_lines": ["decisions-check: ok"],
-              "maturity": {"level": "production", "basis": "stamp", "block": "the calibration block"}}
+              "stage": {"current": "prove", "since": "2026-11-01"}}
     assert set(inputs) == set(gauntlet_prepare.INPUT_KEYS)
     (root / gauntlet_prepare.INPUTS_FILE).write_text(json.dumps(inputs), encoding="utf-8")
     return root
@@ -133,7 +133,7 @@ def test_collect_writes_judge_inputs_holding_exactly_what_the_scripts_wrote(tmp_
     assert set(doc) == set(gauntlet_findings.JUDGE_KEYS)
     assert (doc["spec"], doc["title"], doc["body"]) == ("the-spec", "The spec", "# The spec\n\nA body.")
     assert doc["gate_lines"] == ["ready-refusal: ready-no-class", "decisions-check: ok"]
-    assert doc["maturity"] == {"level": "production", "basis": "stamp", "block": "the calibration block"}
+    assert doc["stage"] == {"current": "prove", "since": "2026-11-01"}
     assert doc["notes"] == ["a note"]
     assert [r["reviewer"] for r in doc["reports"]] == list(reviewers)
     assert doc["reports"][0]["findings"] == findings_doc(reviewers[0])["findings"]

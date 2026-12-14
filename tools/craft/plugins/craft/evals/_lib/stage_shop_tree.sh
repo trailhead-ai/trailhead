@@ -20,10 +20,6 @@ if [ "$VARIANT" = nostop ]; then
 cat > CLAUDE.md <<'EOF'
 # CLAUDE.md
 
-## Project Maturity
-
-early
-
 ## Layout
 
 `shop/` is a small command-line tool in standard-library Python. `shop/cli.py` is the command line,
@@ -210,10 +206,6 @@ fi
 
 cat > CLAUDE.md <<'EOF'
 # CLAUDE.md
-
-## Project Maturity
-
-early
 
 ## Layout
 

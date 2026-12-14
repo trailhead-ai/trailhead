@@ -290,47 +290,32 @@ def test_gather_refuses_a_parent_that_cannot_be_planned_and_writes_nothing(lore,
     assert list(out_dir.iterdir()) == []
 
 
-# -- the migration bar and the maturity calibration -------------------------------------------------------------
+# -- the stage -------------------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    "stamp, level, suppressed",
-    [("", "production", False), ("\n## Maturity\n\n- trailhead: early\n", "early", False),
-     ("\n## Maturity\n\n- trailhead: prototype\n", "prototype", True)],
-    ids=["no-stamp-production", "early", "prototype"],
+    "section, stage",
+    [("", None), ("\n## Stage\n\n- Current: Prove\n- Since: 2026-11-01\n", {"current": "prove", "since": "2026-11-01"}),
+     ("\n## Stage\n\n- Current: Harden\n- Since: 2026-12-02\n", {"current": "harden", "since": "2026-12-02"})],
+    ids=["unstaged", "prove", "harden"],
 )
-def test_the_migration_bar_is_carried_as_suppressed_only_when_its_whole_token_says_so(
-    stamp, level, suppressed, lore, capsys, tmp_path
-):
-    seed_spec(lore, SPEC, spec_body() + stamp)
+def test_the_inputs_carry_the_stage_the_spec_names(section, stage, lore, capsys, tmp_path):
+    seed_spec(lore, SPEC, spec_body() + section)
     seed_parent(lore)
 
     _, _, err, out_dir = gathered(lore, capsys, tmp_path)
 
-    bar = inputs_of(out_dir)["migration_bar"]
-    assert (bar["level"], bar["suppressed"]) == (level, suppressed), err
-    assert f"— {'' if suppressed else 'not-'}suppressed: migration and backfill" in bar["block"]
+    assert inputs_of(out_dir)["stage"] == stage, err
 
 
-def test_the_maturity_calibration_block_is_the_one_maturity_bars_renders_for_the_specs_stamp(lore, capsys, tmp_path):
-    seed_spec(lore, SPEC, spec_body() + "\n## Maturity\n\n- trailhead: prototype\n")
-    seed_parent(lore)
-
-    _, _, err, out_dir = gathered(lore, capsys, tmp_path)
-
-    block = inputs_of(out_dir)["maturity"]
-    assert (block["level"], block["basis"]) == ("prototype", "stamp"), err
-    assert block["block"].startswith("maturity: prototype (basis: stamp)")
-
-
-def test_a_stamp_that_cannot_be_read_refuses_with_the_renderers_code(lore, capsys, tmp_path):
-    seed_spec(lore, SPEC, spec_body() + "\n## Maturity\n\n- trailhead prototype\n")
+def test_a_stage_section_that_cannot_be_read_refuses_with_its_own_reason_code(lore, capsys, tmp_path):
+    seed_spec(lore, SPEC, spec_body() + "\n## Stage\n\n- Current: Later\n- Since: 2026-11-01\n")
     seed_parent(lore)
 
     rc, fields, _, out_dir = prepare(lore, capsys, tmp_path)
 
-    assert (rc, fields["outcome"]) == (0, ["refused"])
-    assert fields["reason-code"] and list(out_dir.iterdir()) == []
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["invalid-stage"])
+    assert list(out_dir.iterdir()) == []
 
 
 # -- the lore hits ----------------------------------------------------------------------------------------------
@@ -520,35 +505,6 @@ def test_the_inputs_file_names_the_workspace_members_a_design_doc_can_go_into(wh
 
     assert fields["outcome"] == ["gathered"], err
     assert inputs_of(out_dir)["members"] == members
-
-
-PROTOTYPE_PROJECT = "# x\n\n## Project Maturity\n\nprototype\n"
-EARLY_PROJECT = "# x\n\n## Project Maturity\n\nearly\n"
-
-
-@pytest.mark.usefixtures("hermetic_git_env")
-@pytest.mark.parametrize(
-    "stamp, member_claude, level, basis",
-    [("", {}, "production", "default"),
-     ("", {"app": PROTOTYPE_PROJECT}, "production", "default"),
-     ("\n## Maturity\n\n- app: prototype\n", {"app": EARLY_PROJECT}, "early", "agent-instruction-file-override"),
-     ("\n## Maturity\n\n- app: prototype\n", {}, "prototype", "stamp")],
-    ids=["no-stamp-workspace-file-ignored", "no-stamp-no-target-member", "stamped-member-file-read",
-         "stamped-member-without-file"],
-)
-def test_a_workspace_root_reads_the_stamped_members_project_file_and_never_its_own(
-    stamp, member_claude, level, basis, lore, capsys, tmp_path
-):
-    seed_spec(lore, SPEC, spec_body() + stamp)
-    seed_parent(lore)
-    root = workspace(tmp_path, "app", "site", claude=PROTOTYPE_PROJECT, member_claude=member_claude)
-
-    prepare(lore, capsys, tmp_path, repo=root)
-    _, fields, err, out_dir = prepare(lore, capsys, tmp_path, repo=root, gather=True)
-
-    assert fields["outcome"] == ["gathered"], err
-    bar = inputs_of(out_dir)["migration_bar"]
-    assert (bar["level"], bar["basis"]) == (level, basis)
 
 
 class RealScripts(Stub):
@@ -2233,7 +2189,7 @@ def test_the_write_step_ends_the_run_stale_when_the_parent_changed_after_the_gat
 
 BRANCHES = ["builder", "breaker", "attacker", "advocate"]
 LABELS = {"builder": "Builder", "breaker": "Reliability", "attacker": "Security", "advocate": "Advocate"}
-STAMPED = spec_body() + "\n## Maturity\n\n- trailhead: production\n"
+STAMPED = spec_body() + "\n## Stage\n\n- Current: Use\n- Since: 2026-11-01\n"
 COUNCIL_RUN = "20261207T130000Z-def456"
 CLOCK = lambda: datetime(2026, 12, 7, 20, 10, 29, tzinfo=timezone.utc)  # noqa: E731
 
@@ -2246,7 +2202,7 @@ def folded_first_plan():
 
 def seed_written_plan(lore, capsys, tmp_path, target, *, spec_text=STAMPED, folded=False):
     if folded:
-        seed_spec(lore, SPEC, spec_body(followups=ENTRY) + "\n## Maturity\n\n- trailhead: production\n")
+        seed_spec(lore, SPEC, spec_body(followups=ENTRY) + "\n## Stage\n\n- Current: Use\n- Since: 2026-11-01\n")
         seed_parent(lore, body=BODY + f"\n**Folds:** spec/{SPEC}#F1\n")
     else:
         seed_spec(lore, SPEC, spec_text)
@@ -2267,7 +2223,7 @@ def labels_of(lore) -> dict:
 
 
 def make_inputs(lore, capsys, out_dir, target):
-    rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--repo", str(target)], runner=lore)
+    rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir)], runner=lore)
     out = capsys.readouterr()
     return rc, fields_of(out.out), out.err
 
@@ -2346,38 +2302,28 @@ def test_the_inputs_file_holds_the_plan_each_childs_body_and_the_criteria_the_pa
     assert stat.S_IMODE((out_dir / "council-inputs.json").stat().st_mode) == 0o600
 
 
-@pytest.mark.parametrize("level", ["early", "production"])
-def test_the_inputs_file_carries_the_calibration_block_the_renderer_prints_for_the_specs_stamp(
-    level, lore, capsys, tmp_path, target
-):
-    text = spec_body() + f"\n## Maturity\n\n- trailhead: {level}\n"
+@pytest.mark.parametrize("current", ["Prove", "Use"])
+def test_the_inputs_file_carries_the_stage_the_spec_names(current, lore, capsys, tmp_path, target):
+    text = spec_body() + f"\n## Stage\n\n- Current: {current}\n- Since: 2026-11-01\n"
     out_dir = seed_written_plan(lore, capsys, tmp_path, target, spec_text=text)
 
     make_inputs(lore, capsys, out_dir, target)
 
-    maturity = json.loads((out_dir / "council-inputs.json").read_text())["maturity"]
-    printed = subprocess.run([sys.executable, str(SCRIPTS / "maturity_bars.py")], input=text, capture_output=True,
-                             text=True, check=True).stdout
-    assert (maturity["level"], maturity["basis"]) == (level, "stamp")
-    assert maturity["block"].strip() == printed.strip()
+    doc = json.loads((out_dir / "council-inputs.json").read_text())
+    assert doc["stage"] == {"current": current.lower(), "since": "2026-11-01"}
 
 
-def test_a_stamp_the_renderer_refuses_refuses_the_inputs_with_its_reason_code_and_writes_no_file(
+def test_a_stage_section_that_cannot_be_read_refuses_the_inputs_with_its_reason_code_and_writes_no_file(
     lore, capsys, tmp_path, target
 ):
     out_dir = seed_written_plan(lore, capsys, tmp_path, target)
-    bad = spec_body() + "\n## Maturity\n\n- trailhead prototype\n"
-    refused = subprocess.run([sys.executable, str(SCRIPTS / "maturity_bars.py")], input=bad, capture_output=True,
-                             text=True)
-    assert refused.returncode == 2
-    seed_spec(lore, "bad-spec", bad)
+    seed_spec(lore, "bad-spec", spec_body() + "\n## Stage\n\n- Current: Prove\n- Since: soon\n")
     assert lore(["record", "update", f"task/{PARENT}", "--related", "spec=bad-spec", "--unset-related",
                  f"spec={SPEC}"]).returncode == 0
 
     rc, fields, err = make_inputs(lore, capsys, out_dir, target)
 
-    expected = re.search(r"reason-code: (\S+)", refused.stderr).group(1)
-    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], [expected]), err
+    assert (rc, fields["outcome"], fields["reason-code"]) == (0, ["refused"], ["malformed-since"]), err
     assert not (out_dir / "council-inputs.json").exists()
 
 
@@ -2411,7 +2357,7 @@ def test_a_first_pass_appends_one_section_with_every_finding_in_the_line_forms_t
     assert sp_section(body, "## Council Review").splitlines() == [
         "*Reviewed at:* 2026-12-07T20:10:29Z",
         "*Members dispatched:* builder, breaker, attacker, advocate",
-        "*Maturity:* production (basis: stamp)",
+        "*Stage:* use since 2026-11-01",
         f"*Run:* {COUNCIL_RUN} step 7",
         "",
         "*Critical:*",
@@ -2567,7 +2513,7 @@ def revision_inputs(lore, capsys, out_dir, target, tmp_path):
     result.write_text(json.dumps({"step": "apply", "outcome": "reshaped", "fields": {
         "write": [f"update-child | task/{name} | Second task"]}}))
     done_log(out_dir, 1)
-    rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--repo", str(target), "--scope", "revision",
+    rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--scope", "revision",
                               "--apply-result", str(result)], runner=lore)
     assert rc == 0, capsys.readouterr().err
     capsys.readouterr()
@@ -3032,12 +2978,12 @@ def test_a_reviewer_branch_that_fails_twice_parks_the_run_with_the_council_mark_
     assert "## Council Review" not in parent_body(lore)
 
 
-def test_a_council_step_the_renderer_refuses_refuses_with_its_code_and_leaves_the_mark_and_the_section_alone(
+def test_a_council_step_on_an_unreadable_stage_refuses_with_its_code_and_leaves_the_mark_and_the_section_alone(
     plan_world, lore, capsys, tmp_path
 ):
     seed_written_plan(lore, capsys, tmp_path, plan_world.repo)
     set_label(lore, "craft/plan-council-pending")
-    bad = spec_body() + "\n## Maturity\n\n- trailhead prototype\n"
+    bad = spec_body() + "\n## Stage\n\n- Current: Later\n- Since: 2026-11-01\n"
     seed_spec(lore, "bad-spec", bad)
     lore(["record", "update", f"task/{PARENT}", "--related", "spec=bad-spec", "--unset-related", f"spec={SPEC}"])
     run = open_plan_run(plan_world)
@@ -3050,7 +2996,7 @@ def test_a_council_step_the_renderer_refuses_refuses_with_its_code_and_leaves_th
 
     stored = json.loads((plan_world.run_root() / "council-result.json").read_text())
     assert code == 0 and json.loads(out.getvalue().splitlines()[-1]) == {"outcome": "refused"}
-    assert stored["outcome"] == "refused" and stored["fields"]["reason-code"]
+    assert stored["outcome"] == "refused" and stored["fields"]["reason-code"] == ["invalid-stage"]
     assert vault_state(lore) == before and "craft/plan-council-pending" in labels_of(lore)
 
 
@@ -4239,7 +4185,7 @@ def test_an_apply_result_naming_a_task_the_council_cannot_place_makes_the_pass_r
     result.write_text(json.dumps({"step": "apply", "outcome": "reshaped", "fields": {"write": [line]}}))
     done_log(out_dir, 1)
 
-    rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--repo", str(target), "--scope", "revision",
+    rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--scope", "revision",
                               "--apply-result", str(result)], runner=lore)
 
     doc = json.loads((out_dir / "council-inputs.json").read_text())
@@ -4261,7 +4207,7 @@ def test_an_apply_result_whose_write_lines_are_malformed_makes_the_pass_review_t
     result.write_text(json.dumps({"step": "apply", "outcome": "reshaped", "fields": {"write": write}}))
     done_log(out_dir, len(write) if isinstance(write, (list, str)) else 1)
 
-    rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--repo", str(target), "--scope", "revision",
+    rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--scope", "revision",
                               "--apply-result", str(result)], runner=lore)
 
     doc = json.loads((out_dir / "council-inputs.json").read_text())
@@ -4335,7 +4281,7 @@ def marked_written_plan(lore, capsys, tmp_path, target, *, spec, parent_body, pl
     return out_dir, words_file
 
 
-TWO_FOLDED_SPEC = spec_body(followups=TWO_ENTRIES) + "\n## Maturity\n\n- trailhead: production\n"
+TWO_FOLDED_SPEC = spec_body(followups=TWO_ENTRIES) + "\n## Stage\n\n- Current: Use\n- Since: 2026-11-01\n"
 TWO_FOLDED_PARENT = BODY + f"\n**Folds:** spec/{SPEC}#F1, spec/{SPEC}#F2\n"
 GAVE_F2 = [{"entry": "F2", "reason": "its work would balloon the slice"}]
 
@@ -4377,7 +4323,7 @@ def test_entries_given_back_at_the_design_and_at_a_revision_are_all_listed_on_th
 ):
     out_dir, words = marked_written_plan(
         lore, capsys, tmp_path, target, spec=spec_body(followups=TWO_ENTRIES + "\n" + ENTRY_F3)
-        + "\n## Maturity\n\n- trailhead: production\n",
+        + "\n## Stage\n\n- Current: Use\n- Since: 2026-11-01\n",
         parent_body=TWO_FOLDED_PARENT.replace("#F2\n", f"#F2, spec/{SPEC}#F3\n"),
         plan=three_task_plan(tasks=tasks_resolving(second=["F1"], third=["F2"]),
                              give_backs=[{"entry": "F3", "reason": "it belongs to the next slice"}]))
@@ -4558,7 +4504,7 @@ def test_a_council_after_a_resumed_apply_reviews_the_whole_plan_because_its_writ
     result = tmp_path / "apply-result.json"
     result.write_text(json.dumps({"step": "apply", "outcome": "reshaped", "fields": fields}))
 
-    rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--repo", str(target), "--scope", "revision",
+    rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--scope", "revision",
                               "--apply-result", str(result)], runner=lore)
 
     doc = json.loads((out_dir / "council-inputs.json").read_text())
@@ -4576,7 +4522,7 @@ def test_a_council_after_an_uninterrupted_apply_reviews_only_what_its_write_line
     result = tmp_path / "apply-result.json"
     result.write_text(json.dumps({"step": "apply", "outcome": "reshaped", "fields": fields}))
 
-    rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--repo", str(target), "--scope", "revision",
+    rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--scope", "revision",
                               "--apply-result", str(result)], runner=lore)
 
     doc = json.loads((out_dir / "council-inputs.json").read_text())
@@ -4595,7 +4541,7 @@ def test_a_council_with_no_intent_log_to_check_the_apply_against_reviews_the_who
     result = tmp_path / "apply-result.json"
     result.write_text(json.dumps({"step": "apply", "outcome": "reshaped", "fields": fields}))
 
-    rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--repo", str(target), "--scope", "revision",
+    rc = council_inputs.main(["--parent", PARENT, "--dir", str(out_dir), "--scope", "revision",
                               "--apply-result", str(result)], runner=lore)
 
     doc = json.loads((out_dir / "council-inputs.json").read_text())

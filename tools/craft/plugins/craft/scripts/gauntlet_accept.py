@@ -31,7 +31,7 @@ gone, or the spec was changed by someone else after this step began a write) wri
 fine stop. A write lore rejects fails the step (`StepFailed`, exit 2) with nothing retried here. `accepted` carries
 `report`, the lines the run's end message shows.
 
-The summary lines, one bullet each: the reviewers that reported and the maturity, the design changes settled, the fine
+The summary lines, one bullet each: the reviewers that reported and the spec's stage, the design changes settled, the fine
 pass, the approvals given, and one line for each design change the operator accepted as a risk or disputed, quoting
 their own reason when they gave one (never a reason they did not give). Every text is one line, credential-redacted,
 with no control character.
@@ -281,10 +281,10 @@ class _Accept:
                    if (settlements.get(c["number"]) or {}).get("settlement") in gw.ACCEPTED]
         reported = [r["reviewer"] for r in self.judge["reports"]]
         failed = self.judge.get("failed", [])
-        maturity = self.judge.get("maturity", {})
+        stage = self.judge.get("stage")
+        stage_text = f"{_clean(stage['current'])} since {_clean(stage['since'])}" if stage else "not stated"
         out = [f"- Spec review (gauntlet, {self.today}): reviewers that reported: {', '.join(reported) or 'none'}; "
-               f"did not report: {', '.join(failed) or 'none'}. Maturity: {_clean(maturity.get('level', 'unknown'))} "
-               f"(basis: {_clean(maturity.get('basis', 'unknown'))}).",
+               f"did not report: {', '.join(failed) or 'none'}. Stage: {stage_text}.",
                f"- Design changes settled: {'; '.join(settled) if settled else 'none'}.",
                f"- Fine pass: {_clean(gauntlet_fine._count_line(self.fine['gist'], self.fine['edits']), 600)}",
                f"- Approvals given: {', '.join(approvals) if approvals else 'none'}."]

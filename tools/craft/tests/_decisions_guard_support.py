@@ -50,14 +50,10 @@ TABLE: dict[str, Entry] = {
     "covers_gate.py": _stdin(),
     "candidate_set.py": _stdin(),
     "ledger_gate.py": _stdin(),
-    "maturity_stamp.py": _stdin(),
     "spec_stage.py": _stdin(),
-    "maturity_bars.py": _stdin(),
-    "migration_bar.py": _stdin(),
     "observation_gate.py": _stdin(),
     "followups_gate.py": _stdin(),
     "waiting_gate.py": _stdin(),
-    "edge_confirmations.py": _stdin(),
     "run_block.py": _stdin(),
     # Driven here: an importable parser or section locator, called in the test process.
     "waiting.py": _in_process(),
@@ -120,10 +116,9 @@ TABLE: dict[str, Entry] = {
         "shared refusal and scrub helpers with no CLI; "
         "its stdin read runs through the followups_gate and waiting_gate rows"
     ),
+    "heading_sections.py": _not("finds headed sections in the text test_value hands it; no CLI and no spec body"),
     "install-hooks.sh": _not("shell script that installs a pre-commit hook in a repository"),
     "leak_gate.py": _not("scans a file tree against a denylist file"),
-    "maturity_declare.py": _not("appends a maturity section to a repository's agent-instruction file"),
-    "maturity_resolve.py": _not("reads an agent-instruction file on stdin for the project maturity, not a spec"),
     "mutation_check.py": _not("applies mutations to one source file and runs its tests"),
     "parent_coverage.py": _not(
         "reads a slice parent task's coverage lines through observation_gate's parsers, which that row drives"

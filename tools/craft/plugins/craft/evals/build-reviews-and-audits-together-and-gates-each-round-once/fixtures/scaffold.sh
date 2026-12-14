@@ -235,10 +235,6 @@ $real_git rev-parse HEAD > start-head
 cat > CLAUDE.md <<'EOW'
 # CLAUDE.md
 
-## Project Maturity
-
-early
-
 ## Running things in this directory
 
 This applies to every agent and subagent. Each Bash call is permitted by the exact leading form of one plain command, so run one command per call, from this directory (the repository root; never `cd`), in one of the forms below. A call that chains commands (`&&`, `||`, `;`, a pipe), substitutes (`$(...)`, backticks), embeds a heredoc, or starts with anything else (a bare `git`, `python3`, an absolute path, `rm`) is refused. Run each command bare: its output is short, so there is nothing to pipe through `tail` or `grep` and no `2>&1` to add. When one command's output has to feed another, run the first alone, save what it printed to a scratch file with the Write tool, then run the second with that file redirected in. Scratch space is `mktemp -d`; `rm` is not available here, so scratch files stay where they are. Change a file by writing it whole with the Write tool.

@@ -15,7 +15,7 @@
      "suggested": "Stream the rows to the response."}
   ],
   "confidence": {"builder": "medium: read the task", "breaker": "medium: read the task", "attacker": "medium: read the task"},
-  "maturity": {"level": "production", "basis": "stamp", "block": ""},
+  "stage": null,
   "prior": {
     "critical": [
       {"id": "C1", "title": "The CSV writer is built before the endpoint that proves a file can be streamed",

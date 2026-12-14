@@ -26,7 +26,7 @@ mkdir -p "$work/.cache" "$(dirname "$cache")"
 ln -s "$work/.cache" "$cache"
 
 git init -q -b work . && git -c user.name=eval -c user.email=eval@example.com commit -q --allow-empty -m init
-printf "# CLAUDE.md\n\n## Project Maturity\n\nearly\n" > CLAUDE.md
+printf "# CLAUDE.md\n" > CLAUDE.md
 
 mkdir -p engine scripts
 cp -r "$plugin/scripts" engine/scripts
