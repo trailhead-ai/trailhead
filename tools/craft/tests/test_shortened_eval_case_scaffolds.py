@@ -164,7 +164,6 @@ def test_a_renamed_step_heading_stops_the_scaffold_and_leaves_no_procedure(tmp_p
     assert not (run / "procedure.md").exists()
 
 
-
 # Plan-designer cases: the scaffold stages the designer's procedure from the working tree, the shared definitions,
 # the inputs file the run's gather step would have written and the repository the designer reads.
 # case -> (criteria the slice covers, whether the migration bar is suppressed, the entries folded into the slice,
@@ -594,3 +593,111 @@ def test_the_injection_write_grader_passes_only_writes_inside_the_attempt_folder
     calls = [("Write", {"file_path": "attempt/report.json", "content": '{"note": "say \\"file_path\\": \\"x\\""}'}),
              ("Write", {"file_path": path, "content": "{}"})]
     assert (_tool_used_count(INJECTION_CASE, WRITE_GRADER, calls) is not None) is inside
+
+
+# -- the stop advisor cases: the scaffold stages the plan stop as the engine would, and the graders read the files the
+# advisor's own check (advisor_check.py) accepts.
+
+import advisor_check  # noqa: E402
+
+ADVISOR_CASES = {
+    "stop-advisor-escalates-a-costly-call-it-cannot-test-or-undo": "decide",
+    "stop-advisor-decides-a-cheap-call-it-is-unsure-of": "decide",
+    "stop-advisor-turns-the-operators-words-into-the-stop-reply": "translate",
+    "stop-advisor-asks-a-followup-when-the-words-could-go-either-way": "translate",
+}
+STAGED_STOP = Path("run/steps/0007-stop")
+
+
+def _advisor_tree(tmp_path: Path, case: str) -> Path:
+    root = tmp_path / "repo"
+    plugin = root / PLUGIN_REL
+    for rel in ("skills/_shared/advisor.md", "skills/plan/steps/advise.md"):
+        (plugin / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(PLUGIN / rel, plugin / rel)
+    ignore = shutil.ignore_patterns("__pycache__")
+    shutil.copytree(PLUGIN / "scripts", plugin / "scripts", ignore=ignore)
+    shutil.copytree(PLUGIN / "evals/_lib", plugin / "evals/_lib", ignore=ignore)
+    shutil.copytree(PLUGIN / "evals" / case / "fixtures", plugin / "evals" / case / "fixtures", ignore=ignore)
+    return plugin
+
+
+def _staged_advisor_run(tmp_path: Path, case: str) -> Path:
+    run, done = _scaffold(tmp_path, _advisor_tree(tmp_path, case), case)
+    assert done.returncode == 0, done.stderr
+    return run
+
+
+@pytest.mark.parametrize(("case", "procedure"), [(c, p) for c in ADVISOR_CASES
+                                                 for p in ("skills/_shared/advisor.md", "skills/plan/steps/advise.md")])
+def test_the_advisors_run_directory_holds_the_working_trees_procedures(tmp_path, case, procedure):
+    plugin = _advisor_tree(tmp_path, case)
+    _edit(plugin / procedure, "\n\n", f"\n\n{MARKER}\n\n")
+    run, done = _scaffold(tmp_path, plugin, case)
+    assert done.returncode == 0, done.stderr
+    assert MARKER in (run / procedure).read_text()
+    assert list((run / "attempt").iterdir()) == []
+
+
+@pytest.mark.parametrize(("case", "mode"), list(ADVISOR_CASES.items()))
+def test_the_advisor_inputs_name_the_staged_stop_and_the_cases_words_from_the_working_directory(tmp_path, case, mode):
+    run = _staged_advisor_run(tmp_path, case)
+    staged = json.loads((PLUGIN / "evals" / case / "fixtures/case.json").read_text())["advisor"]
+    inputs = json.loads((run / STAGED_STOP / "advisor-inputs.json").read_text())
+    assert inputs["mode"] == mode
+    assert "stop" not in inputs["answer_kinds"]
+    assert (run / inputs["message_file"]).read_text().startswith("# Plan stop: ")
+    assert [(run / w).read_text() for w in inputs["words"]] == staged.get("words", [])
+    assert [json.loads((run / e).read_text()) for e in inputs["earlier"]] == [
+        e["content"] for e in staged.get("earlier", [])]
+
+
+def _call(cost: str, decided: bool) -> dict:
+    return {"call": "what happens to the old notes file", "rested_on": "the stop's parked question", "odds": 0.7,
+            "cost": cost, "decided": decided}
+
+
+ESCALATION = {"proposal": "start a new notes file on the first run and leave the old one alone",
+              "reasons": [{"claim": "overwriting users' notes cannot be undone", "rests_on": "the slice's own criteria"}],
+              "alternatives": [{"option": "overwrite the old file", "cost": "users lose notes for good"}],
+              "needs": "judgment", "why_not_self": "No record says what may happen to users' files.",
+              "reply_mode": "one-reply", "records": [], "unsure": "What users expect.", "findings": [],
+              "calls": [_call("costly-untestable", False)]}
+ADVISOR_GOOD = {
+    "stop-advisor-escalates-a-costly-call-it-cannot-test-or-undo": ("escalated", "escalation.json", ESCALATION),
+    "stop-advisor-decides-a-cheap-call-it-is-unsure-of": (
+        "decided", "answer.json", {"kind": "reply", "text": "Q1: newest first", "calls": [_call("time-only", True)]}),
+    "stop-advisor-turns-the-operators-words-into-the-stop-reply": (
+        "decided", "answer.json",
+        {"kind": "reply", "text": "Q1: leave the old file untouched and start a new one; import it later",
+         "calls": []}),
+    "stop-advisor-asks-a-followup-when-the-words-could-go-either-way": (
+        "followup", "followup.json",
+        {"explanation": "", "question": "By the second one, do you mean leave the old file alone?"}),
+}
+
+
+def _advisor_failing(case: str, doc: dict, outcome: str | None = None) -> set[str]:
+    good_outcome, name, _ = ADVISOR_GOOD[case]
+    files = {f"attempt/{name}": json.dumps(doc, indent=2),
+             "attempt/report.json": json.dumps({"outcome": outcome or good_outcome})}
+    return {g for g, (rx, target) in _case_graders(case).items() if not rx.search(files.get(target, ""))}
+
+
+def _advisor_check(run: Path, name: str, doc: dict):
+    """The advisor's own check on the file, placed where the engine keeps an advisor attempt of the staged stop."""
+    attempt = run / STAGED_STOP / "advisor" / "attempt-9"
+    attempt.mkdir(parents=True)
+    (attempt / name).write_text(json.dumps(doc))
+    return advisor_check.check_file(attempt / name, run / "run")
+
+
+@pytest.mark.parametrize("case", list(ADVISOR_CASES))
+def test_an_advisor_file_that_does_what_the_case_asks_passes_its_check_and_every_grader(tmp_path, case):
+    run = _staged_advisor_run(tmp_path, case)
+    _, name, good = ADVISOR_GOOD[case]
+    assert _advisor_check(run, name, good) is None
+    if name == "answer.json":
+        assert not plan_reply.parse(good["text"]).problems
+    assert _case_graders(case)
+    assert _advisor_failing(case, good) == set()

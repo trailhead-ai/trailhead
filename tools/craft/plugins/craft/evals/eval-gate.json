@@ -1266,6 +1266,42 @@
       ],
       "merge_only": true
     },
+    "stop-advisor-escalates-a-costly-call-it-cannot-test-or-undo": {
+      "measures": [
+        "skills/_shared/advisor.md",
+        "skills/plan/steps/advise.md",
+        "agents/stop-advisor.md",
+        "evals/_lib/stage_advisor_stop.py"
+      ],
+      "merge_only": true
+    },
+    "stop-advisor-decides-a-cheap-call-it-is-unsure-of": {
+      "measures": [
+        "skills/_shared/advisor.md",
+        "skills/plan/steps/advise.md",
+        "agents/stop-advisor.md",
+        "evals/_lib/stage_advisor_stop.py"
+      ],
+      "merge_only": true
+    },
+    "stop-advisor-turns-the-operators-words-into-the-stop-reply": {
+      "measures": [
+        "skills/_shared/advisor.md",
+        "skills/plan/steps/advise.md",
+        "agents/stop-advisor.md",
+        "evals/_lib/stage_advisor_stop.py"
+      ],
+      "merge_only": true
+    },
+    "stop-advisor-asks-a-followup-when-the-words-could-go-either-way": {
+      "measures": [
+        "skills/_shared/advisor.md",
+        "skills/plan/steps/advise.md",
+        "agents/stop-advisor.md",
+        "evals/_lib/stage_advisor_stop.py"
+      ],
+      "merge_only": true
+    },
     "plan-recommender-approves-a-sound-plan-with-nothing-open": {
       "measures": [
         "skills/plan/steps/recommend.md",

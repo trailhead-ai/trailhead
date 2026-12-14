@@ -17,7 +17,11 @@ field (version skew accepted, as for earlier optional v1 fields). The run engine
 outcome the engine routes on, with the report's path and hash), `decision` (the option index chosen and its
 basis), `operator-answer` (`akind`, the outcome it picked, and the path and hash of the stored answer; `akind` still
 reads `answer`, `override`, `change` and `disposition`, which no step file routes any more, only so the log of a plan
-run parked before they were replaced by `reply` still reads),
+run parked before they were replaced by `reply` still reads; at a stop with an advisor it adds `answeredby`, `advisor`
+when the stop advisor answered the stop itself and `operator` when it wrote the answer from the operator's words, and
+then `wordspath` and `wordssha`, the path and hash of those words as the operator gave them; an answer with no
+`answeredby` is the operator's), `operator-words` (the path and hash of the operator's own words at a stop with an
+advisor, which the advisor turns into the stop's answer),
 `preparation-step` (a script step's outcome and, for a loop, its item; a failed render adds an optional
 `reason`, a fixed code naming the broken rule, never content) and `ask` (the rendered message's path and hash;
 a questions-form ask adds `questionspath` and `questionssha`, the path and hash of the validated
@@ -193,7 +197,7 @@ _KIND_FIELDS = {
     "line-acknowledged": {"file": (_path, True), "line": (_int, True)},
     "worker-started": {
         "role": (_name, True),
-        "model": (_enum("sonnet", "opus"), False),
+        "model": (_enum("sonnet", "opus", "fable"), False),
         "wkind": (_enum("ordinary", "forked"), True),
     },
     "worker-finished": {"workerid": (_name, True), "usage": (_usage, True)},
@@ -221,7 +225,11 @@ _KIND_FIELDS = {
         "outcome": (_name, False),
         "answerpath": (_path, True),
         "answersha": (_hash, True),
+        "answeredby": (_enum("operator", "advisor"), False),
+        "wordspath": (_path, False),
+        "wordssha": (_hash, False),
     },
+    "operator-words": {"wordspath": (_path, True), "wordssha": (_hash, True)},
     "preparation-step": {"outcome": (_name, True), "item": (_name, False), "reason": (_code, False)},
     "ask": {
         "messagepath": (_path, True),

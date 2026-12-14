@@ -7,7 +7,7 @@ step and attempt positions that come from the event log, never from the disk.
                       [--outcomes A,B] [--success A] [--require A=claim+claim ...] [--require-file A=name+name ...]
                       [--require-key FILE=key+key ...] [--check-file FILE=module ...] [--clean-allow PATH ...]
     run_dir.py retry  [--run R] --branch B [--outcomes A,B --success A --require A=claim+claim ...
-                      --require-file A=name+name ... --clean-allow PATH ...]
+                      --require-file A=name+name ... --clean-allow PATH ...] [--again]
     run_dir.py put    [--run R] --branch B --seq N --attempt K --kind full|report [--text BODY]
     run_dir.py check  [--run R] --branch B --attempt N --context returned|resume [--dry-run]
     run_dir.py acknowledge [--run R] --file F --line N
@@ -111,7 +111,9 @@ is the widest list it may carry: an entry is covered when it equals an allowed
 entry or sits under an allowed directory prefix ending in "/". A wider list is
 failed with clean-allow-too-wide, and a clean file with no allow list is
 evidence-missing. Otherwise the report is valid. check and retry refuse a
-symlink anywhere under the run root, the evidence folder included.
+symlink anywhere under the run root, the evidence folder included. retry refuses a branch whose newest attempt is
+open (attempt-open) or valid (attempt-valid); with --again it opens a new attempt after a valid one too, which the
+run engine uses for the stop advisor's branch, answered once per round of the operator's words.
 
 A success outcome may also name files (begin's --require-file, kept in step.json as files_required): each must
 be a regular file in the attempt folder, listed or not, and a name ending in .json must hold one JSON object. A
@@ -1005,7 +1007,7 @@ def _cmd_retry(ctx: Ctx, a) -> int:
             raise Refusal(f"the current step has no branch {branch}", "unknown-branch")
         if b.open:
             raise Refusal(f"branch {branch} attempt {b.last} is still open", "attempt-open")
-        if b.verdicts[b.last]["data"]["verdict"] == "valid":
+        if b.verdicts[b.last]["data"]["verdict"] == "valid" and not a.again:
             raise Refusal(f"branch {branch} attempt {b.last} is valid", "attempt-valid")
         _refuse_symlinks_under(root)
         info = None
@@ -1566,6 +1568,7 @@ def _parser() -> argparse.ArgumentParser:
             s.add_argument("--require-key", action="append", default=[])
             s.add_argument("--check-file", action="append", default=[])
             s.add_argument("--clean-allow", action="append", default=[])
+            s.add_argument("--again", action="store_true")
         if name == "acknowledge":
             s.add_argument("--file", required=True)
             s.add_argument("--line", required=True, type=int)

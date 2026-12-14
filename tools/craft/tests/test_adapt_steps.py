@@ -239,7 +239,7 @@ def test_a_slice_with_no_affected_unbuilt_task_never_starts_the_worker(adapt_wor
     end = adapt_world.next().json
 
     assert end["action"] == "end"
-    assert adapt_world.log("worker-started") == []
+    assert adapt_world.ritual_workers_started() == []
     assert sidecar_of(lore, f"task/{PARENT}")["labels"]["craft/adapted-entries"] == "1"
     assert "**Covers:** AC1, AC3" in body_of(lore, f"task/{PARENT}")
 
@@ -265,7 +265,7 @@ def test_with_nothing_to_adapt_the_run_ends_saying_so(seed, said, adapt_world, l
 
     assert end["action"] == "end"
     assert "Nothing to adapt" in end["report"] and said in end["report"]
-    assert adapt_world.log("worker-started") == []
+    assert adapt_world.ritual_workers_started() == []
 
 
 # -- the entries question --------------------------------------------------------------------------------------
@@ -279,7 +279,7 @@ def test_the_entries_question_lists_only_unadapted_entries_by_number_and_initiat
     mark_adapted(lore, "1")
     open_run(adapt_world)
 
-    shown = Path(to_the_question(adapt_world)["message_file"]).read_text()
+    shown = World.stop_message(to_the_question(adapt_world)).read_text()
 
     assert "Entry 2" in shown and "agent" in shown
     assert "Entry 1" not in shown
@@ -315,7 +315,7 @@ def test_an_answer_holding_anything_but_the_numbers_of_listed_entries_refuses_an
     assert end["action"] == "end"
     assert "The prepare step ended it: refused." in end["message"] and f"reason-code: {code}" in end["message"]
     assert vault_revisions(lore) == before
-    assert adapt_world.log("worker-started") == []
+    assert adapt_world.ritual_workers_started() == []
 
 
 def test_an_entry_the_slice_already_adapted_to_is_refused_and_nothing_is_written(adapt_world, lore):
@@ -349,7 +349,7 @@ def test_an_entry_made_before_the_slice_existed_is_refused_as_not_offered(adapt_
     adapt_world.stub.lore = aged
     before = vault_revisions(lore)
     open_run(adapt_world)
-    shown = Path(to_the_question(adapt_world)["message_file"]).read_text()
+    shown = World.stop_message(to_the_question(adapt_world)).read_text()
 
     reply(adapt_world, "1")
     end = adapt_world.next().json
@@ -372,7 +372,7 @@ def test_a_stop_answer_ends_the_run_changing_nothing(adapt_world, lore):
     assert end["action"] == "end"
     assert "ended it" not in end["message"]
     assert vault_revisions(lore) == before
-    assert adapt_world.log("worker-started") == []
+    assert adapt_world.ritual_workers_started() == []
 
 
 def test_an_entry_left_out_of_the_answer_is_never_adapted_and_the_end_message_lists_it_as_left_alone(
@@ -487,7 +487,7 @@ def test_removing_every_covered_criterion_refuses_before_the_worker_starts(adapt
     end = adapt_world.next().json
 
     assert "The prepare step ended it: refused." in end["message"] and "reason-code: nothing-left" in end["message"]
-    assert adapt_world.log("worker-started") == []
+    assert adapt_world.ritual_workers_started() == []
 
 
 def test_two_open_slice_parents_refuse_because_the_run_adapts_one(adapt_world, lore):
@@ -559,7 +559,7 @@ def test_no_action_before_the_end_carries_a_record_body(adapt_world, lore):
     open_run(adapt_world)
     shown = []
     ask = to_the_question(adapt_world)
-    shown += [json.dumps(ask), Path(ask["message_file"]).read_text()]
+    shown += [json.dumps(ask), World.stop_message(ask).read_text()]
     reply(adapt_world, "1")
     worker = adapt_world.next()
     shown.append(worker.out)

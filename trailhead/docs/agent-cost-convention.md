@@ -14,6 +14,7 @@ particular value) so the choice cannot quietly revert to inheritance.
 | `haiku` | mechanical: retrieval, extraction, running a command and reporting | `doc-finder`, `test-runner`, `log-sifter`, `summarizer`, lore `researcher` |
 | `sonnet` | contract-driven: a defined output shape, judgment applied within it | `executor`, `drift-gate`, the council lenses, `librarian`, `updater` |
 | `opus` | open-ended: deciding what the right answer *is*, or adversarial review | `code-reviewer`, `planner`, `premise-attacker`, `divergence-prober` |
+| `fable` | deciding in the operator's place: answering a run's stop and choosing what to put to the operator | craft `stop-advisor` |
 
 **`effort:` tracks task ambiguity.** Effort buys deliberation, so it is worth
 paying where the agent must work out what to do, and close to wasted where a

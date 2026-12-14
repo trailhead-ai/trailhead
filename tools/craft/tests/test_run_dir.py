@@ -417,6 +417,17 @@ class TestBranchesAndFencing:
         verdict(call, repo, run, "b")
         assert call("retry", "--run", run, "--branch", "b", repo=repo).reason == "attempt-valid"
 
+    def test_retry_again_opens_a_new_attempt_after_a_valid_one_but_not_over_an_open_one(self, call, repo):
+        run = open_run(call, repo)
+        begin(call, repo, run, branches="a,b")
+        assert call("retry", "--run", run, "--branch", "a", "--again", repo=repo).reason == "attempt-open"
+        assert put_report(call, repo, run, good_report(), branch="b").code == 0
+        verdict(call, repo, run, "b")
+
+        again = call("retry", "--run", run, "--branch", "b", "--again", repo=repo)
+
+        assert again.code == 0 and "branch: b attempt: 2" in again.out
+
     def test_put_into_a_superseded_attempt_is_refused_and_writes_nothing(self, call, repo):
         run = open_run(call, repo)
         r = begin(call, repo, run, branches="b")

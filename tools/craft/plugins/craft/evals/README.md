@@ -258,6 +258,13 @@ body weighed as plan text. `evals/_lib/stage_recommender_inputs.py` stages the i
 fingerprint and open lists derived from the case's view. All are `merge_only` except
 `plan-recommender-approves-a-sound-plan-with-nothing-open`, core for the recommender's procedure.
 
+The `stop-advisor-*` cases run the stop advisor's procedures (`skills/_shared/advisor.md`, then
+`skills/plan/steps/advise.md`) over a plan stop staged by `evals/_lib/stage_advisor_stop.py` (the stop's
+message as `plan_render` renders it and the advisor inputs file the run engine writes) and judge the files it
+writes: an escalation for a costly call it cannot test or undo, though the stop's own recommendation is confident;
+an answer for a cheap call it is unsure of; the operator's plain words turned into the stop's reply form; and a
+follow-up question for words that could go either way. All four are `merge_only`.
+
 `plan-reviser-gives-back-what-the-operator-says-the-slice-cannot-deliver` runs the reviser's procedure
 (`skills/plan/steps/revise.md`) over a staged `revision-inputs.json` whose reply gives back a folded
 entry and drops a criterion, and judges the `plan.json` and `revision.json` it writes. It is core, the

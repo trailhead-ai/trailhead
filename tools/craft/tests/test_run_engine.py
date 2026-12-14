@@ -29,6 +29,7 @@ from _lore_runner import LoreRunner
 from test_run_dir import env_for, make_repo
 
 SCRIPTS = Path(__file__).parent.parent / "plugins" / "craft" / "scripts"
+PLUGIN_ROOT = SCRIPTS.parent.resolve()
 sys.path.insert(0, str(SCRIPTS))
 import events  # noqa: E402
 import run_dir  # noqa: E402
@@ -963,6 +964,21 @@ def lore(tmp_path):
     return LoreRunner(tmp_path / "lore-root")
 
 
+STAND_IN_ESCALATION = {
+    "proposal": "hand this stop to you",
+    "reasons": [{"claim": "the test drives the stop itself", "rests_on": "the test"}],
+    "alternatives": [{"option": "answer it myself", "cost": "the test would not see the stop"}],
+    "needs": "judgment",
+    "why_not_self": "The test answers the stop.",
+    "reply_mode": "one-reply",
+    "records": [],
+    "unsure": "Nothing.",
+    "findings": [],
+    "calls": [{"call": "hand the stop over", "rested_on": "the test", "odds": 0.5, "cost": "costly-untestable",
+               "decided": False}],
+}
+
+
 class World:
     def __init__(self, tmp_path, capsys, vault, repo, env, stub, lore):
         self.tmp_path, self.capsys, self.vault, self.repo, self.env, self.stub, self.lore = (
@@ -978,6 +994,7 @@ class World:
         self.agents_dir = AGENTS
         self.run = None
         self.printed = {}
+        self.advisor_escalates = True
 
     def use(self, doc):
         self.doc = doc
@@ -1016,10 +1033,32 @@ class World:
         r = self.engine("next", *args, **kw)
         assert r.code == 0, r.err
         printed = r.json
+        if self.advisor_escalates and printed.get("action") == "worker" and printed.get("branch") == "advisor":
+            self.advisor_hands_over(printed)
+            return self.next(*args, **kw)
         for entry in printed.get("branches") or [printed]:
             if printed.get("action") in ("worker", "workers"):
                 self.printed[entry["branch"]] = entry["attempt"]
         return r
+
+    def ritual_workers_started(self) -> list[dict]:
+        """The workers the ritual itself started: every worker-started event but the stop advisor's."""
+        return [e for e in self.log("worker-started") if e["branch"] != "advisor"]
+
+    @staticmethod
+    def stop_message(action) -> Path:
+        """The stop's own rendered message, which the operator is shown below whatever the advisor put above it."""
+        return Path(action["message_file"]).parent / "ask.md"
+
+    def advisor_hands_over(self, action):
+        """The stand-in stop advisor of a test whose subject is not the advisor: it hands every stop to the operator
+        with one escalation, so the test meets the stop as the operator does. A test of the advisor itself sets
+        `advisor_escalates` to False and drives it."""
+        folder = Path(action["inputs"]["attempt_dir"])
+        (folder / "escalation.json").write_text(json.dumps(STAND_IN_ESCALATION))
+        self.put_report(action, outcome="escalated", files=["escalation.json"])
+        r = self.returned(branch="advisor", attempt=action["attempt"])
+        assert r.code == 0 and r.json["verdict"] == "valid", r.out + r.err
 
     def log(self, kind=None) -> list[dict]:
         found, skips = events.read_events(self.vault)
@@ -2400,7 +2439,7 @@ def test_next_renders_the_ask_message_and_writes_an_ask_event_linking_it(world):
     action = reach_the_ask(world)
 
     assert action["action"] == "ask" and action["step"] == "confirm"
-    message = Path(action["message_file"])
+    message = world.stop_message(action)
     assert message.is_absolute() and message.read_text().strip()
     assert "run_engine.py answer" in message.read_text()
     ask = world.log("ask")[0]
@@ -3340,7 +3379,7 @@ def test_an_ask_with_a_render_script_shows_the_scripts_stdout_as_its_message(wor
     action = world.next().json
 
     assert action["action"] == "ask" and action["step"] == "review"
-    assert Path(action["message_file"]).read_text() == shown
+    assert world.stop_message(action).read_text() == shown
     name, args = world.stub.script_calls[-1]
     assert name == "shower.py"
     assert args[args.index("--step") + 1] == "review" and args[args.index("--spec") + 1] == SPEC
@@ -3365,7 +3404,7 @@ def test_an_ask_whose_render_script_fails_parks_with_script_failed_and_asks_noth
     (prep,) = world.log("preparation-step")
     assert prep["step"] == "review" and prep["data"]["outcome"] == "script-failed"
     world.stub.renders["shower.py"] = "now it works\n"
-    assert Path(world.next().json["message_file"]).read_text() == "now it works\n"
+    assert world.stop_message(world.next().json).read_text() == "now it works\n"
 
 
 # -- an ask that presents questions ---------------------------------------------
@@ -3509,7 +3548,7 @@ def test_a_questions_message_with_newlines_and_tabs_is_presented_unchanged(world
 
     action = world.next().json
 
-    assert action["action"] == "ask" and Path(action["message_file"]).read_text() == message
+    assert action["action"] == "ask" and world.stop_message(action).read_text() == message
 
 
 def test_a_questions_ask_writes_the_message_and_the_questions_and_links_both_in_its_event(world):
@@ -3518,7 +3557,7 @@ def test_a_questions_ask_writes_the_message_and_the_questions_and_links_both_in_
     action = world.next().json
 
     assert action["action"] == "ask" and action["questions"] == GOOD_QUESTIONS["questions"]
-    assert Path(action["message_file"]).read_text() == GOOD_QUESTIONS["message"]
+    assert world.stop_message(action).read_text() == GOOD_QUESTIONS["message"]
     (ask,) = world.log("ask")
     step_dir = Path(action["message_file"]).parent
     kept = step_dir / "questions.json"
@@ -3812,7 +3851,7 @@ def test_a_plain_ask_does_not_offer_answers_as_an_answer_kind(world):
     plain = reach_the_ask(world)
 
     assert "answers" not in plain["answer_kinds"]
-    assert "answers" not in Path(plain["message_file"]).read_text()
+    assert "answers" not in world.stop_message(plain).read_text()
 
 
 def test_a_render_script_name_that_could_leave_the_scripts_directory_is_refused(world):
@@ -3953,7 +3992,7 @@ def _printed_action_kinds() -> set[str]:
             for key, value in zip(node.keys, node.values):
                 if isinstance(key, ast.Constant) and key.value == "action" and isinstance(value, ast.Constant):
                     kinds.add(value.value)
-    return kinds - {"script-run"}
+    return kinds - {"script-run", "advised"}
 
 
 # inert-gate: allow code-vs-document consistency check
@@ -4157,7 +4196,6 @@ def test_a_retired_agent_park_names_no_denial_when_the_guard_denied_nothing(worl
     action = world.next().json
 
     assert action["reason"] == "agent-retired" and "latest denial" not in action["message"]
-
 
 
 # -- resume: which run, and the pinned output --------------------------------
@@ -4465,7 +4503,7 @@ def test_resume_confirm_on_a_valid_report_records_the_verdict_and_outcome_and_ne
     assert outcome[0]["data"]["reportsha"] == verdicts[0]["data"]["reportsha"]
     ask = world.next().json
     assert (ask["action"], ask["step"]) == ("ask", "confirm")
-    assert len(world.log("worker-started")) == 1
+    assert [e["branch"] for e in world.log("worker-started")] == ["worker", "advisor"]
 
 
 def test_resume_confirm_with_no_report_records_interrupted_and_next_retries_on_the_same_model(world):
@@ -5899,7 +5937,7 @@ def test_an_ask_message_written_before_its_ask_event_is_shown_again_and_the_ask_
     assert resumed["then"] == "next" and resumed["settlements"] == [] and world.log() == before
     shown = world.next().json
 
-    assert (shown["action"], shown["step"], shown["message_file"]) == ("ask", ask, str(message))
+    assert (shown["action"], shown["step"], world.stop_message(shown)) == ("ask", ask, message)
     (recorded,) = world.log("ask")
     assert recorded["data"]["messagesha"] == events.short_hash(message.read_bytes())
     assert world.next().json == shown and len(world.log("ask")) == 1
@@ -5964,7 +6002,7 @@ def test_a_run_cut_off_after_its_valid_verdict_and_before_its_outcome_is_confirm
     shown = world.next().json
 
     assert [(s["kind"], s["outcome"]) for s in confirmed["settlements"]] == [("outcome", ok)]
-    assert len(world.log("report-outcome")) == 1
+    assert [e["branch"] for e in world.log("report-outcome")] == ["worker", "advisor"]
     assert (shown["action"], shown["step"]) == ("ask", ask)
     _confirm_and_finish(world, worker, ok)
     assert len(_worker_events(world, "worker-started", worker)) == 1
@@ -6040,8 +6078,8 @@ def test_the_module_docstring_names_resume_its_flags_and_output_keys_and_every_s
 @pytest.mark.parametrize(
     "argv,shown",
     [
-        (["--help"], "{next,returned,answer,decide,oneoff,resume}"),
-        (["-h"], "{next,returned,answer,decide,oneoff,resume}"),
+        (["--help"], "{next,returned,answer,words,decide,oneoff,resume}"),
+        (["-h"], "{next,returned,answer,words,decide,oneoff,resume}"),
         (["resume", "--help"], "--confirm"),
         (["next", "-h"], "--steps"),
         (["returned", "--help"], "--worker-id"),
@@ -6080,3 +6118,287 @@ def test_a_shipped_gauntlet_reviewer_whose_retries_end_hands_the_run_to_the_next
     action = run_engine.next_action(hist.evs, sf)
 
     assert action["action"] != "park" and action["step"] == after
+
+
+# -- the stop advisor ---------------------------------------------------------
+
+ADVISOR = {
+    "agent": "stop-advisor",
+    "procedure": ["skills/_shared/advisor.md"],
+    "tools": ["Read", "Grep", "Glob", "Bash", "Write"],
+}
+ADVISED = {
+    "steps": [
+        {
+            "name": "stop",
+            "kind": "ask",
+            "advisor": ADVISOR,
+            "outcomes": {"approve": "finish", "reply": "work", "stop": "finish"},
+        },
+        {"name": "work", "kind": "script", "script": "worker.py", "outcomes": {"done": "stop"}},
+        {"name": "finish", "kind": "end"},
+    ],
+}
+CALL = {"call": "accept C1", "rested_on": "the plan's own test contract", "odds": 0.8, "cost": "time-only",
+        "decided": True}
+ESCALATION = {
+    "proposal": "keep the export's old file names",
+    "reasons": [
+        {"claim": "scripts outside the team read the export folder by name", "rests_on": "lesson/export-folder-readers"},
+        {"claim": "a rename cannot be taken back once those scripts break", "rests_on": "the slice's own criteria"},
+    ],
+    "alternatives": [{"option": "rename them now", "cost": "every outside script that reads the folder breaks"}],
+    "needs": "judgment",
+    "why_not_self": "No record says which names outside users depend on.",
+    "reply_mode": "one-reply",
+    "records": ["lesson/export-folder-readers"],
+    "unsure": "Whether anyone still reads the folder by name.",
+    "findings": [],
+    "calls": [{**CALL, "call": "keep or rename the files", "cost": "costly-untestable", "decided": False}],
+}
+
+
+def _advised(world, doc=ADVISED):
+    world.advisor_escalates = False
+    world.use(doc).open()
+    world.stub.scripts["worker.py"] = [{"outcome": "done"}]
+    return world.next().json
+
+
+def _advise(world, action, outcome, files, put=True):
+    folder = Path(action["inputs"]["attempt_dir"])
+    for name, doc in files.items():
+        (folder / name).write_text(json.dumps(doc))
+    if put:
+        world.put_report(action, outcome=outcome)
+    else:
+        report = {"outcome": outcome, "summary": "Did it.", "decision": None, "files": [], "evidence": []}
+        Path(action["inputs"]["report_file"]).write_text(json.dumps(report))
+    return world.returned(branch="advisor", attempt=action["attempt"])
+
+
+def _decided(kind, text, calls=(CALL,)):
+    return {"answer.json": {"kind": kind, "text": text, "calls": list(calls)}}
+
+
+def _words(world, text):
+    path = world.tmp_path / "words.txt"
+    path.write_text(text)
+    return world.engine("words", "--file", str(path))
+
+
+def test_an_advised_stop_is_rendered_then_handed_to_the_advisor_before_the_operator(world):
+    action = _advised(world)
+
+    assert action["action"] == "worker" and action["step"] == "stop" and action["branch"] == "advisor"
+    assert action["agent"] == "stop-advisor" and action["model"] == "fable"
+    assert world.stub.dispatch_calls == [("stop-advisor", "ordinary", "fable")]
+    inputs = json.loads(Path(action["inputs"]["advisor_inputs"]).read_text())
+    (ask,) = world.log("ask")
+    assert Path(inputs["message_file"]).read_bytes() and inputs["message_file"].endswith(ask["data"]["messagepath"])
+    assert inputs["mode"] == "decide" and inputs["answer_kinds"] == ["approve", "reply"]
+    assert inputs["words"] == []
+
+
+@pytest.mark.parametrize("kind, then", [("approve", "end"), ("reply", "worker.py")])
+def test_a_stop_the_advisor_decides_takes_its_answer_without_the_operator(world, kind, then):
+    action = _advised(world)
+
+    r = _advise(world, action, "decided", _decided(kind, "C1 accept: the test contract covers it"))
+    after = world.next().json
+
+    assert r.json["verdict"] == "valid", r.out
+    (answer,) = world.log("operator-answer")
+    assert answer["data"]["akind"] == kind and answer["data"]["outcome"] == kind
+    assert answer["data"]["answeredby"] == "advisor"
+    assert answer["data"]["answersha"] == events.short_hash(b"C1 accept: the test contract covers it")
+    if then == "end":
+        assert after["action"] == "end"
+    else:
+        assert [name for name, _ in world.stub.script_calls] == ["worker.py"]
+        assert after["action"] == "worker" and after["branch"] == "advisor" and after["step"] == "stop"
+
+
+@pytest.mark.parametrize(
+    "records, shown",
+    [([], "none found"), (["decision/keep-export-names"], "decision/keep-export-names")],
+)
+def test_an_escalation_shows_the_operator_its_proposal_and_each_reason_with_what_it_rests_on(world, records, shown):
+    action = _advised(world)
+
+    _advise(world, action, "escalated", {"escalation.json": {**ESCALATION, "records": records}})
+    ask = world.next().json
+
+    assert ask["action"] == "ask" and ask["answer_with"] == "words" and ask["advisor"] == "escalated"
+    text = Path(ask["message_file"]).read_text()
+    stop = (world.run_root() / world.log("ask")[0]["data"]["messagepath"]).read_text()
+    assert "I think we should keep the export's old file names, because:" in text
+    first, second = (text.index(r["claim"]) for r in ESCALATION["reasons"])
+    assert first < second
+    assert "lesson/export-folder-readers" in text[first:second]
+    assert "the slice's own criteria" in text[second:]
+    for part in ("rename them now", "every outside script that reads the folder breaks", ESCALATION["why_not_self"],
+                 ESCALATION["unsure"], shown):
+        assert part in text
+    assert text.index("I think we should") < text.index(stop.strip().splitlines()[0])
+    assert world.log("operator-answer") == []
+
+
+def test_an_escalation_at_a_review_shows_every_finding_grouped_by_what_the_advisor_did(world):
+    findings = [
+        {"finding": "C1 no test for the empty export", "did": "fixed", "why": "a test is cheap"},
+        {"finding": "C2 hostile file names", "did": "dropped", "why": "internal tool, trusted input"},
+        {"finding": "C3 slow on big folders", "did": "accepted", "why": "folders stay small"},
+        {"finding": "C4 no progress output", "did": "fixed", "why": "one line of code"},
+    ]
+    action = _advised(world)
+
+    _advise(world, action, "escalated", {"escalation.json": {**ESCALATION, "findings": findings}})
+    text = Path(world.next().json["message_file"]).read_text()
+
+    fixed, accepted, dropped = (text.index(f"### {h}") for h in ("Fixed", "Accepted", "Dropped"))
+    assert fixed < text.index("C1 no test") < text.index("C4 no progress") < accepted
+    assert accepted < text.index("C3 slow on big folders") < dropped < text.index("C2 hostile file names")
+    assert "internal tool, trusted input" in text[dropped:]
+def test_a_follow_up_that_opens_up_a_reason_shows_the_explanation_then_the_question(world):
+    action = _advised(world)
+    _advise(world, action, "escalated", {"escalation.json": ESCALATION})
+    world.next()
+    _words(world, "why do you think outside scripts read it?")
+    again = world.next().json
+
+    _advise(world, again, "followup", {"followup.json": {
+        "explanation": "lesson/export-folder-readers records two outside scripts that read the folder by name.",
+        "question": "Does that still hold, or should the names change?"}})
+    text = Path(world.next().json["message_file"]).read_text()
+
+    assert text.index("records two outside scripts") < text.index("Does that still hold")
+
+
+def test_the_operators_own_words_go_back_to_the_advisor_which_writes_the_answer_the_stop_takes(world):
+    action = _advised(world)
+    _advise(world, action, "escalated", {"escalation.json": ESCALATION})
+    world.next()
+
+    r = _words(world, "keep the names, and the rest looks fine")
+    again = world.next().json
+
+    assert r.code == 0, r.err
+    assert again["action"] == "worker" and again["branch"] == "advisor" and again["attempt"] == 2
+    inputs = json.loads(Path(again["inputs"]["advisor_inputs"]).read_text())
+    assert inputs["mode"] == "translate"
+    assert [Path(p).read_text() for p in inputs["words"]] == ["keep the names, and the rest looks fine"]
+    _advise(world, again, "decided", _decided("reply", "C1 accept: keep the names", calls=()))
+    world.next()
+    (answer,) = world.log("operator-answer")
+    assert answer["data"]["answeredby"] == "operator" and answer["data"]["akind"] == "reply"
+    assert (world.run_root() / answer["data"]["answerpath"]).read_text() == "C1 accept: keep the names"
+    assert (world.run_root() / answer["data"]["wordspath"]).read_text() == "keep the names, and the rest looks fine"
+def test_an_advisor_whose_retries_end_hands_the_stop_to_the_operator_to_answer_by_kind(world):
+    action = _advised(world)
+    for _ in range(2):
+        r = world.returned(branch="advisor", attempt=action["attempt"])
+        assert r.json["verdict"] == "failed" and "blocked" not in r.json
+        action = world.next().json
+        if action["action"] != "worker":
+            break
+
+    assert action["action"] == "ask" and action["answer_with"] == "kinds" and action["advisor"] == "failed"
+    assert "could not settle" in Path(action["message_file"]).read_text()
+    words = world.tmp_path / "w.txt"
+    words.write_text("approve")
+    assert world.engine("answer", "--kind", "approve", "--file", str(words)).code == 0
+    assert world.next().json["action"] == "end"
+
+
+def test_the_advisor_answers_one_stop_at_most_twice_before_the_operator_is_asked_and_their_answer_resets_it(world):
+    action = _advised(world)
+    for _ in range(2):
+        assert action["action"] == "worker" and action["branch"] == "advisor"
+        _advise(world, action, "decided", _decided("reply", "C1 accept: fine"))
+        action = world.next().json
+
+    assert action["action"] == "ask" and action["advisor"] == "capped" and action["answer_with"] == "words"
+    assert len(world.stub.dispatch_calls) == 2
+    _words(world, "go on with it")
+    translate = world.next().json
+    assert translate["action"] == "worker" and translate["branch"] == "advisor"
+    assert json.loads(Path(translate["inputs"]["advisor_inputs"]).read_text())["mode"] == "translate"
+    _advise(world, translate, "decided", _decided("reply", "C1 accept: go on", calls=()))
+    fourth = world.next().json
+    assert fourth["action"] == "worker" and fourth["branch"] == "advisor"
+    inputs = json.loads(Path(fourth["inputs"]["advisor_inputs"]).read_text())
+    assert inputs["mode"] == "decide"
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        _decided("stop", ""),
+        _decided("council", ""),
+        _decided("reply", "C1 accept", calls=[{**CALL, "cost": "costly-untestable"}]),
+        {"escalation.json": {**ESCALATION, "calls": [CALL]}},
+        _decided("reply", "C1 accept", calls=[{**CALL, "cost": "cheap"}]),
+        _decided("reply", "C1 accept", calls=[{**CALL, "odds": 1.5}]),
+        {"escalation.json": {**ESCALATION, "reasons": []}},
+        {"escalation.json": {**ESCALATION, "reasons": [{"claim": "it is safer", "rests_on": ""}]}},
+        {"escalation.json": {**ESCALATION, "alternatives": [{"option": "rename them now"}]}},
+        {"escalation.json": {**ESCALATION, "findings": [{"finding": "C1", "did": "ignored", "why": "no"}]}},
+    ],
+    ids=["stops-the-run", "kind-the-stop-does-not-take", "decides-an-untestable-call", "escalates-nothing",
+         "unknown-cost", "odds-out-of-range", "no-reason", "a-reason-resting-on-nothing",
+         "an-alternative-without-its-cost", "a-finding-with-no-known-disposition"],
+)
+def test_an_advisor_file_that_breaks_the_rules_fails_its_check_and_the_advisor_runs_again(world, files):
+    action = _advised(world)
+    outcome = "escalated" if "escalation.json" in files else "decided"
+
+    r = _advise(world, action, outcome, files, put=False)
+    again = world.next().json
+
+    assert r.json["verdict"] == "failed", r.out
+    assert world.log("operator-answer") == []
+    assert again["action"] == "worker" and again["branch"] == "advisor" and again["attempt"] == 2
+    assert again["inputs"]["previous_failure"]["detail"]
+
+
+def test_every_call_is_one_line_of_the_runs_call_log_and_the_end_shows_the_log(world):
+    action = _advised(world)
+    second = {**CALL, "call": "approve the plan", "rested_on": "no open Critical", "odds": 0.9}
+    _advise(world, action, "decided", _decided("reply", "C1 accept: fine"))
+    action = world.next().json
+    _advise(world, action, "decided", _decided("reply", "C2 fix: add the test", calls=[second]))
+    assert world.next().json["advisor"] == "capped"
+    lines = (world.run_root() / "advisor-calls.jsonl").read_text().splitlines()
+    approve = world.tmp_path / "approve.txt"
+    approve.write_text("")
+    assert world.engine("answer", "--kind", "approve", "--file", str(approve)).code == 0
+
+    end = world.next().json
+
+    assert end["action"] == "end"
+    logged = [json.loads(line) for line in lines]
+    assert [(c["stop"], c["call"], c["decided"]) for c in logged] == [
+        ("stop", "accept C1", True), ("stop", "approve the plan", True)]
+    assert logged[1]["rested_on"] == "no open Critical" and logged[1]["odds"] == 0.9
+    assert logged[1]["cost"] == "time-only"
+    assert len(end["calls"]) == 2 and "approve the plan" in end["calls"][1]
+    assert "no open Critical" in end["calls"][1] and "0.9" in end["calls"][1]
+def test_an_ask_step_that_declares_no_advisor_is_still_handed_to_the_stop_advisor_with_the_shared_procedure(world):
+    world.advisor_escalates = False
+    world.use(ASK_ONLY).open()
+
+    action = world.next().json
+
+    assert action["action"] == "worker" and action["branch"] == "advisor" and action["agent"] == "stop-advisor"
+    assert [Path(p).relative_to(PLUGIN_ROOT).as_posix() for p in action["procedure"]] == ["skills/_shared/advisor.md"]
+def test_a_stop_entered_before_every_stop_had_an_advisor_waits_on_the_operator_as_before(world, monkeypatch):
+    world.use(ASK_ONLY).open()
+    with monkeypatch.context() as older:
+        older.setattr(run_engine.steps, "advisor_of", lambda step: None)
+        world.next()
+
+    waiting = world.next().json
+
+    assert waiting["action"] == "ask" and "advisor" not in waiting
+    assert world.stub.dispatch_calls == []

@@ -2125,7 +2125,10 @@ def stop_after_the_scout(world, lore, *, searches=0, before_stop=None) -> str:
     recommender_returns(world, action)
     if before_stop:
         before_stop(Path(scout["inputs"]["run_dir"]), scout)
-    return shown_stop(world)[1]
+    world.advisor_escalates = False
+    advisor = world.next().json
+    assert (advisor["step"], advisor["branch"]) == ("stop", "advisor"), advisor
+    return (Path(advisor["inputs"]["attempt_dir"]).parents[1] / "ask.md").read_text()
 
 
 def test_a_stop_after_a_scout_that_ran_no_search_the_guard_allowed_says_so_after_the_planned_tasks(
@@ -2963,7 +2966,7 @@ def test_a_pending_council_runs_through_review_synthesis_and_record_and_clears_t
 
     after = shown_stop(world)[0]
     assert (after["action"], after["step"]) == ("ask", "stop")
-    assert "The council review was recorded: new Critical: C1." in Path(after["message_file"]).read_text()
+    assert "The council review was recorded: new Critical: C1." in World.stop_message(after).read_text()
 
     body = parent_body(lore)
     assert [c["id"] for c in plan_council.read_criticals(body)] == ["C1"]
@@ -3482,12 +3485,14 @@ def recommender_returns(world, action, content=None):
 
 
 def shown_stop(world) -> tuple[dict, str]:
+    """The plan stop as the operator is shown it, once the recommend worker and the stop advisor have had their
+    turn, and the stop's own rendered message."""
     action = world.next().json
     if action.get("step") == "recommend":
         recommender_returns(world, action)
         action = world.next().json
     assert (action["action"], action["step"]) == ("ask", "stop"), action
-    return action, Path(action["message_file"]).read_text()
+    return action, (Path(action["message_file"]).parent / "ask.md").read_text()
 
 
 def reply(world, tmp_path, kind, words=""):
@@ -3539,7 +3544,7 @@ def test_a_stop_in_a_workspace_stores_the_decision_only_message_and_a_reply_to_i
 
     action, message = shown_stop(world)
 
-    assert Path(action["message_file"]).read_text() == message and LINK in message.splitlines()
+    assert World.stop_message(action).read_text().endswith(message) and LINK in message.splitlines()
     assert [ln for ln in message.splitlines() if re.match(r"- C\d+\. ", ln)] == [
         "- C1. Task order breaks (raised by: Builder) - disposition: none yet",
         "- C2. No test contract (raised by: Reliability) - disposition: none yet"]
@@ -3989,7 +3994,7 @@ def test_a_revision_that_only_rewords_a_call_clears_the_mark_routes_unchanged_an
     assert gone == ["- D1. Which store? | choice: The file. | reasoning: It is local."]
     assert added[0] == "- D1. Which store? | choice: The database. | reasoning: It is local."
     assert added[1:3] == ["**Overrides:**", "- D1. use the database"]
-    assert "Your revision was applied" in Path(after["message_file"]).read_text()
+    assert "Your revision was applied" in World.stop_message(after).read_text()
 
 
 def test_one_reply_with_dispositions_an_answer_an_override_and_a_fix_is_applied_from_the_one_message(
@@ -4052,7 +4057,7 @@ def test_a_revision_that_edits_only_a_kept_tasks_content_writes_it_clears_the_ma
         assert f"update-child | task/{children_by_title(lore)[title][0]} | {title}" in stored["fields"]["write"]
     field = case.replace("_", " ")
     assert stored["fields"]["edited"] == [f"{field} | {t}" for t in edited]
-    message = Path(after["message_file"]).read_text()
+    message = World.stop_message(after).read_text()
     assert "Your revision was applied" in message
     assert " ".join(f'"{t}" ({field});' for t in edited).rstrip(";") in message
     assert "The council did not run because no task was added, removed or re-linked." in message
@@ -4072,7 +4077,7 @@ def test_a_revision_that_edits_two_linked_tasks_files_still_skips_the_council_an
     assert (stored["outcome"], (after["action"], after["step"])) == ("unchanged", ("ask", "stop"))
     assert PENDING not in labels_of(lore)
     assert sorted(stored["fields"]["edited"]) == ["files | Second task", "files | Third task"]
-    message = Path(after["message_file"]).read_text()
+    message = World.stop_message(after).read_text()
     assert '"Second task" (files); "Third task" (files)' in message
 
 
@@ -4091,7 +4096,7 @@ def test_a_revision_that_changes_two_fields_of_one_task_names_both_fields_in_the
     after = shown_stop(plan_world)[0]
 
     assert plan_world.stub.stored["apply-result.json"]["fields"]["edited"] == ["delivers, files | Second task"]
-    assert '"Second task" (delivers, files)' in Path(after["message_file"]).read_text()
+    assert '"Second task" (delivers, files)' in World.stop_message(after).read_text()
 
 
 def test_the_edited_line_does_not_name_resolves_that_were_only_listed_in_another_order():
@@ -4167,7 +4172,7 @@ def test_an_answer_is_recorded_on_the_parent_as_the_operators_own_words_and_the_
                     summary="Q1 answered: paging is not needed")
     after = shown_stop(plan_world)[0]
 
-    body, message = parent_body(lore), Path(after["message_file"]).read_text()
+    body, message = parent_body(lore), World.stop_message(after).read_text()
     assert plan_approve.read_answers(body) == {"Q1": words}
     assert "Q1 is unanswered" not in message and "- Q1. Should it also page? (answered: no paging" in message
     assert "paging is not needed" not in body
@@ -5777,7 +5782,7 @@ def test_a_run_opened_before_the_change_renders_its_stop_with_the_no_recommendat
 
     again = plan_world.next().json
 
-    message = Path(again["message_file"]).read_text()
+    message = World.stop_message(again).read_text()
     assert (again["action"], again["step"]) == ("ask", "stop")
     assert "No recommendation is available" in message
     assert message.count("no recommendation available") >= 2

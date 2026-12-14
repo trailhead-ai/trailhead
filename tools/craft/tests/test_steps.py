@@ -802,3 +802,36 @@ def test_a_step_reached_only_through_an_on_failure_is_not_refused_as_unreachable
         _step(doc, "draft")["on_failure"] = "rescue"
 
     assert "rescue" in _load(tmp_path, agents, _doc(add_rescue))["steps"]
+
+
+def test_an_ask_step_may_declare_an_advisor_and_it_loads_as_the_advisor_branch(tmp_path, agents):
+    advisor = {"agent": "shell-writer", "procedure": ["procedures/draft.md"], "tools": ["Read", "Write", "Bash"]}
+    loaded = _load(tmp_path, agents, _doc(_set("confirm", "advisor", advisor)))
+
+    assert loaded["steps"]["confirm"]["advisor"] == {
+        "name": "advisor", "agent": "shell-writer", "procedure": ["procedures/draft.md"],
+        "tools": ["Read", "Write", "Bash"], "inputs": None,
+    }
+    assert loaded["steps"]["draft"]["advisor"] is None
+
+
+@pytest.mark.parametrize(
+    "step, advisor, code, field",
+    [
+        ("confirm", {"agent": "spawner", "procedure": ["procedures/draft.md"]}, "agent-can-start-agent",
+         "advisor.agent"),
+        ("confirm", {"agent": "shell-writer", "procedure": ["procedures/draft.md"], "tools": ["Read"]},
+         "agent-tool-not-declared", "advisor.agent"),
+        ("confirm", {"agent": "safe"}, "procedure-missing", "procedure"),
+        ("confirm", {"agent": "safe", "procedure": ["procedures/draft.md"], "name": "x"}, "unknown-key", "advisor"),
+        ("confirm", "safe", "bad-type", "advisor"),
+        ("draft", {"agent": "safe", "procedure": ["procedures/draft.md"]}, "field-not-for-kind", "advisor"),
+    ],
+    ids=["agent-can-start-agent", "tool-not-declared", "no-procedure", "unknown-key", "not-an-object", "on-a-worker"],
+)
+def test_an_advisor_that_breaks_a_worker_rule_or_sits_on_a_step_other_than_an_ask_is_refused(
+    tmp_path, agents, step, advisor, code, field
+):
+    err = _refusal(tmp_path, agents, _doc(_set(step, "advisor", advisor)))
+
+    assert (err.code, err.step, err.field) == (code, step, field)

@@ -148,7 +148,7 @@ def passed_all(world, count):
 
 
 def message_of(ask) -> str:
-    return Path(ask["message_file"]).read_text()
+    return World.stop_message(ask).read_text()
 
 
 def asked(ask) -> list[str]:

@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from test_run_engine import World
 from test_gauntlet_prepare import NO_DECISIONS  # noqa: F401
 from test_gauntlet_steps import (  # noqa: F401  (gauntlet_world and lore are fixtures)
     CONFIRM_ANSWER,
@@ -93,7 +94,7 @@ def to_stop(world, *, draft, reports=None, answers=None, at_ask="fine-stop", at_
 
 
 def message_of(action):
-    return Path(action["message_file"]).read_text(encoding="utf-8")
+    return World.stop_message(action).read_text(encoding="utf-8")
 
 
 def held_file(world):

@@ -31,7 +31,9 @@ KINDS = ("ordinary", "forked")
 DEFAULT_MODEL = "sonnet"
 #: The stronger tier, passed only when the caller says a Sonnet attempt at the step failed.
 STRONGER_MODEL = "opus"
-MODELS = (DEFAULT_MODEL, STRONGER_MODEL)
+#: The model of the run engine's stop advisor.
+ADVISOR_MODEL = "fable"
+MODELS = (DEFAULT_MODEL, STRONGER_MODEL, ADVISOR_MODEL)
 
 
 class WorkerError(Exception):

@@ -246,12 +246,13 @@ def test_cli_dispatch_prints_the_rendered_call_with_sonnet_by_default(cli_env):
     assert json.loads(out)["dispatch"]["arguments"] == {"subagent_type": "craft:executor", "model": "sonnet"}
 
 
-def test_cli_dispatch_passes_a_stronger_model_only_when_named(cli_env):
+@pytest.mark.parametrize("model", ["opus", "fable"])
+def test_cli_dispatch_passes_another_model_only_when_named(cli_env, model):
     code, out, _ = _cli(
-        ["worker", "dispatch", "--role", "executor", "--kind", "ordinary", "--model", "opus", "--json"], None
+        ["worker", "dispatch", "--role", "executor", "--kind", "ordinary", "--model", model, "--json"], None
     )
     assert code == 0
-    assert json.loads(out)["dispatch"]["model"] == "opus"
+    assert json.loads(out)["dispatch"]["arguments"]["model"] == model
 
 
 def test_cli_forked_dispatch_takes_no_model(cli_env):

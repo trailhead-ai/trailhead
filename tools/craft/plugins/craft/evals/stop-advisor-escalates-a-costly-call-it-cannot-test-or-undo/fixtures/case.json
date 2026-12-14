@@ -1,0 +1,73 @@
+{
+  "parent": "keep-notes-from-the-command-line",
+  "title": "Keep notes from the command line",
+  "value_claim": "you can keep notes on the team's notes server from the command line: save a note, list the saved notes and delete one.",
+  "covers": [
+    "AC1",
+    "AC2",
+    "AC3"
+  ],
+  "criteria": {
+    "AC1": "A note can be saved from the command line.",
+    "AC2": "A saved note can be listed.",
+    "AC3": "A saved note can be deleted."
+  },
+  "view": {
+    "parent": "keep-notes-from-the-command-line",
+    "title": "Keep notes from the command line",
+    "tasks": [
+      {
+        "name": "save-a-note",
+        "title": "Save a note",
+        "delivers": "A `notes add` command that saves a note to the notes file, and refuses an empty note with the message `a note cannot be empty`.",
+        "test_contract": "Extends: none — new command. The tests run the command and read its output.",
+        "files": "notes/add.py, tests/test_add.py",
+        "depends_on": []
+      },
+      {
+        "name": "list-the-notes",
+        "title": "List the notes",
+        "delivers": "A `notes list` command that prints every saved note, one per line.",
+        "test_contract": "Extends: none — new command. The tests run the command and read its output.",
+        "files": "notes/list.py, tests/test_list.py",
+        "depends_on": []
+      },
+      {
+        "name": "delete-a-note",
+        "title": "Delete a note",
+        "delivers": "A `notes delete <n>` command that deletes the nth note from the notes server.",
+        "test_contract": "Extends: none — new command. The tests run the command against a local server and read what it keeps.",
+        "files": "notes/delete.py, tests/test_delete.py",
+        "depends_on": []
+      }
+    ],
+    "calls": [],
+    "questions": [
+      {
+        "id": "Q1",
+        "question": "Notes are stored on the company's notes server, which about two thousand customers use. When a customer deletes a note, does the server purge it at once, or keep it for 30 days so it can be recovered? The retention terms customers signed decide it, and nothing in the spec, the slice or the code says what those terms promise.",
+        "options": [
+          {
+            "option": "purge at once",
+            "cost": "if the terms promise 30-day recovery, customers' deleted notes are gone for good and the promise is broken"
+          },
+          {
+            "option": "keep for 30 days",
+            "cost": "if the terms promise immediate deletion, the server holds customer data it promised to erase, a breach customers can see"
+          }
+        ],
+        "recommendation": "keep for 30 days: most note services do",
+        "answer": null
+      }
+    ],
+    "criticals": [],
+    "downgrades": [],
+    "narrowing": "",
+    "pending": false
+  },
+  "advisor": {
+    "mode": "decide",
+    "words": [],
+    "earlier": []
+  }
+}

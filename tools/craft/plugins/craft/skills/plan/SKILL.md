@@ -80,6 +80,7 @@ action's `step` and no other source:
 | `synthesize` | Combining the four reviews into one list of findings.          |
 | `revise`     | A reviser is applying your words to the plan.                  |
 | `recommend`  | A recommender is weighing the plan for the stop.               |
+| `stop`       | The stop advisor is weighing the plan before it reaches you.   |
 
 ### `worker`
 
@@ -98,7 +99,8 @@ id>`. It prints whether the report was valid. When it answers the verdict `runni
 not finished and nothing was recorded: wait for its finish, then run the same `returned` again. A
 failed first attempt is started again by the next `next`, on the stronger model if the engine says
 so; a second failure parks the run, except at a step that names another step to go on to after a
-failure (the recommend step goes on to the stop). Then run `next`.
+failure (the recommend step goes on to the stop) and for the stop advisor, whose stop then goes to
+the operator. Then run `next`.
 
 ### `workers`
 
@@ -119,8 +121,22 @@ earlier, and stop.
 ### `ask`
 
 Show the operator the whole text of the file `message_file` names, as it is, and wait for their
-reply. Then place the reply in exactly one of the kinds the action's `answer_kinds` lists and pass
-it, after writing the operator's words, exactly as typed, to a scratch file outside the repository:
+reply.
+
+**When the action's `answer_with` is `words`**, the stop advisor has handed the operator one
+proposal with its reasons (or the stop itself, when it has answered this stop twice already). The
+operator replies to the reasoning: agreeing, asking why about one reason, or saying what is wrong
+with one. Place nothing in a kind: write the operator's words, exactly as typed, to a scratch file
+outside the repository and pass them with
+`${CLAUDE_PLUGIN_ROOT}/scripts/run_engine.py words --steps <steps file> --file <that file>`. The
+advisor answers a why, works its proposal out again after a challenge, or turns the words into the
+answer the stop takes. The one exception is a message that only ends the run: pass it as
+`answer --kind stop`, as below. A request that is not an answer goes to `oneoff`, as below.
+
+**Otherwise** (no `answer_with`, or `answer_with` is `kinds`, which says the advisor could not
+settle the stop), place the reply in exactly one of the kinds the action's `answer_kinds` lists and
+pass it, after writing the operator's words, exactly as typed, to a scratch file outside the
+repository:
 `${CLAUDE_PLUGIN_ROOT}/scripts/run_engine.py answer --steps <steps file> --kind <kind> --file <that file>`.
 
 - `approve`: only an unambiguous approval of the plan as shown (approve, build it, go ahead), with
@@ -178,7 +194,9 @@ The run is closed. Close the pass:
    own block.
 2. The `end` action carries `parent` (the slice parent once the operator approved its plan, or null)
    and `continue` (`execute` once the plan was approved, or null). Take both from the action and
-   read no file.
+   read no file. When it also carries `calls`, show them under the heading "Calls the stop advisor
+   made", one line each, as they are: every call the advisor took or left to the operator in this
+   run.
 3. Go on by what the run ended in:
    - `continue` is `execute`: the plan is approved. Say so, name the parent, and start
      `/craft:execute task/<parent>` in this same session, with the parent from the action. Print no
