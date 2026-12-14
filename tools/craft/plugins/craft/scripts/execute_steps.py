@@ -464,6 +464,9 @@ REASON_CODES = {
         "design-doc-untracked",
         "design-doc-modified",
         "tree-dirty",
+        "member-label-invalid",
+        "member-label-unknown",
+        "member-label-conflict",
     ),
     "claim": (
         "invalid-ref",
@@ -977,9 +980,13 @@ def _member_holding_files(runner, read, name: str, repos: list[Repo]) -> Repo | 
     """The one member that holds every file the task names (a parent: every file its child tasks name), else None.
     A member holds a path when the path, taken from the member's checkout, is an existing file, or when the path is
     `<member>/<rest>` and `<rest>` is one. A path that is absolute, has a `..` segment, or resolves outside the
-    member holds nothing, and any such path in the list leaves the answer None."""
+    member holds nothing, and any such path in the list leaves the answer None. A child task that cannot be read
+    leaves it None too, so the run asks rather than failing."""
     below = _graph(runner, read.vault, name)[1:]
-    bodies = [_read(runner, row[1]).body for row in below] if below else [read.body]
+    try:
+        bodies = [_read(runner, row[1]).body for row in below] if below else [read.body]
+    except StepFailed:
+        return None
     files = list(dict.fromkeys(f for body in bodies for f in _files_of(body)))
     if not files or any(f.startswith("/") or "\\" in f or "\0" in f or ".." in f.split("/") for f in files):
         return None

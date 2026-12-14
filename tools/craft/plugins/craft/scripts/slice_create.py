@@ -127,6 +127,8 @@ PROG = "slice_create.py"
 INTENT_FILE = "create-intent.jsonl"
 LOOP_LABEL = "craft/slice-loop"
 MEMBER_LABEL = "craft/member"
+#: The shape execute's preflight accepts in a craft/member label; a member named otherwise gets no label.
+SAFE_MEMBER = re.compile(r"^[A-Za-z0-9._-]+$")
 NOTES_SECTION = "Slice Notes"
 MAX_PROPOSAL_BYTES = 256 * 1024
 MAX_REASON_CHARS = 500
@@ -590,7 +592,7 @@ def _build_member(ctx: Ctx) -> str | None:
     names, by the rule plan uses to pick its target repository; None outside a workspace root or when the stamp
     names none or several."""
     members = plan_prepare.workspace_members(ctx.repo)
-    named = [m for m in plan_prepare._stamped(ctx.read().body) if m in members]
+    named = [m for m in plan_prepare._stamped(ctx.read().body) if m in members and SAFE_MEMBER.fullmatch(m)]
     return named[0] if len(named) == 1 else None
 
 
