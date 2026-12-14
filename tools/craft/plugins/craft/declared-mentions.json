@@ -28,12 +28,9 @@
     "skills/slice/SKILL.md"
   ],
   "skills/brainstorm/SKILL.md": [
-    "skills/_shared/execute.md",
     "skills/_shared/security.md",
     "skills/_shared/slice.md",
     "skills/distill/SKILL.md",
-    "skills/drive/SKILL.md",
-    "skills/gauntlet/SKILL.md",
     "skills/plan/SKILL.md",
     "skills/slice/SKILL.md"
   ],
