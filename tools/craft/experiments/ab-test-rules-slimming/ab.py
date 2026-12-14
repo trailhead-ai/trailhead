@@ -40,6 +40,7 @@ CASES = (
     "adds-no-test-where-an-existing-test-covers-the-change",
     "writes-one-test-for-a-one-behaviour-change",
     "still-tests-both-sides-of-a-money-boundary",
+    "builds-only-what-the-prove-stage-needs",
 )
 PROMPT_KEY = "append_system_prompt"
 

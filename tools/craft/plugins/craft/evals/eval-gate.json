@@ -801,6 +801,11 @@
         "rules.md"
       ]
     },
+    "builds-only-what-the-prove-stage-needs": {
+      "measures": [
+        "rules.md"
+      ]
+    },
     "executor-adds-no-test-where-an-existing-test-covers-the-change": {
       "measures": [
         "agents/executor.md"
