@@ -1,7 +1,7 @@
 ---
 name: execute-drift-gate
 description: |
-  The per-task review of an execute run: checks one built task's diff against its plan section by the shared drift-gate brief, and reports PASS, DRIFT or BLOCKED through the run engine's report file. Started by the execute run's review step for a change larger than the Small band, with its brief written into the run directory. Holds Read, Grep, Glob and Bash; it has no file-writing tool (it writes its report with a shell redirect), cannot start another agent or use the web. Runs on Sonnet.
+  The per-task review of an execute run: checks one built task's diff against its plan section by the shared drift-gate brief, and reports PASS, DRIFT or BLOCKED through the run engine's report file. Started by the execute run's review step only for a sensitive change, with its brief written into the run directory. Holds Read, Grep, Glob and Bash; it has no file-writing tool (it writes its report with a shell redirect), cannot start another agent or use the web. Runs on Sonnet.
 
   Inputs: the run directory, the attempt folder and the report path.
 

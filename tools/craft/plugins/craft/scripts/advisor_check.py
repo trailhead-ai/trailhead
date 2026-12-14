@@ -23,6 +23,11 @@ the stop's answer). The advisor's report outcome names one file, each one JSON o
                                 not settle the answer, or, when the operator asked why about a reason, the reason and
                                 the record behind it opened up (`explanation`, may be empty) and the question again.
 
+Either file may also carry `tier`: {"tier", "reason"}, a tier of tier.py's `TIERS` and why the change needs it,
+when the advisor sees a risk the change's paths cannot show (a send to real users from an ordinary file). The engine
+raises the run's tier to it (tier.py only ever raises); a tier that is not one of them, or a missing reason, fails
+the attempt (`tier-shape`).
+
 A call is {"call", "rested_on", "odds", "cost", "decided"}: what was decided, what it rested on, the stated odds of
 being right (a number from 0 to 1), the cost of being wrong (`time-only`, `costly-testable` or `costly-untestable`)
 and whether the advisor took it (true) or left it to the operator (false). The rule the advisor works by is checked
@@ -38,6 +43,8 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
+
+import tier as tiers
 
 INPUTS_FILE = "advisor-inputs.json"
 ANSWER_FILE = "answer.json"
@@ -67,6 +74,7 @@ REMEDIES = {
     "followup-without-words": "ask a follow-up only about the operator's words; otherwise answer or escalate",
     "advisor-file-shape": "write the file with exactly the keys and types the procedure gives",
     "call-shape": "give each call exactly call, rested_on, odds (0 to 1), cost and decided",
+    "tier-shape": "give tier as {\"tier\": one of trivial normal sensitive, \"reason\": why}, or leave it out",
 }
 
 
@@ -118,7 +126,20 @@ def _inputs(path: Path) -> dict:
     return doc
 
 
+def _tier(doc: dict) -> dict:
+    """`doc` without its optional `tier` raise, once the raise holds."""
+    if "tier" not in doc:
+        return doc
+    raised = doc["tier"]
+    if not isinstance(raised, dict) or set(raised) != {"tier", "reason"} or raised["tier"] not in tiers.TIERS:
+        raise _Bad("tier-shape", f"tier must be exactly tier (one of {' '.join(tiers.TIERS)}) and reason")
+    if not isinstance(raised["reason"], str) or not raised["reason"].strip() or len(raised["reason"]) > QUESTION_MAX:
+        raise _Bad("tier-shape", "a tier raise needs a non-empty reason")
+    return {k: v for k, v in doc.items() if k != "tier"}
+
+
 def _answer(doc: dict, inputs: dict) -> None:
+    doc = _tier(doc)
     if set(doc) != {"kind", "text", "calls"}:
         raise _Bad("advisor-file-shape", "answer.json must have exactly the keys kind, text and calls")
     if doc["kind"] == "stop":
@@ -143,6 +164,7 @@ def _pairs(value, keys: tuple[str, ...], what: str, code: str = "advisor-file-sh
 
 
 def _escalation(doc: dict, inputs: dict) -> None:
+    doc = _tier(doc)
     if set(doc) != ESCALATION_KEYS:
         keys = " ".join(sorted(ESCALATION_KEYS))
         raise _Bad("advisor-file-shape", f"escalation.json must have exactly the keys {keys}")
