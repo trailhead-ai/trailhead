@@ -70,8 +70,7 @@ Start the one worker the action names, and no other agent. Use the action's `dis
 `procedure` (a list of file paths) and its `inputs` object verbatim, and nothing else, the
 operator's words included. If the `inputs` carry an `answer_file`, the operator's last answer is
 being acted on: before you start the worker, say in one line that you are re-proposing from their
-words.
-When the action's `branch` is `advisor`, the stop advisor is about to weigh a stop: say the
+words. When the action's `branch` is `advisor`, the stop advisor is about to weigh a stop: say the
 action's `says` line, in one line, before you start the worker.
 
 Starting the worker is not its finish: the call that starts it can hand back the worker's id at once

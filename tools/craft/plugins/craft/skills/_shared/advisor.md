@@ -118,9 +118,9 @@ Your dispatch carries the procedure files (this one first, then the stop's own) 
 object. Read `advisor_inputs` first. It holds:
 
 - `stop`: the stop's name. `message_file`: the stop as the run rendered it. Read it whole.
-- `stop_kind`: what kind of decision the stop is. `direction`: it sets the direction of the work
-  (a plan, a slice, a spec's design). `judgment`: it weighs a call inside work whose direction is
-  set. `routing`: it is mechanical, such as which repository to build in.
+- `stop_kind`: what kind of decision the stop is. `direction`: it sets the direction of the work (a
+  plan, a slice, a spec's design). `judgment`: it weighs a call inside work whose direction is set.
+  `routing`: it is mechanical, such as which repository to build in.
 - `mode`: `decide` (the operator has said nothing at this stop yet) or `translate` (they have).
 - `answer_kinds`: the kinds you may answer the stop with. `stop` is never one: only the operator
   ends a run.

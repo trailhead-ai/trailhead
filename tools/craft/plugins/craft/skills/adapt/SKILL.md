@@ -61,8 +61,8 @@ Start the one worker the action names, and no other agent. Use the action's `dis
 `procedure` (a list of file paths) and its `inputs` object verbatim, and nothing else, the
 operator's words included.
 
-When the action's `branch` is `advisor`, the stop advisor is about to weigh a stop: say the
-action's `says` line, in one line, before you start the worker.
+When the action's `branch` is `advisor`, the stop advisor is about to weigh a stop: say the action's
+`says` line, in one line, before you start the worker.
 
 Starting the worker is not its finish: the call that starts it can hand back the worker's id at once
 while the worker runs on. Wait until the harness says the worker has finished, then take its id from

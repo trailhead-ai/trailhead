@@ -258,8 +258,8 @@ payload's `**Files:**` list sits in one member (the path is written `<member>/<p
 `lore record update` that sets `--status ready`. Execute reads that label to pick the repository to
 build in, so a run started at the workspace root does not have to ask. Write the label only when the
 name matches `^[A-Za-z0-9._-]+$` and is one of the manifest's members. When the files span more than
-one member, when a file sits in none, or when refine is not at a workspace root, write no label: execute
-then asks or picks the member as it does for any task without one.
+one member, when a file sits in none, or when refine is not at a workspace root, write no label:
+execute then asks or picks the member as it does for any task without one.
 
 A `--parent <name>` or a `--depends-on <name>` reference to a `task` record is a **bare task name**
 — a prefixed, pathed, or bracketed name is accepted and then renders as a detached node. A
