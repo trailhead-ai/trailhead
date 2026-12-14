@@ -273,6 +273,7 @@ from types import SimpleNamespace
 import events
 import run_dir
 import steps
+import tier
 import worker_guard
 from gate_plumbing import safe
 
@@ -1632,6 +1633,14 @@ class Engine:
                 found.append((e, outcome, doc))
         return found
 
+    def apply_tier_raises(self, state) -> None:
+        """Raise the run's tier (tier.py's `tier.json`) to each tier a valid advisor file named, in the order the
+        advisor wrote them; tier.py ignores a raise that would lower it."""
+        for _, _, doc in self.advisor_results(state.events):
+            raised = doc.get("tier")
+            if isinstance(raised, dict) and raised.get("tier") in tier.TIERS:
+                tier.raise_to(self.root, raised["tier"], str(raised.get("reason") or ""))
+
     def write_call_log(self, state) -> list[dict]:
         """Rewrite the run's call log from every valid advisor attempt: one JSON line per call the advisor made,
         taken or left to the operator. Returns the calls."""
@@ -1667,6 +1676,7 @@ class Engine:
             "answer_kinds": [k for k in answer_kinds(step) if k != "stop" and k in step["outcomes"]],
             "words": [str(self.root / e["data"]["wordspath"]) for e in self.advisor_words(state, attempt)],
             "earlier": earlier,
+            "tier": tier.current(self.root),
         }
         path = step_dir / ADVISOR_INPUTS
         _write_file(path, json.dumps(doc, indent=2).encode("utf-8"))
@@ -1718,7 +1728,9 @@ class Engine:
             self.emit(
                 "attempt-verdict", {"verdict": "valid", "reason": "answered"}, state, branch=ASK_BRANCH, attempt=b.last
             )
-        self.write_call_log(self.read())
+        state = self.read()
+        self.apply_tier_raises(state)
+        self.write_call_log(state)
         return None
 
     def present_advised(self, action, step, state, step_dir: Path) -> dict:
@@ -1728,6 +1740,7 @@ class Engine:
         if why in ("escalated", "followup"):
             doc = json.loads(run_dir.read_regular_text(self.advisor_file(state.seq, state.step, attempt, why)))
             head = _say_escalation(doc) if why == "escalated" else _say_followup(doc)
+            self.apply_tier_raises(state)
         elif why == "capped":
             head = (
                 "## This stop is yours\n\n"

@@ -36,6 +36,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 import followups  # noqa: E402
 import markdown_section  # noqa: E402
+import tier  # noqa: E402
 import waiting  # noqa: E402
 
 REV = "c" * 64
@@ -329,6 +330,7 @@ DRIVERS = {
     ("waiting_gate.py", "prior"): (_gate_pair("waiting_gate.py", set_aside=True), 0),
     ("edge_confirmations.py", "maturity-block"): (_plain("edge_confirmations.py", stdin_of=_maturity_block), 0),
     ("run_block.py", "unattended-block"): (_run_block, 0),
+    ("tier.py", "stated"): (_in_process(tier.stated), None),
     ("waiting.py", "parse_waiting"): (_in_process(waiting.parse_waiting), None),
     ("followups.py", "parse_followups"): (_in_process(followups.parse_followups), None),
     ("markdown_section.py", "section_range"): (

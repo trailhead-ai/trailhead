@@ -366,6 +366,7 @@ import slice_steps  # noqa: E402
 import spec_adapt  # noqa: E402
 import spec_parts as sp  # noqa: E402
 import test_value  # noqa: E402
+import tier  # noqa: E402
 from gate_plumbing import Refusal  # noqa: E402
 from slice_steps import StepFailed  # noqa: E402
 
@@ -388,7 +389,7 @@ OUTCOMES = {
     "tv-resolutions": ("accepted", "rolled-back", "refused"),
     "cleanup-prepare": ("gate", "clear", "refused"),
     "cleanup-check": ("green", "stale"),
-    "round-prepare": ("review", "refused"),
+    "round-prepare": ("review", "settled", "refused"),
     "security-prepare": ("run", "skip", "refused"),
     "round-check": ("settled", "fix", "findings", "refused"),
     "round-accept": ("settled", "fix", "refused"),
@@ -1759,7 +1760,7 @@ def _absorb(runner, run: slice_steps.Run, name: str, lore, clock) -> tuple[str, 
     status, summary, full = _build_report(run)
     head = str((_stored(run, "mark").get("head") or [""])[0])
     band, lines, files = _band(_target(run), head)
-    if band == "Small":
+    if _tier(runner, run, name, head)["tier"] != "sensitive":
         return _finish(runner, run, name, item, band, "skipped", lore, clock)
     _review_brief(runner, run, name, item, status, summary, full, head, band)
     return "review", {"item": [item], "band": [band], "lines": [str(lines)], "files": [str(files)]}
@@ -1802,20 +1803,8 @@ BOUNDARY_SHA = re.compile(r"[0-9a-f]{7,40}")
 GATE_QUEUED = re.compile(r"queued=([0-9]{1,6})")
 SURFACE_LINE = re.compile(r"^\s*(?:[-*]\s*)?Security-surface:[ \t]*(.+?)[ \t]*$", re.IGNORECASE | re.MULTILINE)
 SURFACE_NOTE = re.compile(r"^- (Security-surface \([A-Za-z0-9._-]+\): .+)$", re.MULTILINE)
-DOC_SUFFIXES = (".md", ".rst", ".txt", ".adoc")
-TEST_DIRS = ("tests", "test", "__tests__")
-TEST_NAME = re.compile(r"^(?:test_.*|.*_test\.[A-Za-z0-9]+|.*\.(?:test|spec)\.[A-Za-z0-9]+|conftest\.py)$")
-SECURITY_WORDS = re.compile(r"auth|crypto|secret|session|token|permission", re.IGNORECASE)
-CREDENTIAL_WORDS = re.compile(
-    r"password|passwd|passphrase|credential|api[_-]?key|private[_-]?key|bearer|\.pem\b", re.IGNORECASE
-)
-UNTRUSTED_INPUT = re.compile(
-    r"request\.(?:args|form|json|data|values|files|headers|cookies)|sys\.argv|\binput\(|"
-    r"os\.system|shell\s*=\s*True|\beval\(|\bexec\(|pickle\.loads?|yaml\.load\(|innerHTML"
-)
 JSON_FENCE = re.compile(r"^```json[ \t]*\n(.*?)^```[ \t]*$", re.MULTILINE | re.DOTALL | re.IGNORECASE)
 DECISIONS = ("folded", "deferred", "separate", "brainstorm", "dropped")
-DUPLICATION_WORDS = re.compile(r"duplicat|scaffold|structur", re.IGNORECASE)
 END_REMEDIES = {
     "base-unresolvable": "the base the change started from does not resolve; fix the base (or fetch it) by hand, then "
     "run execute again",
@@ -1896,6 +1885,36 @@ def _save(run: slice_steps.Run, fresh: bool = False, **updates) -> dict:
     state = {**({} if fresh else _state(run)), **updates}
     sp.write_json_atomically(str(run.root / END_STATE), state)
     return state
+
+
+def _tier(runner, run: slice_steps.Run, name: str, base: str) -> dict:
+    """The run's tier (`tier.py`'s held state: `tier`, `reason`, `raises`) after classifying `base..HEAD` against
+    the repository's sensitive-surfaces list and the floor the parent's `Tier:` line states, and raising it to
+    sensitive for any Security-surface flag a per-task review wrote. It only ever rises within a run, so a raise the
+    stop advisor made mid-run holds."""
+    read = _read(runner, name)
+    try:
+        verdict = tier.classify_diff(runner, _target(run), base, "HEAD", read.body, read.vault)
+    except tier.TierError:
+        raise StepFailed("diff-failed", "the change's diff could not be read to set its tier") from None
+    tier.raise_to(run.root, verdict.tier, verdict.reason)
+    flags = SURFACE_NOTE.findall(read.body)
+    if flags:
+        why = f"Sensitive: {len(flags)} Security-surface flag(s) from the per-task reviews"
+        tier.raise_to(run.root, "sensitive", why)
+    return tier.current(run.root)
+
+
+def _held_tier(run: slice_steps.Run) -> dict:
+    """The run's tier as last raised (by a classification or by the stop advisor); sensitive when none is held."""
+    return tier.current(run.root) or {"tier": "sensitive", "reason": "Sensitive: no tier was set", "raises": []}
+
+
+def _sensitive_reasons(held: dict) -> list[str]:
+    """Why the change is sensitive, one line per raise to sensitive; empty below sensitive."""
+    if held["tier"] != "sensitive":
+        return []
+    return [str(r[1]) for r in held.get("raises") or [] if r and r[0] == "sensitive"] or [str(held["reason"])]
 
 
 def _end_lines(body: str) -> tuple[list[str], int | None, int]:
@@ -2015,6 +2034,8 @@ def _gate_commands(target: str) -> list[str]:
 def _gate_brief(run: slice_steps.Run, target: str) -> None:
     jobs = run.root / "gate-jobs"
     jobs.mkdir(exist_ok=True)
+    if _held_tier(run)["tier"] == "trivial":
+        return _area_gate_brief(run, target, jobs)
     named = _gate_commands(target) or [None]
     made = []
     for command in named:
@@ -2044,6 +2065,33 @@ def _gate_brief(run: slice_steps.Run, target: str) -> None:
         "600000 ms. CRAFT_SUITE_QUEUE=off still writes the job directory's records. When the queue refuses, report "
         "ERROR with its reason-code: the engine accepts a gate only on the queue's own exit record of every job "
         "directory above, never on an unwrapped run or another command.",
+        "## Working directory",
+        f"{target}. HEAD is {_head(target)}.",
+        "## Your report",
+        "Outcome PASS, FAIL or ERROR as the shared brief says. The summary carries the suite's result line, then "
+        "`head=<sha> clean=<true|false>` copied from the queue's `done` line, then `queued=<minutes>`.",
+    ]
+    _write_brief(run, GATE_BRIEF, parts)
+
+
+def _area_gate_brief(run: slice_steps.Run, target: str, jobs: Path) -> None:
+    """The gate of a trivial change: the tests of the area it touches, run once, instead of the full suite."""
+    job = jobs / f"{len(list(jobs.iterdir())) + 1:02d}"
+    job.mkdir()
+    _save(run, gate_jobs=[{"job": job.name, "command": None}])
+    changed = _git_out(target, ["-c", "core.quotePath=false", "diff", "--name-only", _state(run)["base"], "HEAD"])
+    queue = _SCRIPT_DIR / "suite_queue.py"
+    parts = [
+        "# Gate brief",
+        DATA_NOTE,
+        "## What to run",
+        "This change is trivial, so the gate is the tests of the area it touches, never the full suite: the narrowest "
+        "suite that covers the files below, run once in this job directory, wrapped as:",
+        f"`{queue} run --job {job} -- <area test command>`",
+        "The changed files:",
+        "\n".join(f"- {p}" for p in changed.splitlines()) or "- none",
+        "The job directory is fresh and empty. The Bash tool's ceiling is 600000 ms. When the queue refuses, report "
+        "ERROR with its reason-code: the engine accepts the gate only on the queue's own exit record.",
         "## Working directory",
         f"{target}. HEAD is {_head(target)}.",
         "## Your report",
@@ -2087,10 +2135,11 @@ def _end_begin(runner, run: slice_steps.Run, name: str, base_arg: str | None) ->
         return _end_refused("unsettled-commits")
     pre = _note_value(phases.get("2", (False, ""))[1], "pre-simplify") or head
     _save(run, fresh=True, base=base, gated_head=head, simplify_passes=0, pre_simplify=pre, first_pre=pre)
+    held = _tier(runner, run, name, base)
     outcome = {"1": "gate", "2": "simplify", "2.5": "test-value", "3": "correctness", None: "flow-out"}[first]
     if outcome == "gate":
         _gate_brief(run, target)
-    return outcome, {"base": [base], "head": [head], "phase": [first or "5"]}
+    return outcome, {"base": [base], "head": [head], "phase": [first or "5"], "tier": [held["reason"]]}
 
 
 def _tally(run: slice_steps.Run, queued: int) -> dict:
@@ -2171,20 +2220,16 @@ def _standalone(run: slice_steps.Run) -> bool:
     return shape == "standalone"
 
 
-def _simplify_trigger(runner, run: slice_steps.Run, name: str, target: str, base: str) -> str | None:
-    """Why a standalone task's simplify pass runs, or None: the change is Large, the executor was dispatched more than
-    once (the task's own metrics row), or its last report was DONE_WITH_CONCERNS naming duplication or structure."""
-    if _band(target, base)[0] == "Large":
-        return "the change is Large"
-    row = _metrics_row(_read(runner, name).body, name)
-    cells = [c.strip() for c in row.strip("|").split("|")] if row else []
-    if len(cells) > 2 and cells[2].isdigit() and int(cells[2]) > 1:
-        return f"the executor was dispatched {cells[2]} times"
-    found = slice_steps.latest_attempt(run, "build")
-    if found and found[1] == "DONE_WITH_CONCERNS":
-        if DUPLICATION_WORDS.search(_summary(found[0])):
-            return "the executor reported concerns naming duplication or structure"
-    return None
+def _simplify_trigger(run: slice_steps.Run) -> tuple[str | None, str]:
+    """(why the simplify pass runs, or None; the note a skip leaves): every sensitive change, a normal change only when
+    several tasks were built, never a trivial one."""
+    level = _held_tier(run)["tier"]
+    built = 1 if _standalone(run) else int((_stored(run, "entry").get("tasks") or ["1"])[0] or 1)
+    if level == "sensitive":
+        return "tier sensitive", ""
+    if level == "normal" and built > 1:
+        return f"tier normal, {built} tasks built", ""
+    return None, f"skipped — tier {level}" + (", one task built" if level == "normal" else "")
 
 
 def _simplify_tick(runner, name: str, first_pre: str, note: str, head: str):
@@ -2211,10 +2256,10 @@ def _simplify_prepare(runner, run: slice_steps.Run, name: str) -> tuple[str, dic
                 "the test-value review with the tree as it is, or stop to look at the simplify commits"
             ],
         }
-    trigger = "whole change" if not _standalone(run) else _simplify_trigger(runner, run, name, target, state["base"])
+    trigger, skipped = _simplify_trigger(run)
     if trigger is None:
-        refused = _simplify_tick(runner, name, state["first_pre"], "skipped — single leaf, no trigger", head)
-        return refused or ("skipped", {"note": ["skipped — single leaf, no trigger"]})
+        refused = _simplify_tick(runner, name, state["first_pre"], skipped, head)
+        return refused or ("skipped", {"note": [skipped]})
     _save(run, pre_simplify=head, **({"first_pre": head} if passes == 0 else {}))
     guard = _SCRIPT_DIR / "footprint_guard.py"
     parts = [
@@ -2374,10 +2419,17 @@ def _tv_prepare(runner, run: slice_steps.Run, name: str, tv_runner=None) -> tupl
     names = _git(
         target, ["-c", "core.quotePath=false", "diff", "--name-only", "--diff-filter=AMR", f"{st['base']}..HEAD"]
     ).stdout
+    level = _held_tier(run)["tier"]
+    if level == "trivial":
+        refused = _tv_plain(runner, run, name, "skipped — tier trivial")
+        return refused or ("settled", {"state": ["tier-trivial"]})
     listed = _tv(["changed-tests"], names)[1].strip()
     if listed == "none":
         refused = _tv_plain(runner, run, name, "no tests changed")
         return refused or ("settled", {"state": ["no-tests-changed"]})
+    if level == "normal":
+        refused = _tv_plain(runner, run, name, "judged in the correctness review — tier normal")
+        return refused or ("settled", {"state": ["tier-normal"]})
     (tdir / "changed.txt").write_text(listed + "\n", encoding="utf-8")
     if off[1].strip() == "test-value: off":
         code = _reason(off[2])
@@ -2532,46 +2584,32 @@ def _cleanup_prepare(runner, run: slice_steps.Run, name: str) -> tuple[str, dict
     return "gate", {"head": [head]}
 
 
-def _tests_or_docs(path: str) -> bool:
-    """Whether a changed file is a test file or a document, which the audit's reason names apart from other files."""
-    parts = Path(path).parts
-    return (
-        path.lower().endswith(DOC_SUFFIXES)
-        or any(d in TEST_DIRS for d in parts[:-1])
-        or bool(TEST_NAME.match(parts[-1] if parts else ""))
-    )
-
-
-def _security_trigger(target: str, base: str, body: str) -> tuple[list[str], str | None]:
-    names = _git(target, ["-c", "core.quotePath=false", "diff", "--name-only", f"{base}..HEAD"])
-    added = _git(target, ["-c", "core.quotePath=false", "diff", "-U0", f"{base}..HEAD"])
-    if names.returncode != 0 or added.returncode != 0:
-        return [], "diff-failed"
-    why = []
-    beyond = [p for p in names.stdout.splitlines() if not _tests_or_docs(p)]
-    if beyond:
-        why.append("the diff changes files that are not tests or documentation: " + ", ".join(beyond[:10]))
-    else:
-        why.append("the audit runs on every round; this diff changes only tests or documentation")
-    paths = [p for p in names.stdout.splitlines() if SECURITY_WORDS.search(p)]
-    if paths:
-        why.append("paths: " + ", ".join(paths[:10]))
-    lines = [ln for ln in added.stdout.splitlines() if ln.startswith("+") and not ln.startswith("+++")]
-    if any(SECURITY_WORDS.search(ln) for ln in lines):
-        why.append("the diff adds a security keyword")
-    if any(CREDENTIAL_WORDS.search(ln) or UNTRUSTED_INPUT.search(ln) for ln in lines):
-        why.append("the diff handles a credential or untrusted input (semantic read)")
-    flags = SURFACE_NOTE.findall(body)
-    if flags:
-        why.append(f"{len(flags)} Security-surface flag(s) from the per-task reviews")
-    return why, None
-
-
 def _spec_of(read) -> str | None:
     related = read.sidecar.get("related")
     specs = related.get("spec") if isinstance(related, dict) else None
     spec = specs[0] if isinstance(specs, list) and specs and isinstance(specs[0], str) else None
     return None if spec is None else spec if spec.startswith("spec/") else f"spec/{spec}"
+
+
+def _tests_section(run: slice_steps.Run) -> list[str]:
+    """The correctness brief's test judgement for a normal change, which has no separate test-value review."""
+    if _held_tier(run)["tier"] != "normal":
+        return []
+    target, st = _target(run), _state(run)
+    names = _git_out(
+        target, ["-c", "core.quotePath=false", "diff", "--name-only", "--diff-filter=AMR", f"{st['base']}..HEAD"]
+    )
+    tests = [p for p in names.splitlines() if test_value.is_test_path(p)]
+    return [
+        "## The tests",
+        "This change is normal-tier, so no separate test-value review runs: judge the tests it added or altered here "
+        "as well. Report each one that adds nothing as a finding (decision folded): a test that runs nothing, one "
+        "whose subject has only one possible output, one another test already catches every failure of, or one "
+        "that pins wording, field order or call order nobody reads. A test that pins behaviour no other test pins "
+        "stays.",
+        "The tests the change added or altered:",
+        "\n".join(f"- {t}" for t in tests) or "- none",
+    ]
 
 
 def _write_briefs(run: slice_steps.Run, name: str, task, why: list[str], head: str, again: str | None = None) -> None:
@@ -2605,6 +2643,7 @@ def _write_briefs(run: slice_steps.Run, name: str, task, why: list[str], head: s
         f"Head: {head}",
         f"Review the full `git diff {st['base']}..{head}`, never the fix commits alone. {guards}",
         *re_review,
+        *_tests_section(run),
         "## Findings format",
         'End your full report with one fenced `json` block `{"findings": [{"id", "title", "what", "where": '
         '["path:line"], "found", "security": false, "severity": "critical|important|minor", '
@@ -2621,39 +2660,55 @@ def _write_briefs(run: slice_steps.Run, name: str, task, why: list[str], head: s
     ]
     _write_brief(run, CORRECTNESS_BRIEF, parts)
     if why:
-        audit = [
-            "# Security brief",
-            DATA_NOTE,
-            "## Why this audit runs",
-            "\n".join(f"- {w}" for w in why),
-            "## The change",
-            f"Working directory: {target}",
-            f"Base: {st['base']}",
-            f"Head: {head}",
-            f"Audit the full `git diff {st['base']}..{head}`.",
-            *re_review,
-            "## Findings format",
-            "End your full report with the same fenced `json` findings block as the correctness brief gives, "
-            "with `security` true, a required `severity` (`critical`, `important` or `minor`; a missing or unknown "
-            "one counts as important) and `where` a `path:line` location; give no exploit detail.",
-        ]
-        _write_brief(run, SECURITY_BRIEF, audit)
+        _security_brief(run, why, head, re_review)
+
+
+def _security_brief(run: slice_steps.Run, why: list[str], head: str, re_review: list[str]) -> None:
+    target, st = _target(run), _state(run)
+    audit = [
+        "# Security brief",
+        DATA_NOTE,
+        "## Why this audit runs",
+        "\n".join(f"- {w}" for w in why),
+        "## The change",
+        f"Working directory: {target}",
+        f"Base: {st['base']}",
+        f"Head: {head}",
+        f"Audit the full `git diff {st['base']}..{head}`.",
+        *re_review,
+        "## Findings format",
+        "End your full report with the same fenced `json` findings block as the correctness brief gives, "
+        "with `security` true, a required `severity` (`critical`, `important` or `minor`; a missing or unknown "
+        "one counts as important) and `where` a `path:line` location; give no exploit detail.",
+    ]
+    _write_brief(run, SECURITY_BRIEF, audit)
 
 
 def _round_prepare(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
     target, st = _target(run), _state(run)
     task = _read(runner, name)
-    why, failed = _security_trigger(target, st["base"], task.body)
-    if failed:
-        return _end_refused("diff-failed")
+    held = _tier(runner, run, name, st["base"])
+    if held["tier"] == "trivial":
+        _save(run, security_fired=False, security_reasons=[])
+        return _round_settle(runner, run, name, "no review — tier trivial; the area's tests are its check")
+    why = _sensitive_reasons(held)
     head = _head(target)
     _save(run, security_fired=bool(why), security_reasons=why)
     _write_briefs(run, name, task, why, head)
-    return "review", {"security": ["fired" if why else "not-fired"], **({"reason": why} if why else {})}
+    fields = {"security": ["fired" if why else "not-fired"], "tier": [held["reason"]]}
+    return "review", {**fields, **({"reason": why} if why else {})}
 
 
 def _security_prepare(runner, run: slice_steps.Run, name: str) -> tuple[str, dict]:
-    fired = bool(_state(run).get("security_fired"))
+    """Runs the audit when the round fired it, or when the tier was raised to sensitive since the round began (the
+    stop advisor raising it mid-run), writing its brief then."""
+    st = _state(run)
+    fired = bool(st.get("security_fired"))
+    raised = _sensitive_reasons(_held_tier(run))
+    if not fired and raised:
+        _save(run, security_fired=True, security_reasons=raised)
+        _security_brief(run, raised, _head(_target(run)), [])
+        fired = True
     return ("run" if fired else "skip"), {"security": ["fired" if fired else "not-fired"]}
 
 
@@ -2867,11 +2922,8 @@ def _recheck_prepare(runner, run: slice_steps.Run, name: str) -> tuple[str, dict
     target = _target(run)
     head = _head(target)
     task = _read(runner, name)
-    fixed, failed = _security_trigger(target, st["pre_fix"], task.body)
-    if failed:
-        return _end_refused("diff-failed")
-    reasons = [*(st.get("security_reasons") or []), *(f"the fix commits: {w}" for w in fixed)]
-    reported = {**st["reported"], "security": st["reported"]["security"] or bool(fixed)}
+    reasons = _sensitive_reasons(_tier(runner, run, name, st["base"]))
+    reported = {**st["reported"], "security": st["reported"]["security"] or bool(reasons)}
     _save(run, reported=reported, security_reasons=reasons)
     _write_briefs(run, name, task, reasons, head, st["pre_fix"])
     return ("correctness" if reported["correctness"] else "security"), {"head": [head]}
@@ -3709,6 +3761,7 @@ def _report_lines(
         else "state-coverage: no enumerated states"
     )
     lines = [
+        _held_tier(run)["reason"],
         gate,
         _phase_words(phases, "2", "simplify", "no changes"),
         f"test-value: {_test_value_line(body, phases['2.5'][1])}; {_lessons_words(gate_note, claim)}",

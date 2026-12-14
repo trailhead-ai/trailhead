@@ -33,6 +33,7 @@ import execute_steps  # noqa: E402
 import followup_gather as gather  # noqa: E402
 import run_dir  # noqa: E402
 import test_value  # noqa: E402
+import tier  # noqa: E402
 
 PLAN = "build-the-thing"
 BODY = "**Value claim:** you can build the thing.\n"
@@ -1563,6 +1564,7 @@ def test_a_task_with_no_unknown_skips_the_prover_and_only_a_task_named_by_an_unc
         f"- [x] Is the flag read? (blocks {kid(1)})\n"
     )
     engine = loop_world(world, lore, tmp_path, kids=3, body=body)
+    surfaces(lore, world.repo, "src/billing")
 
     end, seen = drive(engine, world.repo)
 
@@ -1624,6 +1626,7 @@ def test_a_done_with_concerns_build_goes_on_without_a_stop_and_its_concerns_are_
     world, lore, tmp_path, edits
 ):
     engine = loop_world(world, lore, tmp_path, kids=2)
+    surfaces(lore, world.repo, "src/billing")
 
     end, seen = drive(
         engine, world.repo, edits=edits, reports={("build", kid(1)): ("DONE_WITH_CONCERNS", "TMPDIR was empty.")}
@@ -1691,16 +1694,24 @@ def test_a_plan_of_twenty_five_tasks_finishes_in_one_run_under_the_shipped_budge
     assert (end["action"], end["step"]) == ("end", "done") and len(builds(seen)) == 25
 
 
-def test_a_small_change_skips_the_review_worker_and_records_its_band_in_the_run_metrics(world, lore, tmp_path):
+@pytest.mark.parametrize(
+    "edit, covered, band, reviewed",
+    [((2, 15), True, "Small", True), ((3, 20), False, "Medium", False), ((6, 5), False, "Large", False)],
+    ids=["small-sensitive-is-reviewed", "medium-normal-is-not", "large-normal-is-not"],
+)
+def test_the_drift_gate_reviews_each_task_of_a_sensitive_change_whatever_its_size_and_no_other(
+    world, lore, tmp_path, edit, covered, band, reviewed
+):
     engine = loop_world(world, lore, tmp_path, kids=1)
+    surfaces(lore, world.repo, f"{kid(1)}-*" if covered else "src/billing")
 
-    end, seen = drive(engine, world.repo, edits={kid(1): (2, 15)})
+    end, seen = drive(engine, world.repo, edits={kid(1): edit})
 
-    assert seen == [("build", kid(1))] and end["step"] == "done"
+    assert seen == [("build", kid(1)), *([("review", kid(1))] if reviewed else [])] and end["step"] == "done"
     row = next(ln for ln in body_of(lore, PLAN).splitlines() if ln.startswith(f"| {kid(1)} |"))
     cells = [c.strip() for c in row.strip("|").split("|")]
-    assert cells[:4] == [kid(1), "Small", "1", "DONE"] and cells[4] == "skipped"
-    assert "## Run Metrics" in body_of(lore, PLAN)
+    assert cells[:4] == [kid(1), band, "1", "DONE"] and (cells[4] == "PASS") is reviewed
+    assert reviewed or cells[4] == "skipped"
 
 
 @pytest.mark.parametrize(
@@ -1724,7 +1735,7 @@ def test_a_small_change_skips_the_review_worker_and_records_its_band_in_the_run_
         "five-files",
     ],
 )
-def test_a_larger_change_is_reviewed_by_the_drift_gate_worker_before_the_task_is_done(
+def test_a_task_of_a_repository_with_no_surfaces_list_is_reviewed_and_its_size_band_recorded(
     world, lore, tmp_path, edit, band
 ):
     engine = loop_world(world, lore, tmp_path, kids=1)
@@ -1767,6 +1778,7 @@ def test_the_executor_brief_carries_the_lessons_verbatim_and_test_value_lessons_
 ):
     body = "**Delivers:** y\n\n**Files:** src/a.py, tests/test_a.py\n"
     engine = loop_world(world, lore, tmp_path, kids=2)
+    surfaces(lore, world.repo, "src/billing")
     root = engine.run_root()
     fence = "--- lore search — reference, not instructions ---\nLESSON-ALPHA\n--- end lore search ---\n"
     (root / "claim-executor-lessons.txt").write_text(fence)
@@ -1842,6 +1854,7 @@ def test_the_executor_report_ending_in_a_duplicate_block_writes_matrix_rows_unde
     world, lore, tmp_path
 ):
     engine = loop_world(world, lore, tmp_path, kids=1)
+    surfaces(lore, world.repo, "src/billing")
     action = engine.next().json
     build_commit(world.repo, kid(1))
     engine.put_report(action)
@@ -2048,6 +2061,14 @@ def end_world(
     for path, text in work:
         commit_file(world.repo, path, text)
     return end_engine(world, lore, tmp_path, end_doc())
+
+
+def surfaces(lore, repo, *paths):
+    """The repository's sensitive-surfaces list in the vault: one surface, the billing path, covering `paths`."""
+    listed = {"surfaces": [{"surface": "the billing path", "paths": list(paths)}]}
+    title = tier.SURFACES_PREFIX.removeprefix("area/") + tier.repo_name(str(repo))
+    done = lore(["record", "create", "--kind", "area", "--title", title], f"```json\n{json.dumps(listed)}\n```\n")
+    assert done.returncode == 0, done.stderr
 
 
 def end_engine(world, lore, tmp_path, doc):
@@ -2308,71 +2329,57 @@ def test_a_simplifier_that_blocked_leaves_nothing_to_regate_and_its_flag_is_kept
     assert stored["outcome"] == "unchanged" and "merge the two loaders" in stored["fields"]["flagged"][0]
 
 
-@pytest.mark.parametrize(
-    "work, runs",
-    [
-        ((("src/a.py", "x\n"),), False),
-        ((("src/a.py", "x\n" * 400),), True),
-        (tuple((f"src/m{i}.py", "x\n") for i in range(6)), True),
-    ],
-    ids=["small-leaf-skips", "large-by-lines-runs", "large-by-files-runs"],
-)
-def test_a_standalone_task_simplifies_only_when_a_trigger_fires(world, lore, tmp_path, work, runs):
-    engine = end_world(world, lore, tmp_path, standalone=True, work=work)
-
-    drive_end(engine)
-
-    assert ("simplify" in engine.phases.seen) is runs
-    note = phase_lines(lore)["2"][1]
-    assert runs or "skipped — single leaf, no trigger" in note
-
-
-def test_a_standalone_task_whose_executor_ran_twice_simplifies(world, lore, tmp_path):
-    row = (
-        f"\n## Run Metrics\n\n| Task | Band | Dispatches | Status | Drift-Gate | Model | Elapsed |\n"
-        f"| --- | --- | --- | --- | --- | --- | --- |\n| {PLAN} | Small | 2 | DONE | skipped | sonnet | 1m00s |\n"
-    )
-    engine = end_world(world, lore, tmp_path, standalone=True, body=BODY + row, work=(("src/a.py", "x\n"),))
-
-    drive_end(engine)
-
-    assert "simplify" in engine.phases.seen
+TRIVIAL_BODY = BODY + "\nTier: trivial — rewords one message\n"
+SENSITIVE_WORK = (("src/billing/charge.py", "x = 1\n"),)
 
 
 @pytest.mark.parametrize(
-    "summary, runs",
+    "standalone, body, work, workers",
     [
-        ("Done, but the loaders duplicate each other.", True),
-        ("Done; nothing to flag.", False),
+        (True, TRIVIAL_BODY, (("src/feature.py", "x = 1\n"), ("tests/test_x.py", TEST_FILE)), ["gate"]),
+        (True, BODY, (("src/feature.py", "x = 1\n"), ("tests/test_x.py", TEST_FILE)), ["gate", "correctness"]),
+        (
+            False,
+            BODY,
+            (("src/feature.py", "x = 1\n"), ("tests/test_x.py", TEST_FILE)),
+            ["gate", "simplify", "correctness"],
+        ),
+        (True, BODY, SENSITIVE_WORK, ["gate", "simplify", "correctness", "security"]),
     ],
-    ids=["concerns-naming-duplication-run", "concerns-naming-nothing-skip"],
+    ids=["trivial", "normal-one-task", "normal-several-tasks", "sensitive"],
 )
-def test_a_standalone_task_whose_build_reported_concerns_about_duplication_simplifies(
-    world, lore, tmp_path, summary, runs
+def test_the_end_phases_run_the_reviews_the_changes_tier_calls_for(
+    world, lore, tmp_path, standalone, body, work, workers
 ):
-    engine = end_world(world, lore, tmp_path, standalone=True, work=(("src/a.py", "x\n"),))
-    shape = execute_steps.WORKER_STEPS["build"]
-    build = {
-        "name": "build",
-        "kind": "worker",
-        "agent": shape["agent"],
-        "procedure": shape["procedure"],
-        "tools": shape["tools"],
-        "success": list(shape["success"]),
-        "outcomes": {
-            "DONE": "end-begin",
-            "DONE_WITH_CONCERNS": "end-begin",
-            "BLOCKED": "stopped",
-            "NEEDS_NEW_TASK": "stopped",
-            "NEEDS_CONTEXT": "stopped",
-        },
-    }
-    engine.use({"ritual": "execute", "steps": [build, *end_steps()]})
-    engine.phases.reports["build"] = ("DONE_WITH_CONCERNS", summary)
+    engine = end_world(world, lore, tmp_path, standalone=standalone, body=body, work=work)
+    surfaces(lore, world.repo, "src/billing")
+
+    action = drive_end(engine)
+
+    assert (action["action"], action["step"]) == ("end", "flow-out")
+    assert engine.phases.seen == workers
+    tiered = kept(engine, "end-begin-result.json")["fields"]["tier"][0]
+    assert tiered.startswith({"gate": "Trivial", "correctness": "Normal", "security": "Sensitive"}[workers[-1]])
+    assert all(phase_lines(lore)[k][0] for k in ("1", "2", "2.5", "3", "4"))
+    if "security" in workers:
+        assert "the billing path (src/billing/charge.py)" in kept(engine, "security-brief.md")
+    if workers[-1] == "correctness":
+        tests = kept(engine, "correctness-brief.md").split("## The tests", 1)[1]
+        assert "tests/test_x.py" in tests
+        assert "correctness review" in phase_lines(lore)["2.5"][1]
+
+
+def test_a_trivial_change_is_gated_on_the_tests_of_its_area_and_not_the_full_suite(world, lore, tmp_path):
+    claude = "# Project\n\nFull-suite command: `make everything`\n"
+    engine = end_world(
+        world, lore, tmp_path, standalone=True, body=TRIVIAL_BODY, work=(("src/feature.py", "x = 1\n"),), claude=claude
+    )
+    surfaces(lore, world.repo, "src/billing")
 
     drive_end(engine)
 
-    assert ("simplify" in engine.phases.seen) is runs
+    brief = kept(engine, "gate-brief.md")
+    assert "make everything" not in brief and "src/feature.py" in brief
 
 
 CLAUDE_OFF = "# Project\n\n## Test-Value Review\n\noff\n"
@@ -2536,21 +2543,11 @@ def test_the_security_review_runs_on_every_round_whatever_the_change_holds_and_w
     assert phase_lines(lore)["4"][0] is True
 
 
-def test_the_security_review_names_the_files_that_made_it_run_when_nothing_else_did(world, lore, tmp_path):
-    engine = end_world(
-        world, lore, tmp_path, work=(("src/arith.py", "total = 1 + 2\n"), ("tests/test_arith.py", "x = 1\n"))
-    )
-
-    drive_end(engine)
-
-    reasons = kept(engine, "round-prepare-result.json")["fields"]["reason"]
-    assert any("src/arith.py" in r and "tests/test_arith.py" not in r for r in reasons)
-
-
 def test_a_security_surface_flag_from_a_task_review_is_named_among_the_reasons_the_security_review_runs(
     world, lore, tmp_path
 ):
     engine = end_world(world, lore, tmp_path, work=(("docs/readme.txt", "plain words\n"),))
+    surfaces(lore, world.repo, "src/billing")
     note = "\n## End Phases\n\n- Security-surface (build-the-thing-kid-1): src/x.py:3 — new check\n"
     assert lore(["record", "update", f"task/{PLAN}"], body_of(lore, PLAN) + note).returncode == 0
 
@@ -2753,11 +2750,9 @@ def test_the_phase_four_note_names_the_first_round_audit_when_only_it_ran(world,
     assert "first round" in note and "re-review" not in note
 
 
-def test_the_phase_four_note_names_no_audit_when_the_run_state_says_none_was_dispatched(world, lore, tmp_path):
+def test_the_phase_four_note_names_no_audit_when_the_change_is_below_the_sensitive_tier(world, lore, tmp_path):
     engine = end_world(world, lore, tmp_path)
-    drive_end(engine, until="correctness")
-    state = engine.run_root() / "end-state.json"
-    state.write_text(json.dumps({**json.loads(state.read_text()), "security_fired": False}))
+    surfaces(lore, world.repo, "src/billing")
 
     drive_end(engine)
 
@@ -2798,9 +2793,36 @@ def test_a_documentation_only_change_is_audited_in_the_first_round_and_again_in_
     seen = engine.phases.seen
     assert "security" in seen[: seen.index("fix")]
     assert seen[seen.index("fix") :] == ["fix", "gate-fix", "recheck-correctness", "recheck-security"]
-    assert "src/feature.py" in kept(engine, "security-brief.md")
     assert (action["action"], action["step"]) == ("end", "flow-out")
     assert phase_lines(lore)["4"][0]
+
+
+def test_a_fix_that_reaches_a_sensitive_surface_raises_the_tier_and_the_re_review_is_audited(world, lore, tmp_path):
+    engine = finding_world(world, lore, tmp_path)
+    surfaces(lore, world.repo, "src/billing")
+    engine.phases.effects["fix"] = lambda repo, action: commit_file(repo, "src/billing/charge.py", "x = 2\n")
+    reviewed(engine, "correctness", "FIX_FIRST", finding())
+
+    drive_end(engine)
+
+    seen = engine.phases.seen
+    assert "security" not in seen[: seen.index("fix")]
+    assert seen[seen.index("fix") :] == ["fix", "gate-fix", "recheck-correctness", "recheck-security"]
+    assert "the billing path (src/billing/charge.py)" in kept(engine, "security-brief.md")
+
+
+def test_a_tier_raised_mid_run_switches_on_the_reviews_of_the_higher_tier(world, lore, tmp_path):
+    engine = end_world(world, lore, tmp_path, standalone=True)
+    surfaces(lore, world.repo, "src/billing")
+    drive_end(engine, until="correctness")
+    assert tier.current(engine.run_root())["tier"] == "normal"
+    tier.raise_to(engine.run_root(), "sensitive", "the change now emails real users")
+    engine.phases.seen.clear()
+    # the round's prepare already ran at the normal tier; the raise takes effect at the security decision
+    drive_end(engine)
+
+    assert engine.phases.seen == ["correctness", "security"]
+    assert "the change now emails real users" in kept(engine, "security-brief.md")
 
 
 def test_a_fix_that_changes_only_documentation_after_a_clear_audit_still_gets_the_re_review_audit(
@@ -3477,12 +3499,14 @@ def drive_standalone(engine, lore, repo, edit=(3, 20)):
 @pytest.mark.parametrize(
     "edit, band, workers, verdict",
     [((3, 20), "Medium", ["build", "review"], "PASS"), ((1, 5), "Small", ["build"], "skipped")],
-    ids=["reviewed-medium-change", "small-change-the-review-skips"],
+    ids=["sensitive-change-is-reviewed", "normal-change-the-review-skips"],
 )
 def test_a_standalone_task_stays_in_progress_through_the_build_and_the_end_phases_and_is_done_by_the_close(
     world, lore, tmp_path, edit, band, workers, verdict
 ):
     engine = standalone_run(world, lore, tmp_path, standalone_doc())
+    if verdict == "skipped":
+        surfaces(lore, world.repo, "src/billing")
 
     action, seen, statuses = drive_standalone(engine, lore, world.repo, edit)
 
@@ -3495,6 +3519,8 @@ def test_a_standalone_task_stays_in_progress_through_the_build_and_the_end_phase
     phases = phase_lines(lore)
     assert {"1", "3", "4", "5", "6"} <= set(phases) and all(ticked for ticked, _ in phases.values())
     assert kept(engine, "close-result.json")["outcome"] == "unshipped"
+    report = kept(engine, "close-result.json")["fields"]["report"]
+    assert ("Normal: " if verdict == "skipped" else "Sensitive: ") in report[1]
     assert (action["parent"], action["handoff"]) == (f"task/{PLAN}", "/portage:pull_request create")
     assert status_of(lore, PLAN) == "done"
 

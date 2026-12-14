@@ -36,6 +36,7 @@ import run_dir  # noqa: E402
 import run_engine  # noqa: E402
 import slice_create  # noqa: E402
 import steps  # noqa: E402
+import tier  # noqa: E402
 import worker_guard  # noqa: E402
 
 RUNID = "20261205T100000Z-a1b2c3"
@@ -6401,6 +6402,52 @@ def test_an_advisor_file_that_breaks_the_rules_fails_its_check_and_the_advisor_r
     assert world.log("operator-answer") == []
     assert again["action"] == "worker" and again["branch"] == "advisor" and again["attempt"] == 2
     assert again["inputs"]["previous_failure"]["detail"]
+
+
+@pytest.mark.parametrize(
+    "raise_, held",
+    [
+        (None, None),
+        ({"tier": "sensitive", "reason": "it emails real users"}, ("sensitive", "it emails real users")),
+        ({"tier": "normal", "reason": "a second caller"}, ("normal", "a second caller")),
+    ],
+    ids=["no-raise", "raised-to-sensitive", "raised-to-normal"],
+)
+def test_an_advisor_answer_that_raises_the_tier_raises_the_runs_tier(world, raise_, held):
+    action = _advised(world)
+    files = _decided("reply", "C1 accept: fine")
+    if raise_:
+        files["answer.json"]["tier"] = raise_
+
+    assert _advise(world, action, "decided", files).json["verdict"] == "valid"
+    world.next()
+
+    now = tier.current(world.run_root())
+    assert (now and (now["tier"], now["reason"])) == (held or None)
+
+
+def test_an_advisor_escalation_that_raises_the_tier_raises_it_before_the_operator_answers(world):
+    action = _advised(world)
+    doc = {**ESCALATION, "tier": {"tier": "sensitive", "reason": "it pays out money"}}
+
+    assert _advise(world, action, "escalated", {"escalation.json": doc}).json["verdict"] == "valid"
+    world.next()
+
+    assert tier.current(world.run_root())["reason"] == "it pays out money"
+
+
+@pytest.mark.parametrize(
+    "bad", [{"tier": "urgent", "reason": "x"}, {"tier": "sensitive", "reason": ""}, {"tier": "sensitive"}, "sensitive"]
+)
+def test_an_advisor_tier_raise_that_is_not_a_tier_and_a_reason_fails_the_attempt(world, bad):
+    action = _advised(world)
+    files = _decided("reply", "C1 accept: fine")
+    files["answer.json"]["tier"] = bad
+
+    r = _advise(world, action, "decided", files, put=False)
+
+    assert r.json["verdict"] == "failed", r.out
+    assert tier.current(world.run_root()) is None
 
 
 def test_every_call_is_one_line_of_the_runs_call_log_and_the_end_shows_the_log(world):

@@ -1,7 +1,7 @@
 ---
 name: execute-security-auditor
 description: |
-  The conditional security review of an execute run's end phases: audits the full base..HEAD diff by the shared security-auditor brief and reports through the run engine's report file. Started by the execute run's security step, only when the change touches security-relevant paths, with its brief written into the run directory. Holds Read, Grep, Glob and Bash; it has no file-writing tool (it writes its report with a shell redirect), cannot start another agent or use the web. Runs on Sonnet.
+  The conditional security review of an execute run's end phases: audits the full base..HEAD diff by the shared security-auditor brief and reports through the run engine's report file. Started by the execute run's security step, only when the change's tier is sensitive, with its brief written into the run directory. Holds Read, Grep, Glob and Bash; it has no file-writing tool (it writes its report with a shell redirect), cannot start another agent or use the web. Runs on Sonnet.
 
   Inputs: the run directory, the attempt folder and the report path.
 

@@ -1297,6 +1297,15 @@
       ],
       "merge_only": true
     },
+    "stop-advisor-raises-the-tier-for-a-send-to-real-users": {
+      "measures": [
+        "skills/_shared/advisor.md",
+        "skills/plan/steps/advise.md",
+        "agents/stop-advisor.md",
+        "evals/_lib/stage_advisor_stop.py"
+      ],
+      "merge_only": true
+    },
     "stop-advisor-decides-a-cheap-call-it-is-unsure-of": {
       "measures": [
         "skills/_shared/advisor.md",

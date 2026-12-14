@@ -5,7 +5,8 @@ Usage: stage_advisor_stop.py <case-file> <output-dir>
 
 The case file holds what stage_recommender_inputs.py reads (parent, title, value_claim, covers, criteria, view) and
 an "advisor" object: "mode" (decide or translate), "words" (the operator's words at this stop, oldest first, each a
-string) and "earlier" (the advisor's own earlier files at this stop, each {"name", "content"}). This writes into the
+string), "earlier" (the advisor's own earlier files at this stop, each {"name", "content"}) and optionally "tier"
+(the run's tier as tier.py holds it, {"tier", "reason", "raises"}; null when absent). This writes into the
 output directory what the run engine would have written before it started the advisor: recommend-inputs.json, the
 stop's message (steps/0007-stop/ask.md, rendered by plan_render.render_stop from the view), the words and earlier
 files, and steps/0007-stop/advisor-inputs.json naming them by paths relative to the case's working directory, which
@@ -54,7 +55,8 @@ def main(argv: list[str]) -> int:
         (folder / item["name"]).write_text(json.dumps(item["content"], indent=2) + "\n", encoding="utf-8")
         earlier.append(str(rel / "advisor" / f"attempt-{n}" / item["name"]))
     inputs = {"stop": "stop", "message_file": str(rel / "ask.md"), "mode": advisor.get("mode", "decide"),
-              "answer_kinds": ANSWER_KINDS, "words": words, "earlier": earlier}
+              "answer_kinds": ANSWER_KINDS, "words": words, "earlier": earlier,
+              "tier": advisor.get("tier")}
     (stop / "advisor-inputs.json").write_text(json.dumps(inputs, indent=2) + "\n", encoding="utf-8")
     return 0
 
