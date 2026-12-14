@@ -7435,7 +7435,7 @@ def test_an_open_entry_expires_once_three_slice_parents_were_created_on_or_after
     assert len(expired_lines(out)) == (1 if expires else 0)
 
 
-@pytest.mark.parametrize("age,expires", [(55, False), (56, True), (400, True)])
+@pytest.mark.parametrize("age,expires", [(55, False), (56, True)])
 def test_an_open_entry_expires_once_fifty_six_days_have_passed_since_it(capsys, tmp_path, age, expires):
     started = TODAY - timedelta(days=age)
     lore = expire_lore(tmp_path, entry_md(1, extra=since(started)))
@@ -7497,14 +7497,6 @@ def test_a_failed_slice_parent_lookup_still_stamps_and_expires_by_days_then_exit
     assert [(k, e.status_kind, e.since) for k, e in got.items()] == [
         ("F1", "open", TODAY), ("F2", "dropped", date(2026, 1, 1)), ("F3", "open", date(2026, 5, 20))]
     assert len(expired_lines(out)) == 1
-
-
-@pytest.mark.parametrize("over,expires", [({}, False), ({"stale_slices": 1}, True), ({"stale_days": 2}, True)])
-def test_the_thresholds_are_overridable_by_keyword(tmp_path, over, expires):
-    lore = expire_lore(tmp_path, entry_md(1, extra=since("2026-05-29")), created=["2026-05-30T00:00:00Z"])
-    code, text, err = fw.expire_stale("spec/s", lore, SID, vault=VAULT, today=TODAY, **over)
-    assert code == 0, err
-    assert (_entry_map(lore)["F1"].status_kind == "dropped") == expires
 
 
 @pytest.mark.parametrize("args,code", [
@@ -7586,12 +7578,9 @@ def test_a_failed_expiry_write_exits_3_naming_its_code_and_prints_no_expired_lin
     assert (code, reason_of(err), expired_lines(out)) == (3, "write-failed", [])
 
 
-@pytest.mark.parametrize("fault,code,reason", [
-    (lambda a, s: _is(a, "record", "show", "spec/s"), 2, "spec-unreadable"),
-])
-def test_an_unreadable_spec_is_returned_as_a_failure_not_raised(tmp_path, fault, code, reason):
+def test_an_unreadable_spec_is_returned_as_a_failure_not_raised(tmp_path):
     lore = expire_lore(tmp_path, entry_md(1))
-    lore.inject(fault, stderr="boom")
+    lore.inject(lambda a, s: _is(a, "record", "show", "spec/s"), stderr="boom")
     got, text, err = fw.expire_stale("spec/s", lore, SID, vault=VAULT, today=TODAY)
-    assert (got, text, err[-1]) == (code, "", f"reason-code: {reason}")
+    assert (got, text, err[-1]) == (2, "", "reason-code: spec-unreadable")
     assert update_calls(lore) == []

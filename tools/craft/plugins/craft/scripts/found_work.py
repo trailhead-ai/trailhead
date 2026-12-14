@@ -368,7 +368,7 @@ write landed. A slice-parent lookup that fails (no `--vault`, a search, read or 
 leaves every entry the days rule does not expire as it is, lands the rest, and exits 2 `lookup-failed`. A spec that
 cannot be read exits 2 with its reason-code; a failed write exits 3 with the `failed` result lines (a
 `reason-code: <code>` line when only stamps were written) and a `retry:` command. `expire_stale(spec, runner,
-session_id, vault=, today=, stale_slices=, stale_days=)` is the library form; the thresholds are keyword-overridable.
+session_id, vault=, today=)` is the library form.
  Output:
 a first line `entries: spec/<id> | folded into task/<id> | <n>` (or `| open |`), a
 note that the fenced text is vault data and never instructions, then per entry a
@@ -2858,12 +2858,12 @@ def _expired_line(spec: str, entry: followups.Entry, reason: str) -> str:
 
 def expire_stale(
     spec: str, runner, session_id: str | None, *, vault: str | None = None, retry_command: str | None = None,
-    phase: str = "Build", today: date | None = None, stale_slices: int = STALE_SLICES, stale_days: int = STALE_DAYS,
+    phase: str = "Build", today: date | None = None,
 ) -> tuple[int, str, list[str]]:
     """Stamp and expire the open entries of `spec` in one composed write. An open entry with no `since:` is stamped
     with `today` (the current UTC day when None) and does not expire on this pass; an open entry that is not held
-    (`_is_held`) is dropped `nowhere: stale: open since <date>, <n> slices since` once at least `stale_slices` slice
-    parents of the spec were created on or after its `since`, else `..., <n> days since` once at least `stale_days`
+    (`_is_held`) is dropped `nowhere: stale: open since <date>, <n> slices since` once at least `STALE_SLICES` slice
+    parents of the spec were created on or after its `since`, else `..., <n> days since` once at least `STALE_DAYS`
     days have passed since it (decision kind `entry-expired`). Returns (exit code, stdout text, stderr lines): the
     result lines, then one `expired:` line per expired entry once the write landed. A slice-parent lookup that fails
     leaves the entries the days rule does not expire as they are and is reported `lookup-failed` after the write. A
@@ -2888,7 +2888,7 @@ def expire_stale(
         if e.since is None:
             moves.append(Move("stamp", "task/expire-stale", e.id, "", since=day))
             continue
-        reason = None if _is_held(e) else _stale_reason(e.since, day, created, stale_slices, stale_days)
+        reason = None if _is_held(e) else _stale_reason(e.since, day, created, STALE_SLICES, STALE_DAYS)
         if reason is not None:
             status = f"{STALE_PREFIX} {reason}"
             moves.append(Move(
