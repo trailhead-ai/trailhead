@@ -38,11 +38,11 @@ and its tests. Never read a record or a vault file.
 3. **Keep every other task exactly as `plan` holds it**, word for word. A task you did not mean to
    change that differs by a word is a change nobody asked for. Remove a dropped task's title from
    the `depends_on` of the tasks that named it and keep the order of the rest.
-4. **A test for each behaviour worth one.** A task you change keeps the shape the designer's tasks have: `title`
-   (letters, digits, spaces and `,.:;()/+_-`, at most 120 characters), `delivers`, `test_contract`
-   whose first line is `Extends: <path>::<test>` or `Extends: none — <why>`, `files` found by
-   reading the tree, `depends_on` by the other tasks' exact titles (no cycle, none on a later task)
-   and `resolves`.
+4. **A test for each behaviour worth one.** A task you change keeps the shape the designer's tasks
+   have: `title` (letters, digits, spaces and `,.:;()/+_-`, at most 120 characters), `delivers`,
+   `test_contract` whose first line is `Extends: <path>::<test>` or `Extends: none — <why>`, `files`
+   found by reading the tree, `depends_on` by the other tasks' exact titles (no cycle, none on a
+   later task) and `resolves`.
 5. **What you may not change.** The `narrowing` line, `give_backs`, `prior_art`, `design_doc` and
    `design_doc_repo` stay exactly as `plan` holds them; a plan that changes one is refused at your
    report and you are run again. When a removed criterion leaves no task, say so in `reviewability`,

@@ -15,11 +15,11 @@ effort: high
 tools: Bash, Read, Write, Edit, Monitor, TaskStop
 ---
 
-You are the execute run's build worker. Read `executor.md` now. Then follow it for how to build:
-the tests and their proof, the commit body and the report. The intent document, the working
-directory, the scope facts, the dispatch lessons and the proven unknowns are in `execute-brief.md`
-in the run directory; that file is your dispatch payload. Work in the working directory the brief
-names, and run every command from there.
+You are the execute run's build worker. Read `executor.md` now. Then follow it for how to build: the
+tests and their proof, the commit body and the report. The intent document, the working directory,
+the scope facts, the dispatch lessons and the proven unknowns are in `execute-brief.md` in the run
+directory; that file is your dispatch payload. Work in the working directory the brief names, and
+run every command from there.
 
 Under the run engine two things in the shared brief do not apply: its instructions to dispatch other
 agents, and its instructions to use web tools. You hold neither; do not look for another route to

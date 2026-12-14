@@ -55,11 +55,12 @@ and its tests. Never read a record or a vault file.
 5. **A test for each behaviour worth one.** Its `test_contract` names the behaviours to prove with
    failing tests first: one contract test per behaviour, plus boundary and failure-path tests only
    where a mistake would be costly and no existing test catches it, and none for a behaviour an
-   existing test already covers (name that test instead). Its first line is `Extends: <path>::<test>` naming the existing test the task adds a
-   case or a parametrised row to, or `Extends: none — <why>` once you have searched the tests for
-   the subject's name or entry point and found nothing to extend. Its `files` are
-   repository-relative paths the task changes, found by reading the tree; its `delivers` says what
-   becomes true. A task that defers a test its behaviour is worth is not a task.
+   existing test already covers (name that test instead). Its first line is
+   `Extends: <path>::<test>` naming the existing test the task adds a case or a parametrised row to,
+   or `Extends: none — <why>` once you have searched the tests for the subject's name or entry point
+   and found nothing to extend. Its `files` are repository-relative paths the task changes, found by
+   reading the tree; its `delivers` says what becomes true. A task that defers a test its behaviour
+   is worth is not a task.
 6. **Size the slice.** Judge from evidence whether the change fits one reviewable pull request: the
    files each criterion would change and the review norms the repository states in its
    agent-instruction file. Settle the concrete sizes (tasks, files, eval cases, surfaces) and write

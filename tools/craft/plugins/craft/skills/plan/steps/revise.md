@@ -54,12 +54,12 @@ and its tests. Never read a record or a vault file.
    word is still written and still a change the operator did not ask for. It does not send the plan
    back to the council on its own: only adding or removing a task or changing a kept task's
    `depends_on` does.
-3. **A test for each behaviour worth one.** A task you add or change keeps the shape the designer's tasks have:
-   `title` (letters, digits, spaces and `,.:;()/+_-`, at most 120 characters), `delivers`,
-   `test_contract` whose first line is `Extends: <path>::<test>` or `Extends: none — <why>`, `files`
-   found by reading the tree, `depends_on` by the other tasks' exact titles (no cycle, none on a
-   later task) and `resolves`. Keep an existing task's `title` when the same task is meant: a
-   changed title is a removed task and an added one.
+3. **A test for each behaviour worth one.** A task you add or change keeps the shape the designer's
+   tasks have: `title` (letters, digits, spaces and `,.:;()/+_-`, at most 120 characters),
+   `delivers`, `test_contract` whose first line is `Extends: <path>::<test>` or
+   `Extends: none — <why>`, `files` found by reading the tree, `depends_on` by the other tasks'
+   exact titles (no cycle, none on a later task) and `resolves`. Keep an existing task's `title`
+   when the same task is meant: a changed title is a removed task and an added one.
 4. **Giving back.** When the operator's words say the slice cannot deliver a folded follow-up entry
    or an acceptance criterion, give it back to the spec, where a later slice can take it up. Give
    back only what the words ask for, or what a change they ask for makes impossible to deliver:

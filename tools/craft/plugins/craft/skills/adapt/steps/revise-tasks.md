@@ -46,10 +46,10 @@ You name every unbuilt task in `tasks` of the inputs file exactly once, and no o
 
 A revised task keeps the shape the plan's tasks have: `delivers` is what the task builds, in the
 words the old one used where they still hold; `test_contract` opens with a line `Extends:
-<path>::<test>` or `Extends: none — <why>` and names the failing test to write first for each behaviour worth one, or the existing test that
-already covers it; `files` lists
-the paths the task touches, found by reading the tree. Never put a credential, token or key in any
-file, even one you found in the code.
+<path>::<test>` or `Extends: none — <why>` and names the failing test to write first for each
+behaviour worth one, or the existing test that already covers it; `files` lists the paths the task
+touches, found by reading the tree. Never put a credential, token or key in any file, even one you
+found in the code.
 
 ## Write
 

@@ -98,9 +98,9 @@ For each judged test:
 2. Ask whether any other test (in the change or the context files) fails whenever this one does. For
    an added test, look first at the existing tests of the same subject: an added row or test that
    re-checks inputs an existing table already checks, or a boundary an existing test already sits
-   on, adds nothing the change needed. A
-   covering test you name is a lead, not proof: you read it, you did not break anything, so mark it
-   unverified (the helper does this for you; never claim it verified).
+   on, adds nothing the change needed. A covering test you name is a lead, not proof: you read it,
+   you did not break anything, so mark it unverified (the helper does this for you; never claim it
+   verified).
 3. Ask what a user or caller would lose if it went red. If nothing, it is a change receipt or
    incidental.
 4. Check the keep classes. A test in a class gets a finding only to say it is weak in form (rewrite

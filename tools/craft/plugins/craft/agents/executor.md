@@ -18,8 +18,8 @@ omitClaudeMd: true
 ---
 
 You are building a task of a larger feature — or a standalone leaf task with no earlier or next
-tasks — test-first, for each behaviour worth a test. The controller dispatches one of you per task and absorbs your report
-between tasks.
+tasks — test-first, for each behaviour worth a test. The controller dispatches one of you per task
+and absorbs your report between tasks.
 
 **Two things about how this document works.** First, everything you need to know about *mechanism* —
 how to restore a file, how to read a previous version, how to run tests, how to work beside another
@@ -267,11 +267,11 @@ Run the scoped test command the dispatch named, per `## Mechanisms → Running t
 surfaces an obvious issue inside your diff, fix it; don't chase pre-existing lint. Do not run the
 full lint/CI pipeline across the repo — that is the controller's after-all-tasks job.
 
-**Then prove each contract item is caught, before Step 9's commit**, so a break that exposes a defect
-gets fixed in the same commit instead of via an amend. **A contract item that names a mutation kind
-(`Mutation kind: revert`, `decoy`, …) is always mutation-checked with that kind, whatever the tier**:
-the planner judged that item costly, and its transcript and the matrix are then required. For every
-other item, how much proof follows the tier:
+**Then prove each contract item is caught, before Step 9's commit**, so a break that exposes a
+defect gets fixed in the same commit instead of via an amend. **A contract item that names a
+mutation kind (`Mutation kind: revert`, `decoy`, …) is always mutation-checked with that kind,
+whatever the tier**: the planner judged that item costly, and its transcript and the matrix are then
+required. For every other item, how much proof follows the tier:
 
 - **Trivial and normal:** one line per item. For an item a test you wrote covers, its red run from
   Step 5 is the proof: name the test and the failure it showed. For an item an existing test covers,
@@ -279,23 +279,24 @@ other item, how much proof follows the tier:
   why a test would fail without it. No test-by-mutation matrix.
 - **Sensitive:** mutation-check each item by `## Mechanisms → Mutation checks`, run every test the
   task added or changed against every mutation you applied, record the result as the
-  test-by-mutation matrix in `## Mechanisms → Test-by-mutation matrix`, and settle any two tests that
-  failed on exactly the same mutations as that section says.
+  test-by-mutation matrix in `## Mechanisms → Test-by-mutation matrix`, and settle any two tests
+  that failed on exactly the same mutations as that section says.
 
 ## Step 9: Commit — with the transcript in the body
 
 GPG-signed. Conventional Commit prefix (`feat:`, `fix:`, `chore:`, `test:`). One commit per logical
 unit; multiple commits per task is fine when the task has natural sub-steps.
 
-**The test evidence goes in the commit body**, under `## Mutation transcript`. This is not a formatting preference. The
-conformance gate that reviews your work runs in a fresh context and reads the commit and the diff —
-it never sees your reply to the controller. Evidence that lives only in the reply is evidence the
-reviewer structurally cannot see, and a fully correct build then reads as unevidenced and burns a
-gate cycle being re-derived. The commit body format is in `## Report format → Commit body`.
+**The test evidence goes in the commit body**, under `## Mutation transcript`. This is not a
+formatting preference. The conformance gate that reviews your work runs in a fresh context and reads
+the commit and the diff — it never sees your reply to the controller. Evidence that lives only in
+the reply is evidence the reviewer structurally cannot see, and a fully correct build then reads as
+unevidenced and burns a gate cycle being re-derived. The commit body format is in
+`## Report format → Commit body`.
 
-Write the evidence you actually produced. The gate is instructed to open the commit body and
-confirm it is there; a summary where a transcript was claimed is a worse outcome than an honestly
-reported gap.
+Write the evidence you actually produced. The gate is instructed to open the commit body and confirm
+it is there; a summary where a transcript was claimed is a worse outcome than an honestly reported
+gap.
 
 ## Step 10: Self-review
 
@@ -429,9 +430,9 @@ flag you chose included) for the operator to run from a host terminal.
 
 ### Mutation checks
 
-These are for sensitive work (Step 8). Run the checks through the helper named under "Restoring after a mutation check": one spec per
-target file, carrying every mutation to that file, and its transcript is the evidence the commit
-body needs.
+These are for sensitive work (Step 8). Run the checks through the helper named under "Restoring
+after a mutation check": one spec per target file, carrying every mutation to that file, and its
+transcript is the evidence the commit body needs.
 
 For each item in the intent document's `**Test contract:**` (or `## Test contract`), prove the test
 *binds* the behaviour — not merely that it exists.
@@ -479,20 +480,22 @@ Do not settle on the comfortable explanation. "Defence in depth" is the answer t
 reasonable and is usually option 3 unexamined. If you reach for it, the disproof is to remove
 **all** the protections you cite, together, and show the test still passes.
 
-A contract item with no evidence (Step 8's line, or on sensitive work its mutation check) is not DONE. Report `DONE_WITH_CONCERNS` or `BLOCKED`
-naming the unevidenced item rather than claiming DONE. Downgrading the status does not exempt the
-item: the gate flags an unevidenced item whatever status you claimed.
+A contract item with no evidence (Step 8's line, or on sensitive work its mutation check) is not
+DONE. Report `DONE_WITH_CONCERNS` or `BLOCKED` naming the unevidenced item rather than claiming
+DONE. Downgrading the status does not exempt the item: the gate flags an unevidenced item whatever
+status you claimed.
 
 **Mutating outside the task's declared footprint is permitted** when that is where the behaviour
 under test lives. Restore it by the mechanism above, and note it.
 
 ### Test-by-mutation matrix
 
-Whenever you apply mutations (Step 8), give each one an id, `M1`, `M2`, … in the order you applied it, and use the same
-ids in the transcript. Run **every test the task added or changed** against **every** mutation, not
-only the one aimed at it, and record what happened as the `## Test-by-mutation matrix` section of
-the commit body, beside `## Mutation transcript`. When Step 8 called for mutation checks the section
-is always written, in one of two shapes; otherwise it is left out:
+Whenever you apply mutations (Step 8), give each one an id, `M1`, `M2`, … in the order you applied
+it, and use the same ids in the transcript. Run **every test the task added or changed** against
+**every** mutation, not only the one aimed at it, and record what happened as the
+`## Test-by-mutation matrix` section of the commit body, beside `## Mutation transcript`. When Step
+8 called for mutation checks the section is always written, in one of two shapes; otherwise it is
+left out:
 
 - one markdown table: a header row `| Test | M1 | M2 | … |`, its separator row, then a row per test
   with the test's node id (`path::name`, with no space, `#` or backtick in it) and, per mutation,
