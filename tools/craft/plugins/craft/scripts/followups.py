@@ -29,6 +29,8 @@ Entry grammar:
       - severity: critical | high | medium | low | informational   (optional, once)
       - category: authentication | authorization | injection | secrets
                   | data exposure | integrity | availability | other  (optional, once)
+      - stage: prove | use | harden   (optional, once: the stage of the feature the
+                                   entry matters at; see found_work's expire-stale)
       - since: YYYY-MM-DD         (optional, once: a real calendar date, the day
                                    the entry's staleness clock started; any
                                    other value is `malformed-since`)
@@ -38,15 +40,15 @@ Public API:
     excise_section(body) -> str            the body without the section
     has_section(body) -> bool              whether the section heading is present
     section_is_last(body) -> bool          whether only blank lines follow the section
-    compose_entry(id, title, what, where, found, severity=None, category=None, since=None) -> str
+    compose_entry(id, title, what, where, found, severity=None, category=None, since=None, stage=None) -> str
                                            one `status: open` entry in the grammar
                                            above, the only place it is written;
                                            raises FollowupsError when parsing
                                            the result would not read back the
                                            same fields (a line break in a field,
                                            an empty field, a bad id or path, a
-                                           verdict reason that renders blank); severity, category and
-                                           since are written as their own lines
+                                           verdict reason that renders blank); severity, category,
+                                           since and stage are written as their own lines
                                            only when given
     append_entry(body, entry_text) -> str  the body with the entry added: the
                                            section is created at the end when
@@ -77,6 +79,7 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 import markdown_section  # noqa: E402
+from spec_stage import STAGES  # noqa: E402
 from covers_gate import DuplicateHeadingError  # noqa: E402,F401  (re-exported: followups.DuplicateHeadingError)
 
 HEADING = "## Follow-ups"
@@ -104,7 +107,7 @@ _TASK_ID_RE = re.compile(r"^task/[A-Za-z0-9._-]+$")
 _PATH_CHARS_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 _WHERE_RE = re.compile(r"^`[^`]*`(?:, `[^`]*`)*$")
 _REQUIRED_FIELDS = ("status", "what", "where", "found")
-_ALLOWED_FIELDS = (*_REQUIRED_FIELDS, "from", "verdict", "severity", "category", "since")
+_ALLOWED_FIELDS = (*_REQUIRED_FIELDS, "from", "verdict", "severity", "category", "since", "stage")
 _SINCE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 SEVERITIES = ("critical", "high", "medium", "low", "informational")
 URGENT_SEVERITIES = ("critical", "high", "medium")
@@ -156,6 +159,7 @@ class Entry:
     severity: str | None = None
     category: str | None = None
     since: date | None = None  # the day the entry's staleness clock started; None when it carries no since line
+    stage: str | None = None  # the feature stage the entry matters at (one of STAGES); None when untagged
 
     @property
     def governing_verdict(self) -> tuple[str, str | None] | None:
@@ -354,10 +358,13 @@ def _build_entry(
     category = fields.get("category")
     if category is not None:
         _check_closed_set("category", category, CATEGORIES, entry_id)
+    stage = fields.get("stage")
+    if stage is not None:
+        _check_closed_set("stage", stage, STAGES, entry_id)
     since = fields.get("since")
     return Entry(
         entry_id, title, kind, detail, fields["what"], paths, fields["found"], origin, verdicts, severity, category,
-        None if since is None else _parse_since(since, entry_id),
+        None if since is None else _parse_since(since, entry_id), stage,
     )
 
 
@@ -424,6 +431,7 @@ def compose_entry(
     category: str | None = None,
     verdicts: Sequence[tuple[str, str | None]] = (),
     since: date | None = None,
+    stage: str | None = None,
 ) -> str:
     """One `status: open` entry in the section grammar, no trailing newline. `since`, when given, is written right
     after the status line. `verdicts` are (kind, detail) pairs as the parser yields them (`("keep", None)`,
@@ -444,16 +452,18 @@ def compose_entry(
         lines.append(f"  - severity: {severity}")
     if category is not None:
         lines.append(f"  - category: {category}")
+    if stage is not None:
+        lines.append(f"  - stage: {stage}")
     for kind, detail in verdicts:
         lines.append("  - verdict: " + {"drop": f"drop: {detail}"}.get(kind, kind))
     text = "\n".join(lines)
-    expected = (entry_id, title, what, tuple(where), found, severity, category, tuple(verdicts), since)
+    expected = (entry_id, title, what, tuple(where), found, severity, category, tuple(verdicts), since, stage)
     parsed = parse_followups(f"{HEADING}\n\n{text}\n")
     if (
         len(parsed) != 1
         or (
             parsed[0].id, parsed[0].title, parsed[0].what, parsed[0].where, parsed[0].found,
-            parsed[0].severity, parsed[0].category, parsed[0].verdicts, parsed[0].since,
+            parsed[0].severity, parsed[0].category, parsed[0].verdicts, parsed[0].since, parsed[0].stage,
         )
         != expected
     ):

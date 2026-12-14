@@ -3441,13 +3441,14 @@ def test_restore_appends_the_next_id_open_with_the_dropped_entrys_fields_and_lea
     ]
 
 
-def test_restore_carries_the_dropped_entrys_severity_and_category_onto_the_new_entry(capsys, tmp_path):
+def test_restore_carries_the_dropped_entrys_severity_category_and_stage_onto_the_new_entry(capsys, tmp_path):
     lore = spec_lore(tmp_path, spec_body(entry_md(
-        1, title="Rated", status="dropped: nowhere: obsolete", extra="  - severity: low\n  - category: injection\n")))
+        1, title="Rated", status="dropped: nowhere: obsolete",
+        extra="  - severity: low\n  - category: injection\n  - stage: harden\n")))
     code, _, err = run_entry(transition("restore", reason="again"), lore, capsys)
     assert code == 0, err
     new = _new_entry(lore)
-    assert (new.status_kind, new.severity, new.category) == ("open", "low", "injection")
+    assert (new.status_kind, new.severity, new.category, new.stage) == ("open", "low", "injection", "harden")
 
 
 def test_restore_of_an_unrated_security_entry_stays_unrated_and_urgent(capsys, tmp_path):
@@ -7613,3 +7614,85 @@ def test_an_unreadable_spec_is_returned_as_a_failure_not_raised(tmp_path):
     got, text, err = fw.expire_stale("spec/s", lore, SID, vault=VAULT, today=TODAY)
     assert (got, text, err[-1]) == (2, "", "reason-code: spec-unreadable")
     assert update_calls(lore) == []
+
+
+
+# --- a follow-up tagged with a later stage waits for that stage ---------------
+
+
+def staged_spec(stage_md, *entries):
+    """A spec of `entries` whose Stage section holds `stage_md` (none when it is empty)."""
+    stage = f"## Stage\n\n{stage_md}\n\n" if stage_md else ""
+    return f"# Spec\n\nintro\n\n{stage}## Follow-ups\n\n" + "\n".join(entries)
+
+
+USE_SINCE_MAY = "- Current: Use\n- Since: 2026-05-20"
+
+
+@pytest.mark.parametrize(
+    "stage_md, tag, reason",
+    [
+        ("", None, "open since 2026-01-01, 151 days since"),
+        ("", "use", "open since 2026-01-01, 151 days since"),
+        ("", "harden", None),
+        ("- Current: Prove\n- Since: 2026-05-20", "use", None),
+        (USE_SINCE_MAY, "harden", None),
+        (USE_SINCE_MAY, "use", None),
+        ("- Current: Use\n- Since: 2026-03-01", "use", "open since 2026-03-01, 92 days since"),
+        ("- Current: Use\n- Since: 2025-12-01", "use", "open since 2026-01-01, 151 days since"),
+        (USE_SINCE_MAY, "prove", "open since 2026-01-01, 151 days since"),
+        (USE_SINCE_MAY, None, "open since 2026-01-01, 151 days since"),
+    ],
+    ids=["no-stage-untagged", "no-stage-read-as-use", "no-stage-harden-waits", "prove-spec-use-entry-waits",
+         "use-spec-harden-entry-waits", "current-stage-counts-from-the-stage-since",
+         "current-stage-expires-once-the-stage-since-is-old", "current-stage-counts-from-a-later-entry-since",
+         "earlier-stage-counts-from-its-since", "untagged-counts-from-its-since"],
+)
+def test_a_tagged_entry_waits_for_its_stage_and_counts_from_when_that_stage_began(
+    capsys, tmp_path, stage_md, tag, reason
+):
+    tagged = since("2026-01-01") + (f"  - stage: {tag}\n" if tag else "")
+    lore = spec_lore(tmp_path, staged_spec(stage_md, entry_md(1, extra=tagged)))
+    add_created_parent(lore, "p0", "2020-01-01T00:00:00Z")
+    code, out, err = run_expire(lore, capsys)
+    assert code == 0, err
+    e = _entry_map(lore)["F1"]
+    expected = ("dropped", f"nowhere: stale: {reason}") if reason else ("open", None)
+    assert (e.status_kind, e.status_detail) == expected
+    assert len(expired_lines(out)) == (1 if reason else 0)
+
+
+@pytest.mark.parametrize("tag, refused", [("use", True), (None, False)], ids=["tagged", "untagged"])
+def test_an_unreadable_stage_section_refuses_the_expiry_only_when_an_open_entry_carries_a_stage(
+    capsys, tmp_path, tag, refused
+):
+    tagged = since("2026-01-01") + (f"  - stage: {tag}\n" if tag else "")
+    lore = spec_lore(tmp_path, staged_spec("- Current: Use\n- Since: soon", entry_md(1, extra=tagged)))
+    add_created_parent(lore, "p0", "2020-01-01T00:00:00Z")
+    code, out, err = run_expire(lore, capsys)
+    if refused:
+        assert code != 0 and reason_of(err) == "malformed-since"
+        assert update_calls(lore) == [] and _entry_map(lore)["F1"].status_kind == "open"
+    else:
+        assert code == 0, err
+        assert _entry_map(lore)["F1"].status_kind == "dropped"
+
+
+@pytest.mark.parametrize("security", [False, True], ids=["plain", "security"])
+@pytest.mark.parametrize("raw, written", [("harden", "harden"), (" Use ", "use"), (None, None)],
+                         ids=["harden", "trimmed-use", "none"])
+def test_a_deferred_finding_writes_the_stage_it_is_tagged_with(capsys, tmp_path, security, raw, written):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+    finding = {"security": security, "where": ["src/x.py:12"], **({"stage": raw} if raw is not None else {})}
+    code, _, err = run_decide(decision(decision="deferred", finding=finding), lore, capsys)
+    assert code == 0, err
+    assert _new_entry(lore).stage == written
+
+
+@pytest.mark.parametrize("raw", ["ship", "", 3], ids=["unknown", "blank", "not-a-string"])
+def test_a_finding_stage_outside_the_stages_is_refused_and_writes_nothing(capsys, tmp_path, raw):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, title="Existing")))
+    doc = decision(decision="deferred", finding={"where": ["src/x.py:12"], "stage": raw})
+    code, _, err = run_decide(doc, lore, capsys)
+    assert code == 1 and reason_of(err) == "malformed-input"
+    assert entries(lore) == [] and update_calls(lore) == []

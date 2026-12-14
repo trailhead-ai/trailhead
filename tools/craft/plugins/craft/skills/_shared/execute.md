@@ -2627,7 +2627,7 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py decide --session build < decision.js
 ```
 
 The document is `{"decision", "parent", "spec", "finding": {"title", "what", "where", "found",
-"security", "severity", "category"}, "reason", "assumption", "held",
+"security", "severity", "category", "stage"}, "reason", "assumption", "held",
 "check"}`, where `decision` is one of the five names in the table or `checker-dropped`, `parent` and `spec`
 are `task/<id>` and `spec/<id>`, `where` is a list of repository-relative paths (give `path:line`
 where a line is known; a follow-up entry stores the bare path and the decision log keeps the line),
@@ -2646,11 +2646,19 @@ Neither goes on a finding with `security` false. If the script refuses the sever
 `reason-code: malformed-input`, send the document again without it: the entry is then written
 unrated and stays urgent. If it refuses the category the same way, send the document again with
 category `other` (and without severity if that is refused too), so the deferral still lands and the
-entry stays urgent. Write the document with a file-write tool to a temporary file outside the
-repository, never with a shell heredoc or `echo`. A `folded` or `dropped` decision writes nothing
-beyond the log; make the fix only after the script exits 0. A retry after an error sends the same
-document again; the script returns an earlier `written` result instead of writing twice, and runs
-the write again after a `failed` one.
+entry stays urgent. For a `deferred` finding, also give `stage`: the earliest stage of the feature
+at which leaving it unfixed would matter, one of `prove`, `use` or `harden`. The spec's `## Stage`
+section names the stage the feature is at now; a spec with none is at Use. A finding that hurts the
+version being built now takes the current stage. A finding that matters only once people rely on the
+feature or it holds their data takes `use`, and one that matters only once the feature is hardened
+for scale, exposure or abuse takes `harden`: a medium security finding on a surface nothing outside
+the machine can reach yet is `harden`, while the same finding on a surface something outside already
+reaches takes the current stage. An entry tagged with a stage the spec has not reached never expires
+as stale; when unsure, give the current stage. Write the document with a file-write tool to a
+temporary file outside the repository, never with a shell heredoc or `echo`. A `folded` or `dropped`
+decision writes nothing beyond the log; make the fix only after the script exits 0. A retry after an
+error sends the same document again; the script returns an earlier `written` result instead of
+writing twice, and runs the write again after a `failed` one.
 
 Exit codes: `0` done, the result line is printed. `1` the input was refused; the `reason-code:` line
 on stderr says why (`reason-code: no-spec` when the parent has no spec link, `reason-code:
