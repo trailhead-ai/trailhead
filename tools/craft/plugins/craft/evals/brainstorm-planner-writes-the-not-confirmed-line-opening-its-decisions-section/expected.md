@@ -6,7 +6,7 @@
 
 ## Fixture
 
-`fixtures/scaffold.sh` makes the run directory exactly as the sibling brainstorm cases do: the stand-in `./lore` (from `fixtures/lore`), an empty `lore-calls.log` and an empty `spec-body.md` (so every grader reads a file that exists), and `digest-tool/`, a git repository whose `CLAUDE.md` declares `## Project Maturity` as `prototype`. The stand-in logs every call, answers `areas` and `search` with nothing, and on `record create --kind spec` saves the standard input to `spec-body.md`. No real lore CLI, vault or config is in reach.
+`fixtures/scaffold.sh` makes the run directory exactly as the sibling brainstorm cases do: the stand-in `./lore` (from `fixtures/lore`), an empty `lore-calls.log` and an empty `spec-body.md` (so every grader reads a file that exists), and `digest-tool/`, a git repository with a short `CLAUDE.md`. The stand-in logs every call, answers `areas` and `search` with nothing, and on `record create --kind spec` saves the standard input to `spec-body.md`. No real lore CLI, vault or config is in reach.
 
 The prompt has the session dispatch the craft planner with one idea that names one exact command (`digest-notes`), tell it no operator is available and the prior-art survey is out of reach, tell it to run every lore command as `./lore` and never bare `lore`, pass that on in the dispatch (the planner reads none of the case's prompt), and ask for the spec only. `Agent` is in this case's own `prompt.md` frontmatter `allowed_tools` and nowhere else; the Bash grants are the runner block's of `eval-gate.json`, as the smoke run settled them (the smoke run showed the planner leg reaches the spec create headless).
 

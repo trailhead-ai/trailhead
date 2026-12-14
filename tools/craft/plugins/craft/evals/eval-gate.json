@@ -48,6 +48,7 @@
       "Bash(*/scripts/ready_flip.py *)",
       "Bash(*/scripts/handed_out.py *)",
       "Bash(*/scripts/spec_adapt.py *)",
+      "Bash(*/scripts/spec_stage.py *)",
       "Bash(*/scripts/criterion_gate.py *)",
       "Bash(*/scripts/observation_gate.py)",
       "Bash(git status --porcelain)",
@@ -1537,6 +1538,18 @@
     "slice-drops-a-low-severity-security-entry-without-asking": {
       "measures": [
         "skills/slice/steps/propose.md"
+      ]
+    },
+    "brainstorm-states-a-crude-first-version-and-tags-each-criterion-with-a-stage": {
+      "measures": [
+        "skills/brainstorm/SKILL.md",
+        "templates/spec.md",
+        "scripts/spec_stage.py"
+      ]
+    },
+    "brainstorm-proposes-keeping-a-prove-version-off-a-sensitive-surface": {
+      "measures": [
+        "skills/brainstorm/SKILL.md"
       ]
     }
   }

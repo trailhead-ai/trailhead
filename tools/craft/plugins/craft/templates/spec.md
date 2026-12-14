@@ -6,15 +6,21 @@
 ## Objectives
 <!-- Measurable outcomes this work achieves. Each bullet is a concrete goal. -->
 
-## Maturity
-<!-- One top-level `- <member-name>: <level>` bullet per repository this work touches,
-keyed by the camp member name. `<level>` is drawn from the closed vocabulary —
-`prototype` / `early` / `production` — and nothing else, resolved by brainstorm's
-framing step (never invented here). This section must remain a top-level sibling
-section, never nested inside `## Slices` below: a `## ` heading wedged between the
-`## Slices` heading and its first ledger bullet truncates that section's ledger
-scan silently, at exit 0, with no error. -->
-<!-- keep this line in the written spec: allowed levels are prototype | early | production. -->
+## Stage
+<!-- Where this feature stands, and the first version that proves it. The stages, in order:
+Prove (nobody relies on it yet: the crudest version that shows the idea works), Use (people rely
+on it: it has to keep working for them), Harden (it has to hold up under load, abuse and failure).
+
+- Current: <Prove | Use | Harden> — <one line on why: who relies on it today>
+- Since: <YYYY-MM-DD, the day the feature entered the current stage>
+- First version: <what the current stage's version does, in a sentence or two>
+- Skips: <what that version leaves out, named so nobody mistakes it for an oversight>
+- Shortcuts:
+  - <a shortcut taken, written down so the next stage starts from it>
+
+A first version that would sit on a sensitive surface (money, credentials or access, real
+people's data or stored records) says here how it is kept off it: test mode, test accounts, a
+flag, no real data. -->
 
 ## Acceptance Criteria
 <!-- The bar that must be met for this to be considered done. Specific and
@@ -45,6 +51,14 @@ lives.
     *Verified by: automated assertion.*"
   - Conformant (names the role): "- **AC1.** A client creating a user gets a response
     confirming the user was created. *Verified by: automated assertion.*"
+
+Stage tag: every criterion also names the stage it is needed at, as a second trailer after the
+verification one — `*Stage: <Prove | Use | Harden>.*`. The first version's criteria carry the
+current stage; what the destination needs later stays in the spec, tagged with the later stage,
+rather than being cut.
+
+  - Conformant: "- **AC2.** Each client keeps its own rules. *Verified by: automated
+    assertion.* *Stage: Use.*"
 
 Verification method bar: every criterion names exactly one of three sanctioned
 verification methods, appended as a trailer — `*Verified by: <method>.*` — where
@@ -86,13 +100,7 @@ identifiers (function names, file paths, endpoints) belong in this section, neve
 an acceptance criterion. -->
 
 ## Non-Goals
-<!-- Explicitly out of scope. Prevents scope creep and clarifies boundaries.
-
-A bullet here can also waive one of the five maturity-sensitive concerns for this
-spec alone: `- Waives: <concern> <reason>`, naming exactly one of backwards
-compatibility, migration and backfill, rollback and reversibility, production
-failure visibility, or cross-consumer blast radius. See brainstorm's SKILL.md
-step 6a for the marker's shape and why the bare phrase alone is never enough. -->
+<!-- Explicitly out of scope. Prevents scope creep and clarifies boundaries. -->
 
 ## Constraints
 <!-- Hard limits: time, cost, compatibility, team capacity, external dependencies.

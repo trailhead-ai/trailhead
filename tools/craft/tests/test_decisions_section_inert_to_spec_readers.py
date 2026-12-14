@@ -101,14 +101,19 @@ _MATURITY = """\
 ## Maturity
 
 - trailhead: production
+
+## Stage
+
+- Current: Prove — nobody uses it yet
+- Since: 2026-11-01
 """
 
 _CRITERIA = """\
 ## Acceptance Criteria
 
-- **AC1.** A client creating a user gets a response confirming it. *Verified by: automated assertion.*
+- **AC1.** A client creating a user gets a response confirming it. *Verified by: automated assertion.* *Stage: Prove.*
   - the response arrives within a second
-- **AC2.** A reviewer can read the result on the page. *Verified by: design doc review.*
+- **AC2.** A reviewer can read the result on the page. *Verified by: design doc review.* *Stage: Use.*
 """
 
 _INTERFACES = """\
@@ -323,6 +328,7 @@ DRIVERS = {
     ("candidate_set.py", "default"): (_drive_with_tmp("candidate_set.py", _criteria_state), 0),
     ("ledger_gate.py", "parent-coverage"): (_drive_with_tmp("ledger_gate.py", _parent_coverage), 0),
     ("maturity_stamp.py", "default"): (_plain("maturity_stamp.py"), 0),
+    ("spec_stage.py", "check"): (_plain("spec_stage.py", ["check"]), 0),
     ("maturity_bars.py", "default"): (_plain("maturity_bars.py"), 0),
     ("migration_bar.py", "target-repo"): (_plain("migration_bar.py", ["--target-repo", "trailhead"]), 0),
     ("observation_gate.py", "parent-body"): (_observation, 0),

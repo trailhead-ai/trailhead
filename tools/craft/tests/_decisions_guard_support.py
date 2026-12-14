@@ -51,6 +51,7 @@ TABLE: dict[str, Entry] = {
     "candidate_set.py": _stdin(),
     "ledger_gate.py": _stdin(),
     "maturity_stamp.py": _stdin(),
+    "spec_stage.py": _stdin(),
     "maturity_bars.py": _stdin(),
     "migration_bar.py": _stdin(),
     "observation_gate.py": _stdin(),

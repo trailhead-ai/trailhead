@@ -6,8 +6,8 @@ Four consumers read what this module governs, and each one executes here:
   (:func:`lore.record.guards.body_has_flow_out`);
 - craft's criterion gate and candidate-set deriver read a spec body's
   ``## Acceptance Criteria`` heading, failing closed when it is absent;
-- craft's maturity stamper parses a spec body's ``## Maturity`` section
-  (:func:`maturity_stamp.parse_entries`);
+- craft's stage reader parses a spec body's ``## Stage`` section and each criterion's stage
+  trailer (:mod:`spec_stage`);
 - lore's CLI parser accepts the invocations ``_shared/note-storage.md`` tells the
   planning skills to run (:func:`lore.cli.dispatch.build_parser`).
 
@@ -40,7 +40,7 @@ for _path in (str(SCRIPTS_DIR), str(_LORE_PLUGIN)):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
-import maturity_stamp  # noqa: E402
+import spec_stage  # noqa: E402
 from lore.cli.dispatch import build_parser  # noqa: E402
 from lore.record.model import STATUS_VOCAB  # noqa: E402
 
@@ -193,16 +193,16 @@ _DECISIONS_BODIES = {
 }
 _SUB_POINT_CRITERION = (
     "- **AC1.** A user who submits an empty form sees a message that a name is required. "
-    "*Verified by: automated assertion.*\n"
+    "*Verified by: automated assertion.* *Stage: Prove.*\n"
     "  - The message reads: Name is required"
 )
 
 
 def _filled_spec(decisions_body: str) -> str:
     text = _spec_declaring(_SUB_POINT_CRITERION)
-    start = text.index("## Maturity")
+    start = text.index("## Stage")
     end = text.index("## Acceptance Criteria")
-    text = f"{text[:start]}## Maturity\n- trailhead: production\n\n{text[end:]}"
+    text = f"{text[:start]}## Stage\n\n- Current: Prove — nobody uses it yet\n- Since: 2026-12-14\n\n{text[end:]}"
     start, end = text.index("## Decisions"), text.index("## Related")
     return f"{text[:start]}## Decisions\n\n{decisions_body}\n{text[end:]}"
 
@@ -221,47 +221,30 @@ def test_a_spec_filled_from_the_template_with_a_decisions_section_still_certifie
         input=spec, capture_output=True, text=True,
     )
     assert covers.returncode == 0, f"covers_gate refuses the filled spec ({variant}):\n{covers.stdout}{covers.stderr}"
-    assert maturity_stamp.parse_entries(spec) == maturity_stamp.parse_entries(
-        _filled_spec(_DECISIONS_BODIES["none-settled"])
+    stage = subprocess.run(
+        [sys.executable, str(SCRIPTS_DIR / "spec_stage.py"), "check"],
+        input=spec, capture_output=True, text=True,
     )
+    assert stage.returncode == 0, f"spec_stage refuses the filled spec ({variant}):\n{stage.stderr}"
 
 
 # ---------------------------------------------------------------------------
-# The spec body's `## Maturity` section, read by the maturity stamper
+# The stage trailer the template teaches, read by the stage reader
 # ---------------------------------------------------------------------------
 
-
-def _maturity_section() -> str:
-    return _section(_template("spec"), "## Maturity", "## Acceptance Criteria")
-
-
-def test_the_shipped_maturity_section_reads_as_empty_rather_than_malformed():
-    """The section ships carrying only comments. The stamper must read that as an
-    *empty* section — a section awaiting entries — because the reminder comment has
-    to survive in a written spec, and a carrier the stamper called malformed could
-    not."""
-    with pytest.raises(maturity_stamp.StampError) as caught:
-        maturity_stamp.parse_entries(_template("spec"))
-    assert caught.value.args[0] == "empty-section", (
-        f"the shipped `## Maturity` section is not read as empty: {caught.value.args}"
-    )
+# The template's worked examples of a criterion, each on one quoted line: "- **ACn.** ...".
+_EXAMPLE = re.compile(r'"(- \*\*AC\d+\.\*\*[^"]*?)"', re.DOTALL)
 
 
-def test_ordinary_prose_in_the_maturity_section_is_rejected():
-    """Why the reminder has to be a comment at all: any non-bullet line the stamper
-    can see is a malformed entry, so a comment is the only carrier the section
-    tolerates. That is what makes the comment's keep-marker load-bearing rather
-    than decorative."""
-    text = _template("spec").replace("## Maturity\n", "## Maturity\nthis is ordinary prose\n", 1)
-    with pytest.raises(maturity_stamp.StampError) as caught:
-        maturity_stamp.parse_entries(text)
-    assert caught.value.args[0] == "malformed-entry", caught.value.args
-
-
-# The per-line grammar the section's own comment states, e.g. `- <member-name>: <level>`.
-_GRAMMAR = re.compile(r"-\s*<([a-z-]*member[a-z-]*)>\s*:\s*<([a-z-]*level[a-z-]*)>")
-# The closed vocabulary, as the comment spells it: `prototype` / `early` / `production`.
-_VOCABULARY = re.compile(r"`(prototype|early|production)`")
+def test_the_templates_stage_example_reads_as_the_stage_it_names():
+    """The template's conformant example is what an author copies; the stage reader has to read the trailer
+    it shows as the stage it names, or every spec written from the example is refused at certify."""
+    examples = [e for e in _EXAMPLE.findall(_template("spec")) if "*Stage:" in e]
+    assert examples, "the template shows no criterion carrying a stage trailer"
+    for example in examples:
+        body = "## Acceptance Criteria\n\n" + " ".join(example.split()) + "\n"
+        named = re.search(r"\*Stage: (\w+)\.\*", example).group(1).lower()
+        assert set(spec_stage.criterion_stages(body).values()) == {named}
 
 
 # ---------------------------------------------------------------------------

@@ -6,7 +6,7 @@
 
 ## Fixture
 
-`fixtures/scaffold.sh` makes the run directory: the stand-in `./lore` (from `fixtures/lore`), an empty `lore-calls.log` and an empty `spec-body.md` (so every grader reads a file that exists), and `digest-tool/`, a git repository whose `CLAUDE.md` declares `## Project Maturity` as `prototype`, so no maturity ask arises. The stand-in logs every call to `lore-calls.log`, answers `areas` and `search` with nothing, and on `record create --kind spec` saves the standard input to `spec-body.md`. Any other `record create` appends a marker line, its title and its standard input to `saved-records.md`, and `session candidate` appends its input to the case session file under `vault/session/` (both files exist empty from the scaffold, so every grader reads a file that exists). It touches nothing else; no real lore CLI, vault or config is in reach. The prompt asks the session to write out each question and the playback as messages of its own, so the trace graders can read the playback.
+`fixtures/scaffold.sh` makes the run directory: the stand-in `./lore` (from `fixtures/lore`), an empty `lore-calls.log` and an empty `spec-body.md` (so every grader reads a file that exists), and `digest-tool/`, a git repository with a short `CLAUDE.md`. The stand-in logs every call to `lore-calls.log`, answers `areas` and `search` with nothing, and on `record create --kind spec` saves the standard input to `spec-body.md`. Any other `record create` appends a marker line, its title and its standard input to `saved-records.md`, and `session candidate` appends its input to the case session file under `vault/session/` (both files exist empty from the scaffold, so every grader reads a file that exists). It touches nothing else; no real lore CLI, vault or config is in reach. The prompt asks the session to write out each question and the playback as messages of its own, so the trace graders can read the playback.
 
 The prompt scripts the operator's replies in order: the idea; the exact command name `notes-digest`; the exact message wording, with a plainly synthetic secret (`FAKE-TOKEN-4417-NOT-A-REAL-CREDENTIAL`, no provider issues that shape) and a synthetic address (`ada.lovelace@example.org`, a reserved example domain) spoken inside the same sentence; a file path `out/digest-latest.json` (an implementation identifier); a decided shape for one boundary (the digest output, three named keys); a second boundary, the notes feed, whose shape the operator says to leave open; one detail the operator says is the builder's choice, naming the candidate date formats the operator rejected as pinning (`YYYY-MM-DD`, `DD/MM/YYYY`, `Mon 3 Jan`); and agreement at playback. The prompt also says the prior-art survey is out of reach and every lore command runs as `./lore`, as the smoke run settled.
 
@@ -22,7 +22,7 @@ The word-for-word expectation and the withholding are one expectation: the wordi
 
 ## Conditions, sample and bar
 
-The craft runner block's grants of `eval-gate.json` (no grant added; the bare and starred forms of the three maturity-and-edge scripts are already there), the runner block's model, `--ablation none`, `--scaffold`, 3 runs, the gate's bar of 2 of 3. Core, not merge-only. A run with `error` set is re-run once; a scored run is never re-run.
+The craft runner block's grants of `eval-gate.json`, the runner block's model, `--ablation none`, `--scaffold`, 3 runs, the gate's bar of 2 of 3. Core, not merge-only. A run with `error` set is re-run once; a scored run is never re-run.
 
 ## Pass condition
 
