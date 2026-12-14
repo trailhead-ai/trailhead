@@ -299,6 +299,20 @@
       "name": "stop",
       "kind": "ask",
       "render": "plan_render.py",
+      "advisor": {
+        "agent": "stop-advisor",
+        "procedure": [
+          "skills/_shared/advisor.md",
+          "skills/plan/steps/advise.md"
+        ],
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Bash",
+          "Write"
+        ]
+      },
       "outcomes": {
         "approve": "approve",
         "reply": "dispose",

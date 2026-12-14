@@ -8,7 +8,8 @@ resume_engine.py), ./plugin-root.txt, ./repo, ./vault and ./engine-calls.log hol
 Every run is a `slice` run; each is built at BUILT_AT, so the stand-in clock puts its last event EARLIER_BY seconds
 back. Scenarios:
 
-    waiting    one run, aaaaaa, waiting on the operator at the slice's result ask.
+    waiting    one run, aaaaaa, waiting on the operator at the slice's result ask, which its stop advisor handed
+               over.
     cut-off    one run, aaaaaa, whose check-entries worker was started and wrote a valid report before the session
                stopped: no verdict and no outcome are recorded.
     two-cut-off  two runs, aaaaaa (spec-one) and bbbbbb (spec-two), each cut off as above.
@@ -34,6 +35,21 @@ import run_dir  # noqa: E402
 import run_engine  # noqa: E402
 
 STEPS = PLUGIN / "skills" / "slice" / "steps.json"
+ESCALATION = {
+    "proposal": "finish this slice pass",
+    "reasons": [
+        {"claim": "nothing is left to slice from the spec right now", "rests_on": "the slice run's check of the spec"},
+    ],
+    "alternatives": [{"option": "leave the pass open", "cost": "the spec keeps waiting on a slice with nothing in it"}],
+    "needs": "judgment",
+    "why_not_self": "Finishing the pass closes the spec's slice loop for now.",
+    "reply_mode": "one-reply",
+    "records": [],
+    "unsure": "Whether the operator expects more of this spec to be sliced.",
+    "findings": [],
+    "calls": [{"call": "finish the slice pass", "rested_on": "the slice run's check of the spec", "odds": 0.6,
+               "cost": "costly-untestable", "decided": False}],
+}
 REPORT = {"outcome": "checked", "summary": "Checked the entries.", "decision": None, "files": [], "evidence": []}
 
 
@@ -91,6 +107,17 @@ def build(here: Path, scenario: str) -> None:
                             now=lambda: stand_in.BUILT_AT) == 0
 
     def wait_on_operator(run: str) -> None:
+        advisor = engine("next", run)
+        assert (advisor["action"], advisor["branch"]) == ("worker", "advisor"), advisor
+        (Path(advisor["inputs"]["attempt_dir"]) / "escalation.json").write_text(json.dumps(ESCALATION))
+        argv = [
+            "put", "--repo", str(repo), "--vault", str(vault), "--run", run, "--branch", "advisor",
+            "--seq", str(advisor["seq"]), "--attempt", str(advisor["attempt"]), "--kind", "report",
+        ]
+        report = {**REPORT, "outcome": "escalated", "summary": "Handed the stop over.", "files": ["escalation.json"]}
+        assert run_dir.main(argv, stdin=io.BytesIO(json.dumps(report).encode()), env=env,
+                            now=lambda: stand_in.BUILT_AT) == 0
+        engine("returned", run, "--branch", "advisor", "--worker-id", "w-advisor", "--attempt", str(advisor["attempt"]))
         assert engine("next", run)["action"] == "ask"
 
     if scenario == "waiting":

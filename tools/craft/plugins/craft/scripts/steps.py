@@ -39,7 +39,10 @@ A step is an object with a `name`, a `kind` and the fields its kind takes:
              parked `loop-cap`, an integer 1 to 100, never a boolean; the engine-wide 20 when absent)
     ask      outcomes, render (a script that renders the ask's message; optional), form (`questions`: the
              render script prints one JSON object holding the message and 1 to 4 questions of 2 to 4 options
-             each, which run_engine.py validates and presents; needs `render`; optional)
+             each, which run_engine.py validates and presents; needs `render`; optional), advisor (an object
+             {agent, procedure, tools (optional), inputs (optional)} that passes the same checks as a group
+             step's branch: the stop advisor the engine starts on the step's `advisor` branch before the
+             operator sees the stop; optional)
     end      nothing further
 
 `outcomes` maps an outcome name to the name of the step it leads to. A loop is a script step with an `item`
@@ -61,10 +64,11 @@ load_steps(path, *, agents_dir, harness_names) returns
     {"ritual": str | None, "start": str,
     "steps": {name: {"name", "kind", "agent", "procedure", "script", "render", "form", "tools", "inputs", "branches",
                       "outcomes", "success", "requires", "files", "file_keys", "file_checks", "item_limit",
-                      "on_failure"}}}
+                      "on_failure", "advisor"}}}
 in file order (`branches` is a list of {"name", "agent", "procedure", "tools", "inputs"} for a group step, with the
 step's
-own agent, procedure and tools None, and None for any other step), with a field a kind does not take (or a step
+own agent, procedure and tools None, and None for any other step; `advisor` is {"name": "advisor", "agent",
+"procedure", "tools", "inputs"} for an ask that declares one, else None), with a field a kind does not take (or a step
 leaves out) set to None (`outcomes`, `requires` and
 `files` to {}, `success` to []), or raises StepFileError(code, step, field, message); step is None for a
 file-level refusal.
@@ -104,7 +108,7 @@ _KIND_FIELDS = {
         "on_failure",
     },
     "script": {"script", "outcomes", "item_limit"},
-    "ask": {"outcomes", "render", "form"},
+    "ask": {"outcomes", "render", "form", "advisor"},
     "end": set(),
 }
 _REQUIRED = {
@@ -122,7 +126,8 @@ _CLAIM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _FILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$")
 _TOOL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 _BRANCH_NAME = re.compile(r"^[a-z][a-z0-9-]{0,39}$")
-RESERVED_BRANCH_NAMES = ("all", "run", "script", "ask", "end", "oneoff")
+RESERVED_BRANCH_NAMES = ("all", "run", "script", "ask", "end", "oneoff", "advisor")
+ADVISOR_BRANCH = "advisor"
 _BRANCH_KEYS = {"name", "agent", "procedure", "tools", "inputs"}
 WEB_TOOLS = ("WebFetch", "WebSearch")
 WEB_SAFE_INPUTS = ("prior-art-inputs.json",)
@@ -359,6 +364,41 @@ def _check_branches(value, step, plugin_root, agents_dir):
     return found
 
 
+DEFAULT_ADVISOR = {
+    "name": ADVISOR_BRANCH,
+    "agent": "stop-advisor",
+    "procedure": ["skills/_shared/advisor.md"],
+    "tools": ["Read", "Grep", "Glob", "Bash", "Write"],
+    "inputs": None,
+}
+
+
+def advisor_of(step: dict) -> dict | None:
+    """The advisor an ask step goes to first: the one it declares, else the shared stop advisor. Every ask step has
+    one, so every stop reaches the operator only through the advisor. None for a step that is not an ask."""
+    if step.get("kind") != "ask":
+        return None
+    declared = step.get("advisor")
+    return declared if isinstance(declared, dict) else dict(DEFAULT_ADVISOR)
+
+
+def _check_advisor(entry, step, plugin_root, agents_dir):
+    """The ask step's advisor as a branch {name: "advisor", agent, procedure, tools, inputs}; its agent and procedure
+    pass the checks a worker's do."""
+    if not isinstance(entry, dict):
+        raise StepFileError("bad-type", step, "advisor", "advisor must be an object of agent, procedure and tools")
+    for key in entry:
+        if key not in _BRANCH_KEYS - {"name"}:
+            raise StepFileError("unknown-key", step, "advisor", f"unknown advisor key {key!r}")
+    if "agent" not in entry:
+        raise StepFileError("missing-field", step, "advisor", "an advisor needs 'agent'")
+    _need_str(entry["agent"], step, "advisor.agent")
+    procedure = _check_procedure(entry.get("procedure"), step, plugin_root)
+    tools = _check_worker_agent(entry["agent"], entry, step, "advisor.agent", agents_dir)
+    inputs = _check_inputs(entry, step, "advisor.inputs", entry["agent"], agents_dir)
+    return {"name": ADVISOR_BRANCH, "agent": entry["agent"], "procedure": procedure, "tools": tools, "inputs": inputs}
+
+
 def _check_step(raw, index, harness, agents_dir):
     if not isinstance(raw, dict):
         raise StepFileError("bad-type", None, f"steps[{index}]", f"step {index} must be an object")
@@ -422,6 +462,7 @@ def _check_step(raw, index, harness, agents_dir):
         "file_checks": {},
         "item_limit": None,
         "on_failure": None,
+        "advisor": None,
     }
     if "on_failure" in raw:
         _need_str(raw["on_failure"], name, "on_failure")
@@ -441,6 +482,8 @@ def _check_step(raw, index, harness, agents_dir):
         if step["render"] is None:
             raise StepFileError("form-needs-render", name, "form", "a questions form needs a render script")
         step["form"] = raw["form"]
+    if kind == "ask" and "advisor" in raw:
+        step["advisor"] = _check_advisor(raw["advisor"], name, Path(agents_dir).parent, agents_dir)
     if kind == "script":
         outs = step["outcomes"]
         if "item" in outs and "none" not in outs:

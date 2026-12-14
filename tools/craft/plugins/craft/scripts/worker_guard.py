@@ -134,10 +134,12 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import events  # noqa: E402
 import run_dir  # noqa: E402
+import steps  # noqa: E402
 
 LOG_ONLY_ENV = "CRAFT_WORKER_GUARD_LOG_ONLY"
 DENIALS_FILE = "worker-denials.log"
 WORKER_BRANCH = "worker"
+ADVISOR_BRANCH = steps.ADVISOR_BRANCH
 CLAIM_RESULT_FILE = "claim-result.json"
 TREE_WRITER_ROLES = frozenset({"execute-executor", "execute-assumption-prover", "execute-simplifier"})
 ONEOFF_ROLE = "oneoff-worker"
@@ -187,14 +189,18 @@ def _within(target: str, root: str) -> bool:
 def worker_steps(plugin_root: Path) -> list[dict]:
     """The worker branches every shipped step file declares, one entry per branch: {"name" (the step), "branch",
     "agent", "procedure" (absolute paths), "tools", "inputs" (the lists the step declares, None when it declares
-    none)}. A step without `branches` has the one branch `worker`."""
+    none)}. A worker step without `branches` has the one branch `worker`; every ask step has the one worker branch
+    `advisor`, the advisor it declares or else the shared stop advisor."""
     out = []
     for path in sorted(Path(plugin_root).glob("skills/*/steps.json")):
         doc = json.loads(path.read_text(encoding="utf-8"))
         for step in doc["steps"]:
-            if step.get("kind") != "worker":
+            if step.get("kind") == "ask":
+                declared = [{**steps.advisor_of(step), "name": ADVISOR_BRANCH}]
+            elif step.get("kind") != "worker":
                 continue
-            declared = step["branches"] if "branches" in step else [{**step, "name": WORKER_BRANCH}]
+            else:
+                declared = step["branches"] if "branches" in step else [{**step, "name": WORKER_BRANCH}]
             for branch in declared:
                 agent, procedure = branch["agent"], branch["procedure"]
                 if not (isinstance(agent, str) and ROLE_RE.fullmatch(agent) and isinstance(procedure, list)):

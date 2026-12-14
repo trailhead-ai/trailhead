@@ -5,6 +5,7 @@
     run_engine.py returned --steps FILE --branch B --attempt N --worker-id ID     (--branch oneoff: no --attempt)
     run_engine.py resume   [--run R] [--confirm]
     run_engine.py answer   --steps FILE --kind KIND --file F [--outcome O]     (KIND: one of ANSWER_KINDS)
+    run_engine.py words    --steps FILE --file F     (the operator's own words at a stop the advisor handed them)
     run_engine.py decide   --option N --basis operator|recommendation|session
     run_engine.py oneoff   --file F [--role R]     (R must be oneoff-worker, the default; see below)
 
@@ -36,10 +37,12 @@ starting a retry), then prints one JSON object, the first action the session mus
              "procedure", "inputs" (as for `worker`)], "outcomes", "success", "requires"}
     ask     {"action": "ask", "run", "step", "seq", "message_file": <abs path of the rendered message>,
              "outcomes": [...], "answer_kinds": [the outcome names that are answer kinds, and `stop`;
-             `answers` too for a questions-form ask], "questions" (a questions-form ask only)}
+             `answers` too for a questions-form ask], "questions" (a questions-form ask only), and at a stop
+             with an advisor "advisor" (`escalated`, `followup`, `capped` or `failed`) and "answer_with"
+             (`words`: pass the operator's own words with `words`; `kinds`: answer by kind)}
     park    {"action": "park", "run", "step", "reason": <reason-code>, "role" (dispatch-refused), "message"}
     end     {"action": "end", "run", "step", "closed", "parent", "closed_stuck", "continue", "handoff", "report",
-             "message"};
+             "message", "calls" (only when the stop advisor made any: one line per call, in order)};
              `parent`, `closed_stuck` and `continue` come from the `<step>-result.json` the last script step left
              in the run directory (read before the run closes): the created, adopted or approved parent, or
              null, the parents it closed because only a manual check kept them open, and (an approved result
@@ -53,6 +56,24 @@ starting a retry), then prints one JSON object, the first action the session mus
              field joined by a newline, in order, or null when it has none, a value is not a text, or any value
              holds a control, format or line/paragraph-separator character
     adopt   {"action": "adopt", "run", "step", "parent", "disagreement", "message"}
+
+A stop with an advisor (an ask step that declares `advisor`, see steps.py) is entered with two branches,
+`ask` and `advisor`. `next` renders the stop as any ask, then starts the advisor (a `worker` action on
+branch `advisor`, always on `fable`) before the operator sees it, with `inputs.advisor_inputs` naming the
+`advisor-inputs.json` the engine wrote into the step folder: the stop, its message, `mode` (`decide`, or
+`translate` once the operator has given words at this visit), the answer kinds it may use (never `stop`),
+the operator's words at this visit and its own earlier questions. Its report names `decided`, `escalated` or
+`followup`, each with one file checked by advisor_check.py. A decided answer is recorded by the engine itself as
+an `operator-answer` with `answeredby` `advisor` (or `operator`, with the path and hash of the operator's
+words, when it wrote the answer from them), and the run routes on it with no stop shown. An escalation or a
+follow-up is shown to the operator above the stop's own message, with `answer_with` `words`; `words` stores
+what the operator says and the next `next` starts a new advisor attempt on it. The advisor answers one stop by
+itself at most ADVISOR_ANSWER_CAP times between two answers of the operator's; past that the stop goes to the
+operator first (`capped`). An advisor whose retries are over hands the stop to the operator to answer by kind
+(`failed`); it never blocks a task. Every call the advisor's valid files list is a line of `advisor-calls.jsonl`
+in the run directory, rewritten from the log whenever an advisor answer is recorded or shown, and the `end`
+action carries them as `calls`. A stop entered before its step file named an advisor waits on the operator as
+any ask does.
 
 A worker step that declares `branches` (see steps.py) is a group. `next` enters it once, with every branch
 started (`run_dir.py begin --branches`), and prints one `workers` action; the session starts every branch's worker
@@ -310,6 +331,23 @@ USAGE_UNAVAILABLE = "usage-unavailable"
 QUESTIONS_MAX, OPTIONS_MIN, OPTIONS_MAX = 4, 2, 4
 QUESTION_MAX_CHARS, OPTION_MAX_CHARS = 2000, 80
 QUESTIONS_FILE = "questions.json"
+ADVISOR_BRANCH = steps.ADVISOR_BRANCH
+ADVISOR_MODEL = "fable"
+ADVISOR_CHECK = "advisor_check"
+#: The advisor's report outcomes and the one file each leaves in its attempt folder (advisor_check.py).
+ADVISOR_OUTCOMES = {"decided": "answer.json", "escalated": "escalation.json", "followup": "followup.json"}
+#: How many times the advisor may answer one stop by itself before the operator is asked; an operator's answer
+#: anywhere in the run resets it. One below the visit cap, so a stop the advisor keeps sending round is asked
+#: before the visit cap parks the run.
+ADVISOR_ANSWER_CAP = STEP_VISIT_CAP - 1
+ADVISOR_INPUTS = "advisor-inputs.json"
+CALL_LOG = "advisor-calls.jsonl"
+NEEDS_SAID = {
+    "judgment": "a judgment only you can make",
+    "context": "context or a fact it could not reach",
+    "unknowable": "something nobody can know yet; say how to proceed without it",
+}
+REPLY_MODE_SAID = {"one-reply": "one reply should settle it", "sidebar": "this needs a sidebar conversation first"}
 
 
 def answer_kinds(step) -> list[str]:
@@ -399,12 +437,29 @@ def _item_for(target: str, history: list[dict], stepfile: dict) -> str | None:
     return last["data"].get("item") if target in loop_body(stepfile, last["step"]) - {last["step"]} else None
 
 
+def _operator_answered(event: dict) -> bool:
+    """An answer the operator gave: by kind, or in their own words the advisor wrote up. The advisor's own answers
+    are not, so they reset neither the visit cap nor the advisor's own cap."""
+    return _kind(event) == "operator-answer" and event["data"].get("answeredby") != "advisor"
+
+
+def _advisor_answers(history: list[dict], step: str) -> int:
+    """How many times the advisor answered the step by itself since the operator last answered anywhere."""
+    count = 0
+    for e in history:
+        if _operator_answered(e):
+            count = 0
+        elif _kind(e) == "operator-answer" and e["step"] == step:
+            count += 1
+    return count
+
+
 def _route(target: str, history: list[dict], stepfile: dict, records) -> dict:
     step = stepfile["steps"][target]
     adopt = _adopt(step, records)
     if adopt:
         return adopt
-    since_answer = history[max((i for i, e in enumerate(history) if _kind(e) == "operator-answer"), default=-1) + 1 :]
+    since_answer = history[max((i for i, e in enumerate(history) if _operator_answered(e)), default=-1) + 1 :]
     visits = sum(1 for e in since_answer if _kind(e) == "step-entered" and e["step"] == target)
     if visits >= STEP_VISIT_CAP and target not in _exempt_from_visit_cap(stepfile):
         return _park("step-visit-cap", target)
@@ -702,13 +757,77 @@ def _after_ask(step, seq, here, history, stepfile, records) -> dict:
             return _park("no-route", step["name"])
         return _route(target, history, stepfile, records)
     asked = any(_kind(e) == "ask" for e in here)
-    return {
+    base = {
         "action": "ask",
         "phase": "waiting" if asked else "present",
         "step": step["name"],
         "seq": seq,
         "outcomes": list(step["outcomes"]),
     }
+    if step.get("advisor") is None or not asked:
+        return base
+    return _after_advised_ask(step, seq, here, history, base)
+
+
+def _advisor_action(step: dict, *, phase: str, seq, attempt: int, mode: str) -> dict:
+    return {
+        "action": "worker",
+        "phase": phase,
+        "step": step["name"],
+        "seq": seq,
+        "branch": ADVISOR_BRANCH,
+        "attempt": attempt,
+        "agent": step["advisor"]["agent"],
+        "model": ADVISOR_MODEL,
+        "retry": attempt > 1,
+        "mode": mode,
+        "outcomes": list(ADVISOR_OUTCOMES),
+        "success": list(ADVISOR_OUTCOMES),
+        "requires": {},
+    }
+
+
+def _after_advised_ask(step, seq, here, history, base) -> dict:
+    """Where a shown stop with an advisor stands. The advisor goes first: it decides the stop (the engine records
+    its answer), escalates one question to the operator, or, once the operator has answered in their own words,
+    writes the answer those words give or asks a plain follow-up. Words given after the advisor's last valid
+    attempt start a new attempt. A stop the advisor has answered ADVISOR_ANSWER_CAP times since the operator last
+    answered goes to the operator before the advisor runs; an advisor whose retries are over hands the stop to the
+    operator to answer by kind. A stop entered with no advisor branch (a run that reached it before its step file
+    named an advisor) waits on the operator as any ask does."""
+    started = _of_branch(here, "attempt-started", ADVISOR_BRANCH)
+    if not started:
+        return base
+    verdicts = _of_branch(here, "attempt-verdict", ADVISOR_BRANCH)
+    dispatched = _of_branch(here, "worker-started", ADVISOR_BRANCH)
+    outcomes = _of_branch(here, "report-outcome", ADVISOR_BRANCH)
+    words = [e for e in here if _kind(e) == "operator-words"]
+    mode = "translate" if words else "decide"
+    last = max(started)
+
+    def waiting(why: str, answer_with: str) -> dict:
+        return {**base, "phase": "advised", "advisor": why, "answer_with": answer_with, "attempt": last}
+
+    if last not in verdicts:
+        capped = mode == "decide" and _advisor_answers(history, step["name"]) >= ADVISOR_ANSWER_CAP
+        if last not in dispatched and capped:
+            return waiting("capped", "words")
+        phase = "resume" if last in dispatched else "dispatch"
+        return _advisor_action(step, phase=phase, seq=seq, attempt=last, mode=mode)
+    data = verdicts[last]["data"]
+    if data["verdict"] == "valid":
+        if any(w["attempt"] > last for w in words):
+            return _advisor_action(step, phase="again", seq=seq, attempt=last + 1, mode=mode)
+        reported = outcomes.get(last)
+        outcome = reported["data"]["outcome"] if reported else None
+        if outcome == "decided":
+            return {"action": "advised", "phase": "record", "step": step["name"], "seq": seq, "attempt": last}
+        if outcome in ("escalated", "followup"):
+            return waiting(outcome, "words")
+        return _park("no-route", step["name"])
+    if _parks_after(v["data"] for v in verdicts.values()):
+        return waiting("failed", "kinds")
+    return _advisor_action(step, phase="retry", seq=seq, attempt=last + 1, mode=mode)
 
 
 # -- the harness seam -------------------------------------------------------
@@ -1105,6 +1224,8 @@ class Engine:
         except steps.HarnessNamesUnavailable as e:
             raise EngineRefusal("harness-names-unreadable", str(e), "run trailhead worker harnesses --json") from None
         for step in sf["steps"].values():
+            if step["kind"] == "ask":
+                step["advisor"] = steps.advisor_of(step)
             if not run_dir.STEP_RE.fullmatch(step["name"]):
                 raise EngineRefusal(
                     "unsafe-value",
@@ -1176,6 +1297,20 @@ class Engine:
             args += ["--task", task]
         self.rd("begin", *args)
 
+    def begin_advised(self, step: dict, state) -> None:
+        """Enter an ask step that has an advisor: its ask branch and the advisor's, whose report names one of
+        ADVISOR_OUTCOMES and leaves that outcome's file, checked by advisor_check."""
+        self.settle(state)
+        names = ",".join(ADVISOR_OUTCOMES)
+        args = ["--step", step["name"], "--branches", f"{ASK_BRANCH},{ADVISOR_BRANCH}", "--outcomes", names]
+        args += ["--success", names]
+        for outcome, fname in ADVISOR_OUTCOMES.items():
+            args += ["--require-file", f"{outcome}={fname}", "--check-file", f"{fname}={ADVISOR_CHECK}"]
+        task = self.task(state)
+        if task:
+            args += ["--task", task]
+        self.rd("begin", *args)
+
     def settle(self, state) -> None:
         """Close an attempt of a step the engine itself ran, left open when an earlier command stopped."""
         for name, b in state.branches.items():
@@ -1211,9 +1346,11 @@ class Engine:
                 return None
             made, why, report = self.last_result(state), self.ended_by(state), self.last_report(state)
             handoff = self.last_handoff(state, made[0])
+            calls = self.write_call_log(state)
             if phase == "entered":
                 self.rd("close")
             return {
+                **({"calls": [_say_call(c) for c in calls]} if calls else {}),
                 "action": "end",
                 "step": action["step"],
                 "closed": True,
@@ -1226,6 +1363,10 @@ class Engine:
             }
         if kind == "script-run":
             return self.perform_script(action, sf, state)
+        if kind == "advised":
+            return self.perform_advised(action, sf, state)
+        if kind == "worker" and action.get("branch") == ADVISOR_BRANCH:
+            return self.perform_advisor(action, sf, state)
         if kind == "ask":
             return self.perform_ask(action, sf, state)
         if kind == "workers":
@@ -1367,10 +1508,15 @@ class Engine:
     def perform_ask(self, action, sf, state):
         step = sf["steps"][action["step"]]
         if action["phase"] == "begin":
-            self.begin(step, ASK_BRANCH, state)
+            if step["advisor"]:
+                self.begin_advised(step, state)
+            else:
+                self.begin(step, ASK_BRANCH, state)
             return None
         step_dir = self.root / run_dir.STEPS_DIR / f"{state.seq:04d}-{state.step}"
         message = step_dir / "ask.md"
+        if action["phase"] == "advised":
+            return self.present_advised(action, step, state, step_dir)
         questions = None
         if action["phase"] == "present":
             if step["render"]:
@@ -1403,6 +1549,8 @@ class Engine:
                     return self.ask_unwritable(step, state, step_dir)
                 data |= {"questionspath": f"{rel}/{QUESTIONS_FILE}", "questionssha": events.short_hash(kept)}
             self.emit("ask", data, state, branch=ASK_BRANCH, attempt=1)
+            if step["advisor"]:
+                return None
         elif step["form"]:
             questions = self.shown_questions(state)
         out = {
@@ -1416,6 +1564,199 @@ class Engine:
         if questions is not None:
             out["questions"] = questions
         return out
+
+    # -- the stop advisor ----------------------------------------------------
+
+    def advisor_words(self, state, attempt: int) -> list[dict]:
+        """The operator's words at the current stop visit that the advisor's attempt is given, oldest first."""
+        return [
+            e for e in state.events
+            if _kind(e) == "operator-words" and e["seq"] == state.seq and e["attempt"] <= attempt
+        ]
+
+    def advisor_file(self, seq: int, step: str, attempt: int, outcome: str) -> Path:
+        return self.root.joinpath(
+            run_dir.STEPS_DIR, f"{seq:04d}-{step}", ADVISOR_BRANCH, f"attempt-{attempt}", ADVISOR_OUTCOMES[outcome]
+        )
+
+    def advisor_results(self, events_: list[dict]) -> list[tuple[dict, str, dict]]:
+        """Every valid advisor attempt in events_, in order: its verdict event, the outcome it reported and the file
+        that outcome left. An attempt whose file cannot be read back is left out."""
+        reported = {
+            (e["seq"], e["attempt"]): e["data"]["outcome"]
+            for e in events_
+            if _kind(e) == "report-outcome" and e["branch"] == ADVISOR_BRANCH
+        }
+        found = []
+        for e in events_:
+            if _kind(e) != "attempt-verdict" or e["branch"] != ADVISOR_BRANCH or e["data"]["verdict"] != "valid":
+                continue
+            outcome = reported.get((e["seq"], e["attempt"]))
+            if outcome not in ADVISOR_OUTCOMES:
+                continue
+            try:
+                advisor_path = self.advisor_file(e["seq"], e["step"], e["attempt"], outcome)
+                doc = json.loads(run_dir.read_regular_text(advisor_path))
+            except REPORT_UNREADABLE:
+                continue
+            if isinstance(doc, dict):
+                found.append((e, outcome, doc))
+        return found
+
+    def write_call_log(self, state) -> list[dict]:
+        """Rewrite the run's call log from every valid advisor attempt: one JSON line per call the advisor made,
+        taken or left to the operator. Returns the calls."""
+        calls = [
+            {
+                "stop": e["step"],
+                "seq": e["seq"],
+                **{k: call[k] for k in ("call", "rested_on", "odds", "cost", "decided")},
+            }
+            for e, _, doc in self.advisor_results(state.events)
+            for call in doc.get("calls") or []
+            if isinstance(call, dict)
+        ]
+        if calls or (self.root / CALL_LOG).exists():
+            body = "".join(json.dumps(c) + "\n" for c in calls)
+            _write_file(self.root / CALL_LOG, body.encode("utf-8"))
+        return calls
+
+    def write_advisor_inputs(self, step: dict, state, attempt: int, mode: str) -> Path:
+        """The one file the advisor reads first: the stop, its message, what it may answer, and the operator's
+        words and the advisor's own earlier questions at this visit."""
+        step_dir = self.root / run_dir.STEPS_DIR / f"{state.seq:04d}-{state.step}"
+        earlier = [
+            str(self.advisor_file(e["seq"], e["step"], e["attempt"], outcome))
+            for e, outcome, _ in self.advisor_results(state.events)
+            if e["seq"] == state.seq and e["attempt"] < attempt and outcome != "decided"
+        ]
+        doc = {
+            "stop": step["name"],
+            "message_file": str(step_dir / "ask.md"),
+            "mode": mode,
+            "answer_kinds": [k for k in answer_kinds(step) if k != "stop" and k in step["outcomes"]],
+            "words": [str(self.root / e["data"]["wordspath"]) for e in self.advisor_words(state, attempt)],
+            "earlier": earlier,
+        }
+        path = step_dir / ADVISOR_INPUTS
+        _write_file(path, json.dumps(doc, indent=2).encode("utf-8"))
+        return path
+
+    def perform_advisor(self, action, sf, state):
+        step = sf["steps"][action["step"]]
+        spec, phase, attempt = step["advisor"], action["phase"], action["attempt"]
+        if phase in ("retry", "again"):
+            self.rd("retry", "--branch", ADVISOR_BRANCH, *(["--again"] if phase == "again" else []))
+            return None
+        dispatch = self.dispatch(spec["agent"], "ordinary", ADVISOR_MODEL)
+        if dispatch is None:
+            return self.refused(step, spec["agent"])
+        inputs_file = self.write_advisor_inputs(step, state, attempt, action["mode"])
+        model = self.emit_started(spec, state, attempt, dispatch) if phase == "dispatch" else ADVISOR_MODEL
+        out = {
+            "action": "worker",
+            "step": step["name"],
+            "seq": state.seq,
+            **self.branch_output(step, spec, state, attempt, model, dispatch, resumed=phase == "resume"),
+            "outcomes": list(ADVISOR_OUTCOMES),
+            "success": list(ADVISOR_OUTCOMES),
+            "requires": {},
+        }
+        out["inputs"]["advisor_inputs"] = str(inputs_file)
+        return out
+
+    def perform_advised(self, action, sf, state):
+        """Record the answer the advisor wrote as the stop's answer: its own when the operator gave no words at this
+        visit, else the operator's, with their words kept beside it."""
+        decided_path = self.advisor_file(state.seq, state.step, action["attempt"], "decided")
+        doc = json.loads(run_dir.read_regular_text(decided_path))
+        raw = doc["text"].encode("utf-8")
+        rel = self.store("answers", f"{state.seq:04d}-{doc['kind']}", raw)
+        data = {"akind": doc["kind"], "outcome": doc["kind"], "answerpath": rel, "answersha": events.short_hash(raw)}
+        words = self.advisor_words(state, action["attempt"])
+        if words:
+            data |= {"answeredby": "operator", "wordspath": words[-1]["data"]["wordspath"],
+                     "wordssha": words[-1]["data"]["wordssha"]}
+        else:
+            data["answeredby"] = "advisor"
+        self.emit("operator-answer", data, state, branch=ASK_BRANCH, attempt=1)
+        b = state.branches.get(ASK_BRANCH)
+        if b is not None and b.open:
+            self.emit(
+                "attempt-verdict", {"verdict": "valid", "reason": "answered"}, state, branch=ASK_BRANCH, attempt=b.last
+            )
+        self.write_call_log(self.read())
+        return None
+
+    def present_advised(self, action, step, state, step_dir: Path) -> dict:
+        """The stop as the operator sees it once the advisor has had its turn: what the advisor needs (or why it
+        is the operator's turn) above the stop's own message."""
+        why, attempt = action["advisor"], action["attempt"]
+        if why in ("escalated", "followup"):
+            doc = json.loads(run_dir.read_regular_text(self.advisor_file(state.seq, state.step, attempt, why)))
+            head = _say_escalation(doc) if why == "escalated" else _say_followup(doc)
+        elif why == "capped":
+            head = (
+                "## This stop is yours\n\n"
+                f"The stop advisor has answered this stop {ADVISOR_ANSWER_CAP} times since you last answered, so it "
+                "hands it to you rather than going round again. Say in your own words what should happen; the advisor "
+                "turns your words into the stop's answer.\n"
+            )
+        else:
+            failed = state.branches[ADVISOR_BRANCH].verdicts[attempt]["data"]
+            head = (
+                "## The stop advisor could not settle this stop\n\n"
+                f"Its attempts failed their check (the last time: {failed['reason']}). Answer the stop yourself, by "
+                f"one of: {', '.join(answer_kinds(step))}.\n"
+            )
+        self.write_call_log(state)
+        ask_md = run_dir.read_regular_text(step_dir / "ask.md")
+        message = step_dir / f"advised-{attempt}-{why}.md"
+        _write_file(message, (head + "\n---\n\n" + ask_md).encode("utf-8"))
+        return {
+            "action": "ask",
+            "step": step["name"],
+            "seq": state.seq,
+            "message_file": str(message),
+            "outcomes": list(step["outcomes"]),
+            "answer_kinds": answer_kinds(step),
+            "answer_with": action["answer_with"],
+            "advisor": why,
+        } | ({"questions": self.shown_questions(state)} if step.get("form") == "questions" else {})
+
+    def cmd_words(self) -> int:
+        """Store the operator's own words at a stop the advisor handed them, for the advisor to turn into the
+        stop's answer."""
+        state = self.read()
+        sf = self.stepfile()
+        action = next_action(state.events, sf, self.records(sf, state)) if not state.closed else {}
+        if action.get("action") != "ask" or action.get("answer_with") != "words":
+            raise EngineRefusal(
+                "no-advised-ask",
+                "no stop is waiting on the operator's own words",
+                "run next to see where the run is; a stop with no advisor is answered with answer",
+            )
+        raw = self.read_file(self.a.file)
+        if not raw.strip():
+            raise EngineRefusal("words-empty", "the words file is empty", "write the operator's words into it")
+        rel = self.store("words", f"{state.seq:04d}-words", raw)
+        last = state.branches[ADVISOR_BRANCH].last
+        given_to = last if action["advisor"] == "capped" else last + 1
+        self.emit(
+            "operator-words",
+            {"wordspath": rel, "wordssha": events.short_hash(raw)},
+            state,
+            branch=ADVISOR_BRANCH,
+            attempt=given_to,
+        )
+        return self.say(
+            {
+                "run": self.runid,
+                "stored": rel,
+                "message": "The operator's words are recorded; the stop advisor turns them into the stop's answer. "
+                "Run next.",
+            }
+        )
 
     def shown_questions(self, state) -> list[dict]:
         """The questions the current ask step presented, read back through `read_questions` against the hash its
@@ -1577,7 +1918,9 @@ class Engine:
         code = failed[-1]["data"]["reason"]
         return {
             "reason_code": code,
-            "remedy": run_dir.remedy_for(code, step["file_checks"].values()),
+            "remedy": run_dir.remedy_for(
+                code, [ADVISOR_CHECK] if branch == ADVISOR_BRANCH else step["file_checks"].values()
+            ),
             "detail": failed[-1]["data"].get("detail"),
         }
 
@@ -1649,6 +1992,12 @@ class Engine:
         if verdict == "valid":
             outcome = self.record_outcome(branch, attempt, settle_changed=False)
             out.update(outcome=outcome, message=f"The report is valid and says {outcome}. Run next.")
+            return self.say(out)
+        if branch == ADVISOR_BRANCH:
+            out["message"] = (
+                f"The stop advisor's files at step {state.step} failed their check ({reason}). No record changed. "
+                "Run next."
+            )
             return self.say(out)
         label = f" (branch {branch})" if branch != WORKER_BRANCH else ""
         if not _parks_after(v["data"] for v in state.branches[branch].verdicts.values()):
@@ -2418,12 +2767,21 @@ def _say_action(action: dict, history: list[dict], sf: dict, state) -> str:
             "script": "its script will be run",
         }.get(kind_of_step, "the ritual ends")
         return f"{lead}, where {what}."
+    if kind == "advised":
+        return f"The stop advisor answered step {step}; its answer is to be recorded."
+    if kind == "worker" and action.get("branch") == ADVISOR_BRANCH:
+        return f"The stop advisor is to answer step {step} (attempt {action['attempt']})."
     if kind == "ask":
-        if phase == "waiting":
+        if phase in ("waiting", "advised"):
             form = sf["steps"][step]["form"]
-            if form == "questions":
-                return f"Questions are waiting on the operator at step {step}."
-            return f"Waiting on the operator to answer step {step}."
+            said = (
+                f"Questions are waiting on the operator at step {step}"
+                if form == "questions"
+                else f"Waiting on the operator to answer step {step}"
+            )
+            if phase == "advised":
+                said += f": the stop advisor handed it over ({action['advisor']})"
+            return said + "."
         return f"Step {step} is about to ask the operator."
     if kind == "script-run":
         return f"Step {step} is about to run its script."
@@ -2439,6 +2797,57 @@ def _say_action(action: dict, history: list[dict], sf: dict, state) -> str:
         return f"A worker was started for step {step} and {_say_worker_entry(entry, history, action['seq'])}."
     parts = [f"{e['branch']} {_say_worker_entry(e, history, action['seq'])}" for e in entries]
     return f"Workers were started for step {step}: " + "; ".join(parts) + "."
+
+
+def _say_call(call: dict) -> str:
+    """One line of the run's call log as the end report shows it."""
+    taken = "decided" if call["decided"] else "escalated"
+    return (
+        f"{call['stop']}: {call['call']} (rested on: {call['rested_on']}; odds {call['odds']:g}; "
+        f"{call['cost']}; {taken})"
+    )
+
+
+FINDING_GROUPS = (("fixed", "Fixed"), ("accepted", "Accepted"), ("dropped", "Dropped"))
+ANSWER_IN_WORDS = (
+    "Answer in your own words: say yes, ask why about one of the reasons, or say what is wrong with one (stale, does "
+    "not apply, something missing). The advisor turns your words into the stop's answer, or works its proposal out "
+    "again.\n"
+)
+
+
+def _say_findings(findings: list[dict]) -> str:
+    if not findings:
+        return ""
+    out = "\n## What the advisor did about each finding\n"
+    for did, heading in FINDING_GROUPS:
+        group = [f for f in findings if f["did"] == did]
+        if group:
+            out += f"\n### {heading}\n\n" + "".join(f"- {f['finding']}: {f['why']}\n" for f in group)
+    return out
+
+
+def _say_escalation(doc: dict) -> str:
+    records = ", ".join(doc["records"]) or "none found"
+    reasons = "".join(f"{n}. {r['claim']} (rests on: {r['rests_on']})\n" for n, r in enumerate(doc["reasons"], 1))
+    alternatives = "".join(f"\n  - {a['option']} (cost: {a['cost']})" for a in doc["alternatives"])
+    return (
+        "## The stop advisor needs you\n\n"
+        f"I think we should {doc['proposal']}, because:\n\n{reasons}\n"
+        f"- What it needs from you: {NEEDS_SAID[doc['needs']]}\n"
+        f"- Why it could not settle this itself: {doc['why_not_self']}\n"
+        f"- How to answer: {REPLY_MODE_SAID[doc['reply_mode']]}\n"
+        f"- The alternatives:{alternatives}\n"
+        f"- Records its search found: {records}\n"
+        f"- What left it unsure: {doc['unsure']}\n"
+        f"{_say_findings(doc['findings'])}\n"
+        + ANSWER_IN_WORDS
+    )
+
+
+def _say_followup(doc: dict) -> str:
+    explanation = f"{doc['explanation']}\n\n" if doc["explanation"].strip() else ""
+    return f"## The stop advisor answers and asks\n\n{explanation}{doc['question']}\n\n" + ANSWER_IN_WORDS
 
 
 def _say_settlements(settlements: list[dict]) -> str:
@@ -2729,7 +3138,7 @@ def render_ask(step: dict, state, root: Path, steps_file: str | None) -> str:
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog=PROG, exit_on_error=False)
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("next", "returned", "answer", "decide", "oneoff", "resume"):
+    for name in ("next", "returned", "answer", "words", "decide", "oneoff", "resume"):
         s = sub.add_parser(name, exit_on_error=False)
         s.add_argument("--repo", default=".")
         s.add_argument("--vault")
@@ -2751,8 +3160,9 @@ def _parser() -> argparse.ArgumentParser:
         if name == "decide":
             s.add_argument("--option", required=True, type=int)
             s.add_argument("--basis", required=True, choices=DECISION_BASES)
-        if name == "oneoff":
+        if name in ("oneoff", "words"):
             s.add_argument("--file", required=True)
+        if name == "oneoff":
             s.add_argument("--role", default=DEFAULT_ONEOFF_ROLE)
     return p
 

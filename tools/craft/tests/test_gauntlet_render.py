@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from test_run_engine import World
 from test_gauntlet_prepare import NO_DECISIONS
 from test_gauntlet_steps import (  # noqa: F401  (gauntlet_world and lore are fixtures)
     FAILS,
@@ -409,7 +410,7 @@ def at_the_stop(world, lore, changes, tmp_path=None, runner=None, **kw):
     reports = reports_for(changes, **kw)
     action, _ = walk(world, reports=reports, at_ask="direction")
     assert action["action"] == "ask" and action["step"] == "direction"
-    return action, Path(action["message_file"]).read_text(encoding="utf-8")
+    return action, World.stop_message(action).read_text(encoding="utf-8")
 
 
 class Spy(Runner):
@@ -459,7 +460,7 @@ def test_whatever_the_reviewers_and_the_judgement_hold_the_stops_message_names_n
 
     action, _ = walk(gauntlet_world, reports=reports, at_ask="direction")
 
-    message = Path(action["message_file"]).read_text(encoding="utf-8")
+    message = World.stop_message(action).read_text(encoding="utf-8")
     assert not IDENTIFIER.search(message)
     detail = " ".join(d["text"] for d in page_of(spy).with_class("detail"))
     for planted in ("AC7", "F4", "criterion 3", "AC9", "F8"):
@@ -592,7 +593,7 @@ def test_the_stored_message_of_a_stop_that_could_not_publish_is_the_message_the_
 ):
     action, stored = at_the_stop(gauntlet_world, lore, [SETTLED])
 
-    assert stored.startswith(OUTSIDE) and Path(action["message_file"]).read_text(encoding="utf-8") == stored
+    assert stored.startswith(OUTSIDE) and World.stop_message(action).read_text(encoding="utf-8") == stored
 
 
 # -- (6) a go with design changes open is refused and the stop stays open ------------------------------------
@@ -611,7 +612,7 @@ def test_a_go_while_a_design_change_is_open_is_refused_and_the_same_stop_is_aske
     again = next_action(gauntlet_world)
 
     assert (again["action"], again["step"]) == ("ask", "direction") and again["seq"] != action["seq"]
-    stop = Path(again["message_file"]).read_text(encoding="utf-8")
+    stop = World.stop_message(again).read_text(encoding="utf-8")
     assert [n for n, _ in NUMBERED.findall(stop)] == ["1", "2"]
     assert stop != first and "design-changes-open" in stop
     assert [e["step"] for e in gauntlet_world.log("step-entered")][-3:] == ["direction", "go", "direction"]
@@ -652,7 +653,7 @@ def test_a_re_run_answer_sends_the_run_to_the_failed_reviewer_and_back_to_a_stop
 
     assert seen[seen.index("rerun"):][:2] == ["rerun", "breaker"]
     assert seen.count("facts") == 1
-    message = Path(again["message_file"]).read_text(encoding="utf-8")
+    message = World.stop_message(again).read_text(encoding="utf-8")
     assert gr.REVIEWER_NAMES["attacker"] in section(message, gr.HEAD_FAILED).lower()
     assert gr.REVIEWER_NAMES["breaker"] not in section(message, gr.HEAD_FAILED).lower()
 
@@ -683,7 +684,7 @@ def test_a_re_run_answer_when_no_reviewer_failed_is_refused_and_the_stop_is_aske
     again = next_action(gauntlet_world)
 
     assert (again["action"], again["step"]) == ("ask", "direction")
-    assert "no-failed-reviewer" in Path(again["message_file"]).read_text(encoding="utf-8")
+    assert "no-failed-reviewer" in World.stop_message(again).read_text(encoding="utf-8")
     assert [e["step"] for e in gauntlet_world.log("step-entered")][-3:] == ["direction", "rerun", "direction"]
 
 

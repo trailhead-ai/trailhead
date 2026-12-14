@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from test_run_engine import World
 from test_gauntlet_render import (  # noqa: F401  (gauntlet_world and lore are fixtures)
     OPEN,
     SECURITY,
@@ -585,7 +586,7 @@ def read_as(world, doc, expect="valid"):
 
 
 def message_of(action):
-    return Path(action["message_file"]).read_text(encoding="utf-8")
+    return World.stop_message(action).read_text(encoding="utf-8")
 
 
 def settled_both():

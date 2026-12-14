@@ -29,7 +29,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-VALID_MODELS = frozenset({"haiku", "sonnet", "opus"})
+VALID_MODELS = frozenset({"haiku", "sonnet", "opus", "fable"})
 VALID_EFFORTS = frozenset({"low", "medium", "high", "xhigh"})
 
 

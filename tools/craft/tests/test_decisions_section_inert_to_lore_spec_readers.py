@@ -513,12 +513,8 @@ def drive_plan_render(ctx: Ctx):
     t.answer_the_question(runner)
     world = plan_world(ctx, runner, target)
     t.open_plan_run(world)
-    action = world.next().json
-    if action.get("step") == "recommend":
-        t.recommender_returns(world, action)
-        action = world.next().json
-    ctx.expect((action["action"], action["step"]) == ("ask", "stop"), "the plan run did not reach the stop")
-    return ctx.norm(Path(action["message_file"]).read_text())
+    _, message = t.shown_stop(world)
+    return ctx.norm(message)
 
 
 # --- the slice scripts -------------------------------------------------------------------------------------------

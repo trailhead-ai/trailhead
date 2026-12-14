@@ -76,6 +76,15 @@ reason in plain words and stop; run nothing to work around it.
 
 ### `ask`
 
+**When the action's `answer_with` is `words`**, the stop advisor went first and handed the operator
+a proposal with its reasons, above the stop's own message (or the stop itself, once it has answered
+this stop twice). Show the whole message as below, then write the operator's reply, exactly as
+typed, to a scratch file outside the repository and pass it, placing nothing in a kind:
+`${CLAUDE_PLUGIN_ROOT}/scripts/run_engine.py words --run <id> --steps <steps file> --file <that file>`.
+The advisor answers a why, works its proposal out again after a challenge, or turns the words into
+the stop's answer. A message that only ends the run goes as `answer --kind stop`, and a request that
+is not an answer goes to `oneoff`, both as below. **Otherwise** answer the stop as follows.
+
 Show the operator the whole text of the file `message_file` names, as it is, and wait for their
 reply. The action's `questions`, when it has some, are the choices the message asks for: put them to
 the operator as they are, one choice each with the listed options and room for their words, or, when

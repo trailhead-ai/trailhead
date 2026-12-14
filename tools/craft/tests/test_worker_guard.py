@@ -2530,3 +2530,36 @@ class TestSharedRolesStayUnjudged:
         done = world.call(world.payload(tool, tool_input, agent=f"craft:{role}"), {"CLAUDE_PLUGIN_ROOT": str(plugin)})
 
         denied(done, "Read", "read-outside-scope", role=role)
+
+
+# -- the stop advisor ---------------------------------------------------------
+
+ADVISOR_AGENT = "craft:stop-advisor"
+
+
+@pytest.fixture
+def advisor(world):
+    """A run whose plan stop is entered with the stop advisor's attempt open; its attempt folder."""
+    world.open_run()
+    outcomes = ",".join(run_engine.ADVISOR_OUTCOMES)
+    world.run_dir("begin", "--run", world.run, "--step", "stop", "--branches", "ask,advisor", "--outcomes", outcomes,
+                  "--success", outcomes)
+    return world.root / run_dir.STEPS_DIR / "0001-stop" / "advisor" / "attempt-1"
+
+
+@pytest.mark.parametrize("where, rule", [("own attempt folder", None), ("working tree", "write-outside-attempt")])
+def test_the_stop_advisor_writes_only_into_its_own_attempt_folder(world, advisor, where, rule):
+    target = {"own attempt folder": advisor / "answer.json", "working tree": world.repo / "answer.json"}[where]
+
+    done = world.call(world.payload("Write", {"file_path": str(target), "content": "{}"}, agent=ADVISOR_AGENT))
+
+    if rule is None:
+        allowed(done)
+    else:
+        denied(done, "Write", rule, role="stop-advisor")
+
+
+def test_the_stop_advisor_may_read_the_procedure_its_stop_declares(world, advisor):
+    procedure = PLUGIN / "skills" / "_shared" / "advisor.md"
+
+    allowed(world.call(world.payload("Read", {"file_path": str(procedure)}, agent=ADVISOR_AGENT)))

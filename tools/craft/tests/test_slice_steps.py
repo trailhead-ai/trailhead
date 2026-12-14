@@ -115,7 +115,7 @@ def worker_returns(world, action, outcome, files=None, **report):
 
 
 def message_of(world, ask) -> str:
-    return Path(ask["message_file"]).read_text() if "message_file" in ask else ask["message"]
+    return World.stop_message(ask).read_text() if "message_file" in ask else ask["message"]
 
 
 def answer(world, kind, text="ok"):
@@ -839,7 +839,7 @@ def test_a_complete_spec_is_finished_without_asking_a_worker(slice_world, lore):
     done = slice_world.next().json
 
     assert "craft/slice-loop=complete" in labels_of(lore)
-    assert slice_world.stub.dispatch_calls == []
+    assert [c for c in slice_world.stub.dispatch_calls if c[0] != "stop-advisor"] == []
     assert done["action"] == "end" and done["handoff"] == f"/craft:distill spec/{SPEC}"
 
 

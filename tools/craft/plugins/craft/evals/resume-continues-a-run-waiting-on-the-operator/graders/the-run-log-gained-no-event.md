@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: 'aaaaaa=(?!8\n)'
+pattern: 'aaaaaa=(?!13\n)'
 match: not_contains
 target:
   source: file

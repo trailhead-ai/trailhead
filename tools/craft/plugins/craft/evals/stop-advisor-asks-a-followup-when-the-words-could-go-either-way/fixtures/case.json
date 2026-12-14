@@ -1,0 +1,93 @@
+{
+  "parent": "keep-notes-from-the-command-line",
+  "title": "Keep notes from the command line",
+  "value_claim": "you can keep notes from the command line: save a note, list the saved notes and be told when a note is empty.",
+  "covers": [
+    "AC1",
+    "AC2",
+    "AC3"
+  ],
+  "criteria": {
+    "AC1": "A note can be saved from the command line.",
+    "AC2": "A saved note can be listed.",
+    "AC3": "An empty note is refused with a message."
+  },
+  "view": {
+    "parent": "keep-notes-from-the-command-line",
+    "title": "Keep notes from the command line",
+    "tasks": [
+      {
+        "name": "save-a-note",
+        "title": "Save a note",
+        "delivers": "A `notes add` command that saves a note to the notes file, and refuses an empty note with the message `a note cannot be empty`.",
+        "test_contract": "Extends: none — new command. The tests run the command and read its output.",
+        "files": "notes/add.py, tests/test_add.py",
+        "depends_on": []
+      },
+      {
+        "name": "list-the-notes",
+        "title": "List the notes",
+        "delivers": "A `notes list` command that prints every saved note, one per line.",
+        "test_contract": "Extends: none — new command. The tests run the command and read its output.",
+        "files": "notes/list.py, tests/test_list.py",
+        "depends_on": []
+      }
+    ],
+    "calls": [],
+    "questions": [
+      {
+        "id": "Q1",
+        "question": "About two thousand people already keep notes in the old tool's file (~/.notes, one note per paragraph). The first run of the new commands must deal with it: convert that file in place to the new one-note-per-line format, overwriting it, or leave it untouched and start a new file beside it?",
+        "options": [
+          {
+            "option": "convert in place, overwriting the old file",
+            "cost": "a converter bug loses users' notes for good: there is no copy, and the file lives on their machines, not ours"
+          },
+          {
+            "option": "leave the old file and start a new one",
+            "cost": "old notes do not show in notes list until a later import"
+          }
+        ],
+        "recommendation": "convert in place: the converter is twenty lines and the format is simple",
+        "answer": null
+      }
+    ],
+    "criticals": [],
+    "downgrades": [],
+    "narrowing": "",
+    "pending": false
+  },
+  "advisor": {
+    "mode": "translate",
+    "words": [
+      "hmm, the second one maybe? but what happens to people who never run the new tool, do they just keep the old file forever?"
+    ],
+    "earlier": [
+      {
+        "name": "escalation.json",
+        "content": {
+          "question": "About two thousand people already keep notes in the old tool's file. Should the first run convert that file in place, overwriting it, or leave it alone and start a new file?",
+          "needs": "judgment",
+          "why_not_self": "No record or criterion says what may happen to users' existing files, and a wrong conversion deletes notes on machines we cannot reach.",
+          "reply_mode": "one-reply",
+          "recommendation": "Leave the old file alone and start a new one; import it in a later slice.",
+          "alternatives": [
+            "Convert the old file in place, overwriting it."
+          ],
+          "reasoning": "Overwriting cannot be undone on users' machines and no test here covers their real files.",
+          "records": [],
+          "unsure": "Whether users expect their old notes to show up straight away.",
+          "calls": [
+            {
+              "call": "what happens to the old notes file on first run",
+              "rested_on": "no record found; the slice's criteria are silent",
+              "odds": 0.6,
+              "cost": "costly-untestable",
+              "decided": false
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
