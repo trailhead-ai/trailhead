@@ -153,6 +153,30 @@ def test_a_path_that_exists_only_for_an_entry_that_already_has_a_verdict_does_no
     assert lines[0]["repository"] == str(root / "two")
 
 
+@pytest.mark.parametrize("args,expected", [((), {"skip": "nothing-to-check"}), (("--recheck",), {"parent": "task/p"})])
+def test_a_spec_whose_open_entries_the_checker_kept_is_listed_to_check_only_with_recheck(
+    lore, tmp_path, capsys, args, expected
+):
+    root = workspace(tmp_path, {"one": ["src/a.py"]})
+    add_spec(lore, "alpha", "s", spec_body(entry_md(1, verdict="keep")))
+    add_parent(lore, "alpha", "p", "s")
+
+    _, lines, _ = run_list(lore, root, capsys, *args)
+
+    assert expected.items() <= lines[0].items()
+
+
+def test_recheck_never_lists_an_entry_the_operator_kept_or_one_awaiting_the_operator(lore, tmp_path, capsys):
+    root = workspace(tmp_path, {"one": ["src/a.py"]})
+    add_spec(lore, "alpha", "s", spec_body(entry_md(1, verdict="kept by operator"),
+                                           entry_md(2, verdict="drop: checker chk-0a1b2c3d: a duplicate")))
+    add_parent(lore, "alpha", "p", "s")
+
+    _, lines, _ = run_list(lore, root, capsys, "--recheck")
+
+    assert lines[0]["skip"] == "nothing-to-check"
+
+
 def test_a_restored_entry_is_not_something_to_check_so_its_path_does_not_pick_a_repository(
     lore, tmp_path, capsys
 ):
@@ -596,7 +620,7 @@ def updates(lore):
 class Sweep:
     """One spec's apply directory inside a sweep directory, after check-files has read the spec."""
 
-    def __init__(self, lore, tmp_path, body, number=1):
+    def __init__(self, lore, tmp_path, body, number=1, check_args=()):
         add_spec(lore, "alpha", "s", body)
         self.lore, self.sweep = lore, tmp_path / "sweep"
         self.dir = self.sweep / str(number)
@@ -605,7 +629,8 @@ class Sweep:
         import contextlib
         import found_work
         with contextlib.redirect_stdout(io.StringIO()):
-            assert found_work.main(["check-files", "--spec", "spec/s", "--vault", "alpha", "--dir", str(self.dir)],
+            assert found_work.main(["check-files", "--spec", "spec/s", "--vault", "alpha", "--dir", str(self.dir),
+                                    *check_args],
                                    runner=lore) == 0
 
     def rows(self, *rows):
@@ -639,6 +664,16 @@ def test_a_spec_with_a_keep_a_drop_and_a_merge_is_written_in_one_update_with_all
     assert now["F2"].status_kind == "dropped"
     assert now["F3"].status_kind == "dropped" and now["F3"].verdicts
     assert out.splitlines()[-1] == "status: written"
+
+
+def test_a_recheck_sweep_drops_an_entry_the_checker_kept_on_an_earlier_pass(lore, tmp_path, capsys):
+    s = Sweep(lore, tmp_path, spec_body(entry_md(1, verdict="keep")), check_args=("--recheck",))
+    s.rows(row("F1", "drop", reason="nowhere: nobody would act on it in the next few weeks"))
+
+    code, out, err = s.apply(capsys)
+
+    assert code == 0, err
+    assert entries_of(lore)["F1"].status_kind == "dropped"
 
 
 def test_a_spec_changed_after_it_was_read_is_written_on_the_retry_with_only_the_rows_still_valid(

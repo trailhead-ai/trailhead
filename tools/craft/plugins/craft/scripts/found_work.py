@@ -12,7 +12,7 @@ Usage:
     found_work.py expire-stale --spec spec/<id> --session build|slice|plan [--session-id ID] [--vault NAME]
     found_work.py scrub [--cap N] < text
     found_work.py task-line task/<id> [--vault NAME]
-    found_work.py check-files --spec spec/<id> --vault NAME --dir DIR
+    found_work.py check-files --spec spec/<id> --vault NAME --dir DIR [--recheck]
     found_work.py verdicts --items FILE --open-entries FILE --session build|slice|plan [--session-id ID] < reply
     found_work.py tally --vault NAME --since YYYY-MM-DD [--until YYYY-MM-DD]
 
@@ -300,8 +300,9 @@ command that runs as pasted). `reopen_entries(spec, [(parent, entry id, reason),
 runs the same pipeline for entries folded into several parents in one composed write.
 `entry` also takes two moves that write the checker's verdicts onto existing entries, through the same pipeline (lines
 appended to an entry rather than its status rewritten, certified by the gate's `--prior` check). `check` reads
-`{"transition": "check", "parent", "spec", "verdicts": [rows as `verdicts` printed them]}`; each named entry must be
-open and carry no verdict (`entry-already-checked`, `entry-not-open`, `unknown-entry`, refusing the batch). A `keep` row
+`{"transition": "check", "parent", "spec", "verdicts": [rows as `verdicts` printed them], "recheck"?}`; each
+named entry must be open and carry no verdict, or with `"recheck": true` have the checker's `keep` as its last
+verdict (`entry-already-checked`, `entry-not-open`, `unknown-entry`, refusing the batch). A `keep` row
 appends `verdict: keep`; a `drop` or `merge` row of an entry nothing holds appends the drop (or `merge into F<n>`)
 verdict and sets `dropped: nowhere: checker <run>: ...` (decision kind `entry-checker-dropped`); one that is held,
 whose entry is a security finding, or (a `drop` row) whose entry holds merged work (another entry was dropped as a
@@ -2050,6 +2051,7 @@ class Move:
     severity: str | None = None  # a `severity:` line appended to the entry
     new_status: str | None = None  # the reason of the `dropped:` status the entry takes
     since: date | None = None  # the `since:` the entry is stamped with (a restore: the entry it appends)
+    recheck: bool = False  # check only: an entry whose governing verdict is the checker's keep may be judged again
 
 
 def _carries_security_marker(title: str, found: str) -> bool:
@@ -2223,12 +2225,19 @@ def _restored_from(entry_id: str) -> str:
     return f"restored from {entry_id}"
 
 
+def checkable(e: followups.Entry, recheck: bool = False) -> bool:
+    """Whether the checker may judge open entry `e`: it carries no verdict, or `recheck` is asked for and its governing
+    verdict is the checker's own keep. An entry the operator kept or restored, or one awaiting the operator's answer on
+    a checker drop or merge, is never judged again."""
+    return not e.verdicts or (recheck and e.governing_verdict == ("keep", None))
+
+
 def _classify(move: Move, e: followups.Entry) -> bool:
     """True when `e` must change, False when it is already in the target state; refuses otherwise."""
     if move.kind in ("check", "keep", "stamp", "expire"):
         if e.status_kind != "open":
             raise Refusal(f"{e.id} is not open", "entry-not-open")
-        if move.kind == "check" and e.verdicts:
+        if move.kind == "check" and not checkable(e, move.recheck):
             raise Refusal(f"{e.id} already carries a verdict", "entry-already-checked")
         if move.kind == "keep" and not e.awaits_operator:
             raise Refusal(
@@ -3072,10 +3081,13 @@ def _check_moves(doc: dict, parent: str, spec: str) -> tuple[list[Move], dict]:
     rows = doc.get("verdicts")
     if not (isinstance(rows, list) and rows and all(isinstance(r, dict) for r in rows)):
         raise Refusal("verdicts must be a non-empty list of the rows verdicts printed", "malformed-input")
+    recheck = doc.get("recheck", False)
+    if not isinstance(recheck, bool):
+        raise Refusal("recheck must be true or false", "malformed-input")
     moves, replay = [], []
     for raw in rows:
         entry_id, row = _read_row(raw)
-        moves.append(Move("check", parent, entry_id, "", row=row))
+        moves.append(Move("check", parent, entry_id, "", row=row, recheck=recheck))
         kept = {k: raw[k] for k in _ROW_KEYS if k in raw}
         if isinstance(kept.get("reason"), str):
             kept["reason"] = _scrub(kept["reason"])
@@ -3083,6 +3095,8 @@ def _check_moves(doc: dict, parent: str, spec: str) -> tuple[list[Move], dict]:
     if len({m.row.run for m in moves if m.row.run}) > 1:
         raise Refusal("every row of a check names the same checker run", "malformed-input")
     retry_doc = {"transition": "check", "parent": parent, "spec": spec, "verdicts": replay}
+    if recheck:
+        retry_doc["recheck"] = True
     if "revision" in doc:
         revision = doc["revision"]
         if not (isinstance(revision, str) and _REVISION_RE.fullmatch(revision)):
@@ -3352,8 +3366,9 @@ def _write_files_atomically(out_dir: Path, docs: dict) -> None:
 
 
 def check_files_command(args, runner) -> int:
-    """Write the checker's input for `args.spec`'s open entries that carry no verdict line: `items.json` and
-    `open-entries.json` in `args.dir`, and `read.json` (`{"spec", "revision"}`) naming the spec revision they were
+    """Write the checker's input for `args.spec`'s open entries that carry no verdict line (with `--recheck`, also
+    those whose last verdict is the checker's keep): `items.json` and `open-entries.json` in `args.dir`, and
+    `read.json` (`{"spec", "revision"}`, plus `"recheck": true` with `--recheck`) naming the spec revision they were
     read from, which a `check` document may carry as `"revision"` to pin its write to that read. The directory and
 both targets are validated (an existing directory; no
     target that is a symlink or anything but a regular file) before the spec is read, and each file is written to a
@@ -3369,15 +3384,11 @@ both targets are validated (an existing directory; no
             raise Refusal(f"{name} in --dir must be a regular file or absent, not a symlink", "malformed-input")
     entries, read_doc, _ = _read_entries(runner, args.spec, args.vault)
     open_entries = [e for e in entries if e.status_kind == "open"]
-    unchecked = [e for e in open_entries if not e.verdicts]
-    items = [_check_item(e) for e in unchecked]
+    items = [_check_item(e) for e in open_entries if checkable(e, args.recheck)]
     targets = [_merge_target(e) for e in open_entries]
+    read = {"spec": args.spec, "revision": read_doc["revision"], **({"recheck": True} if args.recheck else {})}
     try:
-        _write_files_atomically(out_dir, {
-            "items.json": items,
-            "open-entries.json": targets,
-            "read.json": {"spec": args.spec, "revision": read_doc["revision"]},
-        })
+        _write_files_atomically(out_dir, {"items.json": items, "open-entries.json": targets, "read.json": read})
     except OSError as e:
         raise Refusal(f"the files could not be written: {type(e).__name__}", "malformed-input")
     print(f"check-files: {len(items)} items" if items else "nothing to check")
@@ -3579,6 +3590,7 @@ def _parser() -> argparse.ArgumentParser:
     c.add_argument("--spec", required=True)
     c.add_argument("--vault", required=True)
     c.add_argument("--dir", required=True)
+    c.add_argument("--recheck", action="store_true")
     sc = sub.add_parser("scrub")
     sc.add_argument("--cap", type=_cap, default=None)
     ta = sub.add_parser("tally")

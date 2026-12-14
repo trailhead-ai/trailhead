@@ -4,8 +4,8 @@ description: >
   Check the open follow-ups of every ready spec in every vault in one command, without choosing a
   slice: list the specs, check each one's unchecked entries with the follow-up checker, write each
   spec's verdicts once, put the held entries the checker says to drop to the operator one question
-  per spec, and end with every spec that was skipped and why. Takes an optional spec id and an
-  optional dry run.
+  per spec, and end with every spec that was skipped and why. Takes an optional spec id, an
+  optional dry run and an optional recheck.
   TRIGGER when: user says "sweep the follow-ups", "check every spec's follow-ups", "check the
   follow-up backlog", or invokes /craft:sweep-followups explicitly.
   DO NOT TRIGGER when: the ask is to choose, plan or build a slice (use `/craft:slice`), to
@@ -24,6 +24,10 @@ nothing about what is asked or written.
 
 Every script below is `${CLAUDE_PLUGIN_ROOT}/scripts/<name>.py`. Pass the optional spec id given
 with the request as `--spec spec/<id>` to `list`. The optional dry run is `--dry-run` on `apply`.
+The optional recheck, given only when the operator asks to judge again the entries the checker kept,
+is `--recheck` on `list` and on every `check-files`; `apply` reads it from `read.json`. It adds each
+open entry whose last verdict is the checker's keep; an entry the operator kept or restored, or one
+awaiting the operator's answer, is never judged again.
 
 ## 1. List
 
@@ -31,7 +35,7 @@ Run `pwd` once to read the session's working directory, then make the sweep dire
 `mktemp -d` and carry its printed path between calls as a literal. Save the listing:
 
 ```sh
-${CLAUDE_PLUGIN_ROOT}/scripts/followup_sweep.py list --root <working directory> [--spec spec/<id>] > <sweep>/listing.jsonl
+${CLAUDE_PLUGIN_ROOT}/scripts/followup_sweep.py list --root <working directory> [--spec spec/<id>] [--recheck] > <sweep>/listing.jsonl
 ```
 
 Read it. Each line is one JSON object: a spec to check carries `spec`, `vault`, `parent` and
@@ -58,7 +62,7 @@ Number the specs to check 1, 2, 3, ... in listing order. For each one, in turn:
 3. Make its directory, `mkdir <sweep>/<n>`, and run:
 
    ```sh
-   ${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py check-files --spec spec/<id> --vault <vault> --dir <sweep>/<n>
+   ${CLAUDE_PLUGIN_ROOT}/scripts/found_work.py check-files --spec spec/<id> --vault <vault> --dir <sweep>/<n> [--recheck]
    ```
 
 It writes `items.json`, `open-entries.json` and `read.json` in that directory. When it prints

@@ -158,7 +158,7 @@ def _ship_gate(runner, read, args, notes, forge, clock) -> None:
 
 
 def _write_check_files(runner, state: sp.Gathered, out_dir: Path) -> int:
-    args = SimpleNamespace(spec=f"spec/{state.read.name}", dir=str(out_dir), vault=state.read.vault)
+    args = SimpleNamespace(spec=f"spec/{state.read.name}", dir=str(out_dir), vault=state.read.vault, recheck=False)
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             found_work.check_files_command(args, runner)

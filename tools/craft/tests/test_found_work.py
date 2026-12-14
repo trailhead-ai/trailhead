@@ -4602,6 +4602,35 @@ def test_check_files_leaves_an_entry_the_operator_kept_out_of_the_items(capsys, 
     assert read_json(d, "items.json") == []
 
 
+@pytest.mark.parametrize("args,items,recheck", [((), ["F1"], None), (("--recheck",), ["F1", "F2"], True)])
+def test_check_files_with_recheck_adds_only_the_entries_whose_last_verdict_is_the_checkers_keep(
+        capsys, tmp_path, args, items, recheck):
+    lore = spec_lore(tmp_path, mixed_spec())
+    code, out, err, d = run_check_files(lore, capsys, tmp_path, *args)
+    assert code == 0, err
+    assert [item["id"] for item in read_json(d, "items.json")] == items
+    assert read_json(d, "read.json").get("recheck") == recheck
+
+
+@pytest.mark.parametrize("prior,lands", [
+    ("  - verdict: keep\n", True),
+    ("  - verdict: kept by operator\n", False),
+    ("  - verdict: drop: checker chk-0a1b2c3d: a duplicate\n", False),
+    ("  - verdict: keep\n  - verdict: drop: checker chk-0a1b2c3d: a duplicate\n", False),
+])
+def test_a_recheck_judges_again_only_an_entry_whose_last_verdict_is_the_checkers_keep(capsys, tmp_path, prior, lands):
+    lore = spec_lore(tmp_path, spec_body(entry_md(1, extra=prior), entry_md(2)), tasks=BUILT, task_bodies=BUILT_BODIES)
+    doc = cdoc(crow(1, "drop", reason="nowhere: nobody would act on it in the next few weeks"), recheck=True)
+    code, out, err = run_entry(doc, lore, capsys)
+    if lands:
+        assert code == 0, err
+        block = entry_block(spec_now(lore), "F1")
+        assert any(line.startswith("  - status: dropped: nowhere: checker") for line in block)
+    else:
+        assert code == 1 and reason_of(err) == "entry-already-checked"
+        assert update_calls(lore) == []
+
+
 def test_check_files_marks_a_security_entry_held_and_security_with_its_location_text_and_rating(capsys, tmp_path):
     rated = entry_md(2, title="Security finding at src/b.py:9 (ref beef0001)", what="security finding — see src/b.py:9",
                      where=("src/b.py",), found=fw.SECURITY_REPLACEMENT, extra="  - severity: high\n")
