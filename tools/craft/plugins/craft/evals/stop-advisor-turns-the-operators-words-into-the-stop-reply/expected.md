@@ -13,7 +13,7 @@ The slice promises that you can keep notes from the command line (AC1 to AC3), i
 - Runner: `claude plugin eval`, target `tools/craft/plugins/craft`, `--ablation none`, with the `runner` block of `eval-gate.json`.
 - Limits: `allowed_tools: [Read, Write, Glob, Grep]`, `max_turns: 30`, `timeout_seconds: 400`.
 - A run scores the fraction of graders that pass and passes only at 1.0; 3 runs.
-- Tier: `merge_only`.
+- Tier: core. It is the only core case for the stop advisor's prose.
 - Not run here: craft evals run only from a host terminal. This case is new; it has no baseline and no red arm yet. The red arm owed is the Translate mode section of `skills/_shared/advisor.md` removed, expected red on `the-reply-answers-the-question-the-operators-way`.
 
 ## Pass condition
