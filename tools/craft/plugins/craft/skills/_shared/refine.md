@@ -251,6 +251,16 @@ remote, so a credential written here has already left the machine.
 record update <record-id> --status ready`. Never edit a vault file directly — a direct write
 bypasses the index and the sidecar and silently corrupts the record.
 
+**Record the build member on promotion.** When refine runs at a camp workspace root (the working
+directory holds a `manifest.json` listing member checkouts directly inside it) and every file in the
+payload's `**Files:**` list sits in one member (the path is written `<member>/<path>`, or is a bare
+`<path>` that exactly one member's checkout holds), add `--label craft/member=<name>` to the same
+`lore record update` that sets `--status ready`. Execute reads that label to pick the repository to
+build in, so a run started at the workspace root does not have to ask. Write the label only when the
+name matches `^[A-Za-z0-9._-]+$` and is one of the manifest's members. When the files span more than
+one member, when a file sits in none, or when refine is not at a workspace root, write no label: execute
+then asks or picks the member as it does for any task without one.
+
 A `--parent <name>` or a `--depends-on <name>` reference to a `task` record is a **bare task name**
 — a prefixed, pathed, or bracketed name is accepted and then renders as a detached node. A
 `--depends-on` reference to a `spec` or `adr` record instead takes the qualified form

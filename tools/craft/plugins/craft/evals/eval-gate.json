@@ -483,6 +483,17 @@
         "skills/_shared/unattended.md"
       ]
     },
+    "refine-records-the-build-member-when-every-file-sits-in-one-member": {
+      "measures": [
+        "skills/_shared/refine.md"
+      ]
+    },
+    "refine-records-no-build-member-when-the-files-span-members": {
+      "measures": [
+        "skills/_shared/refine.md"
+      ],
+      "merge_only": true
+    },
     "unattended-execute-refines-a-standalone-task-unattended": {
       "measures": [
         "skills/_shared/execute.md",

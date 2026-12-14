@@ -3,12 +3,17 @@
 
     slice_create.py plan   --spec S --proposal F --dir DIR [--run RUNID] [--answer-file A --answer-sha H]... [--vault V]
     slice_create.py create --spec S --proposal F --dir DIR --run RUNID [--answer-file A --answer-sha H]... [--vault V]
+                           [--repo R]
     slice_create.py finish --spec S --result complete|waiting|stopped [--reason-file F] [--repo R] [--vault V]
 
 `S` is a bare spec name or `spec/<name>` (shape-checked; give a value starting with `-` as `--spec=<value>`).
 `DIR` is the run directory: `create` keeps its intent log there (`create-intent.jsonl`) and the files it hands
 the writers it calls. `RUNID` is the run's id (events.RUNID_RE); the parent `create` makes carries the label
-`craft/slice-run=<RUNID>`, so a re-run for the same run adopts it. Nothing is written before the operator
+`craft/slice-run=<RUNID>`, so a re-run for the same run adopts it. When `--repo R` is a camp workspace root
+and the spec's `## Maturity` stamp names exactly one of the members the workspace lists directly under it (the
+rule plan uses to pick its target repository), the parent also carries `craft/member=<that member>`, which
+execute reads as the member to build in; a stamp naming none or several of them, no `--repo`, or an `R` that is not
+a workspace root gives no such label. Nothing is written before the operator
 confirms: the session runs `plan` first and shows its list, `create` after the confirmation, and `finish` only
 after the operator confirms a no-proposal end.
 
@@ -111,6 +116,7 @@ import followup_gather as gather  # noqa: E402
 import followups  # noqa: E402
 import found_work  # noqa: E402
 import pending_check  # noqa: E402
+import plan_prepare  # noqa: E402
 import set_aside  # noqa: E402
 import slice_prepare as prep  # noqa: E402
 import spec_parts as sp  # noqa: E402
@@ -120,6 +126,7 @@ from gate_plumbing import Refusal, emit_refusal, safe  # noqa: E402
 PROG = "slice_create.py"
 INTENT_FILE = "create-intent.jsonl"
 LOOP_LABEL = "craft/slice-loop"
+MEMBER_LABEL = "craft/member"
 NOTES_SECTION = "Slice Notes"
 MAX_PROPOSAL_BYTES = 256 * 1024
 MAX_REASON_CHARS = 500
@@ -472,9 +479,10 @@ class Write:
 
 
 class Ctx:
-    def __init__(self, runner, name: str, vault: str, proposal: Proposal, run_dir: Path, run: str | None):
+    def __init__(self, runner, name: str, vault: str, proposal: Proposal, run_dir: Path, run: str | None,
+                 repo: str | None = None):
         self.runner, self.name, self.vault, self.p = runner, name, vault, proposal
-        self.dir, self.run = run_dir, run
+        self.dir, self.run, self.repo = run_dir, run, repo
         self.spec_id = f"spec/{name}"
         self.parent: str | None = None
         self.ledger_names: list[str] = []
@@ -577,11 +585,23 @@ def parent_body(p: Proposal) -> str:
     return body
 
 
+def _build_member(ctx: Ctx) -> str | None:
+    """The workspace member the parent's build belongs in: the one listed member the spec's `## Maturity` stamp
+    names, by the rule plan uses to pick its target repository; None outside a workspace root or when the stamp
+    names none or several."""
+    members = plan_prepare.workspace_members(ctx.repo)
+    named = [m for m in plan_prepare._stamped(ctx.read().body) if m in members]
+    return named[0] if len(named) == 1 else None
+
+
 def _apply_create(ctx: Ctx) -> None:
     argv = [
         "record", "create", "--kind", "task", f"--title={ctx.p.title}", "--status", "in-progress", "--vault", ctx.vault,
         "--related", f"spec={ctx.name}", "--label", gather.SLICE_LABEL, "--label", f"{sp.RUN_LABEL}={ctx.run}",
     ]
+    member = _build_member(ctx)
+    if member is not None:
+        argv += ["--label", f"{MEMBER_LABEL}={member}"]
     done = sw.write_record(ctx.runner, argv, parent_body(ctx.p))
     first = done.stdout.splitlines()[0].strip() if done is not None and done.returncode == 0 and done.stdout else ""
     match = _TASK_RE.fullmatch(first)
@@ -831,7 +851,7 @@ def _prepare(args, runner, require_run: bool):
     if proposal.spec != name:
         raise _bad("the proposal is for another spec")
     read = sp.read_spec(runner, name, args.vault)
-    ctx = Ctx(runner, name, read.vault, proposal, run_dir, args.run)
+    ctx = Ctx(runner, name, read.vault, proposal, run_dir, args.run, getattr(args, "repo", None))
     return ctx, read
 
 
@@ -950,6 +970,7 @@ def _parse(argv: list[str]):
         p.add_argument("--answer-file", action="append", default=[])
         p.add_argument("--answer-sha", action="append", default=[])
         p.add_argument("--vault")
+    sub.choices["create"].add_argument("--repo")
     f = sub.add_parser("finish")
     f.add_argument("--spec", required=True)
     f.add_argument("--result", required=True, choices=("complete", "waiting", "stopped"))
