@@ -59,7 +59,7 @@ def seams(run_engine):
         outcome = SCRIPT_OUTCOMES.get(step, "none")
         return subprocess.CompletedProcess([str(path)], 0, json.dumps({"outcome": outcome}) + "\n", "")
 
-    def dispatch(role, kind, model):
+    def dispatch(role, kind, model, effort=None):
         return {
             "kind": kind,
             "role": role,

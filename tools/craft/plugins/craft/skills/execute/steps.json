@@ -36,6 +36,7 @@
       "name": "target",
       "kind": "ask",
       "render": "execute_steps.py",
+      "advisor": {"kind": "routing", "says": "The advisor is choosing which repository to build in."},
       "outcomes": {
         "free": "claim",
         "stop": "stopped"

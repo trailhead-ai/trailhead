@@ -1227,8 +1227,8 @@ class ClaimScripts(Stub):
         return subprocess.CompletedProcess([str(path)], code, out.getvalue(), err.getvalue())
 
 
-def asking_world(world, lore, tmp_path):
-    plan(lore)
+def asking_world(world, lore, tmp_path, seed=plan):
+    seed(lore)
     root = workspace_world(world, tmp_path, "app", "site")
     camp = FakeCamp(root, ["app", "site"])
     to_claim(world, camp=camp)
@@ -1303,6 +1303,162 @@ def test_an_answer_given_to_an_earlier_ask_is_not_read_again_when_the_next_ask_i
 
     assert (rc, claim.last) == (0, {"outcome": "needs-target"}), err
     assert "reason-code" not in claim.fields
+
+
+# -- a craft/member label on the task names the build member, so a workspace root need not ask -------------------
+
+
+def standalone_in(member):
+    return lambda lore: make(lore, PLAN, "ready", labels=(f"craft/member={member}",))
+
+
+def test_a_standalone_task_labelled_with_a_listed_member_is_built_in_that_member_without_asking(
+    world, lore, tmp_path
+):
+    root, engine = asking_world(world, lore, tmp_path, standalone_in("site"))
+    records = state(lore)
+
+    action = engine.next().json
+
+    assert action["action"] == "end", action
+    stored = world.result("claim")
+    assert (stored["outcome"], stored["fields"]["target"]) == ("claimed", [str((root / "site").resolve())])
+    assert git(root / "site", "symbolic-ref", "--short", "HEAD") == PLAN
+    assert git(root / "app", "symbolic-ref", "--short", "HEAD") == "work"
+    assert state(lore)["task/" + PLAN]["sidecar"]["status"] == "in-progress"
+    assert records["task/" + PLAN]["sidecar"]["status"] == "ready"
+
+
+@pytest.mark.parametrize(
+    "value, code",
+    [("nowhere", "member-label-unknown"), ("../app", "member-label-invalid"), ("app/site", "member-label-invalid")],
+    ids=["unlisted", "path-up", "path-down"],
+)
+def test_a_member_label_that_names_no_listed_member_or_is_not_a_safe_name_refuses_and_writes_nothing(
+    value, code, world, lore, tmp_path
+):
+    standalone_in(value)(lore)
+    root = workspace_world(world, tmp_path, "app", "site")
+    world.open()
+    records, repos = state(lore), [repo_state(root / m) for m in ("app", "site")]
+
+    rc, pre, err = world.preflight(camp=FakeCamp(root, ["app", "site"]))
+
+    assert (rc, pre.last) == (0, {"outcome": "refused"}), err
+    assert pre.fields["reason-code"] == [code]
+    assert len(pre.fields["remedy"]) == 1 and "craft/member" in pre.fields["remedy"][0]
+    assert "target" not in pre.fields
+    assert (state(lore), [repo_state(root / m) for m in ("app", "site")]) == (records, repos)
+
+
+# -- the files a task names settle the build member when nothing else does ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    "named, present, member",
+    [
+        ("src/a.py, src/b.py", {"app": ["src/a.py", "src/b.py"]}, "app"),
+        ("site/pages/b.py", {"site": ["pages/b.py"]}, "site"),
+        ("src/a.py, pages/b.py", {"app": ["src/a.py"], "site": ["pages/b.py"]}, None),
+        ("src/a.py, src/new.py", {"app": ["src/a.py"]}, None),
+        ("../site/pages/b.py", {"app": ["src/a.py"], "site": ["pages/b.py"]}, None),
+    ],
+    ids=["all-in-one-member", "member-prefixed-path", "split-across-members", "a-new-file", "dot-dot-path"],
+)
+def test_the_member_that_holds_every_file_the_task_names_is_the_target_and_otherwise_the_operator_is_asked(
+    named, present, member, world, lore, tmp_path
+):
+    make(lore, PLAN, "ready", body=f"**Delivers:** x\n**Files:** {named}\n")
+    root = workspace_world(world, tmp_path, "app", "site")
+    for owner, paths in present.items():
+        for path in paths:
+            (root / owner / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / owner / path).write_text("x\n")
+    camp = FakeCamp(root, ["app", "site"])
+    world.open()
+    assert world.entry()[1].last["outcome"] == "standalone"
+
+    rc, pre, err = world.preflight(camp=camp)
+    assert (rc, pre.last) == (0, {"outcome": "clear"}), err
+    rc, claim, err = world.claim(camp=camp)
+
+    assert rc == 0, err
+    if member is None:
+        assert "target" not in pre.fields and "notice" not in pre.fields
+        assert claim.last == {"outcome": "needs-target"}
+    else:
+        assert pre.fields["target"] == [str((root / member).resolve())]
+        assert pre.fields["notice"] == [
+            f"Building in {member}: the only repository that holds every file the task names."
+        ]
+        assert claim.last == {"outcome": "claimed"}
+
+
+def test_a_member_label_that_is_not_a_safe_name_is_never_echoed_into_the_remedy(world, lore, tmp_path):
+    standalone_in("../app")(lore)
+    root = workspace_world(world, tmp_path, "app", "site")
+    world.open()
+
+    _, pre, _ = world.preflight(camp=FakeCamp(root, ["app", "site"]))
+
+    assert "../app" not in "\n".join(pre.fields["remedy"])
+
+
+@pytest.mark.parametrize(
+    "member, outcome, target",
+    [("site", "refused", None), ("app", "clear", "app")],
+    ids=["disagrees-with-the-design-doc-member", "agrees-with-the-design-doc-member"],
+)
+def test_a_member_label_is_used_only_when_it_agrees_with_the_member_holding_the_design_doc(
+    member, outcome, target, world, lore, tmp_path
+):
+    plan(lore, labels=("craft/slice-parent=", "craft/design-doc=app/docs/design/a.md", f"craft/member={member}"))
+    root = workspace_world(world, tmp_path, "app", "site")
+    commit_doc(root / "app")
+    world.open()
+
+    rc, pre, err = world.preflight(camp=FakeCamp(root, ["app", "site"]))
+
+    assert (rc, pre.last) == (0, {"outcome": outcome}), err
+    if target is None:
+        assert pre.fields["reason-code"] == ["member-label-conflict"]
+        assert "app" in pre.fields["remedy"][0] and "site" in pre.fields["remedy"][0]
+        assert pre.fields["target"] == [str((root / "app").resolve())]
+    else:
+        assert pre.fields["target"] == [str((root / target).resolve())]
+
+
+@pytest.mark.parametrize(
+    "member, outcome",
+    [("site", "refused"), ("app", "clear")],
+    ids=["disagrees-with-the-member-repo-points-at", "agrees-with-the-member-repo-points-at"],
+)
+def test_a_member_label_is_used_only_when_it_agrees_with_the_member_the_repo_option_points_at(
+    member, outcome, world, lore, tmp_path
+):
+    standalone_in(member)(lore)
+    root = workspace_world(world, tmp_path, "app", "site")
+    world.repo = root / "app"
+    world.open()
+
+    rc, pre, err = world.preflight(camp=FakeCamp(root, ["app", "site"]))
+
+    assert (rc, pre.last) == (0, {"outcome": outcome}), err
+    if outcome == "refused":
+        assert pre.fields["reason-code"] == ["member-label-conflict"]
+    else:
+        assert pre.fields["target"] == [str((root / "app").resolve())]
+
+
+def test_a_member_label_is_not_read_when_the_run_is_in_a_plain_repository(world, lore, tmp_path):
+    standalone_in("../elsewhere")(lore)
+    with_origin(tmp_path, world.repo)
+    world.open()
+
+    rc, pre, err = world.preflight()
+
+    assert (rc, pre.last) == (0, {"outcome": "clear"}), err
+    assert pre.fields["target"] == [str(world.repo.resolve())]
 
 
 # -- the task loop: pick, mark, prove, build, absorb and review, run through the engine with stub workers ----------

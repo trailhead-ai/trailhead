@@ -810,7 +810,7 @@ def test_an_ask_step_may_declare_an_advisor_and_it_loads_as_the_advisor_branch(t
 
     assert loaded["steps"]["confirm"]["advisor"] == {
         "name": "advisor", "agent": "shell-writer", "procedure": ["procedures/draft.md"],
-        "tools": ["Read", "Write", "Bash"], "inputs": None,
+        "tools": ["Read", "Write", "Bash"], "inputs": None, "kind": "judgment", "says": None,
     }
     assert loaded["steps"]["draft"]["advisor"] is None
 
@@ -826,8 +826,12 @@ def test_an_ask_step_may_declare_an_advisor_and_it_loads_as_the_advisor_branch(t
         ("confirm", {"agent": "safe", "procedure": ["procedures/draft.md"], "name": "x"}, "unknown-key", "advisor"),
         ("confirm", "safe", "bad-type", "advisor"),
         ("draft", {"agent": "safe", "procedure": ["procedures/draft.md"]}, "field-not-for-kind", "advisor"),
+        ("confirm", {"kind": "mechanical"}, "unknown-advisor-kind", "advisor.kind"),
     ],
-    ids=["agent-can-start-agent", "tool-not-declared", "no-procedure", "unknown-key", "not-an-object", "on-a-worker"],
+    ids=[
+        "agent-can-start-agent", "tool-not-declared", "no-procedure", "unknown-key", "not-an-object", "on-a-worker",
+        "unknown-kind",
+    ],
 )
 def test_an_advisor_that_breaks_a_worker_rule_or_sits_on_a_step_other_than_an_ask_is_refused(
     tmp_path, agents, step, advisor, code, field

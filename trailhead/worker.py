@@ -1,7 +1,7 @@
 """`trailhead worker dispatch`, `trailhead worker usage` and `trailhead worker harnesses`: the run engine's view of
 the harness worker seam.
 
-Role comes from craft's agent files, kind and model from closed allowlists; a refusal is a `WorkerError`
+Role comes from craft's agent files, kind, model and effort from closed allowlists; a refusal is a `WorkerError`
 carrying a reason code and never a traceback. Everything harness-specific (the call that starts a worker, the
 transcript that holds its usage, whether it still runs) is behind `Harness.worker_dispatch`, `worker_usage`,
 `worker_running` and `session_usage`. `worker usage --session` also prints
@@ -34,6 +34,8 @@ STRONGER_MODEL = "opus"
 #: The model of the run engine's stop advisor.
 ADVISOR_MODEL = "fable"
 MODELS = (DEFAULT_MODEL, STRONGER_MODEL, ADVISOR_MODEL)
+#: The reasoning efforts an ordinary worker may be started at; none named leaves the harness's own default.
+EFFORTS = ("low", "medium", "high")
 
 
 class WorkerError(Exception):
@@ -62,13 +64,18 @@ def cmd_dispatch(args, env: dict[str, str]) -> dict:
     _check_allowed(args.kind, KINDS, "kind")
     if args.model is not None:
         _check_allowed(args.model, MODELS, "model")
+    effort = args.effort
+    if effort is not None:
+        _check_allowed(effort, EFFORTS, "effort")
     if args.kind == "forked":
         if args.model is not None:
             raise WorkerError("fork-takes-no-model", "a forked worker runs on the operator's model; pass no --model")
+        if effort is not None:
+            raise WorkerError("fork-takes-no-effort", "a forked worker runs at the operator's effort; pass no --effort")
         model = None
     else:
         model = args.model or DEFAULT_MODEL
-    d = _harness(env).worker_dispatch(args.role, args.kind, model)
+    d = _harness(env).worker_dispatch(args.role, args.kind, model, effort)
     if d is None:
         return {"dispatch": None}
     return {
@@ -76,6 +83,7 @@ def cmd_dispatch(args, env: dict[str, str]) -> dict:
             "kind": d.kind,
             "role": d.role,
             "model": d.model,
+            "effort": d.effort,
             "tool": d.tool,
             "arguments": d.arguments,
             "worker_id_field": d.worker_id_field,

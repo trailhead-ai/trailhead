@@ -44,12 +44,28 @@ directory is a git work tree: a run is found through `--repo`, and the records t
                 tracked and unchanged, and lists the spec changes the slice has not adapted to as a `notice`
                 (which never changes the outcome). When the entry step's result is `resume`, a target repository
                 with uncommitted tracked edits is refused.
+                At a camp workspace (the root, or a member `--repo` points at) it also reads the task's
+                `craft/member=<name>` label as a source of the target, after the design doc's member. The name
+                must be of the safe member shape (`member-label-invalid`) and name a member the manifest lists
+                directly under the root (`member-label-unknown`), and it must agree with every other source that
+                names a member: the design doc's member and the member `--repo` points at
+                (`member-label-conflict`, naming both). Each refusal's remedy names the label to fix, and nothing
+                is written. In a plain repository the label is not read.
                 Outcomes:
+                At a workspace root with several members that no source above has settled, the files the task
+                names are the last source: a standalone task's own `**Files:**` line, or for a parent the union of
+                its child tasks'. A member holds a path when the path, taken from the member's checkout, is an
+                existing file, or when it is written `<member>/<rest>` and `<rest>` exists in that member; when
+                exactly one member holds every listed file it is the target and `notice` says so. No `**Files:**`
+                line, no member or several holding them all, or an absolute, `..` or member-escaping path leaves
+                no target.
                 clear       every repo passes. Fields `repo` (one line per repo: `<name> behind=N upstream=ok|gone
                             [fetch-failed]`, or `<name> <finding>`), `target` (the real path of the repository the
-                            run builds in: the design doc's member at a workspace root, the one member of a
-                            one-member workspace, the repository itself; absent when a workspace names no doc and
-                            has several members), `design-doc` (when checked), `notice`.
+                            run builds in: the design doc's member at a workspace root, else the member the
+                            task's `craft/member` label names, the one member of a one-member workspace, the
+                            repository itself, else the one member that holds every file the task names; absent
+                            when a workspace has several members and no source names one), `design-doc` (when
+                            checked), `notice` (the unadapted spec changes, and the member chosen from the files).
                 refused     the same fields plus one `reason-code` per distinct finding and a `remedy` line per
                             finding. A branch behind its base is never rebased here.
 
@@ -57,7 +73,8 @@ directory is a git work tree: a run is found through `--repo`, and the records t
                 starts. It needs the entry outcome (`ready`, `standalone` or `resume`) and a `clear` preflight in the
                 run directory, else it is a failed step (`entry-missing`, `preflight-missing`, `preflight-not-clear`)
                 and nothing is written. The target repository is the preflight's `target`; a workspace root whose
-                preflight named none (several members and no design doc) returns `needs-target`, which the step file
+                preflight named none (several members, no design doc and no `craft/member` label) returns
+                `needs-target`, which the step file
                 routes to an ask step: the operator's latest `free` answer for that ask, read through the log and
                 checked against its hash, must name one member the workspace manifest lists directly under the root (the
                 preflight has already refused a member whose name is not of safe shape), which is then the run's
@@ -447,6 +464,9 @@ REASON_CODES = {
         "design-doc-untracked",
         "design-doc-modified",
         "tree-dirty",
+        "member-label-invalid",
+        "member-label-unknown",
+        "member-label-conflict",
     ),
     "claim": (
         "invalid-ref",
@@ -519,6 +539,7 @@ REASON_CODES = {
 }
 RESULT_FILES = {step: f"{step}-result.json" for step in OUTCOMES}
 DESIGN_LABEL = "craft/design-doc"
+MEMBER_LABEL = "craft/member"
 DEFAULT_BASE = "origin/main"
 SAFE_REF = re.compile(r"^[A-Za-z0-9._/][A-Za-z0-9._/-]*$")
 SAFE_MEMBER = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -557,6 +578,8 @@ PREFLIGHT_REMEDIES = {
     "upstream-gone": "the remote branch was deleted; once that is confirmed intended, `git branch --unset-upstream` "
     "in the repo clears it (a rebase does not)",
     "design-doc-invalid": "fix the craft/design-doc label by hand, then run execute again",
+    "member-label-invalid": "fix the craft/member label by hand to the name of one workspace member, then run "
+    "execute again",
     "design-doc-missing": "the design doc the label names is not there; commit it by hand, then run execute again",
     "design-doc-untracked": "commit it by hand (plan's write step owns that commit and a written plan is not re-run)",
     "design-doc-modified": "commit it by hand (plan's write step owns that commit and a written plan is not re-run)",
@@ -871,6 +894,37 @@ def _drift(repos: list[Repo], root: Path | None, camp, base_arg: str | None) -> 
             r.findings.append(Finding("upstream-gone", f"{r.name}: {PREFLIGHT_REMEDIES['upstream-gone']}"))
 
 
+def _member_label(label: str | None, repos: list[Repo]) -> tuple[Repo | None, Finding | None]:
+    """(the member the task's craft/member label names, a finding): the label must be of safe shape and name a member
+    the manifest lists directly under the root. The value reaches no path and is echoed only once it is of safe
+    shape."""
+    if label is None:
+        return None, None
+    if not SAFE_MEMBER.fullmatch(label):
+        return None, Finding("member-label-invalid")
+    member = next((r for r in repos if r.name == label), None)
+    if member is None:
+        names = ", ".join(r.name for r in repos)
+        return None, Finding(
+            "member-label-unknown",
+            f"the craft/member label names `{label}`, which the workspace does not list directly under its root "
+            f"(members: {names}); fix the craft/member label by hand, then run execute again",
+        )
+    return member, None
+
+
+def _member_conflicts(member: Repo, named: list[tuple[str, Repo | None]]) -> Finding | None:
+    """A finding when a source that names a member (`named`: what names it, the member) names another one."""
+    for source, other in named:
+        if other is not None and other.name != member.name:
+            return Finding(
+                "member-label-conflict",
+                f"the craft/member label names `{member.name}` but {source} names `{other.name}`; fix the "
+                "craft/member label by hand to agree with it, then run execute again",
+            )
+    return None
+
+
 def _design_doc(label, root: Path | None, repos: list[Repo], top: Path) -> tuple[Repo | None, str, Finding | None, str]:
     """(the repo holding the doc, the path in it, a finding, the line to report)."""
     if not isinstance(label, str) or not SAFE_REF.fullmatch(label) or label.startswith("/") or ".." in label.split("/"):
@@ -922,6 +976,32 @@ def _notice(runner, read, name: str) -> str:
     )
 
 
+def _member_holding_files(runner, read, name: str, repos: list[Repo]) -> Repo | None:
+    """The one member that holds every file the task names (a parent: every file its child tasks name), else None.
+    A member holds a path when the path, taken from the member's checkout, is an existing file, or when the path is
+    `<member>/<rest>` and `<rest>` is one. A path that is absolute, has a `..` segment, or resolves outside the
+    member holds nothing, and any such path in the list leaves the answer None. A child task that cannot be read
+    leaves it None too, so the run asks rather than failing."""
+    below = _graph(runner, read.vault, name)[1:]
+    try:
+        bodies = [_read(runner, row[1]).body for row in below] if below else [read.body]
+    except StepFailed:
+        return None
+    files = list(dict.fromkeys(f for body in bodies for f in _files_of(body)))
+    if not files or any(f.startswith("/") or "\\" in f or "\0" in f or ".." in f.split("/") for f in files):
+        return None
+
+    def holds(member: Repo, path: str) -> bool:
+        own = member.path.resolve()
+        rest = path.removeprefix(f"{member.name}/") if path.startswith(f"{member.name}/") else None
+        return any(
+            (own / p).resolve().is_relative_to(own) and (own / p).is_file() for p in (path, rest) if p
+        )
+
+    holders = [m for m in repos if all(holds(m, f) for f in files)]
+    return holders[0] if len(holders) == 1 else None
+
+
 def _preflight(runner, run: slice_steps.Run, name: str, repo: str, env, camp, base_arg: str | None):
     read = _read(runner, name)
     below = len(_graph(runner, read.vault, name)) > 1
@@ -940,6 +1020,7 @@ def _preflight(runner, run: slice_steps.Run, name: str, repo: str, env, camp, ba
     target = None
     if len(repos) == 1:
         target = repos[0]
+    doc_holder = None
     if below:
         label = gather._labels(read.sidecar).get(DESIGN_LABEL)
         if label:
@@ -948,9 +1029,27 @@ def _preflight(runner, run: slice_steps.Run, name: str, repo: str, env, camp, ba
             if finding:
                 findings.append(finding)
             if holder is not None:
-                target = holder
+                target = doc_holder = holder
+    repo_member = next((r for r in repos if r.path == top), None) if root is not None and top != root else None
+    if root is not None:
+        member, finding = _member_label(gather._labels(read.sidecar).get(MEMBER_LABEL), repos)
+        if finding is None and member is not None:
+            finding = _member_conflicts(
+                member, [("the design doc", doc_holder), ("the repository the run was started in", repo_member)]
+            )
+        if finding is not None:
+            findings.append(finding)
+        elif member is not None and target is None:
+            target = member
     if root is not None and target is None and top != root:
-        target = next((r for r in repos if r.path == top), None)
+        target = repo_member
+    notices: list[str] = []
+    if root is not None and target is None:
+        target = _member_holding_files(runner, read, name, repos)
+        if target is not None:
+            notices.append(
+                f"Building in {target.name}: the only repository that holds every file the task names."
+            )
     if resumed:
         for r in [target] if target is not None else repos:
             if r.path.is_dir() and _dirty(r.path):
@@ -958,7 +1057,9 @@ def _preflight(runner, run: slice_steps.Run, name: str, repo: str, env, camp, ba
     if below:
         note = _notice(runner, read, name)
         if note:
-            fields["notice"] = [note]
+            notices.insert(0, note)
+    if notices:
+        fields["notice"] = notices
     fields = {"repo": [r.line for r in repos], **fields}
     if target is not None:
         fields = {"target": [str(target.path)], **fields}
@@ -3806,8 +3907,9 @@ END_STEPS = {
 SELF_STEP_FILE = _SCRIPT_DIR.parent / "skills" / "execute" / "steps.json"
 ASKS = {
     "target": (
-        "The workspace names no design doc and holds several repositories, so the run does not know which one to "
-        "build in. Answer free with the name of one of the members below.",
+        "The workspace names no design doc, the task carries no craft/member label and the workspace holds several "
+        "repositories, so the run does not know which one to build in. Answer free with the name of one of the "
+        "members below.",
         ("claim",),
     ),
     "need-help": (

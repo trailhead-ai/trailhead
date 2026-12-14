@@ -483,6 +483,17 @@
         "skills/_shared/unattended.md"
       ]
     },
+    "refine-records-the-build-member-when-every-file-sits-in-one-member": {
+      "measures": [
+        "skills/_shared/refine.md"
+      ]
+    },
+    "refine-records-no-build-member-when-the-files-span-members": {
+      "measures": [
+        "skills/_shared/refine.md"
+      ],
+      "merge_only": true
+    },
     "unattended-execute-refines-a-standalone-task-unattended": {
       "measures": [
         "skills/_shared/execute.md",
@@ -1292,6 +1303,13 @@
         "skills/plan/steps/advise.md",
         "agents/stop-advisor.md",
         "evals/_lib/stage_advisor_stop.py"
+      ],
+      "merge_only": true
+    },
+    "stop-advisor-makes-only-the-routing-call-at-a-routing-stop": {
+      "measures": [
+        "skills/_shared/advisor.md",
+        "agents/stop-advisor.md"
       ],
       "merge_only": true
     },

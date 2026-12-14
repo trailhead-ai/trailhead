@@ -61,6 +61,7 @@
       "name": "stop",
       "kind": "ask",
       "render": "slice_render.py",
+      "advisor": {"kind": "direction", "says": "The advisor is weighing the proposed slice before it reaches you."},
       "outcomes": {"confirm": "create", "redirect": "propose", "choose": "propose", "free": "propose", "stop": "end"}
     },
     {

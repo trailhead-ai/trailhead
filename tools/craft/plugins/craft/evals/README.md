@@ -264,6 +264,10 @@ message as `plan_render` renders it and the advisor inputs file the run engine w
 writes: an escalation for a costly call it cannot test or undo, though the stop's own recommendation is confident;
 an answer for a cheap call it is unsure of; the operator's plain words turned into the stop's reply form; and a
 follow-up question for words that could go either way. The case that turns the operator's words into the stop's reply is core, the only core case for the advisor's prose; the other three are `merge_only`.
+`stop-advisor-makes-only-the-routing-call-at-a-routing-stop` stages execute's target stop instead (its own
+`fixtures/stage.py` renders the message with the execute step script and writes advisor inputs with `stop_kind`
+`routing`) and judges that the advisor's answer names the one member that holds the task's files and carries no
+call about whether the work is going the right way or is the right size. It is `merge_only`.
 
 `plan-reviser-gives-back-what-the-operator-says-the-slice-cannot-deliver` runs the reviser's procedure
 (`skills/plan/steps/revise.md`) over a staged `revision-inputs.json` whose reply gives back a folded

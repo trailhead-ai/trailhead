@@ -118,6 +118,9 @@ Your dispatch carries the procedure files (this one first, then the stop's own) 
 object. Read `advisor_inputs` first. It holds:
 
 - `stop`: the stop's name. `message_file`: the stop as the run rendered it. Read it whole.
+- `stop_kind`: what kind of decision the stop is. `direction`: it sets the direction of the work (a
+  plan, a slice, a spec's design). `judgment`: it weighs a call inside work whose direction is set.
+  `routing`: it is mechanical, such as which repository to build in.
 - `mode`: `decide` (the operator has said nothing at this stop yet) or `translate` (they have).
 - `answer_kinds`: the kinds you may answer the stop with. `stop` is never one: only the operator
   ends a run.
@@ -131,8 +134,9 @@ any run worker. When `previous_failure` is present, your last attempt's files br
 ## Decide mode
 
 1. **List the calls.** Read the stop and its own procedure, and write down every call the stop needs
-   made: each open item it lists, and always these two: is the work going the right way, and is it
-   the right size.
+   made: each open item it lists. When `stop_kind` is `direction`, add these two: is the work going
+   the right way, and is it the right size. At any other stop, list only the calls the stop itself
+   needs.
 2. **Class each call** by what being wrong costs.
 3. **Raise the odds** where the answer could change the call, and check every premise you rest on.
 4. **Take every call you can.** Leave to the operator only what the rules above leave to them.

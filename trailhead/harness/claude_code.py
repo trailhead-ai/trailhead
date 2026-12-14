@@ -2572,10 +2572,15 @@ class ClaudeCodeHarness(Harness):
     _WORKER_PLUGIN = "craft"
     _WORKER_SILENT_SECONDS = 600
 
-    def worker_dispatch(self, role: str, kind: str, model: str | None) -> WorkerDispatch | None:
+    def worker_dispatch(
+        self, role: str, kind: str, model: str | None, effort: str | None = None
+    ) -> WorkerDispatch | None:
         if kind == "ordinary" and model:
             arguments = {"subagent_type": f"{self._WORKER_PLUGIN}:{role}", "model": model}
-        elif kind == "forked" and model is None:
+            if effort is not None:
+                # The Agent tool takes a per-call reasoning effort beside the model.
+                arguments["effort"] = effort
+        elif kind == "forked" and model is None and effort is None:
             # A fork ignores a per-call model and runs on the operator's model, so none is rendered.
             arguments = {"subagent_type": "fork"}
         else:
@@ -2587,6 +2592,7 @@ class ClaudeCodeHarness(Harness):
             tool=self._WORKER_TOOL,
             arguments=arguments,
             worker_id_field=self._WORKER_ID_FIELD,
+            effort=effort if kind == "ordinary" else None,
         )
 
     def worker_role(self, payload: object) -> str | None:

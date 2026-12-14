@@ -302,6 +302,10 @@
       "name": "direction",
       "kind": "ask",
       "render": "gauntlet_render.py",
+      "advisor": {
+        "kind": "direction",
+        "says": "The advisor is weighing the spec's design changes before they reach you."
+      },
       "outcomes": {
         "approve": "go",
         "redirect": "rerun",
