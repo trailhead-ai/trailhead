@@ -196,9 +196,9 @@ The run is closed. Close the pass:
    own block.
 2. The `end` action carries `parent` (the slice parent once the operator approved its plan, or null)
    and `continue` (`execute` once the plan was approved, or null). Take both from the action and
-   read no file. When it also carries `calls`, show them under the heading "Calls the stop advisor
-   made", one line each, as they are: every call the advisor took or left to the operator in this
-   run.
+   read no file. When it also carries `calls`, do not show them: the run keeps every call in
+   `advisor-calls.jsonl` in its run folder. Say in one line how many calls the stop advisor made and
+   where that file is.
 3. Go on by what the run ended in:
    - `continue` is `execute`: the plan is approved. Say so, name the parent, and start
      `/craft:execute task/<parent>` in this same session, with the parent from the action. Print no
