@@ -4592,8 +4592,9 @@ def test_the_build_parked_ask_says_to_run_execute_again_on_the_same_parent(world
     assert "run execute again on the same parent" in out
 
 
-def test_an_ask_renders_for_a_run_with_no_events_so_a_staged_stop_carries_no_worker_report(tmp_path):
-    message = execute_steps._render_ask(execute_steps.slice_steps.Run(tmp_path, None, "eval"), "target")
+@pytest.mark.parametrize("name", ["build-parked", "review-ask"])
+def test_an_ask_with_workers_behind_it_renders_for_a_run_with_no_events(tmp_path, name):
+    message = execute_steps._render_ask(execute_steps.slice_steps.Run(tmp_path, None, "eval"), name)
 
-    assert message.startswith("# Decision needed at step target")
-    assert "worker's report" not in message
+    assert message.startswith(f"# Decision needed at step {name}")
+    assert "Why the build parked" not in message and "worker's report" not in message
