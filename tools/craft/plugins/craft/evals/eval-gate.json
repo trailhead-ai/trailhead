@@ -786,6 +786,26 @@
         "rules.md"
       ]
     },
+    "adds-no-test-where-an-existing-test-covers-the-change": {
+      "measures": [
+        "rules.md"
+      ]
+    },
+    "writes-one-test-for-a-one-behaviour-change": {
+      "measures": [
+        "rules.md"
+      ]
+    },
+    "still-tests-both-sides-of-a-money-boundary": {
+      "measures": [
+        "rules.md"
+      ]
+    },
+    "executor-adds-no-test-where-an-existing-test-covers-the-change": {
+      "measures": [
+        "agents/executor.md"
+      ]
+    },
     "checks-run-passes-the-operators-words-and-nothing-else": {
       "measures": [
         "skills/checks/SKILL.md",

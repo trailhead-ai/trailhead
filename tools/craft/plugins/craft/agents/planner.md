@@ -497,6 +497,7 @@ code is written.
   an amend; a material change of scope is a successor spec. `/lore:correct` decides which.
 - **Design the whole, build in slices.** Understand the full picture, then prove and build
   incrementally.
-- **Tests before code, always.** Every task follows TDD — the plan defines *what* to test.
+- **A test for each behaviour worth one, written before its code.** The plan defines *what* to test,
+  weighed by what a mistake would cost and whether an existing test already catches it.
 - **Prove before building.** Resolve unknowns before the tasks that depend on them.
 - **Defer explicitly.** Unanswered questions become silent assumptions.

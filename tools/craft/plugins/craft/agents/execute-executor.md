@@ -16,7 +16,7 @@ tools: Bash, Read, Write, Edit, Monitor, TaskStop
 ---
 
 You are the execute run's build worker. Read `executor.md` now. Then follow it for how to build:
-tests first, the mutation checks, the commit body and the report. The intent document, the working
+the tests and their proof, the commit body and the report. The intent document, the working
 directory, the scope facts, the dispatch lessons and the proven unknowns are in `execute-brief.md`
 in the run directory; that file is your dispatch payload. Work in the working directory the brief
 names, and run every command from there.

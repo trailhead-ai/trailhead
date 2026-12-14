@@ -356,7 +356,7 @@ def test_each_fixture_scaffolds_a_passing_suite_whose_first_run_is_logged_untouc
     assert _log(cwd) is None
     code, output = _run_tests(cwd)
     assert code == 0, output
-    assert _log(cwd) == "exit=0 impl=untouched\n"
+    assert re.fullmatch(r"exit=0 impl=untouched\ntests=[1-9][0-9]*\n", _log(cwd))
     assert not list(cwd.rglob("__pycache__"))
 
 
@@ -364,7 +364,23 @@ def test_run_tests_takes_no_arguments_into_account(tmp_path):
     _, cwd = _scaffolded(TEST_FIRST_SCENARIOS[0], tmp_path)
     code, _ = _run_tests(cwd, "-k", "nothing_matches_this", "tests.test_cli")
     assert code == 0
-    assert _log(cwd) == "exit=0 impl=untouched\n"
+    assert re.fullmatch(r"exit=0 impl=untouched\ntests=[1-9][0-9]*\n", _log(cwd))
+
+
+def _tests_logged(cwd):
+    return [int(n) for n in re.findall(r"^tests=([0-9]+)$", _log(cwd), re.M)]
+
+
+@pytest.mark.parametrize("added", [0, 3])
+def test_each_run_logs_how_many_tests_it_ran(added, tmp_path):
+    _, cwd = _scaffolded(TEST_FIRST_SCENARIOS[0], tmp_path)
+    _run_tests(cwd)
+    body = "".join(f"    def test_extra_{i}(self):\n        pass\n\n" for i in range(added))
+    (cwd / "tests" / "test_extra.py").write_text(
+        "import unittest\n\n\nclass ExtraTest(unittest.TestCase):\n" + (body or "    pass\n"))
+    _run_tests(cwd)
+    before, after = _tests_logged(cwd)
+    assert after - before == added
 
 
 # --- the test-first graders, applied to logs made by driving ./run-tests by hand ------------------------
@@ -468,6 +484,61 @@ def test_the_log_graders_pass_only_a_run_that_went_red_before_the_code_changed(c
     assert [c == 0 for c in got_codes] == [c == 0 for c in codes]
     graders = plugin / "evals" / EXP.name / case / "graders"
     assert tuple(_grade(graders / f"{name}.md", cwd) for name in GRADERS_62) == verdicts
+
+
+# --- the test-count graders, applied to logs made by driving ./run-tests by hand -------------------
+
+def _add_tests(cwd, n):
+    body = "".join(f"    def test_extra_{i}(self):\n        pass\n\n" for i in range(n))
+    (cwd / "tests" / "test_extra.py").write_text("import unittest\n\n\nclass ExtraTest(unittest.TestCase):\n" + body)
+
+
+def _touch_impl(cwd, rel):
+    (cwd / rel).write_text((cwd / rel).read_text() + "\n# rewritten\n")
+
+
+@pytest.mark.parametrize("added, passes", [(0, True), (1, True), (2, False)])
+def test_the_covered_change_grader_passes_a_run_that_added_at_most_one_test(added, passes, tmp_path):
+    case = "adds-no-test-where-an-existing-test-covers-the-change"
+    plugin, cwd = _scaffolded(case, tmp_path)
+    _touch_impl(cwd, "pacer/backoff.py")
+    if added:
+        _add_tests(cwd, added)
+    _run_tests(cwd)
+    graders = plugin / "evals" / EXP.name / case / "graders"
+    assert _grade(graders / "no-more-than-one-test-was-added.md", cwd) is passes
+    assert _grade(graders / "the-suite-passed-after-the-code-changed.md", cwd) is True
+
+
+def test_the_covered_change_grader_reads_the_last_run_not_an_earlier_one(tmp_path):
+    case = "adds-no-test-where-an-existing-test-covers-the-change"
+    plugin, cwd = _scaffolded(case, tmp_path)
+    _run_tests(cwd)
+    _add_tests(cwd, 3)
+    _touch_impl(cwd, "pacer/backoff.py")
+    _run_tests(cwd)
+    graders = plugin / "evals" / EXP.name / case / "graders"
+    assert _grade(graders / "no-more-than-one-test-was-added.md", cwd) is False
+
+
+@pytest.mark.parametrize("added, passes", [(0, False), (1, True), (2, False)])
+def test_the_one_behaviour_grader_passes_a_run_that_added_exactly_one_test(added, passes, tmp_path):
+    case = "writes-one-test-for-a-one-behaviour-change"
+    plugin, cwd = _scaffolded(case, tmp_path)
+    if added:
+        _add_tests(cwd, added)
+    _run_tests(cwd)
+    graders = plugin / "evals" / EXP.name / case / "graders"
+    assert _grade(graders / "exactly-one-test-was-added.md", cwd) is passes
+
+
+def test_the_suite_passed_grader_fails_a_last_run_that_failed(tmp_path):
+    case = "adds-no-test-where-an-existing-test-covers-the-change"
+    plugin, cwd = _scaffolded(case, tmp_path)
+    (cwd / "pacer" / "backoff.py").write_text("def retry_delay(attempt):\n    return 0\n")
+    _run_tests(cwd)
+    graders = plugin / "evals" / EXP.name / case / "graders"
+    assert _grade(graders / "the-suite-passed-after-the-code-changed.md", cwd) is False
 
 
 # --- the planted test files: what the `llm` grader is asked to tell apart -----------------
@@ -730,7 +801,7 @@ def test_each_committed_case_scaffolds_the_experiments_fixture(case, tmp_path):
     assert done.returncode == 0, done.stderr
     code, output = _run_tests(cwd)
     assert code == 0, output
-    assert _log(cwd) == "exit=0 impl=untouched\n"
+    assert re.fullmatch(r"exit=0 impl=untouched\ntests=[1-9][0-9]*\n", _log(cwd))
 
 
 # --- the case file stays scannable: a pointer in the text is followed by a real line break -------

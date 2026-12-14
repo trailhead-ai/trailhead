@@ -16,11 +16,11 @@
   "updated-by": "trailhead",
   "related": {
     "adr": [
-      "tests-are-written-red-first",
+      "tests-are-written-red-first-for-behaviour-worth-a-test",
       "a-test-executes-its-subject",
       "a-test-needs-an-input-it-can-vary",
       "presence-and-absence-are-not-behaviour",
-      "after-the-fact-tests-are-repair-only",
+      "tests-are-weighed-by-the-cost-of-the-bug-they-catch",
       "tests-never-read-git-history",
       "a-test-pins-behaviour-no-other-test-pins"
     ]

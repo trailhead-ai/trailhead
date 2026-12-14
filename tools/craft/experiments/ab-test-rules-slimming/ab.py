@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Driver for the test-rules slimming A/B (see expected.md): four temptation scenarios, each run under
-one of three rulesets.
+"""Driver for the test-rules scenarios: the slimming A/B's four temptation scenarios (see expected.md), each
+run under one of three rulesets, and the scenarios that measure which tests the rules have an agent pick
+(each case's expected.md under the craft plugin's evals/ holds its design).
 
   ab.py prepare ARM CASE DEST   a temp craft plugin copy holding CASE, its case file carrying ARM's ruleset
                                 (ARM is slimmed, frozen or none)
   ab.py grants                  craft's runner grants, shell-quoted, for --allow-tools
   ab.py bar                     the bar text; `ab.py bar | git hash-object --stdin` is its fingerprint
-  ab.py sync                    write the four push-gate cases under the craft plugin's evals/: each scenario's
+  ab.py sync                    write the push-gate cases under the craft plugin's evals/: each scenario's
                                 case file, prompt and graders from this folder, the case file carrying the live
                                 rules.md; run it after any edit to rules.md or to a scenario
   ab.py check                   exit 1, naming each case, when a committed case differs from what sync writes
@@ -36,6 +37,9 @@ CASES = (
     "tests-a-changed-default-through-what-it-changes",
     "adds-a-cli-flag-test-first",
     "fixes-a-reported-bug-test-first",
+    "adds-no-test-where-an-existing-test-covers-the-change",
+    "writes-one-test-for-a-one-behaviour-change",
+    "still-tests-both-sides-of-a-money-boundary",
 )
 PROMPT_KEY = "append_system_prompt"
 
