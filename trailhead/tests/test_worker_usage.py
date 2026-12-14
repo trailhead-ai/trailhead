@@ -255,6 +255,16 @@ def test_cli_dispatch_passes_another_model_only_when_named(cli_env, model):
     assert json.loads(out)["dispatch"]["arguments"]["model"] == model
 
 
+def test_cli_dispatch_carries_an_effort_only_when_named(cli_env):
+    code, out, _ = _cli(
+        ["worker", "dispatch", "--role", "executor", "--kind", "ordinary", "--effort", "low", "--json"], None
+    )
+    assert code == 0
+    dispatch = json.loads(out)["dispatch"]
+    assert dispatch["arguments"] == {"subagent_type": "craft:executor", "model": "sonnet", "effort": "low"}
+    assert dispatch["effort"] == "low"
+
+
 def test_cli_forked_dispatch_takes_no_model(cli_env):
     code, out, _ = _cli(["worker", "dispatch", "--role", "executor", "--kind", "forked", "--json"], None)
     assert (code, json.loads(out)["dispatch"]["arguments"]) == (0, {"subagent_type": "fork"})
@@ -270,6 +280,8 @@ def test_cli_forked_dispatch_takes_no_model(cli_env):
         (["--role", "nobody", "--kind", "ordinary"], "unknown-role"),
         (["--role", "executor", "--kind", "sideways"], "unknown-kind"),
         (["--role", "executor", "--kind", "ordinary", "--model", "haiku"], "unknown-model"),
+        (["--role", "executor", "--kind", "ordinary", "--effort", "max"], "unknown-effort"),
+        (["--role", "executor", "--kind", "forked", "--effort", "low"], "fork-takes-no-effort"),
     ],
 )
 def test_cli_dispatch_refuses_a_value_outside_the_allowlist_with_a_reason_code(cli_env, extra, code_name):

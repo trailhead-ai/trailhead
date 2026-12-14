@@ -1351,6 +1351,49 @@ def test_a_member_label_that_names_no_listed_member_or_is_not_a_safe_name_refuse
     assert (state(lore), [repo_state(root / m) for m in ("app", "site")]) == (records, repos)
 
 
+# -- the files a task names settle the build member when nothing else does ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    "named, present, member",
+    [
+        ("src/a.py, src/b.py", {"app": ["src/a.py", "src/b.py"]}, "app"),
+        ("site/pages/b.py", {"site": ["pages/b.py"]}, "site"),
+        ("src/a.py, pages/b.py", {"app": ["src/a.py"], "site": ["pages/b.py"]}, None),
+        ("src/a.py, src/new.py", {"app": ["src/a.py"]}, None),
+        ("../site/pages/b.py", {"app": ["src/a.py"], "site": ["pages/b.py"]}, None),
+    ],
+    ids=["all-in-one-member", "member-prefixed-path", "split-across-members", "a-new-file", "dot-dot-path"],
+)
+def test_the_member_that_holds_every_file_the_task_names_is_the_target_and_otherwise_the_operator_is_asked(
+    named, present, member, world, lore, tmp_path
+):
+    make(lore, PLAN, "ready", body=f"**Delivers:** x\n**Files:** {named}\n")
+    root = workspace_world(world, tmp_path, "app", "site")
+    for owner, paths in present.items():
+        for path in paths:
+            (root / owner / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / owner / path).write_text("x\n")
+    camp = FakeCamp(root, ["app", "site"])
+    world.open()
+    assert world.entry()[1].last["outcome"] == "standalone"
+
+    rc, pre, err = world.preflight(camp=camp)
+    assert (rc, pre.last) == (0, {"outcome": "clear"}), err
+    rc, claim, err = world.claim(camp=camp)
+
+    assert rc == 0, err
+    if member is None:
+        assert "target" not in pre.fields and "notice" not in pre.fields
+        assert claim.last == {"outcome": "needs-target"}
+    else:
+        assert pre.fields["target"] == [str((root / member).resolve())]
+        assert pre.fields["notice"] == [
+            f"Building in {member}: the only repository that holds every file the task names."
+        ]
+        assert claim.last == {"outcome": "claimed"}
+
+
 def test_a_member_label_that_is_not_a_safe_name_is_never_echoed_into_the_remedy(world, lore, tmp_path):
     standalone_in("../app")(lore)
     root = workspace_world(world, tmp_path, "app", "site")

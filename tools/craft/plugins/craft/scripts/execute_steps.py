@@ -52,12 +52,20 @@ directory is a git work tree: a run is found through `--repo`, and the records t
                 (`member-label-conflict`, naming both). Each refusal's remedy names the label to fix, and nothing
                 is written. In a plain repository the label is not read.
                 Outcomes:
+                At a workspace root with several members that no source above has settled, the files the task
+                names are the last source: a standalone task's own `**Files:**` line, or for a parent the union of
+                its child tasks'. A member holds a path when the path, taken from the member's checkout, is an
+                existing file, or when it is written `<member>/<rest>` and `<rest>` exists in that member; when
+                exactly one member holds every listed file it is the target and `notice` says so. No `**Files:**`
+                line, no member or several holding them all, or an absolute, `..` or member-escaping path leaves
+                no target.
                 clear       every repo passes. Fields `repo` (one line per repo: `<name> behind=N upstream=ok|gone
                             [fetch-failed]`, or `<name> <finding>`), `target` (the real path of the repository the
                             run builds in: the design doc's member at a workspace root, else the member the
                             task's `craft/member` label names, the one member of a one-member workspace, the
-                            repository itself; absent when a workspace names no doc and no label and has several
-                            members), `design-doc` (when checked), `notice`.
+                            repository itself, else the one member that holds every file the task names; absent
+                            when a workspace has several members and no source names one), `design-doc` (when
+                            checked), `notice` (the unadapted spec changes, and the member chosen from the files).
                 refused     the same fields plus one `reason-code` per distinct finding and a `remedy` line per
                             finding. A branch behind its base is never rebased here.
 
@@ -965,6 +973,28 @@ def _notice(runner, read, name: str) -> str:
     )
 
 
+def _member_holding_files(runner, read, name: str, repos: list[Repo]) -> Repo | None:
+    """The one member that holds every file the task names (a parent: every file its child tasks name), else None.
+    A member holds a path when the path, taken from the member's checkout, is an existing file, or when the path is
+    `<member>/<rest>` and `<rest>` is one. A path that is absolute, has a `..` segment, or resolves outside the
+    member holds nothing, and any such path in the list leaves the answer None."""
+    below = _graph(runner, read.vault, name)[1:]
+    bodies = [_read(runner, row[1]).body for row in below] if below else [read.body]
+    files = list(dict.fromkeys(f for body in bodies for f in _files_of(body)))
+    if not files or any(f.startswith("/") or "\\" in f or "\0" in f or ".." in f.split("/") for f in files):
+        return None
+
+    def holds(member: Repo, path: str) -> bool:
+        own = member.path.resolve()
+        rest = path.removeprefix(f"{member.name}/") if path.startswith(f"{member.name}/") else None
+        return any(
+            (own / p).resolve().is_relative_to(own) and (own / p).is_file() for p in (path, rest) if p
+        )
+
+    holders = [m for m in repos if all(holds(m, f) for f in files)]
+    return holders[0] if len(holders) == 1 else None
+
+
 def _preflight(runner, run: slice_steps.Run, name: str, repo: str, env, camp, base_arg: str | None):
     read = _read(runner, name)
     below = len(_graph(runner, read.vault, name)) > 1
@@ -1006,6 +1036,13 @@ def _preflight(runner, run: slice_steps.Run, name: str, repo: str, env, camp, ba
             target = member
     if root is not None and target is None and top != root:
         target = repo_member
+    notices: list[str] = []
+    if root is not None and target is None:
+        target = _member_holding_files(runner, read, name, repos)
+        if target is not None:
+            notices.append(
+                f"Building in {target.name}: the only repository that holds every file the task names."
+            )
     if resumed:
         for r in [target] if target is not None else repos:
             if r.path.is_dir() and _dirty(r.path):
@@ -1013,7 +1050,9 @@ def _preflight(runner, run: slice_steps.Run, name: str, repo: str, env, camp, ba
     if below:
         note = _notice(runner, read, name)
         if note:
-            fields["notice"] = [note]
+            notices.insert(0, note)
+    if notices:
+        fields["notice"] = notices
     fields = {"repo": [r.line for r in repos], **fields}
     if target is not None:
         fields = {"target": [str(target.path)], **fields}

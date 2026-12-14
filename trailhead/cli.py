@@ -818,6 +818,11 @@ def _build_parser() -> argparse.ArgumentParser:
             "(default sonnet; pass the stronger tier only after a failed sonnet attempt)."
         ),
     )
+    wdispatch_p.add_argument(
+        "--effort",
+        default=None,
+        help="Reasoning effort for an ordinary worker: low, medium or high (default: the harness's own).",
+    )
     wdispatch_p.add_argument("--json", action="store_true", default=False, help="Print JSON (required).")
     wusage_p = worker_sub.add_parser("usage", help="Print token totals per model for one worker or this session.")
     wusage_group = wusage_p.add_mutually_exclusive_group(required=True)

@@ -311,7 +311,9 @@
           "Glob",
           "Bash",
           "Write"
-        ]
+        ],
+        "kind": "direction",
+        "says": "The advisor is weighing the plan before it reaches you."
       },
       "outcomes": {
         "approve": "approve",

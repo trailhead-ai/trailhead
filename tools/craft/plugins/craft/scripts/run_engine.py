@@ -59,8 +59,12 @@ starting a retry), then prints one JSON object, the first action the session mus
 
 A stop with an advisor (an ask step that declares `advisor`, see steps.py) is entered with two branches,
 `ask` and `advisor`. `next` renders the stop as any ask, then starts the advisor (a `worker` action on
-branch `advisor`, always on `fable`) before the operator sees it, with `inputs.advisor_inputs` naming the
-`advisor-inputs.json` the engine wrote into the step folder: the stop, its message, `mode` (`decide`, or
+branch `advisor`) before the operator sees it. The stop's kind (the advisor's `kind` in the step file,
+`judgment` when undeclared) sets how it runs, per ADVISOR_RUNS: a `direction` or `judgment` stop on `fable`
+at effort `high`, a `routing` stop on `sonnet` at effort `low`. The action carries `model`, `effort` and
+`says`, the one line the session says while the advisor works (the step file's `says`, else "The advisor is
+weighing the <step> stop before it reaches you."). `inputs.advisor_inputs` names the
+`advisor-inputs.json` the engine wrote into the step folder: the stop, `stop_kind`, its message, `mode` (`decide`, or
 `translate` once the operator has given words at this visit), the answer kinds it may use (never `stop`),
 the operator's words at this visit and its own earlier questions. Its report names `decided`, `escalated` or
 `followup`, each with one file checked by advisor_check.py. A decided answer is recorded by the engine itself as
@@ -333,6 +337,13 @@ QUESTION_MAX_CHARS, OPTION_MAX_CHARS = 2000, 80
 QUESTIONS_FILE = "questions.json"
 ADVISOR_BRANCH = steps.ADVISOR_BRANCH
 ADVISOR_MODEL = "fable"
+#: How the stop advisor runs by the kind of decision its stop is (steps.STOP_KINDS): the model and the reasoning
+#: effort it is started on. A routing stop is mechanical, so a cheap run settles it.
+ADVISOR_RUNS = {
+    "direction": (ADVISOR_MODEL, "high"),
+    "judgment": (ADVISOR_MODEL, "high"),
+    "routing": ("sonnet", "low"),
+}
 ADVISOR_CHECK = "advisor_check"
 #: The advisor's report outcomes and the one file each leaves in its attempt folder (advisor_check.py).
 ADVISOR_OUTCOMES = {"decided": "answer.json", "escalated": "escalation.json", "followup": "followup.json"}
@@ -769,7 +780,20 @@ def _after_ask(step, seq, here, history, stepfile, records) -> dict:
     return _after_advised_ask(step, seq, here, history, base)
 
 
+def advisor_run(step: dict) -> tuple[str, str, str]:
+    """The stop's kind and the model and effort its advisor runs on; an advisor with no kind is a judgment stop's."""
+    kind = step["advisor"].get("kind") or steps.DEFAULT_STOP_KIND
+    model, effort = ADVISOR_RUNS.get(kind, ADVISOR_RUNS[steps.DEFAULT_STOP_KIND])
+    return kind, model, effort
+
+
+def advisor_says(step: dict) -> str:
+    """The one line the session says while the stop's advisor works: the step file's `says`, else a plain default."""
+    return step["advisor"].get("says") or f"The advisor is weighing the {step['name']} stop before it reaches you."
+
+
 def _advisor_action(step: dict, *, phase: str, seq, attempt: int, mode: str) -> dict:
+    _, model, effort = advisor_run(step)
     return {
         "action": "worker",
         "phase": phase,
@@ -778,7 +802,9 @@ def _advisor_action(step: dict, *, phase: str, seq, attempt: int, mode: str) -> 
         "branch": ADVISOR_BRANCH,
         "attempt": attempt,
         "agent": step["advisor"]["agent"],
-        "model": ADVISOR_MODEL,
+        "model": model,
+        "effort": effort,
+        "says": advisor_says(step),
         "retry": attempt > 1,
         "mode": mode,
         "outcomes": list(ADVISOR_OUTCOMES),
@@ -841,11 +867,14 @@ def _name_or(value, fallback: str) -> str:
     return value if isinstance(value, str) and events.NAME_RE.fullmatch(value) else fallback
 
 
-def real_dispatch(role: str, kind: str, model: str | None):
-    """The dispatch object `trailhead worker dispatch` returns, or None when the harness offers none."""
+def real_dispatch(role: str, kind: str, model: str | None, effort: str | None = None):
+    """The dispatch object `trailhead worker dispatch` returns, or None when the harness offers none. `effort` is
+    passed on only when given, so the harness's own default holds otherwise."""
     argv = ["worker", "dispatch", "--role", role, "--kind", kind, "--json"]
     if model:
         argv += ["--model", model]
+    if effort:
+        argv += ["--effort", effort]
     try:
         done = _trailhead(argv)
         doc = json.loads(done.stdout)
@@ -1632,6 +1661,7 @@ class Engine:
         ]
         doc = {
             "stop": step["name"],
+            "stop_kind": advisor_run(step)[0],
             "message_file": str(step_dir / "ask.md"),
             "mode": mode,
             "answer_kinds": [k for k in answer_kinds(step) if k != "stop" and k in step["outcomes"]],
@@ -1648,16 +1678,19 @@ class Engine:
         if phase in ("retry", "again"):
             self.rd("retry", "--branch", ADVISOR_BRANCH, *(["--again"] if phase == "again" else []))
             return None
-        dispatch = self.dispatch(spec["agent"], "ordinary", ADVISOR_MODEL)
+        _, wanted, effort = advisor_run(step)
+        dispatch = self.dispatch(spec["agent"], "ordinary", wanted, effort)
         if dispatch is None:
             return self.refused(step, spec["agent"])
         inputs_file = self.write_advisor_inputs(step, state, attempt, action["mode"])
-        model = self.emit_started(spec, state, attempt, dispatch) if phase == "dispatch" else ADVISOR_MODEL
+        model = self.emit_started(spec, state, attempt, dispatch) if phase == "dispatch" else wanted
         out = {
             "action": "worker",
             "step": step["name"],
             "seq": state.seq,
             **self.branch_output(step, spec, state, attempt, model, dispatch, resumed=phase == "resume"),
+            "effort": effort,
+            "says": advisor_says(step),
             "outcomes": list(ADVISOR_OUTCOMES),
             "success": list(ADVISOR_OUTCOMES),
             "requires": {},
@@ -1765,8 +1798,10 @@ class Engine:
         step_dir = self.root / run_dir.STEPS_DIR / f"{state.seq:04d}-{state.step}"
         return read_questions(step_dir, asked[-1]["data"].get("questionssha") if asked else None)
 
-    def dispatch(self, role: str, kind: str, model: str | None):
-        return self.seams.dispatch(role, kind, model)
+    def dispatch(self, role: str, kind: str, model: str | None, effort: str | None = None):
+        if effort is None:
+            return self.seams.dispatch(role, kind, model)
+        return self.seams.dispatch(role, kind, model, effort)
 
     def perform_worker(self, action, sf, state):
         step = sf["steps"][action["step"]]

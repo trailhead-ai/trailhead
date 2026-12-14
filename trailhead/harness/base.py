@@ -237,7 +237,8 @@ class WorkerDispatch:
     ``arguments`` is the harness's call minus the brief (the session adds its own prompt);
     ``worker_id_field`` names the field of the call's result that carries the worker's id, which the
     session passes to ``worker_usage``. ``model`` is None for a forked worker, which always runs on
-    the operator's model.
+    the operator's model. ``effort`` is the reasoning effort the call asks for, or None when it asks for
+    none (the harness's own default applies).
     """
 
     kind: str
@@ -246,6 +247,7 @@ class WorkerDispatch:
     tool: str
     arguments: dict[str, str]
     worker_id_field: str
+    effort: str | None = None
 
 
 @dataclass(frozen=True)
@@ -491,11 +493,15 @@ class Harness(ABC):
     # Defaults degrade to ``None`` ("this harness cannot tell you / cannot do that"); a caller
     # treats None as unavailable or unknown and never fills it in itself.
 
-    def worker_dispatch(self, role: str, kind: str, model: str | None) -> WorkerDispatch | None:
+    def worker_dispatch(
+        self, role: str, kind: str, model: str | None, effort: str | None = None
+    ) -> WorkerDispatch | None:
         """How to start a worker of ``kind`` ("ordinary" or "forked") in ``role``, or None.
 
         None when this harness cannot start that kind; it never substitutes the other kind.
-        ``model`` is a tier alias for an ordinary worker and None for a forked one.
+        ``model`` is a tier alias for an ordinary worker and None for a forked one. ``effort`` is a
+        reasoning-effort level (low, medium, high) for an ordinary worker, or None; a harness whose call
+        cannot carry an effort ignores it.
         """
         return None
 

@@ -879,17 +879,20 @@ class Stub:
         self.parent = None
         self.created_here = False
 
-    def dispatch(self, role, kind, model):
+    def dispatch(self, role, kind, model, effort=None):
         self.dispatch_calls.append((role, kind, model))
         if (role, kind) in self.no_dispatch:
             return None
         arguments = (
             {"subagent_type": "fork"} if kind == "forked" else {"subagent_type": f"craft:{role}", "model": model}
         )
+        if effort is not None:
+            arguments["effort"] = effort
         return {
             "kind": kind,
             "role": role,
             "model": None if kind == "forked" else model,
+            "effort": effort,
             "tool": "Agent",
             "arguments": arguments,
             "worker_id_field": "agentId",
@@ -6201,6 +6204,41 @@ def test_an_advised_stop_is_rendered_then_handed_to_the_advisor_before_the_opera
     assert Path(inputs["message_file"]).read_bytes() and inputs["message_file"].endswith(ask["data"]["messagepath"])
     assert inputs["mode"] == "decide" and inputs["answer_kinds"] == ["approve", "reply"]
     assert inputs["words"] == []
+
+
+def _with_advisor(advisor):
+    doc = copy.deepcopy(ADVISED)
+    if advisor is None:
+        del doc["steps"][0]["advisor"]
+    else:
+        doc["steps"][0]["advisor"] = advisor
+    return doc
+
+
+@pytest.mark.parametrize(
+    "advisor, stop_kind, model, effort, says",
+    [
+        (
+            {"kind": "routing", "says": "The advisor is choosing which repository to build in."},
+            "routing", "sonnet", "low", "The advisor is choosing which repository to build in.",
+        ),
+        ({**ADVISOR, "kind": "direction"}, "direction", "fable", "high",
+         "The advisor is weighing the stop stop before it reaches you."),
+        (None, "judgment", "fable", "high", "The advisor is weighing the stop stop before it reaches you."),
+    ],
+    ids=["routing", "direction", "undeclared"],
+)
+def test_the_stops_kind_sets_the_advisors_model_effort_and_what_the_session_says(
+    world, advisor, stop_kind, model, effort, says
+):
+    action = _advised(world, _with_advisor(advisor))
+
+    assert action["action"] == "worker" and action["branch"] == "advisor" and action["agent"] == "stop-advisor"
+    assert (action["model"], action["effort"], action["says"]) == (model, effort, says)
+    assert world.stub.dispatch_calls == [("stop-advisor", "ordinary", model)]
+    assert action["dispatch"]["arguments"]["effort"] == effort
+    assert world.log("worker-started")[-1]["data"]["model"] == model
+    assert json.loads(Path(action["inputs"]["advisor_inputs"]).read_text())["stop_kind"] == stop_kind
 
 
 @pytest.mark.parametrize("kind, then", [("approve", "end"), ("reply", "worker.py")])
