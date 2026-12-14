@@ -1134,7 +1134,7 @@ the two ways this finding gets spent rather than acted on.
 
 | Change Size | Review Approach |
 |-------------|----------------|
-| **Small** (≤30 lines, 1-2 files) | Skip formal review. Review inline or one quick check — confirm the commit body carries a mutation transcript for every test-contract item, and, for a contract carrying `Extends:`, a `## Test-by-mutation matrix` section, before advancing. |
+| **Small** (≤30 lines, 1-2 files) | Skip formal review. Review inline or one quick check — confirm the commit body names, for every test-contract item, the test that catches it (and, on sensitive work, carries its mutation transcript and a `## Test-by-mutation matrix` section) before advancing. |
 | **Medium** (30-200 lines, 3-5 files) | Dispatch `drift-gate` for a conformance pass. |
 | **Large** (200+ lines or 5+ files) | Dispatch `drift-gate` for a conformance pass. Dispatch a second pass only when the first returns saturated/over-length. |
 

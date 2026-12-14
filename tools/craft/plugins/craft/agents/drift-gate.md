@@ -37,18 +37,17 @@ Security-surface: file:line — one-line description
 
 Rules:
 - `PASS` — the diff delivers the task's plan section (or, for a standalone leaf, the task's
-  payload), the executor's status claim holds, the commit body carries a mutation transcript for
-  every test-contract item, the test-by-mutation matrix section is present when the test contract
-  carries an `Extends:` line, the observation-point enumeration is present and reproduces, and
-  nothing blocks the next task (N/A on a standalone leaf — there is no next task, so that clause
-  cannot withhold a `PASS`).
+  payload), the executor's status claim holds, the commit body carries test evidence for every
+  test-contract item (and on sensitive work its mutation transcript and the test-by-mutation matrix
+  section), the observation-point enumeration is present and reproduces, and nothing blocks the next
+  task (N/A on a standalone leaf — there is no next task, so that clause cannot withhold a `PASS`).
 - `DRIFT` — the diff diverges from the plan section — or, for a standalone leaf, the task's payload
   — or the executor's status claim doesn't hold (e.g. claimed DONE but a delivered item is missing,
-  or a test-contract item isn't actually met) — or the commit body carries no mutation transcript
-  for a test-contract item, regardless of the claimed status — or a task whose test contract carries
-  an `Extends:` line has no `## Test-by-mutation matrix` section in its commit body — or an
-  enumerated observation point does not carry the property it was enumerated for. Name what drifted
-  and from what.
+  or a test-contract item isn't actually met) — or the commit body carries no test evidence for a
+  test-contract item, regardless of the claimed status — or sensitive work carries no mutation
+  transcript or no `## Test-by-mutation matrix` section in its commit body — or an enumerated
+  observation point does not carry the property it was enumerated for. Name what drifted and from
+  what.
 - `BLOCKED` — the divergence is severe enough that building the next task on this one would be
   unsafe or nonsensical (e.g. an expected file doesn't exist, or the claimed tests don't actually
   run). On a standalone leaf, read the same severity bar against the change itself: the work cannot
@@ -81,13 +80,19 @@ Rules:
    such a test is uncovered. **Existence asserted over a file the test itself generated is not this
    finding** — that is an observed output; flag it only where the contents were checkable and the
    test settled for the path.
-5. **Mutation transcript** — for each item in the intent document's `**Test contract:**` (or
-   `## Test contract`), read the transcript in the commit body. A present transcript must, per item,
-   name the test node id, the mutation kind applied and the exact edit, and **which assertion**
-   failed. "The test went RED" is not a transcript: going red and pinning the behaviour are
-   different claims and only the second is evidence. A test-contract item with no mutation
-   transcript is DRIFT regardless of the claimed status — DONE, DONE_WITH_CONCERNS, or otherwise —
-   not a pass with a caveat.
+5. **Test evidence** — for each item in the intent document's `**Test contract:**` (or
+   `## Test contract`), read the `## Mutation transcript` section of the commit body. How much it
+   must hold follows the task's tier (the executor's `tier:` line; judge it yourself when the change
+   touches something a mistake would make costly: data loss, a leak, money, a hard undo). On trivial
+   and normal work one line per item is complete: the test that catches it, either one the task
+   wrote (with the failure its red run showed) or an existing test named as covering it (which you
+   confirm asserts the behaviour). A missing mutation check or matrix there is not drift. On
+   sensitive work, and for any item whose contract names a mutation kind (whatever the tier), a
+   transcript must, per item, name the test node id, the mutation kind applied and the exact edit,
+   and **which assertion** failed. "The test went RED" is not a transcript: going red and pinning
+   the behaviour are different claims and only the second is evidence. A test-contract item with no
+   evidence is DRIFT regardless of the claimed status — DONE, DONE_WITH_CONCERNS, or otherwise — not
+   a pass with a caveat.
 
 A transcript recording a stayed-GREEN mutation is complete evidence, not a gap — it is the finding
 the run needed. Do not mark it deficient for reporting one. It is DRIFT only if the item carries no
@@ -102,13 +107,13 @@ the cited protections removed together.
 `observation-points: none` is a legitimate answer when the task asserts no cross-site property. A
 report with the field missing entirely is DRIFT: the step was skipped, not answered.
 
-7. **Test-by-mutation matrix** — when the intent document's `**Test contract:**` carries an
-   `Extends:` line, the commit body must carry a `## Test-by-mutation matrix` section, either a
-   table or the line `none — no tests added or changed`. A missing section is DRIFT, whatever the
-   claimed status. You check only that the section is there: do not judge the cells, whether any
-   tests duplicate each other or how a duplicate was resolved. When the test contract carries no
-   `Extends:` line (a plan written before the line existed, or a standalone task), the check does
-   not apply: say `matrix: none recorded` and let it pass.
+7. **Test-by-mutation matrix** — on sensitive work, when the intent document's `**Test contract:**`
+   carries an `Extends:` line, the commit body must carry a `## Test-by-mutation matrix` section,
+   either a table or the line `none — no tests added or changed`. A missing section is DRIFT,
+   whatever the claimed status. You check only that the section is there: do not judge the cells,
+   whether any tests duplicate each other or how a duplicate was resolved. On trivial and normal
+   work, or when the test contract carries no `Extends:` line, the check does not apply: say
+   `matrix: none recorded` and let it pass.
 
 ## What you do NOT check
 

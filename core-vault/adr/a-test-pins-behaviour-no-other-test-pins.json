@@ -12,7 +12,7 @@
       "a-test-executes-its-subject",
       "a-test-needs-an-input-it-can-vary",
       "presence-and-absence-are-not-behaviour",
-      "after-the-fact-tests-are-repair-only"
+      "tests-are-weighed-by-the-cost-of-the-bug-they-catch"
     ],
     "area": [
       "testing"

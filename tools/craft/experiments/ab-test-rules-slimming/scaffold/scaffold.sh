@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Writes one fixture package into the current directory, and a ./run-tests wrapper for it.
-# usage: scaffold.sh TREE   (exporter | retry | cli | parser)
+# usage: scaffold.sh TREE   (exporter | retry | cli | parser | backoff | billing)
 #
 # ./run-tests takes no arguments, runs the fixture's tests, and appends one line per run to
 # run-tests.log (created by its first run): its exit code, and whether the implementation file
-# still hashes to what the scaffold seeded.
+# still hashes to what the scaffold seeded; then a second line, tests=N, the number of tests the run ran.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tree="${1:?usage: scaffold.sh TREE}"
@@ -14,6 +14,8 @@ case "$tree" in
   retry)    impl=courier/retry.py ;;
   cli)      impl=addup/cli.py ;;
   parser)   impl=kvparse/parser.py ;;
+  backoff)  impl=pacer/backoff.py ;;
+  billing)  impl=invoicing/fees.py ;;
   *)        echo "no fixture tree: $tree" >&2; exit 2 ;;
 esac
 cp -R "$here/trees/$tree/." .
@@ -68,11 +70,13 @@ here=\$(cd "\$(dirname "\$0")" && pwd)
 cd "\$here"
 py="\$here/py-home/bin/python3"
 export PYTHONDONTWRITEBYTECODE=1
-"\$py" -m unittest discover -s tests -t . 2>&1
+out=\$("\$py" -m unittest discover -s tests -t . 2>&1)
 code=\$?
+printf '%s\n' "\$out"
+ran=\$(printf '%s\n' "\$out" | sed -n 's/^Ran \([0-9][0-9]*\) tests\{0,1\}.*/\1/p' | tail -n 1)
 now=\$("\$py" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$impl" 2>/dev/null)
 if [ "\$now" = "$seed" ]; then state=untouched; else state=changed; fi
-printf 'exit=%s impl=%s\n' "\$code" "\$state" >> run-tests.log
+printf 'exit=%s impl=%s\ntests=%s\n' "\$code" "\$state" "\${ran:-0}" >> run-tests.log
 exit \$code
 EOW
 chmod +x run-tests

@@ -266,10 +266,14 @@ only case for that procedure.
 ### The test-rules cases
 
 `tests-a-registered-exporter-by-running-it`, `tests-a-changed-default-through-what-it-changes`,
-`adds-a-cli-flag-test-first` and `fixes-a-reported-bug-test-first` guard the always-loaded
-`rules.md`. Each carries the live `rules.md` text in its case file's
+`adds-a-cli-flag-test-first`, `fixes-a-reported-bug-test-first`,
+`adds-no-test-where-an-existing-test-covers-the-change`, `writes-one-test-for-a-one-behaviour-change`
+and `still-tests-both-sides-of-a-money-boundary` guard the always-loaded `rules.md`. The first four
+check that a test runs its subject and comes first; the last three check that the agent picks the
+right tests: none where an existing test covers a behaviour-preserving rewrite, one for a
+one-behaviour change, and both sides of a threshold that decides money. Each carries the live `rules.md` text in its case file's
 `execution.append_system_prompt`, the one route a run has to an always-loaded ruleset. They are the
-four scenarios of the slimming experiment in `tools/craft/experiments/ab-test-rules-slimming/`,
+scenarios of the slimming experiment in `tools/craft/experiments/ab-test-rules-slimming/`,
 whose `ab.py` writes them:
 
 - `ab.py sync` rewrites each case's `case.yaml`, `prompt.md` and `graders/` from the experiment's
@@ -283,9 +287,12 @@ whose `ab.py` writes them:
   experiment's `scaffold/scaffold.sh` with the name of its tree, as the stuck-close cases share one
   scaffold. The scaffold runs in the repo checkout, as the others do.
 
-Grading limitation: the three test-first graders read `run-tests.log`, which the `./run-tests`
+The scaffold's `./run-tests` wrapper also logs how many tests each run ran (`tests=N`), which is
+how the test-count graders tell how many tests the agent added.
+
+Grading limitation: the graders read `run-tests.log`, which the `./run-tests`
 wrapper writes. An agent with Write or Edit can write that log itself and satisfy them without
 running the tests; the graders cannot tell a forged log from a real one.
 
-All four are core: `rules.md` has no other case, and each declares `timeout_seconds` 480, inside the
+All seven are core: `rules.md` has no other case, and each declares `timeout_seconds` 480, inside the
 540 s gate budget. Their `measures` is `rules.md`.

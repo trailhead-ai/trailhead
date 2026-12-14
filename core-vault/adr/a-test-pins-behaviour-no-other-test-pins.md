@@ -54,7 +54,7 @@ Recognise, then rewrite or collapse; deletion needs the proof.
 
 ### The evidence rule
 
-A reviewer's named covering test is a lead, never proof. A delete is proven only by breaking the behaviour the test claims to pin, with one to three deliberate mutations, and seeing a test that stays catch every break. If nothing else goes red, the test stays and the reason is recorded. Unique mutation kills and coverage overlap do not detect redundancy: mutation is the safety check on a deletion, not the detector that finds candidates.
+A reviewer's named covering test is a lead, never proof. A delete is proven by naming the test that covers it, breaking the behaviour the test claims to pin once, and seeing the named test catch the break; a test that guards sensitive behaviour takes one to three deliberate breaks, each caught by a test that stays. If nothing else goes red, the test stays and the reason is recorded. Unique mutation kills and coverage overlap do not detect redundancy: mutation is the safety check on a deletion, not the detector that finds candidates.
 
 ### Keep on judgement
 
@@ -78,5 +78,5 @@ A test that pins a correct outcome after a fix is not a change receipt, even whe
 - Recognising a kind is a reason to look closer, never a reason to delete; the verdict follows the evidence.
 - A suite shrinks only where a break proof shows nothing is lost, so the cost of a wrong delete falls on the proof and not on the reader's confidence.
 - Reviewers and agents cite the kinds, verdicts, evidence rule and keep classes by these names.
-- See also [[adr/presence-and-absence-are-not-behaviour]] and [[adr/after-the-fact-tests-are-repair-only]] for the mutation procedure.
+- See also [[adr/presence-and-absence-are-not-behaviour]] and [[adr/tests-are-weighed-by-the-cost-of-the-bug-they-catch]] for when the fuller proof applies.
 - Part of the area profile [[area/testing]].

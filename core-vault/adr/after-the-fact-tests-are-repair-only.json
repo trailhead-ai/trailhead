@@ -2,9 +2,9 @@
   "version": "v1",
   "kind": "adr",
   "title": "After-the-fact tests are repair only: post-hoc tests need a mutation check and are reported as repair, not as test-first coverage",
-  "status": "active",
+  "status": "superseded",
   "created-at": "2026-11-17T09:00:00Z",
-  "updated-at": "2026-11-17T09:00:00Z",
+  "updated-at": "2026-12-13T12:00:00Z",
   "created-by": "trailhead",
   "updated-by": "trailhead",
   "related": {

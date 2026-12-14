@@ -49,7 +49,9 @@ matching finding silently, and never raise its confidence because a lesson says 
 Judge only the tests that `base..HEAD` adds or alters, across every task: read the diff file (the
 `base..HEAD` diff of the judged files) and take the test functions, rows and cases whose lines the
 diff adds or changes. A test the diff does not touch is context, never a finding, even when it is
-poor. A file outside the judged list is context only.
+poor. It is still what an added test is judged against: an added test that an untouched test already
+covers is the most common `redundant` finding, raised against the added test and naming the
+untouched one. A file outside the judged list is context only.
 
 ## Context to gather
 
@@ -93,9 +95,12 @@ database's). The seam smoke is kept by the same judgement.
 For each judged test:
 
 1. Say what outcome it checks and which behaviour it pins, from the test and the subject code.
-2. Ask whether any other test (in the change or the context files) fails whenever this one does. A
-   covering test you name is a lead, not proof: you read it, you did not break anything, so mark it
-   unverified (the helper does this for you; never claim it verified).
+2. Ask whether any other test (in the change or the context files) fails whenever this one does. For
+   an added test, look first at the existing tests of the same subject: an added row or test that
+   re-checks inputs an existing table already checks, or a boundary an existing test already sits
+   on, adds nothing the change needed. A covering test you name is a lead, not proof: you read it,
+   you did not break anything, so mark it unverified (the helper does this for you; never claim it
+   verified).
 3. Ask what a user or caller would lose if it went red. If nothing, it is a change receipt or
    incidental.
 4. Check the keep classes. A test in a class gets a finding only to say it is weak in form (rewrite

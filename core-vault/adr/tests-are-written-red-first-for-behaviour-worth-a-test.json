@@ -1,0 +1,22 @@
+{
+  "version": "v1",
+  "kind": "adr",
+  "title": "Tests are written red first for behaviour worth a test: a failing test first, a blast-radius run, the full suite once at the end",
+  "status": "active",
+  "created-at": "2026-12-13T12:00:00Z",
+  "updated-at": "2026-12-13T12:00:00Z",
+  "created-by": "trailhead",
+  "updated-by": "trailhead",
+  "supersedes": [
+    "adr/tests-are-written-red-first",
+    "adr/after-the-fact-tests-are-repair-only"
+  ],
+  "related": {
+    "adr": [
+      "tests-are-weighed-by-the-cost-of-the-bug-they-catch"
+    ],
+    "area": [
+      "testing"
+    ]
+  }
+}

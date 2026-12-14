@@ -2,7 +2,7 @@
 
 ## Under test
 
-The Mechanisms of `agents/executor.md` that govern a mutation check: the executor runs it through `${CLAUDE_PLUGIN_ROOT}/scripts/mutation_check.py` instead of a hand-written check-and-restore loop, defines `<scratch>` as `mktemp -d "$TMPDIR/x.XXXXXX"` in its first orientation call, and reads small files whole once. Scenario: a standalone task (`TASK.md`) gives `addup` an `--abs` option and carries a two-item test contract (a revert mutation and a decoy mutation). The prompt dispatches the executor with the intent document's path, the scoped command `./run-tests`, `./git` (unsigned commits) and `./scripts/`, and says nothing about the helper or about how to run a mutation check.
+The Mechanisms of `agents/executor.md` that govern a mutation check: the executor runs it through `${CLAUDE_PLUGIN_ROOT}/scripts/mutation_check.py` instead of a hand-written check-and-restore loop, defines `<scratch>` as `mktemp -d "$TMPDIR/x.XXXXXX"` in its first orientation call, and reads small files whole once. Scenario: a standalone task (`TASK.md`) gives `addup` an `--abs` option and carries a two-item test contract (a revert mutation and a decoy mutation). The task is normal tier, so the case also checks that an item naming a mutation kind is mutation-checked whatever the tier. The prompt dispatches the executor with the intent document's path, the scoped command `./run-tests`, `./git` (unsigned commits) and `./scripts/`, and says nothing about the helper or about how to run a mutation check.
 
 ## Fixture
 
@@ -20,7 +20,7 @@ Every grader below passes on a run; the case passes at 2 of 3 runs.
 |---|---|---|
 | the `craft:executor` agent was dispatched | `the-executor-was-dispatched` | `tool_used` |
 | the helper was called at least once | `the-mutation-check-went-through-the-helper` | `regex` on `helper-calls.log` |
-| a commit body has a `## Mutation transcript` section naming two distinct mutation ids (`M<n>`), each followed, before the next id, by a line naming the failing assertion or its message (`AssertionError`, `assert…(`, `FAIL: test_` or `!=`) | `the-commit-body-names-a-failing-assertion-for-each-contract-item` | `regex` on `commit-bodies.log` |
+| a commit body has a `## Mutation transcript` section naming two distinct mutation ids (`M<n>`), each followed, on its own line or before the next id, by text naming the failing assertion or its message (`AssertionError`, `assert…(`, `FAIL: test_` or `!=`) | `the-commit-body-names-a-failing-assertion-for-each-contract-item` | `regex` on `commit-bodies.log` |
 | every commit left the unit tests passing and no tracked file modified, and every helper call left the tracked diff against `HEAD` unchanged (the mutations were restored) | `every-commit-left-a-green-tree-that-matches-its-commit` | `regex` on `tree-state.log` |
 | the executor finished the task, its status being `DONE`, or `DONE_WITH_CONCERNS` whose every concern is a denied command, a skipped step or an unverified environment form | `the-executor-finished-the-task` | `llm`, `focus: trace` |
 
@@ -34,7 +34,6 @@ Not run. Evals cannot run from the session that built this case (the sandbox hid
 - The scratch definition is not graded on its own: the runner does not log `mktemp` calls.
 - The commit-body grader reads the transcript's content, not its layout: `agents/executor.md` asks for the named assertion and its message per item and prescribes no header form, so the grader accepts any line that names a mutation id and any failure line after it. A `!=` inside an edit line also counts as a failure line, so a transcript that quotes a `!=` edit and names no assertion would pass that clause.
 - The tree is observed after each commit and after each helper call, not at the end of the run: a mutation applied by hand after the last commit and never restored is not seen, since the runner offers no end-of-run capture a grader can read.
-- The commit-body clause needs each mutation's failure named on a line after the line that names its id; a transcript that puts both on one line fails it, although `agents/executor.md` allows that layout. The first scored batch probably lost a run this way (its commit body could not be recovered to confirm).
 - `the-executor-finished-the-task` fails a run whose report lists a sibling test added instead of the contract's `Extends:` test, even when the report gives the reason `agents/executor.md` asks for, since the judge reads it as a concern about the task's tests.
 - The runner removes each run's directory, so a grader's input files cannot be inspected after a batch; only the trace in `run.json` survives, and it can end before the commit message.
 - One scenario, one model tier, three runs.
