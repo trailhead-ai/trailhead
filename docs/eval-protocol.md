@@ -23,16 +23,16 @@ wins for that case alone: `false` runs one case of a paused plugin, `true` pause
 case of a running plugin. An agent that is refused records the eval as not run
 and carries on; see [The agent route](#the-agent-route).
 
-Eval runs from a host terminal, outside any Claude Code session: a session's
-sandbox hides Outpost's credentials from everything it runs, and eval runs
-scaffolds as the operator, so no eval command is excluded from the sandbox. There
-are two routes to the runner. **A person at a terminal** runs the wrapped
+A session's sandbox hides Outpost's credentials from everything it runs, and eval
+runs scaffolds as the operator, so an eval command runs only outside the sandbox: from
+a host terminal, or from a session whose operator excluded the `portage-eval` shim from
+the sandbox in their harness settings. There are two routes to the runner. **A person at a terminal** runs the wrapped
 `claude plugin eval` recipe: see
 [The terminal route](#the-terminal-route-a-person-running-the-runner-directly).
 **An agent** (an executor, a helper it dispatches, any session that is not a person
-at a terminal) goes through the bare eval command, which, called inside the sandbox,
-stops with `could-not-leave-sandbox` and the command for the operator to run from a
-terminal: see [The agent route](#the-agent-route). The push gate (`portage eval-gate`)
+at a terminal) goes through the bare eval command, which runs when the shim is
+excluded from the sandbox and otherwise stops with `could-not-leave-sandbox` and the
+command for the operator to run from a terminal: see [The agent route](#the-agent-route). The push gate (`portage eval-gate`)
 behaves the same way: sandboxed, it stops with `eval-gate: sandboxed` and nothing is pushed.
 
 ## Write and run a case, step by step
@@ -84,12 +84,16 @@ change to a decision point.
 
 ## The agent route
 
-An agent never runs `claude plugin eval` itself. Its eval command runs inside the
-sandbox like any other command, so it cannot start a worker that reads Outpost's
-credentials: a `start` from a session is not run (`could-not-leave-sandbox`) and
-prints the shim command for the operator to run from a terminal. Report the eval as
-not run and ask the operator to run it there. The rest of this section describes the
-command as it runs from a host terminal.
+An agent never runs `claude plugin eval` itself; it runs the shim. A sandboxed
+command cannot start a worker that reads Outpost's credentials, so the shim runs a case
+from a session only when the operator's harness settings exclude it from the sandbox
+(in Claude Code, `sandbox.excludedCommands` naming the shim's path and that path
+followed by ` *`). The exclusion matches the command's text, so the shim's absolute
+path must be the command's first word, unquoted; start one case per request, since a
+`start` naming several cases has been refused as sandboxed where the same `start`
+with one case ran. Without the exclusion, a `start` from a session is not run
+(`could-not-leave-sandbox`) and prints the shim command for the operator to run from a
+terminal: report the eval as not run and ask the operator to run it there.
 
 **The shim.** `trailhead install` writes it as `portage-eval` in the `bin`
 directory of trailhead's state directory: `$XDG_STATE_HOME/trailhead/bin/portage-eval`,
