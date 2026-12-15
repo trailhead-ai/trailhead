@@ -66,8 +66,10 @@ pull request; use those, and don't swap in a full-suite run.
   typecheck. Start it in the background and run the review below while it goes.
 - **A failure in code you didn't touch:** check it before calling it unrelated. Look for a vault
   lesson listing this repo's known environment failures (`lore search`). Run the failing test alone,
-  three times if it looks like a flake, and on origin/main (a scratch worktree is fine). If it fails
-  on main too, say so in the pull request with that evidence. If it passes on main, it's yours to
+  three times if it looks like a flake, and on origin/main (a scratch worktree is fine). Run it
+  there even when main's copy of the failing code reads the same as yours: a failure can come from
+  anything else that differs, so reading the code is not the check. If it fails on main too, say so
+  in the pull request with that run's output as the evidence. If it passes on main, it's yours to
   fix.
 - **Don't** install packages, lift the sandbox or loop on the full suite to chase a fully green
   local run. CI is the full run: wait for it and fix what it finds.
