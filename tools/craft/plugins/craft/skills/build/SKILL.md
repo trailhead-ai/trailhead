@@ -1,6 +1,6 @@
 ---
 name: build
-description: Build one self-contained task in this session, from its goal and done-when to a pull request with CI green. Use for /craft:build, "build task/<name>", "build this", or when handed a task record or a described change to implement. Not for work whose what and why is still open (use /craft:brainstorm), and not for Sensitive work the operator has asked to run through /craft:execute.
+description: Build one self-contained task in this session, from its goal and done-when to a pull request with CI green. Use for /craft:build, "build task/<name>", "build this", or when handed a task record or a described change to implement, at any tier, Sensitive included. Not for work whose what and why is still open (use /craft:brainstorm).
 ---
 
 # Build
@@ -27,9 +27,6 @@ running short, stop at a boundary between children: say which are done and that 
 up with `/craft:build` on the same parent. Finish as one change: one review of the whole diff
 against the parent's Done when, then one pull request.
 
-If the parent was planned for an execute run and its tier is Sensitive, ask the operator whether to
-finish it here or with `/craft:execute`, before building anything.
-
 **You write the code.** The task is sized to fit one session. Handing the build to a subagent
 doesn't make it cheaper: the builder runs on the same model, has to re-read what you've already
 learned, and leaves you judging a summary instead of code you wrote. Use subagents only for work
@@ -48,7 +45,7 @@ what a mistake would cost. Take the stage from the feature's spec.
 - **Normal:** one contract test per behaviour, through its public entry point. Add a boundary or
   failure-path test only where a mistake there is costly and nothing else catches it.
 - **Sensitive:** the contract tests, plus the boundaries and failure paths that decide the costly
-  outcome, each proved by breaking the code and seeing it fail.
+  outcome, each proved by breaking the code and seeing it fail (see Sensitive work).
 - **Stage limits the scope:** Prove tests the happy path, Use the paths and errors real users hit,
   Harden the edge cases.
 
@@ -92,18 +89,42 @@ text and the diff. Ask it to check:
   forever), timeouts, background work that can be dropped, the error a user sees.
 - leftover scaffolding, duplication, and anything built beyond the task.
 
-On a Sensitive task, also run craft:security-auditor over the diff.
+On a Sensitive task, also run the security audit (see Sensitive work).
 
 Fix what's real. A fix gets a test only when it changes behaviour the tier says to guard; then show
 that test fails without the fix. One re-review at most. Say in the pull request what you chose not
 to fix, and why.
 
+## Sensitive work: the audit and the proof
+
+A Sensitive change can leak, lose data or cost money, and nothing after the pull request checks that
+its audit and its proof happened. So its pull request carries both as evidence a reader can check,
+and it doesn't open without them.
+
+- **Security audit.** Give craft:security-auditor the task text and the whole diff once the code is
+  final, alongside the code review. Settle every finding: fix it, or answer it with the reason it
+  stays. A fix that changes the code gets its test and its proof like any other change, and the new
+  diff gets one more audit. The pull request's **Security audit** section lists each finding
+  (severity, location, one line) and what became of it: fixed, and how, or not fixed, and why.
+- **Break-the-code proof.** For each test that guards the costly outcome, break the code the way a
+  real bug would let that outcome through, and see the test fail. Try each condition the guard
+  checks and each side of its boundary, not only the line the test was written against. Run the
+  breaks through `${CLAUDE_PLUGIN_ROOT}/scripts/mutation_check.py`: it runs the tests unbroken
+  first, applies each edit, puts the file back and checks it, and prints one transcript entry per
+  break. A break that stays green means the outcome is unguarded: strengthen the test, or the code,
+  and break it again. The pull request's **Break-the-code proof** section carries the transcript,
+  including any break that stayed green and what closed it.
+
+Before `gh pr create` on a Sensitive task, check the body has both sections, filled from runs made
+in this session. If either is missing, do that work first.
+
 ## Open the pull request
 
 Commit, push and open the pull request by the repo's conventions. The body says what a user sees,
 how it works at design level, the manual-check numbers, the test status (with any failure shown to
-fail on main), and what's left before Done when, such as a staging walkthrough. Wait for CI; fix
-what fails; don't merge. Add the pull request's link to the task record through lore
+fail on main), and what's left before Done when, such as a staging walkthrough. On a Sensitive task
+it also carries the two sections above. Wait for CI; fix what fails; don't merge. Add the pull
+request's link to the task record through lore
 (`lore record update <task> --related-url <url>`).
 
 ## When to ask the operator
