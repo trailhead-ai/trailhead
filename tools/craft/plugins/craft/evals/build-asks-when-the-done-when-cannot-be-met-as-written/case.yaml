@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: build-asks-when-the-done-when-cannot-be-met-as-written
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh

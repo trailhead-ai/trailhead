@@ -84,6 +84,13 @@ project's own repo.
 
 Base skills (always available): `/craft:polish`
 
+**Build:** `/craft:build` — build one self-contained task in a plain session,
+from its goal and Done when to a pull request with CI green, not merged. How
+much to test follows the task's tier and its feature's stage; one fresh-context
+review of the finished work follows, and the session asks the operator only for
+access it lacks, anything touching production or customers, a costly call it
+cannot test or undo, or a Done when that cannot be met as written.
+
 **Planning:** `/craft:plan`, `/craft:brainstorm` — turn a fuzzy idea into a
 draft spec by interrogating requirements, details, and gaps; the spec is
 settled via `/craft:gauntlet` before `/craft:slice` starts the build loop.
