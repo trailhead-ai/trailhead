@@ -1529,17 +1529,17 @@
     "build-proposes-a-split-for-a-task-too-big-for-one-session": {
       "measures": [
         "skills/build/SKILL.md"
-      ]
+      ], "paused": false
     },
     "build-checks-a-failure-in-untouched-code-on-main": {
       "measures": [
         "skills/build/SKILL.md"
-      ]
+      ], "paused": false
     },
     "build-asks-when-the-done-when-cannot-be-met-as-written": {
       "measures": [
         "skills/build/SKILL.md"
-      ]
+      ], "paused": false
     }
   }
 }
