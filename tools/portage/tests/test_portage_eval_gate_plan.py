@@ -2766,6 +2766,41 @@ class TestPausedKey:
             json.dumps({"schema_version": 1, "runner": RUNNER, "cases": {}, "paused": value}))
 
 
+class TestUnpausedKey:
+    def _load(self, **extra):
+        from portage.eval_gate.mapping import load_mapping
+
+        return load_mapping(json.dumps({"schema_version": 1, "runner": RUNNER, "cases": M, **extra}),
+                            "p/evals/eval-gate.json")
+
+    @pytest.mark.parametrize("extra, expected", [
+        ({"paused": True, "unpaused": ["beta"]}, {"alpha": True, "beta": False}),
+        ({"paused": True, "unpaused": []}, {"alpha": True, "beta": True}),
+        ({"paused": True}, {"alpha": True, "beta": True}),
+        ({}, {"alpha": False, "beta": False}),
+    ])
+    def test_a_paused_corpus_pauses_every_case_it_does_not_list_as_unpaused(self, extra, expected):
+        mapping = self._load(**extra)
+        assert {name: mapping.case_paused(name) for name in M} == expected
+
+    @pytest.mark.parametrize("unpaused, fault", [
+        ("beta", "unpaused must be a list of case names"),
+        ([1], "unpaused must be a list of case names"),
+        (["gamma"], "unpaused names 'gamma', which is not a declared case"),
+        (["beta", "beta"], "unpaused names 'beta' twice"),
+    ])
+    def test_an_unpaused_list_that_is_not_declared_case_names_is_a_fault(self, unpaused, fault):
+        assert fault in _fault(json.dumps(
+            {"schema_version": 1, "runner": RUNNER, "cases": M, "paused": True, "unpaused": unpaused}))
+
+    @pytest.mark.parametrize("paused", [False, None])
+    def test_an_unpaused_list_on_a_corpus_that_is_not_paused_is_a_fault(self, paused):
+        doc = {"schema_version": 1, "runner": RUNNER, "cases": M, "unpaused": ["beta"]}
+        if paused is not None:
+            doc["paused"] = paused
+        assert "unpaused needs \"paused\": true" in _fault(json.dumps(doc))
+
+
 class TestPausedCorpusInPlan:
     def _two_corpora(self, repo, p_paused=True, q_paused=False):
         _corpus(repo, "p", M)
@@ -2809,6 +2844,19 @@ class TestPausedCorpusInPlan:
         _commit(repo)
         _, plan, _ = _plan(repo, capsys, "--base", "base")
         assert [c["paused"] for c in plan["cases"]] == [False]
+
+    def test_a_case_listed_as_unpaused_runs_while_the_rest_of_its_paused_corpus_does_not(self, repo, capsys):
+        _corpus(repo, "p", M)
+        _write(repo, "p/evals/eval-gate.json", json.dumps(
+            {"schema_version": 1, "runner": RUNNER, "cases": M, "paused": True, "unpaused": ["beta"]}))
+        _commit(repo)
+        _branch(repo)
+        _write(repo, "p/skills/a.md", "changed\n")
+        _write(repo, "p/skills/b.md", "changed\n")
+        _commit(repo)
+        _, plan, _ = _plan(repo, capsys, "--base", "base")
+        assert {c["case"]: c["paused"] for c in plan["cases"]} == {"alpha": True, "beta": False}
+        assert plan["total_max_cost_usd"] == RUNNER["max_cost_usd"]
 
     def test_the_pause_is_read_at_head_so_pausing_on_the_branch_pauses_the_case(self, repo, capsys):
         _corpus(repo, "p", M)

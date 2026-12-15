@@ -52,7 +52,7 @@ merged. A corpus new on the branch uses its own and is flagged ``new_runner_gran
 cases as not-run ``corpus-new-on-branch`` without starting a runner (the grants are unreviewed), and they add nothing
 to ``total_max_cost_usd``. A selected case whose ``case.yaml`` is gone at head stays in the plan with ``case_removed``
 true; ``run`` records it as not-run ``case-removed-on-branch`` without starting a runner, and it adds nothing to
-``total_max_cost_usd``. A selected case whose corpus HEAD's mapping marks ``"paused": true`` stays in the plan with
+``total_max_cost_usd``. A selected case that HEAD's mapping pauses (``"paused": true`` and not listed in ``unpaused``) stays in the plan with
 ``paused`` true (the pause is read at HEAD, so a branch that lifts it runs the case); ``run`` records it as not-run
 ``corpus-paused`` without starting a runner, and it adds nothing to ``total_max_cost_usd``.
 Every corpus path must pass ``mapping.valid_corpus_path``, else the plan is
@@ -511,7 +511,7 @@ def _candidates(repo: Path, merge_base: str, tree: dict[str, str], merge_only_ei
                     "split_procedure": any(d.split for d in declared),
                     "merge_only": marked,
                     "new_runner_grants": base_map is None,
-                    "paused": head_map is not None and head_map.paused,
+                    "paused": head_map is not None and head_map.case_paused(name),
                     "case_removed": tree.get((plugin / "evals" / name / "case.yaml").as_posix())
                                     not in _BLOB_MODES,
                 }

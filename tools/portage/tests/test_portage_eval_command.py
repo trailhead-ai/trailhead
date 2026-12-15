@@ -901,6 +901,19 @@ class TestPausedCorpus:
         assert "mapping invalid" in err and "paused" in err
         assert "request:" not in out
 
+    def test_a_case_listed_as_unpaused_starts_in_a_paused_plugin(self, ws):
+        self._pause(ws, {**MAPPING, "paused": True, "unpaused": ["c2"]})
+        request_id = ws.started("c2")
+        assert ws.wait(request_id)[0] == 0
+
+    def test_a_request_naming_a_paused_case_beside_an_unpaused_one_starts_nothing(self, ws):
+        self._pause(ws, {**MAPPING, "paused": True, "unpaused": ["c2"]})
+        rc, out, err = ws.start("c2", "c1")
+        assert rc == 2
+        assert "paused by the operator" in err and "'c1'" in err and "'c2'" not in err
+        assert "request:" not in out
+        assert ws.count("case-started-c1") == 0 and ws.count("case-started-c2") == 0
+
     def test_pausing_is_per_plugin_so_a_sibling_plugin_still_starts(self, ws):
         sibling = ws.repo / "plugins" / "s"
         (sibling / "skills").mkdir(parents=True)
