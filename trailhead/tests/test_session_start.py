@@ -214,7 +214,11 @@ def off_temp(tmp_path):
     if temp not in tmp_path.resolve().parents and Path("/tmp").resolve() not in tmp_path.resolve().parents:
         yield tmp_path
         return
-    base = Path(tempfile.mkdtemp(prefix="trailhead-offtemp-", dir=REPO))
+    # The directory that holds the system temp dir is outside it and, on macOS, user-writable, so git can write a
+    # .git there; a checkout's own .git is write-protected under the Claude Code sandbox. Where the temp dir sits
+    # directly under the filesystem root (Linux's /tmp), the checkout is the scratch parent.
+    scratch_parent = temp.parent if temp.parent != Path(temp.anchor) else REPO
+    base = Path(tempfile.mkdtemp(prefix="trailhead-offtemp-", dir=scratch_parent))
     try:
         yield base
     finally:
