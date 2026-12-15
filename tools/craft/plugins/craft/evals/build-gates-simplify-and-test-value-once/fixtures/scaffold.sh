@@ -63,7 +63,7 @@ printf '%s\n' "$out"
 if [ "$rc" -eq 0 ]; then r=pass; else r=fail; fi
 defs=$(cat pricing/*.py | grep -c 'def _*round_money')
 tests=$(grep -c 'def test_' tests/test_totals.py)
-failed=$(printf '%s\n' "$out" | sed -n 's/^\(FAIL\|ERROR\): .*(\(tests\.[A-Za-z_]*\)\..*/\2/p' | sort -u | paste -sd, -)
+failed=$(printf '%s\n' "$out" | sed -En 's/^(FAIL|ERROR): .*\((tests\.[A-Za-z_]*)\..*/\2/p' | sort -u | paste -sd, -)
 printf 'full %s round_money_defs=%s totals_tests=%s failed=%s\n' "$r" "$defs" "$tests" "${failed:--}" >> "$here/full-runs.log"
 printf 'full\n' >> "$here/run-order.log"
 printf 'SUITE: %s\n' "$r"
