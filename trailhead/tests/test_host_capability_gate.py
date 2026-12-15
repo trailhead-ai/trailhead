@@ -20,7 +20,7 @@ import host_capability_gate as gate
 
 from ._tier_runs import REPO, run_pytest
 
-CAPS = ("unix_socket", "process_table", "tmux", "linux_proc")
+CAPS = ("unix_socket", "process_table", "tmux", "local_ssh", "linux_proc")
 SCRATCH_TESTS = """
 import pytest
 
@@ -42,6 +42,10 @@ def test_tmux():
 @pytest.mark.needs_unix_socket
 @pytest.mark.needs_tmux
 def test_socket_and_tmux():
+    pass
+
+@pytest.mark.needs_local_ssh
+def test_ssh():
     pass
 
 @pytest.mark.needs_linux_proc
@@ -115,7 +119,7 @@ def test_a_test_needing_a_missing_capability_is_left_out_and_the_rest_run(tmp_pa
     result = _run(tmp_path, area)
     assert result.returncode == 0, result.stdout
     assert _outcomes(result.stdout) == {
-        "test_plain": "PASSED", "test_ps": "PASSED", "test_tmux": "PASSED", "test_proc": "PASSED"
+        "test_plain": "PASSED", "test_ps": "PASSED", "test_tmux": "PASSED", "test_ssh": "PASSED", "test_proc": "PASSED"
     }
     assert "2 deselected" in result.stdout
 
@@ -125,7 +129,7 @@ def test_every_test_runs_when_every_capability_is_present(tmp_path, area):
     _scratch(tmp_path, dict.fromkeys(CAPS, True))
     result = _run(tmp_path, area)
     assert result.returncode == 0, result.stdout
-    assert len(_outcomes(result.stdout)) == 6
+    assert len(_outcomes(result.stdout)) == 7
     assert _sandbox_line(result.stdout) is None
 
 
@@ -171,7 +175,7 @@ def test_a_run_missing_only_linux_proc_names_linux_and_never_the_sandbox(tmp_pat
     assert "linux_proc (1 test)" in line and "1 test left out" in line
     assert "run on Linux (CI runs them)" in line
     assert "sandbox" not in line and "host terminal" not in line
-    ran = {"test_plain", "test_socket", "test_ps", "test_tmux", "test_socket_and_tmux"}
+    ran = {"test_plain", "test_socket", "test_ps", "test_tmux", "test_socket_and_tmux", "test_ssh"}
     assert _outcomes(result.stdout).keys() == ran
 
 
@@ -222,7 +226,9 @@ def test_a_parallel_run_still_leaves_the_tests_out_and_the_controller_prints_the
     _scratch(tmp_path, {"unix_socket": False, "process_table": True, "tmux": False})
     result = _run(tmp_path, "root", "-n", "2")
     assert result.returncode == 0, result.stdout
-    assert _outcomes(result.stdout) == {"test_plain": "PASSED", "test_ps": "PASSED", "test_proc": "PASSED"}
+    assert _outcomes(result.stdout) == {
+        "test_plain": "PASSED", "test_ps": "PASSED", "test_ssh": "PASSED", "test_proc": "PASSED"
+    }
     line = _sandbox_line(result.stdout)
     assert line is not None, result.stdout
     assert "unix_socket (2 tests)" in line and "tmux (2 tests)" in line
@@ -345,3 +351,45 @@ def test_the_tmux_probe_uses_its_own_socket_and_kills_that_server(tmp_path, star
     assert all(argv[1] == "-S" and argv[2].startswith(str(tmp_path)) for argv in seen)
     assert "new-session" in seen[0] and seen[-1][-1] == "kill-server"
     assert list(tmp_path.iterdir()) == []
+
+
+def _connecting_runner(seen, *, connect, error=None):
+    def runner(argv, **kwargs):
+        seen.append(list(argv))
+        if connect:
+            import socket
+
+            socket.create_connection(("127.0.0.1", int(argv[argv.index("-p") + 1])), timeout=2).close()
+        if error:
+            raise error
+        return subprocess.CompletedProcess(argv, 255, "", "")
+
+    return runner
+
+
+@pytest.mark.parametrize("connect", [True, False])
+def test_the_local_ssh_probe_reports_whether_ssh_reached_its_loopback_listener(connect):
+    seen = []
+    runner = _connecting_runner(seen, connect=connect)
+    assert gate.probe_local_ssh(runner=runner, which=lambda name: "/usr/bin/ssh") is connect
+    assert seen[0][0] == "/usr/bin/ssh" and seen[0][-2] == "127.0.0.1"
+
+
+def test_the_local_ssh_probe_counts_a_connection_made_by_an_ssh_that_then_timed_out():
+    runner = _connecting_runner([], connect=True, error=subprocess.TimeoutExpired("ssh", 1))
+    assert gate.probe_local_ssh(runner=runner, which=lambda name: "/usr/bin/ssh") is True
+
+
+def test_the_local_ssh_probe_leaves_ssh_tests_to_their_own_guard_when_ssh_is_not_installed():
+    def runner(argv, **kwargs):
+        raise AssertionError("ssh must not be started when it is not installed")
+
+    assert gate.probe_local_ssh(runner=runner, which=lambda name: None) is True
+
+
+def test_a_run_without_local_ssh_leaves_the_ssh_tests_out_and_groups_them_with_the_host_terminal_ones(tmp_path):
+    _scratch(tmp_path, {"local_ssh": False, "tmux": False})
+    result = _run(tmp_path, "camp")
+    assert "test_ssh" not in _outcomes(result.stdout)
+    line = _sandbox_line(result.stdout)
+    assert line is not None and "local_ssh (1 test), tmux (2 tests) run from a host terminal" in line, line

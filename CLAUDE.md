@@ -123,11 +123,11 @@ slow.
 
 **Tests that need a host capability.** A test whose subject needs an operation the host
 may deny carries `@pytest.mark.needs_unix_socket` (binds a Unix-domain socket), `needs_process_table`
-(reads processes it did not start), `needs_tmux` (starts a real tmux server) — all three denied by the
+(reads processes it did not start), `needs_tmux` (starts a real tmux server), `needs_local_ssh` (drives the real `ssh` client to a loopback listener) — all four denied by the
 Claude Code sandbox — or `needs_linux_proc` (reads Linux's `/proc` by design; macOS lacks it, sandboxed or not).
 `host_capability_gate.py` probes each capability once per run by attempting it, and a run on a host
 that lacks one deselects (never skips) those tests and says so in the closing line
-`left out on this host: <capability> (<n> tests) run <where> ...`: the first three `run from a host terminal
+`left out on this host: <capability> (<n> tests) run <where> ...`: the first four `run from a host terminal
 (outside the sandbox)`, `linux_proc` `run on Linux (CI runs them)`. A green run with that line does not cover
 those tests, so run them from a host terminal, or on Linux, before calling work done. Mark a test only when its
 subject needs the capability; when only a helper reads `/proc`, port the helper. CI is never sandboxed and

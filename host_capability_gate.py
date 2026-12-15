@@ -6,6 +6,7 @@ carries the marker of the capability it needs:
 - `needs_unix_socket`: the test binds or listens on a Unix-domain socket.
 - `needs_process_table`: the test, or the code it runs, reads processes it did not start.
 - `needs_tmux`: the test starts a real tmux server.
+- `needs_local_ssh`: the test drives the real `ssh` client to a listener on this machine's loopback address.
 - `needs_linux_proc`: the subject, or a fixture the test cannot do without, reads Linux's `/proc` by
   design. Hosts without it (macOS, sandboxed or not) leave these tests out; Linux, which CI is, runs them.
 
@@ -45,6 +46,7 @@ WHERE_THEY_RUN = {
     "unix_socket": _SANDBOX_DENIED,
     "process_table": _SANDBOX_DENIED,
     "tmux": _SANDBOX_DENIED,
+    "local_ssh": _SANDBOX_DENIED,
     "linux_proc": "run on Linux (CI runs them)",
 }
 _MARKER_PREFIX = "needs_"
@@ -103,6 +105,50 @@ def probe_tmux(
             runner([tmux, "-S", sock, "kill-server"], capture_output=True, text=True, timeout=_PROBE_TIMEOUT)
 
 
+def probe_local_ssh(
+    *,
+    runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    which: Callable[[str], str | None] = shutil.which,
+    listener_factory: Callable[..., socket.socket] = socket.socket,
+) -> bool:
+    """True when `ssh` reaches a TCP listener on 127.0.0.1.
+
+    A listener on an ephemeral port is opened and `ssh` is pointed at it; the answer is whether the
+    listener was connected to, whatever ssh then made of it (the listener never speaks, so ssh gives up
+    on the banner). The Claude Code sandbox routes ssh through a proxy that never reaches it. Only
+    read-only defaults are used: no identity is offered (nothing is ever authenticated), no agent, a
+    throwaway known-hosts file, and the operator's ssh config and keys are not written. With no `ssh`
+    installed the answer is True: the tests that need it are left to their own guard.
+    """
+    ssh = which("ssh")
+    if ssh is None:
+        return True
+    listener = listener_factory(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.setblocking(False)
+        port = listener.getsockname()[1]
+        try:
+            runner(
+                [
+                    ssh, "-o", "BatchMode=yes", "-o", "ConnectTimeout=2", "-o", "IdentityAgent=none",
+                    "-o", "IdentitiesOnly=yes", "-o", "UserKnownHostsFile=/dev/null",
+                    "-o", "StrictHostKeyChecking=no", "-p", str(port), "127.0.0.1", "true",
+                ],
+                capture_output=True, text=True, timeout=_PROBE_TIMEOUT,
+            )
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+        try:
+            listener.accept()[0].close()
+        except BlockingIOError:
+            return False
+        return True
+    finally:
+        listener.close()
+
+
 def probe_linux_proc(*, proc_root: Path = Path("/proc")) -> bool:
     """True when `<proc_root>/self/stat` can be read, as it can on Linux."""
     try:
@@ -116,6 +162,7 @@ PROBES: dict[str, Callable[[], bool]] = {
     "unix_socket": probe_unix_socket,
     "process_table": probe_process_table,
     "tmux": probe_tmux,
+    "local_ssh": probe_local_ssh,
     "linux_proc": probe_linux_proc,
 }
 _RESULTS: dict[str, bool] = {}
