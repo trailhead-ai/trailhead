@@ -214,6 +214,7 @@ class TestCampRemoveSuccess:
         assert not run.exists()
         assert not remove_env["ws_dir"].exists()
 
+    @pytest.mark.needs_process_table
     def test_remove_removes_manifest(self, remove_env):
         """camp remove <slug> removes the central manifest."""
         manifest = _manifest_path(remove_env)
@@ -295,6 +296,7 @@ class TestCampRemoveAliasParity:
             f"stdout: {r.stdout}\nstderr: {r.stderr}"
         )
 
+    @pytest.mark.needs_process_table
     def test_rm_alias_removes_manifest(self, remove_env):
         """`camp rm` (alias) removes the manifest, same as `camp remove`."""
         manifest = _manifest_path(remove_env)
@@ -319,6 +321,7 @@ class TestCampRemoveDirtyBlock:
         )
         (worktree_a / "dirty.txt").write_text("uncommitted change\n")
 
+    @pytest.mark.needs_process_table
     def test_dirty_worktree_blocked_without_force(self, remove_env):
         """camp remove without --force blocks on a dirty worktree (non-zero exit)."""
         self._make_dirty(remove_env)
@@ -328,6 +331,7 @@ class TestCampRemoveDirtyBlock:
             f"stdout: {r.stdout}\nstderr: {r.stderr}"
         )
 
+    @pytest.mark.needs_process_table
     def test_a_refused_dirty_removal_has_killed_nothing(self, remove_env, reaper):
         """The dirty-tree refusal comes before the tmux stop and the process
         kill: a rejected removal has torn nothing down."""
@@ -1290,6 +1294,7 @@ class TestCampRemoveSessionGuard:
         assert r.returncode == 0, r.stderr
         assert not _manifest_path(remove_env).exists()
 
+    @pytest.mark.needs_process_table
     def test_a_running_conversation_in_tmux_rooted_in_the_workspace_is_refused(
         self, remove_env, reaper
     ):
@@ -1304,6 +1309,7 @@ class TestCampRemoveSessionGuard:
         assert "--force" in r.stderr, r.stderr
         assert r.stdout == "", "a refused removal must print no return path"
 
+    @pytest.mark.needs_process_table
     def test_a_refused_removal_tears_down_nothing_and_kills_nothing(self, remove_env, reaper):
         claude_pid = _conversation(remove_env, reaper)
         leaked = _spawn(
@@ -1318,6 +1324,7 @@ class TestCampRemoveSessionGuard:
         assert _alive(claude_pid)
         assert leaked.poll() is None, "a refused removal must not kill the leaked process"
 
+    @pytest.mark.needs_process_table
     def test_a_refused_dry_run_promises_nothing(self, remove_env, reaper):
         """A dry run that would be refused must say so, not promise a removal
         that would actually be blocked."""
@@ -1328,6 +1335,7 @@ class TestCampRemoveSessionGuard:
         assert f"pid {claude_pid}" in r.stderr, r.stderr
         assert _manifest_path(remove_env).is_file()
 
+    @pytest.mark.needs_process_table
     def test_a_conversation_rooted_in_another_workspace_does_not_block(
         self, remove_env, reaper
     ):
@@ -1340,6 +1348,7 @@ class TestCampRemoveSessionGuard:
         assert r.returncode == 0, r.stderr
         assert _alive(claude_pid), "a conversation outside the workspace must be left alone"
 
+    @pytest.mark.needs_process_table
     def test_a_claude_process_outside_tmux_blocks_and_survives(self, remove_env, reaper):
         claude_pid = _conversation(remove_env, reaper, in_tmux=False)
 
@@ -1350,6 +1359,7 @@ class TestCampRemoveSessionGuard:
         assert _alive(claude_pid), "a refused removal kills nothing"
         assert remove_env["ws_dir"].is_dir()
 
+    @pytest.mark.needs_process_table
     def test_a_claude_that_is_the_caller_does_not_block_its_own_removal(self, remove_env):
         """camp rm run by a Claude session on its own workspace: that session
         is the caller (or the caller's ancestor), ending the work deliberately."""
@@ -1369,6 +1379,7 @@ class TestCampRemoveSessionGuard:
         assert r.returncode == 0, r.stderr
         assert not remove_env["ws_dir"].exists()
 
+    @pytest.mark.needs_process_table
     def test_force_kills_a_claude_process_outside_tmux(self, remove_env, reaper):
         claude_pid = _conversation(remove_env, reaper, in_tmux=False)
 
@@ -1378,6 +1389,7 @@ class TestCampRemoveSessionGuard:
         assert not remove_env["ws_dir"].exists()
         assert _is_gone(claude_pid)
 
+    @pytest.mark.needs_process_table
     def test_force_kills_a_running_conversation_and_removes_the_workspace(
         self, remove_env, reaper
     ):
@@ -1391,6 +1403,7 @@ class TestCampRemoveSessionGuard:
         assert not remove_env["ws_dir"].exists()
         assert _is_gone(claude_pid), "--force kills the running conversation"
 
+    @pytest.mark.needs_process_table
     def test_the_guard_writes_nothing(self, remove_env, reaper):
         """`camp rm` is not among the flows the statelessness guard enumerates,
         and this guard must not make it need to be."""
@@ -1514,6 +1527,7 @@ class TestCampRemoveReapsWhatIsStillRootedInTheWorkspace:
             cwd=cwd or remove_env["ws_dir"],
         )
 
+    @pytest.mark.needs_process_table
     def test_a_leaked_process_with_its_cwd_in_the_workspace_is_gone_after_removal(
         self, remove_env, reaper
     ):
@@ -1558,6 +1572,7 @@ class TestCampRemoveReapsWhatIsStillRootedInTheWorkspace:
         assert r.returncode == 0, r.stderr
         assert leaked.wait(timeout=10) == -signal.SIGKILL
 
+    @pytest.mark.needs_process_table
     def test_a_process_of_another_workspace_is_left_alone(self, remove_env, reaper):
         bystander = self._leaker(remove_env, reaper, cwd=remove_env["tmp_path"])
 
@@ -1566,6 +1581,7 @@ class TestCampRemoveReapsWhatIsStillRootedInTheWorkspace:
         assert r.returncode == 0, r.stderr
         assert bystander.poll() is None
 
+    @pytest.mark.needs_process_table
     def test_the_callers_own_shell_inside_the_workspace_survives(self, remove_env, reaper):
         marker = remove_env["tmp_path"] / "shell-finished"
         script = (
@@ -1587,6 +1603,7 @@ class TestCampRemoveReapsWhatIsStillRootedInTheWorkspace:
         assert shell.returncode == 0, "the invoking shell must not have been signalled"
         assert not remove_env["ws_dir"].exists()
 
+    @pytest.mark.needs_process_table
     def test_a_dry_run_kills_nothing_and_names_what_it_would_kill(self, remove_env, reaper):
         leaked = self._leaker(remove_env, reaper)
 

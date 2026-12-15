@@ -44,6 +44,7 @@ def _pane_pid(sock: str, session: str) -> int:
 
 
 @pytest.mark.needs_tmux
+@pytest.mark.needs_process_table
 @pytest.mark.skipif(_REAL_TMUX is None, reason="no tmux binary on PATH (captured at import time)")
 def test_camp_rm_stops_the_real_session_and_removes_the_workspace(
     real_tmux_socket: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -65,6 +66,8 @@ def test_camp_rm_stops_the_real_session_and_removes_the_workspace(
     assert not _manifest_path(remove_env).exists()
 
 
+@pytest.mark.needs_tmux
+@pytest.mark.needs_process_table
 @pytest.mark.skipif(_REAL_TMUX is None, reason="no tmux binary on PATH (captured at import time)")
 def test_a_claude_running_in_the_real_session_blocks_camp_rm_and_force_kills_it(
     real_tmux_socket: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
