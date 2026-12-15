@@ -25,8 +25,10 @@ and `portage merge` applies its backstop (see "Before merge") only when the grou
 A plugin's `evals/eval-gate.json` with `"paused": true` at the top level pauses every eval of that corpus. The
 gate keeps its touched cases in the plan, read from the mapping at `HEAD`, and `run` records each as not-run
 `corpus-paused` without starting a runner or counting any cost. The verdict and PR section say the corpus is
-paused, and the not-run never stops a push or a merge, whatever the case's tier or kind. A mapping whose `paused`
-is not a JSON boolean is invalid.
+paused, and the not-run never stops a push or a merge, whatever the case's tier or kind. A case entry may carry its
+own `paused`, which wins for that case alone: `false` runs it in a paused corpus, `true` pauses it in a running one
+(recorded as the same `corpus-paused` not-run). A mapping whose `paused`, at either level, is not a JSON boolean is
+invalid.
 
 ## Trust model
 

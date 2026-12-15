@@ -37,7 +37,7 @@ mode 0700) and returns ``(state, plan)``. The plan is consumed by the later
                 "merge_only": bool,
                 "new_runner_grants": bool,
                 "case_removed": bool,   # true: selected, but its case.yaml is gone at head
-                "paused": bool}, ...]}  # true: HEAD's mapping of the corpus says "paused": true
+                "paused": bool}, ...]}  # true: HEAD's mapping pauses the case (Mapping.case_paused)
 
 The push tier leaves out the cases mapped ``merge_only``; the merge tier selects every touched case.
 ``select_touched`` returns every touched case, ``merge_only`` included; ``plan`` filters by tier. Both mappings and
@@ -52,7 +52,7 @@ merged. A corpus new on the branch uses its own and is flagged ``new_runner_gran
 cases as not-run ``corpus-new-on-branch`` without starting a runner (the grants are unreviewed), and they add nothing
 to ``total_max_cost_usd``. A selected case whose ``case.yaml`` is gone at head stays in the plan with ``case_removed``
 true; ``run`` records it as not-run ``case-removed-on-branch`` without starting a runner, and it adds nothing to
-``total_max_cost_usd``. A selected case whose corpus HEAD's mapping marks ``"paused": true`` stays in the plan with
+``total_max_cost_usd``. A selected case that HEAD's mapping pauses (the case's own ``paused``, else its corpus's) stays in the plan with
 ``paused`` true (the pause is read at HEAD, so a branch that lifts it runs the case); ``run`` records it as not-run
 ``corpus-paused`` without starting a runner, and it adds nothing to ``total_max_cost_usd``.
 Every corpus path must pass ``mapping.valid_corpus_path``, else the plan is
@@ -511,7 +511,7 @@ def _candidates(repo: Path, merge_base: str, tree: dict[str, str], merge_only_ei
                     "split_procedure": any(d.split for d in declared),
                     "merge_only": marked,
                     "new_runner_grants": base_map is None,
-                    "paused": head_map is not None and head_map.paused,
+                    "paused": head_map is not None and head_map.case_paused(name),
                     "case_removed": tree.get((plugin / "evals" / name / "case.yaml").as_posix())
                                     not in _BLOB_MODES,
                 }

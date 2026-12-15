@@ -2766,6 +2766,23 @@ class TestPausedKey:
             json.dumps({"schema_version": 1, "runner": RUNNER, "cases": {}, "paused": value}))
 
 
+class TestPausedCaseKey:
+    @pytest.mark.parametrize("corpus, case, expected", [
+        (True, False, False), (True, None, True), (False, True, True), (None, True, True), (None, None, False)])
+    def test_a_case_own_pause_wins_over_its_corpus_and_absent_inherits_it(self, corpus, case, expected):
+        from portage.eval_gate.mapping import load_mapping
+
+        alpha = {"measures": ["skills/a.md"]} | ({} if case is None else {"paused": case})
+        mapping = load_mapping(_paused_mapping(corpus, {**M, "alpha": alpha}), "p/evals/eval-gate.json")
+        assert mapping.case_paused("alpha") is expected
+        assert mapping.case_paused("beta") is (corpus is True)
+
+    @pytest.mark.parametrize("value", ["false", 0, None, []])
+    def test_a_non_boolean_case_pause_is_a_mapping_fault_naming_the_case(self, value):
+        fault = _fault(_paused_mapping(True, {"alpha": {"measures": ["skills/a.md"], "paused": value}}))
+        assert "alpha" in fault and "paused must be a boolean" in fault
+
+
 class TestPausedCorpusInPlan:
     def _two_corpora(self, repo, p_paused=True, q_paused=False):
         _corpus(repo, "p", M)
@@ -2809,6 +2826,18 @@ class TestPausedCorpusInPlan:
         _commit(repo)
         _, plan, _ = _plan(repo, capsys, "--base", "base")
         assert [c["paused"] for c in plan["cases"]] == [False]
+
+    def test_a_case_that_lifts_its_corpus_pause_is_planned_unpaused_beside_a_paused_neighbour(self, repo, capsys):
+        cases = {"alpha": {"measures": ["skills/a.md"], "paused": False}, "beta": {"measures": ["skills/a.md"]}}
+        _corpus(repo, "p", cases)
+        _write(repo, "p/evals/eval-gate.json", _paused_mapping(True, cases))
+        _commit(repo)
+        _branch(repo)
+        _write(repo, "p/skills/a.md", "changed\n")
+        _commit(repo)
+        _, plan, _ = _plan(repo, capsys, "--base", "base")
+        assert {c["case"]: c["paused"] for c in plan["cases"]} == {"alpha": False, "beta": True}
+        assert plan["total_max_cost_usd"] == RUNNER["max_cost_usd"]
 
     def test_the_pause_is_read_at_head_so_pausing_on_the_branch_pauses_the_case(self, repo, capsys):
         _corpus(repo, "p", M)
