@@ -34,6 +34,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 from collections.abc import Callable, Mapping, MutableMapping
 from pathlib import Path
 
@@ -127,8 +128,20 @@ def probe_local_ssh(
     try:
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
-        listener.setblocking(False)
+        listener.settimeout(_PROBE_TIMEOUT)
         port = listener.getsockname()[1]
+        accepted = threading.Event()
+
+        def accept() -> None:
+            try:
+                listener.accept()[0].close()
+            except OSError:
+                return
+            accepted.set()
+
+        # accepting while ssh runs sees a connection that closes again before it is looked for afterwards
+        acceptor = threading.Thread(target=accept, daemon=True)
+        acceptor.start()
         try:
             runner(
                 [
@@ -140,11 +153,8 @@ def probe_local_ssh(
             )
         except (subprocess.TimeoutExpired, OSError):
             pass
-        try:
-            listener.accept()[0].close()
-        except BlockingIOError:
-            return False
-        return True
+        acceptor.join(timeout=0.5)
+        return accepted.is_set()
     finally:
         listener.close()
 
