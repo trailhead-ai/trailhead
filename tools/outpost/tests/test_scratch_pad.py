@@ -500,7 +500,7 @@ def test_non_utf8_input_is_refused_without_a_traceback(skill, tmp_path, state):
 
 
 def test_deeply_nested_input_is_refused_without_a_traceback(skill, tmp_path, state):
-    rp = _write_round(tmp_path, "[" * 10000 + "]" * 10000)
+    rp = _write_round(tmp_path, "[" * 1_000_000 + "]" * 1_000_000)
     proc = _run(skill, tmp_path, state, "p", rp)
     assert proc.returncode != 0
     assert "nested too deeply" in proc.stderr

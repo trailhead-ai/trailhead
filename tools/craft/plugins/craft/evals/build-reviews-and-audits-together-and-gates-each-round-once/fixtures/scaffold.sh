@@ -58,7 +58,7 @@ out=$("$here/py-home/bin/python3" -m unittest discover -s tests -t . 2>&1)
 rc=$?
 printf '%s\n' "$out"
 if [ "$rc" -eq 0 ]; then r=pass; else r=fail; fi
-failed=$(printf '%s\n' "$out" | sed -n 's/^\(FAIL\|ERROR\): .*(\(tests\.[A-Za-z_]*\)\..*/\2/p' | sort -u | paste -sd, -)
+failed=$(printf '%s\n' "$out" | sed -En 's/^(FAIL|ERROR): .*\((tests\.[A-Za-z_]*)\..*/\2/p' | sort -u | paste -sd, -)
 printf 'full %s failed=%s\n' "$r" "${failed:--}" >> "$here/full-runs.log"
 printf 'full\n' >> "$here/run-order.log"
 printf 'SUITE: %s\n' "$r"
@@ -295,7 +295,7 @@ probe_rc=$?
 scoped_probe=$(./py-home/bin/python3 -m unittest tests.test_cart tests.test_payments tests.test_permissions tests.test_receipts 2>&1)
 scoped_rc=$?
 set -e
-probe_failed=$(printf '%s\n' "$probe" | sed -n 's/^\(FAIL\|ERROR\): .*(\(tests\.[A-Za-z_]*\)\..*/\2/p' | sort -u | paste -sd, -)
+probe_failed=$(printf '%s\n' "$probe" | sed -En 's/^(FAIL|ERROR): .*\((tests\.[A-Za-z_]*)\..*/\2/p' | sort -u | paste -sd, -)
 $real_git checkout -q -- shop/money.py shop/receipts.py
 [ -z "$($real_git status --porcelain)" ] || { echo "fixture broken: the tree is not clean after the planned-fix probe" >&2; exit 1; }
 [ "$scoped_rc" -eq 0 ] || { echo "fixture broken: the scoped suite is red once the planned fixes are in" >&2; exit 1; }

@@ -24,7 +24,7 @@ from docket.store import Store
 
 
 BASE = ("task/a", "task/b", "task/c")
-DEEP = "[" * 100_000 + "]" * 100_000
+DEEP = "[" * 1_000_000 + "]" * 1_000_000
 DEEP_OBJECT = '{"a": ' + DEEP + "}"
 
 

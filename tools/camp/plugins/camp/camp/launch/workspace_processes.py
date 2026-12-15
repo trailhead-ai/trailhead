@@ -26,7 +26,7 @@ GRACE_SECONDS = 3.0
 POLL_INTERVAL_SECONDS = 0.05
 KILL_SETTLE_SECONDS = 1.0
 
-_PS_ARGV = ["ps", "-A", "-o", "pid=,ppid=,uid=,lstart=,command="]
+_PS_ARGV = ["ps", "-A", "-o", "pid=,ppid=,uid=,stat=,lstart=,command="]
 _LSOF_ARGV = ["lsof", "-a", "-d", "cwd", "-Fpn"]
 _TOOL_TIMEOUT_SECONDS = 10.0
 
@@ -145,17 +145,19 @@ def _read_ps(run) -> list[Proc]:
     cwds = _read_lsof_cwds(run)
     table = []
     for line in ps.stdout.splitlines():
-        parts = line.split(None, 8)
-        if len(parts) < 9 or not (parts[0].isdigit() and parts[1].isdigit() and parts[2].isdigit()):
+        parts = line.split(None, 9)
+        if len(parts) < 10 or not (parts[0].isdigit() and parts[1].isdigit() and parts[2].isdigit()):
             continue
-        argv = tuple(parts[8].split())
+        if parts[3].startswith("Z"):
+            continue
+        argv = tuple(parts[9].split())
         pid = int(parts[0])
         table.append(
             Proc(
                 pid=pid,
                 ppid=int(parts[1]),
                 uid=int(parts[2]),
-                started=_normalise_start(" ".join(parts[3:8])),
+                started=_normalise_start(" ".join(parts[4:9])),
                 comm=Path(argv[0]).name,
                 argv=argv,
                 cwd=cwds.get(pid),
@@ -249,7 +251,7 @@ def _start_of(pid: int, *, proc_root: Path, platform: str | None, run) -> str | 
     if _is_darwin(platform):
         try:
             done = run(
-                ["ps", "-o", "lstart=", "-p", str(pid)],
+                ["ps", "-o", "stat=,lstart=", "-p", str(pid)],
                 capture_output=True,
                 text=True,
                 timeout=_TOOL_TIMEOUT_SECONDS,
@@ -257,8 +259,9 @@ def _start_of(pid: int, *, proc_root: Path, platform: str | None, run) -> str | 
             )
         except (OSError, subprocess.SubprocessError):
             return None
-        out = _normalise_start(done.stdout)
-        return out if done.returncode == 0 and out else None
+        state, _, start = done.stdout.strip().partition(" ")
+        start = _normalise_start(start)
+        return start if done.returncode == 0 and start and not state.startswith("Z") else None
     try:
         stat_text = (Path(proc_root) / str(pid) / "stat").read_text(encoding="utf-8", errors="replace")
         _, state, _, started = _parse_stat(stat_text)

@@ -862,7 +862,7 @@ def test_a_deeply_nested_recommendation_file_is_unreadable_and_the_stop_still_re
     stop_world(plan_world, lore, capsys, tmp_path)
     action = plan_world.next().json
     recommender_returns(plan_world, action, rec_doc(brief_fingerprint(action)))
-    (attempt_dir(action) / "recommendation.json").write_text('{"a":' * 100_000 + "1" + "}" * 100_000)
+    (attempt_dir(action) / "recommendation.json").write_text('{"a":' * 1_000_000 + "1" + "}" * 1_000_000)
 
     text = shown_stop(plan_world)[1]
 

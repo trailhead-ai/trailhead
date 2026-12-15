@@ -12,6 +12,8 @@ from __future__ import annotations
 import os
 import re
 
+from host_capability_gate import write_closing_line
+
 TIERS = ("chromium", "seam_real")
 ALL_TIERS_COMMAND = '.venv/bin/python -m pytest -m "not benchmark"'
 # Not a marker: conftest.py leaves the gateway end-to-end files out of collection unless this is set.
@@ -32,6 +34,7 @@ def deselected_tiers(markexpr: str) -> list[str]:
 def pytest_unconfigure(config):
     if hasattr(config, "workerinput"):
         return
+    write_closing_line(config)
     left_out = deselected_tiers(config.getoption("markexpr", default="") or "")
     notes = []
     if os.environ.get(GATEWAY_GATE) != "1":

@@ -273,7 +273,7 @@ class TestPlacement:
 
     def test_a_manifest_nested_too_deeply_to_parse_is_not_a_workspace(self, call, ws):
         root, member = ws
-        (root / "manifest.json").write_text("[" * 100000 + "]" * 100000)
+        (root / "manifest.json").write_text("[" * 1_000_000 + "]" * 1_000_000)
         r = call("open", "--spec", SPEC, repo=member)
         assert r.code == 0, r.err
         assert r.fields()["placement"] == "cache"
@@ -1004,7 +1004,7 @@ class TestLogFirst:
         run = open_run(call, repo)
         month = next((vault / "events" / "hosta").glob("*.jsonl"))
         with month.open("a") as f:
-            f.write("[" * 100000 + "]" * 100000 + "\n")
+            f.write("[" * 1_000_000 + "]" * 1_000_000 + "\n")
         r = begin(call, repo, run)
         assert (r.code, r.reason) == (2, "log-gap")
         assert f"{month.relative_to(vault).as_posix()}:2" in r.err
@@ -1238,7 +1238,7 @@ class TestClose:
 
     @pytest.mark.parametrize(
         "damage",
-        [None, "not json", "[1]", '{"runid": 7}', "[" * 100000 + "]" * 100000],
+        [None, "not json", "[1]", '{"runid": 7}', "[" * 1_000_000 + "]" * 1_000_000],
         ids=["missing", "not-json", "not-an-object", "runid-not-a-string", "nested-too-deeply"],
     )
     def test_a_cache_run_whose_run_json_is_missing_or_damaged_still_closes_and_is_removed(
@@ -1571,7 +1571,7 @@ class TestReportShape:
         "raw",
         [
             json.dumps(good_report(files=["a\x00b"])).encode(),
-            b"[" * 100000 + b"]" * 100000,
+            b"[" * 1_000_000 + b"]" * 1_000_000,
             json.dumps(good_report()).encode() + b" " * (run_dir.REPORT_MAX_BYTES + 1),
         ],
         ids=["nul-in-files-entry", "deep-nesting", "oversized"],

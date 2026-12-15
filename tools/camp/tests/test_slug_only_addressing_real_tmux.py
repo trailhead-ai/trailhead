@@ -133,6 +133,7 @@ def test_camp_attach_refuses_a_ref_shaped_argument_as_an_unknown_slug(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.needs_tmux
 @pytest.mark.skipif(_REAL_TMUX is None, reason="no tmux binary on PATH (captured at import time)")
 def test_camp_attach_creates_the_workspace_session_and_camp_stop_removes_it(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, make_server

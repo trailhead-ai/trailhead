@@ -132,7 +132,9 @@ class TestEnvironment:
             self, tmp_path, monkeypatch):
         gateway = _seen_by_interpreter(tmp_path, monkeypatch, "outpost-gateway", SESSION, args=("run", "list"))
         eval_seen = _seen_by_interpreter(tmp_path, monkeypatch, "portage-eval", SESSION)
-        assert set(gateway) - {"PWD"} == {"HOME", "PATH", "TRAILHEAD_ROOT", "XDG_STATE_HOME"}
+        # PWD, SHLVL and _ are what the shell running the shim adds; macOS adds __CF_USER_TEXT_ENCODING.
+        added_by_the_host = {"PWD", "SHLVL", "_", "__CF_USER_TEXT_ENCODING"}
+        assert set(gateway) - added_by_the_host == {"HOME", "PATH", "TRAILHEAD_ROOT", "XDG_STATE_HOME"}
         assert gateway["HOME"] == _env(tmp_path)["HOME"] != SESSION["HOME"]
         assert {"SANDBOX_RUNTIME", "USER", "LANG", "TERM", "LC_ALL", "LC_TIME"} <= set(eval_seen)
         assert not {"SANDBOX_RUNTIME", "USER", "LANG", "TERM", "LC_ALL", "PORTAGE_EVAL_RUNNER",

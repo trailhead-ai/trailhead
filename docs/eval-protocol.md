@@ -18,8 +18,9 @@ actually decide something. Eval cases run through the plugin eval runner,
 
 A plugin's evals can be paused by the operator: its `evals/eval-gate.json` then
 carries a top-level `"paused": true`, the agent route refuses its cases, and the
-push gate does not run them. A top-level `"unpaused"` list names the cases that
-still run while the rest stay paused; each must be a declared case. An agent that is refused records the eval as not run
+push gate does not run them. A case can carry its own `"paused"` in that file, which
+wins for that case alone: `false` runs one case of a paused plugin, `true` pauses one
+case of a running plugin. An agent that is refused records the eval as not run
 and carries on; see [The agent route](#the-agent-route).
 
 Eval runs from a host terminal, outside any Claude Code session: a session's
@@ -125,12 +126,12 @@ is not inside the repository, pass `--repo <absolute repo path>` rather than
   request was not run (a not-run block is printed), 2 means refused (a stderr line
   says why: an undeclared case, a plugin root outside the repo, a bad
   `--require-version`, a plugin whose evals are paused).
-- When `start` refuses because the plugin's `evals/eval-gate.json` says
-  `"paused": true`, the operator has paused that plugin's evals and nothing was run.
+- When `start` refuses because the plugin's `evals/eval-gate.json` pauses a case
+  you named, the operator has paused it and nothing was run.
   Record the eval as not run in the task or work you are doing and carry on; do not
   retry, route around it or run the eval another way. The operator re-enables the
-  evals by removing `"paused": true` from that file, or one case at a time by
-  listing it under `"unpaused"`.
+  evals by removing `"paused": true` from that file, or one case by setting
+  `"paused": false` on it.
 - Run the printed `wait` command, again bare. It polls for up to 110 seconds by
   default (`--timeout-seconds N`, 1 to 540). **While it reports the request still
   running (exit 4, with a `wait again:` line), run the `wait again` command it

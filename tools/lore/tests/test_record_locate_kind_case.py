@@ -65,6 +65,16 @@ def test_locate_leaves_an_unknown_kind_unfound(rs, tmp_path):
         rs.locate_record("Widget/x", vault_root=str(tmp_path))
 
 
+def test_locate_reports_an_unreadable_kind_folder_instead_of_not_found(rs, tmp_path):
+    _write(tmp_path, "spec", "x")
+    (tmp_path / "spec").chmod(0)
+    try:
+        with pytest.raises(PermissionError):
+            rs.locate_record("spec/x", vault_root=str(tmp_path))
+    finally:
+        (tmp_path / "spec").chmod(0o755)
+
+
 def test_locate_keeps_the_name_segment_case(rs, tmp_path):
     _write(tmp_path, "spec", "Mixed")
     loc = rs.locate_record("SPEC/Mixed", vault_root=str(tmp_path))

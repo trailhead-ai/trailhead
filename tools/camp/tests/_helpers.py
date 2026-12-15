@@ -21,6 +21,19 @@ from trailhead.tests._git_support import _GIT_REDIRECTS
 
 _PLUGIN_DIR = Path(__file__).resolve().parents[1] / "plugins" / "camp"
 
+def copy_executable(source: str | os.PathLike, target: Path) -> Path:
+    """Copy a system program so the copy runs under another name.
+
+    Copies the file and its mode only: `shutil.copy2` also copies macOS file flags, and the system
+    programs carry the restricted flag, which a copy is not allowed to keep. A copied Apple program is
+    killed on exec because its signature names a system path, so on macOS the copy is re-signed ad hoc.
+    """
+    shutil.copy(source, target)
+    if sys.platform == "darwin":
+        subprocess.run(["codesign", "--force", "--sign", "-", str(target)], check=True, capture_output=True)
+    return target
+
+
 #: The `camp` entry script, for a caller that wants a real subprocess.
 CLI_CAMP = _PLUGIN_DIR / "cli" / "camp"
 

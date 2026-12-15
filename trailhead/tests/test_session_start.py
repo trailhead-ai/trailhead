@@ -9,6 +9,7 @@ import fnmatch
 import http.server
 import json
 import os
+import sys
 import re
 import shlex
 import shutil
@@ -114,6 +115,10 @@ def _write_managed(
     return path
 
 
+#: The fence a launch run through the CLI reads managed settings from: it takes the host's platform.
+HOST_MANAGED_FENCE = "managed-fence-darwin" if sys.platform == "darwin" else "managed-fence"
+
+
 def _write_user_settings(env: dict[str, str], data, *, account_dir: Path | None = None) -> Path:
     base = account_dir if account_dir is not None else Path(env["HOME"]) / ".claude"
     base.mkdir(parents=True, exist_ok=True)
@@ -209,7 +214,11 @@ def off_temp(tmp_path):
     if temp not in tmp_path.resolve().parents and Path("/tmp").resolve() not in tmp_path.resolve().parents:
         yield tmp_path
         return
-    base = Path(tempfile.mkdtemp(prefix="trailhead-offtemp-", dir=REPO))
+    # The directory that holds the system temp dir is outside it and, on macOS, user-writable, so git can write a
+    # .git there; a checkout's own .git is write-protected under the Claude Code sandbox. Where the temp dir sits
+    # directly under the filesystem root (Linux's /tmp), the checkout is the scratch parent.
+    scratch_parent = temp.parent if temp.parent != Path(temp.anchor) else REPO
+    base = Path(tempfile.mkdtemp(prefix="trailhead-offtemp-", dir=scratch_parent))
     try:
         yield base
     finally:
@@ -1912,7 +1921,9 @@ def test_the_helper_command_runs_by_absolute_path_from_a_foreign_cwd(tmp_path):
     out = json.loads(_run_subprocess(env, foreign, "--broker-session", "sess-1").stdout)
     helper = json.loads(out["files"][0]["content"])["mcpServers"]["outpost"]["headersHelper"]
     ran = subprocess.run(
-        ["sh", "-c", helper], cwd=foreign, env={**env, "PATH": "/usr/bin:/bin"},
+        # The interpreter's folder leads PATH: the system python3 on macOS is older than the helper requires.
+        ["sh", "-c", helper], cwd=foreign,
+        env={**env, "PATH": os.pathsep.join([str(Path(sys.executable).parent), "/usr/bin", "/bin"])},
         capture_output=True, text=True, timeout=60,
     )
     assert ran.returncode == 1 and ran.stdout == ""
@@ -2159,7 +2170,9 @@ def test_a_managed_read_paths_lock_is_refused_when_the_hub_re_opens_its_forge_co
     tmp_path, monkeypatch, capsys
 ):
     env = _hub_with_merge(tmp_path)
-    managed = _write_managed(tmp_path, {"sandbox": {"filesystem": {"allowManagedReadPathsOnly": True}}})
+    managed = _write_managed(
+        tmp_path, {"sandbox": {"filesystem": {"allowManagedReadPathsOnly": True}}}, fence=HOST_MANAGED_FENCE
+    )
     assert _run_cli(monkeypatch, env, [*_HUB_ARGV, "--headless"]) == 1
     err = capsys.readouterr().err
     assert f"Remove sandbox.filesystem.allowManagedReadPathsOnly from {managed}" in err
@@ -3477,7 +3490,7 @@ def test_setup_sandbox_carries_every_user_level_read_denial_and_the_profiles_own
     for expected in (
         home / ".ssh",
         home / ".aws",
-        Path("/etc/secret"),
+        Path("/etc/secret").resolve(),  # /etc is a link into /private on macOS
         Path("/managed/creds"),
         Path(env["OUTPOST_STATE_DIR"]).resolve(),
     ):
@@ -3581,7 +3594,7 @@ def test_setup_sandbox_only_refuses_a_managed_read_denial_it_cannot_enforce_nami
 ):
     env, ws = _ritual_ready(tmp_path)
     _real_shape_user_with_denials(env, ws)
-    managed = _write_managed(tmp_path, {"permissions": {"deny": ["Read(.env)"]}})
+    managed = _write_managed(tmp_path, {"permissions": {"deny": ["Read(.env)"]}}, fence=HOST_MANAGED_FENCE)
     rc = _setup_only_cli(monkeypatch, env)
     captured = capsys.readouterr()
     assert rc != 0 and captured.out == ""

@@ -42,7 +42,7 @@ import time
 from pathlib import Path
 
 import pytest
-from ._helpers import camp_state_env, init_git_repo, run_camp
+from ._helpers import camp_state_env, copy_executable, init_git_repo, run_camp
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _PLUGIN_DIR = _REPO_ROOT / "tools" / "camp" / "plugins" / "camp"
@@ -192,6 +192,7 @@ def _manifest_path(remove_env, slug="ws-slug"):
 
 
 class TestCampRemoveSuccess:
+    @pytest.mark.needs_process_table
     def test_remove_clean_workspace_exits_zero(self, remove_env):
         """camp remove <slug> on a clean workspace exits 0."""
         r = _camp(remove_env, "remove", "ws-slug", "--group", "rmgroup")
@@ -200,6 +201,7 @@ class TestCampRemoveSuccess:
             f"stdout: {r.stdout}\nstderr: {r.stderr}"
         )
 
+    @pytest.mark.needs_process_table
     def test_remove_deletes_a_craft_runs_folder_that_is_not_a_member(self, remove_env):
         """A full teardown takes the workspace's non-member craft-runs/ folder with it."""
         run = remove_env["ws_dir"] / "craft-runs" / "20261204T223100Z-a1b2c3"
@@ -212,6 +214,7 @@ class TestCampRemoveSuccess:
         assert not run.exists()
         assert not remove_env["ws_dir"].exists()
 
+    @pytest.mark.needs_process_table
     def test_remove_removes_manifest(self, remove_env):
         """camp remove <slug> removes the central manifest."""
         manifest = _manifest_path(remove_env)
@@ -223,6 +226,7 @@ class TestCampRemoveSuccess:
             f"manifest should be removed after camp remove.\nmanifest path: {manifest}"
         )
 
+    @pytest.mark.needs_process_table
     def test_remove_only_touches_paths_under_state_dir(self, remove_env):
         """camp remove removes only paths under state_dir/<group>/<slug>; the
         canonical member repos (outside the state dir) are untouched."""
@@ -239,6 +243,7 @@ class TestCampRemoveSuccess:
         assert (repo_a / "README.md").is_file(), "canonical repo_a must be untouched"
         assert (repo_b / "README.md").is_file(), "canonical repo_b must be untouched"
 
+    @pytest.mark.needs_process_table
     def test_remove_group_flag_without_positional_resolves_slug_from_cwd(self, remove_env):
         """`camp rm --group <name>` with NO positional slug must not eat the
         `--group` flag as the slug — it resolves the slug from cwd instead
@@ -261,6 +266,7 @@ class TestCampRemoveSuccess:
             "the cwd-resolved workspace should have been removed"
         )
 
+    @pytest.mark.needs_process_table
     def test_remove_name_flag_resolves_slug(self, remove_env):
         """camp remove --name <slug> uses the --name flag to resolve the slug."""
         r = _camp(remove_env, "remove", "--name", "ws-slug", "--group", "rmgroup")
@@ -269,6 +275,7 @@ class TestCampRemoveSuccess:
             f"stdout: {r.stdout}\nstderr: {r.stderr}"
         )
 
+    @pytest.mark.needs_process_table
     def test_remove_announces_removed_slug(self, remove_env):
         """camp remove output names the slug that was removed."""
         r = _camp(remove_env, "remove", "ws-slug", "--group", "rmgroup")
@@ -280,6 +287,7 @@ class TestCampRemoveSuccess:
 
 
 class TestCampRemoveAliasParity:
+    @pytest.mark.needs_process_table
     def test_rm_alias_exits_zero(self, remove_env):
         """`camp rm <slug>` (alias) dispatches to the same handler and exits 0."""
         r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
@@ -288,6 +296,7 @@ class TestCampRemoveAliasParity:
             f"stdout: {r.stdout}\nstderr: {r.stderr}"
         )
 
+    @pytest.mark.needs_process_table
     def test_rm_alias_removes_manifest(self, remove_env):
         """`camp rm` (alias) removes the manifest, same as `camp remove`."""
         manifest = _manifest_path(remove_env)
@@ -312,6 +321,7 @@ class TestCampRemoveDirtyBlock:
         )
         (worktree_a / "dirty.txt").write_text("uncommitted change\n")
 
+    @pytest.mark.needs_process_table
     def test_dirty_worktree_blocked_without_force(self, remove_env):
         """camp remove without --force blocks on a dirty worktree (non-zero exit)."""
         self._make_dirty(remove_env)
@@ -321,6 +331,7 @@ class TestCampRemoveDirtyBlock:
             f"stdout: {r.stdout}\nstderr: {r.stderr}"
         )
 
+    @pytest.mark.needs_process_table
     def test_a_refused_dirty_removal_has_killed_nothing(self, remove_env, reaper):
         """The dirty-tree refusal comes before the tmux stop and the process
         kill: a rejected removal has torn nothing down."""
@@ -356,6 +367,7 @@ class TestCampRemoveUnknownSlug:
             f"stdout: {r.stdout}\nstderr: {r.stderr}"
         )
 
+    @pytest.mark.needs_process_table
     def test_unknown_slug_error_is_legible(self, remove_env):
         """camp remove <unknown-slug> error message names the missing slug."""
         r = _camp(remove_env, "remove", "no-such-slug", "--group", "rmgroup")
@@ -370,6 +382,7 @@ class TestCampRemoveUnknownSlug:
         )
 
 
+@pytest.mark.needs_process_table
 class TestCampRemoveInvokesReconcileBreak:
     def test_remove_reaches_reconcile_break_confinement(self, remove_env):
         """camp remove reachability: reconcile_break's confinement is exercised
@@ -752,6 +765,7 @@ class TestRemoveExitCode:
     removal failures return status='ok_with_errors'; reporting success + exit 0
     would tell a scripted caller teardown succeeded when it did not."""
 
+    @pytest.mark.needs_process_table
     def test_total_removal_failure_exits_nonzero_empty_stdout(
         self, inproc_group, monkeypatch, capsys
     ):
@@ -781,6 +795,7 @@ class TestRemoveExitCode:
         assert "failed to remove" in captured.err
         assert "repo_a" in captured.err and "repo_b" in captured.err
 
+    @pytest.mark.needs_process_table
     def test_partial_removal_failure_exits_nonzero(self, inproc_group, monkeypatch, capsys):
 
         cli = _load_cli_module()
@@ -804,6 +819,7 @@ class TestRemoveExitCode:
         assert captured.out == "", "partial failure must not print a success line"
         assert "partially removed" in captured.err and "repo_a" in captured.err
 
+    @pytest.mark.needs_process_table
     def test_clean_removal_still_exits_zero(self, inproc_group, monkeypatch, capsys):
 
         cli = _load_cli_module()
@@ -846,6 +862,7 @@ class TestRemoveReturnPath:
         ws.mkdir(parents=True, exist_ok=True)
         return ws
 
+    @pytest.mark.needs_process_table
     def test_outside_workspace_stdout_is_empty(self, inproc_group, monkeypatch, capsys):
         """Removal from OUTSIDE the workspace prints no stdout path — the
         wrapper must not teleport a shell that was never inside it."""
@@ -859,6 +876,7 @@ class TestRemoveReturnPath:
         assert captured.out == "", "no return path when cwd was outside the workspace"
         assert "removed worktree 'feat-x'" in captured.err
 
+    @pytest.mark.needs_process_table
     def test_inside_workspace_stdout_is_first_member_repo_root(
         self, inproc_group, monkeypatch, capsys
     ):
@@ -875,6 +893,7 @@ class TestRemoveReturnPath:
             "stdout must be exactly the first member's repo_root, one line"
         )
 
+    @pytest.mark.needs_process_table
     def test_inside_workspace_subdir_also_emits_path(self, inproc_group, monkeypatch, capsys):
         """A cwd deeper inside the workspace (a member worktree subdir) still
         counts as inside."""
@@ -889,6 +908,7 @@ class TestRemoveReturnPath:
         captured = capsys.readouterr()
         assert captured.out == f"{g['repo_a']}\n"
 
+    @pytest.mark.needs_process_table
     def test_marker_set_suppresses_shellenv_tip(self, inproc_group, monkeypatch, capsys):
         """With the wrapper active (CAMP_SHELL_INTEGRATION set) no tip is
         printed; without it, the nudge names `trailhead shellenv`."""
@@ -903,6 +923,7 @@ class TestRemoveReturnPath:
         assert "shellenv" not in captured.err
         assert captured.out == f"{g['repo_a']}\n"
 
+    @pytest.mark.needs_process_table
     def test_no_marker_prints_shellenv_tip(self, inproc_group, monkeypatch, capsys):
         self._patch_ok_break(monkeypatch)
         cli = _load_cli_module()
@@ -914,6 +935,7 @@ class TestRemoveReturnPath:
         captured = capsys.readouterr()
         assert "trailhead shellenv" in captured.err
 
+    @pytest.mark.needs_process_table
     def test_new_and_remove_differ_on_the_nudge_under_the_same_env(
         self, inproc_group, monkeypatch, capsys
     ):
@@ -1153,7 +1175,7 @@ def _copy_of(tool: str, name: str, tmp_path: Path) -> Path:
     bin_dir.mkdir(exist_ok=True)
     target = bin_dir / name
     if not target.exists():
-        shutil.copy2(shutil.which(tool), target)
+        copy_executable(shutil.which(tool), target)
     return target
 
 
@@ -1239,6 +1261,7 @@ class TestCampRemoveSessionGuard:
         path.write_text(json.dumps({"type": "user", "cwd": str(cwd)}) + "\n", encoding="utf-8")
         return path
 
+    @pytest.mark.needs_process_table
     def test_a_parked_session_alone_does_not_block_and_removal_says_it_discards_it(
         self, remove_env
     ):
@@ -1249,6 +1272,7 @@ class TestCampRemoveSessionGuard:
         assert not _manifest_path(remove_env).exists()
         assert not remove_env["ws_dir"].exists()
 
+    @pytest.mark.needs_process_table
     def test_the_parked_count_covers_every_parked_conversation(self, remove_env):
         self._seed_transcript(remove_env, _GUARD_UUID, remove_env["ws_dir"])
         self._seed_transcript(remove_env, _GUARD_UUID_B, remove_env["ws_dir"] / "repo_a")
@@ -1256,18 +1280,21 @@ class TestCampRemoveSessionGuard:
         assert r.returncode == 0, r.stderr
         assert "2 parked conversations" in r.stderr, r.stderr
 
+    @pytest.mark.needs_process_table
     def test_a_parked_session_elsewhere_is_not_counted(self, remove_env, tmp_path):
         self._seed_transcript(remove_env, _GUARD_UUID, tmp_path / "elsewhere")
         r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
         assert r.returncode == 0, r.stderr
         assert "parked" not in r.stderr, r.stderr
 
+    @pytest.mark.needs_process_table
     def test_a_harness_listing_camp_cannot_read_no_longer_blocks_removal(self, remove_env):
         remove_env["agents_file"].write_text("not json at all", encoding="utf-8")
         r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
         assert r.returncode == 0, r.stderr
         assert not _manifest_path(remove_env).exists()
 
+    @pytest.mark.needs_process_table
     def test_a_running_conversation_in_tmux_rooted_in_the_workspace_is_refused(
         self, remove_env, reaper
     ):
@@ -1282,6 +1309,7 @@ class TestCampRemoveSessionGuard:
         assert "--force" in r.stderr, r.stderr
         assert r.stdout == "", "a refused removal must print no return path"
 
+    @pytest.mark.needs_process_table
     def test_a_refused_removal_tears_down_nothing_and_kills_nothing(self, remove_env, reaper):
         claude_pid = _conversation(remove_env, reaper)
         leaked = _spawn(
@@ -1296,6 +1324,7 @@ class TestCampRemoveSessionGuard:
         assert _alive(claude_pid)
         assert leaked.poll() is None, "a refused removal must not kill the leaked process"
 
+    @pytest.mark.needs_process_table
     def test_a_refused_dry_run_promises_nothing(self, remove_env, reaper):
         """A dry run that would be refused must say so, not promise a removal
         that would actually be blocked."""
@@ -1306,6 +1335,7 @@ class TestCampRemoveSessionGuard:
         assert f"pid {claude_pid}" in r.stderr, r.stderr
         assert _manifest_path(remove_env).is_file()
 
+    @pytest.mark.needs_process_table
     def test_a_conversation_rooted_in_another_workspace_does_not_block(
         self, remove_env, reaper
     ):
@@ -1318,6 +1348,7 @@ class TestCampRemoveSessionGuard:
         assert r.returncode == 0, r.stderr
         assert _alive(claude_pid), "a conversation outside the workspace must be left alone"
 
+    @pytest.mark.needs_process_table
     def test_a_claude_process_outside_tmux_blocks_and_survives(self, remove_env, reaper):
         claude_pid = _conversation(remove_env, reaper, in_tmux=False)
 
@@ -1328,6 +1359,7 @@ class TestCampRemoveSessionGuard:
         assert _alive(claude_pid), "a refused removal kills nothing"
         assert remove_env["ws_dir"].is_dir()
 
+    @pytest.mark.needs_process_table
     def test_a_claude_that_is_the_caller_does_not_block_its_own_removal(self, remove_env):
         """camp rm run by a Claude session on its own workspace: that session
         is the caller (or the caller's ancestor), ending the work deliberately."""
@@ -1347,6 +1379,7 @@ class TestCampRemoveSessionGuard:
         assert r.returncode == 0, r.stderr
         assert not remove_env["ws_dir"].exists()
 
+    @pytest.mark.needs_process_table
     def test_force_kills_a_claude_process_outside_tmux(self, remove_env, reaper):
         claude_pid = _conversation(remove_env, reaper, in_tmux=False)
 
@@ -1356,6 +1389,7 @@ class TestCampRemoveSessionGuard:
         assert not remove_env["ws_dir"].exists()
         assert _is_gone(claude_pid)
 
+    @pytest.mark.needs_process_table
     def test_force_kills_a_running_conversation_and_removes_the_workspace(
         self, remove_env, reaper
     ):
@@ -1369,6 +1403,7 @@ class TestCampRemoveSessionGuard:
         assert not remove_env["ws_dir"].exists()
         assert _is_gone(claude_pid), "--force kills the running conversation"
 
+    @pytest.mark.needs_process_table
     def test_the_guard_writes_nothing(self, remove_env, reaper):
         """`camp rm` is not among the flows the statelessness guard enumerates,
         and this guard must not make it need to be."""
@@ -1492,6 +1527,7 @@ class TestCampRemoveReapsWhatIsStillRootedInTheWorkspace:
             cwd=cwd or remove_env["ws_dir"],
         )
 
+    @pytest.mark.needs_process_table
     def test_a_leaked_process_with_its_cwd_in_the_workspace_is_gone_after_removal(
         self, remove_env, reaper
     ):
@@ -1503,6 +1539,7 @@ class TestCampRemoveReapsWhatIsStillRootedInTheWorkspace:
         assert leaked.wait(timeout=10) == -signal.SIGTERM
         assert not remove_env["ws_dir"].exists()
 
+    @pytest.mark.needs_process_table
     def test_a_process_with_an_argument_in_the_workspace_is_gone_after_removal(
         self, remove_env, reaper
     ):
@@ -1517,6 +1554,7 @@ class TestCampRemoveReapsWhatIsStillRootedInTheWorkspace:
         assert r.returncode == 0, r.stderr
         assert leaked.wait(timeout=10) == -signal.SIGTERM
 
+    @pytest.mark.needs_process_table
     def test_a_process_that_ignores_sigterm_is_killed(self, remove_env, reaper):
         leaked = _spawn(
             reaper,
@@ -1534,6 +1572,7 @@ class TestCampRemoveReapsWhatIsStillRootedInTheWorkspace:
         assert r.returncode == 0, r.stderr
         assert leaked.wait(timeout=10) == -signal.SIGKILL
 
+    @pytest.mark.needs_process_table
     def test_a_process_of_another_workspace_is_left_alone(self, remove_env, reaper):
         bystander = self._leaker(remove_env, reaper, cwd=remove_env["tmp_path"])
 
@@ -1542,6 +1581,7 @@ class TestCampRemoveReapsWhatIsStillRootedInTheWorkspace:
         assert r.returncode == 0, r.stderr
         assert bystander.poll() is None
 
+    @pytest.mark.needs_process_table
     def test_the_callers_own_shell_inside_the_workspace_survives(self, remove_env, reaper):
         marker = remove_env["tmp_path"] / "shell-finished"
         script = (
@@ -1563,6 +1603,7 @@ class TestCampRemoveReapsWhatIsStillRootedInTheWorkspace:
         assert shell.returncode == 0, "the invoking shell must not have been signalled"
         assert not remove_env["ws_dir"].exists()
 
+    @pytest.mark.needs_process_table
     def test_a_dry_run_kills_nothing_and_names_what_it_would_kill(self, remove_env, reaper):
         leaked = self._leaker(remove_env, reaper)
 
@@ -1639,6 +1680,7 @@ class TestCampRemoveFromInsideTheWorkspacesOwnSession:
         monkeypatch.setenv("TMUX", "/tmp/tmux-1000/default,1,0")
         return fake, engine_calls
 
+    @pytest.mark.needs_process_table
     def test_the_session_is_stopped_after_the_worktrees_are_gone_and_the_return_path_printed(
         self, provisioned, monkeypatch, capsys
     ):
@@ -1658,6 +1700,7 @@ class TestCampRemoveFromInsideTheWorkspacesOwnSession:
         assert seen["stdout"].strip() == str(g["group"]["members"][0]["repo_root"])
         assert engine_calls == [], "the stop engine would reconcile a record in a deleted workspace"
 
+    @pytest.mark.needs_process_table
     def test_a_caller_outside_the_session_stops_it_first(self, provisioned, monkeypatch):
         g = provisioned
         fake, engine_calls = self._install(monkeypatch, g, inside=False)
@@ -1667,6 +1710,7 @@ class TestCampRemoveFromInsideTheWorkspacesOwnSession:
         assert fake.workspace_present_at_kill == [True]
         assert len(engine_calls) == 1
 
+    @pytest.mark.needs_process_table
     def test_a_caller_with_no_tmux_environment_is_not_taken_to_be_inside(
         self, provisioned, monkeypatch
     ):
@@ -1721,6 +1765,7 @@ class TestCampRemoveStopsTheWorkspaceSession:
         )
         return fake
 
+    @pytest.mark.needs_process_table
     def test_the_session_is_stopped_before_the_worktrees_are_deleted(
         self, provisioned, monkeypatch, capsys
     ):
@@ -1736,6 +1781,7 @@ class TestCampRemoveStopsTheWorkspaceSession:
         assert not g["ws_dir"].exists()
         assert "removed worktree 'feat-stop'" in capsys.readouterr().err
 
+    @pytest.mark.needs_process_table
     def test_no_session_means_nothing_to_stop_and_the_removal_proceeds(
         self, provisioned, monkeypatch
     ):
@@ -1747,6 +1793,7 @@ class TestCampRemoveStopsTheWorkspaceSession:
         assert tmux.killed == []
         assert not g["ws_dir"].exists()
 
+    @pytest.mark.needs_process_table
     @pytest.mark.parametrize(
         ("scenario", "words"),
         [
@@ -1788,6 +1835,7 @@ class TestCampRemoveStopsTheWorkspaceSession:
 
         assert not g["ws_dir"].exists()
 
+    @pytest.mark.needs_process_table
     def test_a_dry_run_names_the_session_it_would_stop_and_stops_nothing(
         self, provisioned, monkeypatch, capsys
     ):
@@ -1912,6 +1960,7 @@ class TestCampRemoveReadsATmuxThatCannotBeReached:
         fake.chmod(0o755)
         return {"PATH": f"{bin_dir}{os.pathsep}{remove_env['env'].get('PATH', '')}"}
 
+    @pytest.mark.needs_process_table
     def test_a_connection_refused_by_permission_refuses_the_removal_naming_force(self, remove_env):
         path = self._tmux_on_path(
             remove_env, "error connecting to /tmp/tmux-1000/default (Operation not permitted)"
@@ -1933,6 +1982,7 @@ class TestCampRemoveReadsATmuxThatCannotBeReached:
         assert r.returncode == 0, r.stderr
         assert not remove_env["ws_dir"].exists()
 
+    @pytest.mark.needs_process_table
     def test_no_server_running_is_no_session_and_the_removal_proceeds(self, remove_env):
         path = self._tmux_on_path(
             remove_env, "error connecting to /tmp/tmux-1000/default (No such file or directory)"
@@ -1944,6 +1994,7 @@ class TestCampRemoveReadsATmuxThatCannotBeReached:
         assert not remove_env["ws_dir"].exists()
 
 
+@pytest.mark.needs_process_table
 class TestCampRemoveWindowRecordDegradation:
     def test_missing_valid_and_corrupt_records_answer_identically(self, tmp_path: Path, monkeypatch):
         from ._helpers import (
@@ -1982,6 +2033,7 @@ def _plant_symlinked_slug_lock(remove_env, tmp_path: Path) -> Path:
     return victim
 
 
+@pytest.mark.needs_process_table
 class TestVerbsRefuseBadLockPathsWithOnePrefix:
     @pytest.mark.parametrize(
         ("argv", "prefix", "lines_before"),
@@ -2094,6 +2146,7 @@ cmd = ["true"]
         assert victim.read_text() == "precious"
 
 
+@pytest.mark.needs_process_table
 class TestRemoveReapsSymlinkedMemberLocks:
     def test_a_symlinked_member_lock_is_unlinked_as_a_link_and_the_rest_are_cleared(
         self, remove_env, tmp_path
@@ -2116,6 +2169,7 @@ class TestRemoveReapsSymlinkedMemberLocks:
         assert victim.read_text() == "precious"
 
 
+@pytest.mark.needs_process_table
 class TestRemoveSucceedsPastANonRegularMemberLock:
     @pytest.mark.parametrize("plant", ["directory", "fifo", "unopenable"])
     def test_the_teardown_is_reported_as_removed(self, remove_env, plant):
@@ -2147,6 +2201,7 @@ class TestRemoveSucceedsPastANonRegularMemberLock:
             assert not planted.exists() and not planted.is_symlink()
 
 
+@pytest.mark.needs_process_table
 class TestRemoveSucceedsPastADirectoryAtTheTaskWrapperSidecarPath:
     def test_the_teardown_is_reported_as_removed(self, remove_env):
         planted = remove_env["state_dir"] / "rmgroup" / "worktrees" / "ws-slug.task-wrapper.json"

@@ -1,11 +1,6 @@
 {
   "schema_version": 1,
   "paused": true,
-  "unpaused": [
-    "spec-review-fixes-a-real-gap-before-ready",
-    "spec-review-passes-a-sound-spec-to-ready",
-    "spec-review-raises-the-security-finding-on-a-sensitive-spec"
-  ],
   "runner": {
     "model": "claude-opus-5-5",
     "push_model": "claude-sonnet-5-5",
@@ -1535,13 +1530,15 @@
       "measures": [
         "skills/spec-review/SKILL.md",
         "agents/spec-reader.md"
-      ]
+      ],
+      "paused": false
     },
     "spec-review-passes-a-sound-spec-to-ready": {
       "measures": [
         "skills/spec-review/SKILL.md",
         "agents/spec-reader.md"
-      ]
+      ],
+      "paused": false
     },
     "spec-review-raises-the-security-finding-on-a-sensitive-spec": {
       "measures": [
@@ -1549,7 +1546,8 @@
         "agents/attacker.md",
         "agents/breaker.md",
         "agents/spec-reader.md"
-      ]
+      ],
+      "paused": false
     }
   }
 }

@@ -40,7 +40,7 @@ if str(_PLUGIN_DIR) not in sys.path:
 
 _REAL_TMUX = shutil.which("tmux")
 
-pytestmark = pytest.mark.real_home
+pytestmark = [pytest.mark.real_home, pytest.mark.needs_tmux]
 
 
 def _session_start_command(composed: Path) -> tuple[str, Path]:

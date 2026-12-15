@@ -48,6 +48,8 @@ from test_stop_workspace_real_tmux import (  # noqa: E402
     redirected_tmux_socket,
 )
 
+pytestmark = pytest.mark.needs_tmux
+
 
 @pytest.fixture()
 def real_tmux_socket(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:

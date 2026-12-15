@@ -430,7 +430,9 @@ class TestChildEnvironment:
         assert env.run() == 0
         child = env.seen["env"]
         assert set(child) <= {"PATH", "HOME", "USER", "LANG", "TERM", "PWD", "SHLVL", "_",
-                              "LC_CTYPE", "TMPDIR"}
+                              "LC_CTYPE", "TMPDIR",
+                              # added by macOS when it execs the runner, not passed by portage
+                              "__CF_USER_TEXT_ENCODING"}
         assert child["HOME"] == str(env.home)
         assert child["USER"] == "tester"
         assert child["LANG"] == "en_US.UTF-8"

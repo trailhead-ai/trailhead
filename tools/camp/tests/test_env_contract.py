@@ -387,7 +387,7 @@ def test_field_that_is_not_valid_json_is_unreadable(bad: str) -> None:
 
 @pytest.mark.parametrize(
     "bad",
-    ["1", "-0.5", "null", "true", "{}", '{"a":1}', "[]", '["levr"]', "[" * 100000 + "]" * 100000, "NaN"],
+    ["1", "-0.5", "null", "true", "{}", '{"a":1}', "[]", '["levr"]', "[" * 1_000_000 + "]" * 1_000_000, "NaN"],
 )
 @pytest.mark.parametrize("position", [0, 1, 2, 3, 4])
 def test_field_that_is_json_but_not_a_string_is_unreadable(bad: str, position: int) -> None:

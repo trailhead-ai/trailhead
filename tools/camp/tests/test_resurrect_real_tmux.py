@@ -49,6 +49,8 @@ from test_stop_workspace_real_tmux import (  # noqa: E402
     redirected_tmux_socket,
 )
 
+pytestmark = pytest.mark.needs_tmux
+
 CONV_A = "8f2c1a3e-aaaa-bbbb-cccc-111122223333"
 CONV_B = "41aa7c02-aaaa-bbbb-cccc-222233334444"
 CMD_LINE = "pytest -x tests/"

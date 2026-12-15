@@ -796,6 +796,7 @@ def test_named_host_not_declared_with_control_characters_reaches_stderr_without_
     assert rig.ssh_calls == []
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize(
     "args",
     [["ghost"], ["Perseus"], ["perseus", "toms-macbook-pro"]],
@@ -866,6 +867,7 @@ def test_a_named_declared_host_outside_env_hosts_is_read_and_no_other_machine_is
     assert result.stdout == "perseus\n  levr  main  running\n"
 
 
+@pytest.mark.needs_process_table
 def test_named_host_listing_opens_with_the_attached_lines_and_has_no_not_opted_in_line(tmp_path: Path) -> None:
     rig = AttachRig(tmp_path)
     try:
@@ -1037,6 +1039,7 @@ class _Listing:
                 pass
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize("whole_group", [True, False], ids=["process-group", "pid-only"])
 def test_an_interrupt_mid_listing_ends_every_child_and_prints_one_line(rig: Rig, whole_group: bool) -> None:
     listing = _Listing(rig)
@@ -1057,6 +1060,7 @@ def test_an_interrupt_mid_listing_ends_every_child_and_prints_one_line(rig: Rig,
         listing.cleanup()
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize("whole_group", [True, False], ids=["process-group", "pid-only"])
 def test_an_interrupt_while_a_named_host_is_read_ends_its_child_and_prints_one_line(
     rig: Rig, whole_group: bool
@@ -1203,6 +1207,7 @@ def test_an_ending_during_thread_start_up_ends_a_child_already_spawned(
             child.wait()
 
 
+@pytest.mark.needs_process_table
 def test_ls_opens_with_an_attached_line_naming_a_relay_as_local_group_name(tmp_path: Path) -> None:
     rig = AttachRig(tmp_path)
     try:

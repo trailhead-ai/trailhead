@@ -800,6 +800,7 @@ def _notice_line(err: str) -> str:
     return lines[0]
 
 
+@pytest.mark.needs_process_table
 class TestRemoveOwnershipNoticeSilentWhenVerifiedLocal:
     def test_owner_equals_self_name_prints_no_ownership_notice(self, one_member_group, capsys):
         g = one_member_group

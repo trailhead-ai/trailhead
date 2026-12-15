@@ -28,6 +28,7 @@ def state(monkeypatch):
     return d
 
 
+@pytest.mark.needs_unix_socket
 def test_a_request_reaches_the_server_on_the_socket_with_its_headers_and_body(state):
     with StubOutpost() as stub:
         reply = outpost_http.request(
@@ -43,6 +44,7 @@ def test_a_request_reaches_the_server_on_the_socket_with_its_headers_and_body(st
     assert seen.body == "grant_type=client_credentials"
 
 
+@pytest.mark.needs_unix_socket
 def test_the_socket_is_found_from_the_state_folder_the_environment_names(monkeypatch):
     first, second = short_state_dir(), short_state_dir()
     monkeypatch.setenv("OUTPOST_STATE_DIR", str(first))
@@ -69,6 +71,7 @@ def test_a_tcp_listener_on_the_cockpit_port_with_no_socket_is_sent_nothing_and_o
     assert raised.value.path == gateway_socket_path(state)
 
 
+@pytest.mark.needs_unix_socket
 def test_a_socket_nothing_listens_on_is_outpost_not_running_naming_the_socket(state):
     path = stale_socket(state)
     with pytest.raises(outpost_http.OutpostUnreachable) as raised:
@@ -186,6 +189,7 @@ def test_a_missing_socket_in_a_private_folder_is_still_outpost_not_running(tmp_p
     assert raised.value.path == path
 
 
+@pytest.mark.needs_unix_socket
 def test_host_only_a_real_socket_in_a_folder_open_to_others_is_refused_and_sent_nothing(state):
     # Host-only: binding a unix socket is refused inside the sandbox.
     with StubOutpost() as stub:

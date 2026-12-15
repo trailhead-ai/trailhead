@@ -454,7 +454,7 @@ def test_malformed_sidecar_is_reported_and_drops_the_judged_count(world):
 def test_deeply_nested_sidecar_is_one_unreadable_record_and_the_report_still_runs(world):
     _put(world.roots["default"], "lesson", "ok")
     _put(world.roots["trailhead"], "lesson", "other", related={"lesson": ["gone"]})
-    nested = '{"a":' * 100000 + "1" + "}" * 100000
+    nested = '{"a":' * 1_000_000 + "1" + "}" * 1_000_000
     (world.roots["default"] / "lesson" / "deep.json").write_text(nested)
     (world.roots["default"] / "lesson" / "deep.md").write_text("x")
     r = world.run()

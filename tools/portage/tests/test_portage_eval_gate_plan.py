@@ -27,11 +27,11 @@ from portage.eval_gate.loads import LoadError
 RUNNER = {"model": "sonnet", "allow_tools": ["Read"], "max_cost_usd": 2.0}
 
 
-def _git(repo: Path, *args: str) -> str:
+def _git(repo: Path, *args: str, input: str | None = None) -> str:
     out = subprocess.run(
         ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t",
          "-c", "commit.gpgsign=false", *args],
-        check=True, capture_output=True, text=True,
+        check=True, capture_output=True, text=True, input=input,
     )
     return out.stdout.strip()
 
@@ -2333,10 +2333,17 @@ class TestNonUtf8Path:
         _corpus(repo, "p", M)
         _commit(repo)
         _branch(repo)
-        bad = os.fsencode(repo) + b"/p/skills/bad\xff.md"
-        with open(bad, "wb") as f:
-            f.write(b"x\n")
-        _commit(repo)
+        # Put the path in the index directly: macOS refuses to create a file named with bytes that are
+        # not UTF-8, and the subject is a committed path, not a file in the working tree.
+        blob = _git(repo, "hash-object", "-w", "--stdin", input="x\n")
+        subprocess.run(
+            ["git", "-C", str(repo), "update-index", "--add", "--cacheinfo",
+             b"100644," + blob.encode() + b",p/skills/bad\xff.md"],
+            check=True, capture_output=True)
+        _git(repo, "commit", "-m", "c")
+        # The working tree cannot hold the file on every platform; do not let its absence read as a dirty tree.
+        subprocess.run(["git", "-C", str(repo), "update-index", "--skip-worktree", b"p/skills/bad\xff.md"],
+                       check=True, capture_output=True)
         return repo
 
     def test_plan_refuses_a_committed_path_that_is_not_utf8_with_a_clean_exit(self, hostile, capsys):
@@ -2766,39 +2773,21 @@ class TestPausedKey:
             json.dumps({"schema_version": 1, "runner": RUNNER, "cases": {}, "paused": value}))
 
 
-class TestUnpausedKey:
-    def _load(self, **extra):
+class TestPausedCaseKey:
+    @pytest.mark.parametrize("corpus, case, expected", [
+        (True, False, False), (True, None, True), (False, True, True), (None, True, True), (None, None, False)])
+    def test_a_case_own_pause_wins_over_its_corpus_and_absent_inherits_it(self, corpus, case, expected):
         from portage.eval_gate.mapping import load_mapping
 
-        return load_mapping(json.dumps({"schema_version": 1, "runner": RUNNER, "cases": M, **extra}),
-                            "p/evals/eval-gate.json")
+        alpha = {"measures": ["skills/a.md"]} | ({} if case is None else {"paused": case})
+        mapping = load_mapping(_paused_mapping(corpus, {**M, "alpha": alpha}), "p/evals/eval-gate.json")
+        assert mapping.case_paused("alpha") is expected
+        assert mapping.case_paused("beta") is (corpus is True)
 
-    @pytest.mark.parametrize("extra, expected", [
-        ({"paused": True, "unpaused": ["beta"]}, {"alpha": True, "beta": False}),
-        ({"paused": True, "unpaused": []}, {"alpha": True, "beta": True}),
-        ({"paused": True}, {"alpha": True, "beta": True}),
-        ({}, {"alpha": False, "beta": False}),
-    ])
-    def test_a_paused_corpus_pauses_every_case_it_does_not_list_as_unpaused(self, extra, expected):
-        mapping = self._load(**extra)
-        assert {name: mapping.case_paused(name) for name in M} == expected
-
-    @pytest.mark.parametrize("unpaused, fault", [
-        ("beta", "unpaused must be a list of case names"),
-        ([1], "unpaused must be a list of case names"),
-        (["gamma"], "unpaused names 'gamma', which is not a declared case"),
-        (["beta", "beta"], "unpaused names 'beta' twice"),
-    ])
-    def test_an_unpaused_list_that_is_not_declared_case_names_is_a_fault(self, unpaused, fault):
-        assert fault in _fault(json.dumps(
-            {"schema_version": 1, "runner": RUNNER, "cases": M, "paused": True, "unpaused": unpaused}))
-
-    @pytest.mark.parametrize("paused", [False, None])
-    def test_an_unpaused_list_on_a_corpus_that_is_not_paused_is_a_fault(self, paused):
-        doc = {"schema_version": 1, "runner": RUNNER, "cases": M, "unpaused": ["beta"]}
-        if paused is not None:
-            doc["paused"] = paused
-        assert "unpaused needs \"paused\": true" in _fault(json.dumps(doc))
+    @pytest.mark.parametrize("value", ["false", 0, None, []])
+    def test_a_non_boolean_case_pause_is_a_mapping_fault_naming_the_case(self, value):
+        fault = _fault(_paused_mapping(True, {"alpha": {"measures": ["skills/a.md"], "paused": value}}))
+        assert "alpha" in fault and "paused must be a boolean" in fault
 
 
 class TestPausedCorpusInPlan:
@@ -2845,17 +2834,16 @@ class TestPausedCorpusInPlan:
         _, plan, _ = _plan(repo, capsys, "--base", "base")
         assert [c["paused"] for c in plan["cases"]] == [False]
 
-    def test_a_case_listed_as_unpaused_runs_while_the_rest_of_its_paused_corpus_does_not(self, repo, capsys):
-        _corpus(repo, "p", M)
-        _write(repo, "p/evals/eval-gate.json", json.dumps(
-            {"schema_version": 1, "runner": RUNNER, "cases": M, "paused": True, "unpaused": ["beta"]}))
+    def test_a_case_that_lifts_its_corpus_pause_is_planned_unpaused_beside_a_paused_neighbour(self, repo, capsys):
+        cases = {"alpha": {"measures": ["skills/a.md"], "paused": False}, "beta": {"measures": ["skills/a.md"]}}
+        _corpus(repo, "p", cases)
+        _write(repo, "p/evals/eval-gate.json", _paused_mapping(True, cases))
         _commit(repo)
         _branch(repo)
         _write(repo, "p/skills/a.md", "changed\n")
-        _write(repo, "p/skills/b.md", "changed\n")
         _commit(repo)
         _, plan, _ = _plan(repo, capsys, "--base", "base")
-        assert {c["case"]: c["paused"] for c in plan["cases"]} == {"alpha": True, "beta": False}
+        assert {c["case"]: c["paused"] for c in plan["cases"]} == {"alpha": False, "beta": True}
         assert plan["total_max_cost_usd"] == RUNNER["max_cost_usd"]
 
     def test_the_pause_is_read_at_head_so_pausing_on_the_branch_pauses_the_case(self, repo, capsys):

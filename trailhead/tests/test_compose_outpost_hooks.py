@@ -30,6 +30,7 @@ from trailhead.tests._gateway_support import (
 from trailhead.tests._harness_process_support import make_fake_harness
 from trailhead.tests._trusted_checkout import build_gateway_shims, make_trusted_checkout
 from trailhead.uninstall import run_uninstall
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CLI_MISSING = "no gateway credential"
@@ -233,6 +234,7 @@ class TestScript:
         assert (proc.returncode, proc.stderr) == (0, "")
         _one_message(proc)
 
+    @pytest.mark.needs_process_table
     def test_after_a_real_install_the_hook_runs_the_cli_install_wrote(self, tmp_path):
         state = tmp_path / "state"
         env = {"TRAILHEAD_STATE_DIR": str(state), "HOME": str(tmp_path)}
@@ -293,6 +295,7 @@ def _short_state(request) -> Path:
     return d
 
 
+@pytest.mark.needs_unix_socket
 class TestRealInstallReachesOutpost:
     def test_the_hook_registers_through_the_shim_install_wrote(self, tmp_path, request):
         state = tmp_path / "state"
@@ -359,6 +362,7 @@ class TestNoCredentialThroughTheInstalledHook:
             )
         return proc, time.monotonic() - started, state / "gateway" / "register.log"
 
+    @pytest.mark.needs_process_table
     def test_no_socket_exits_zero_within_two_seconds_with_the_line(self, tmp_path, request):
         proc, elapsed, log = self._run(tmp_path, request)
         assert proc.returncode == 0, proc.stderr
@@ -367,6 +371,7 @@ class TestNoCredentialThroughTheInstalledHook:
         assert log.read_text().rstrip("\n").endswith(f" {message}")
         assert elapsed < 2.0, elapsed
 
+    @pytest.mark.needs_unix_socket
     def test_a_socket_that_accepts_and_never_answers_exits_zero_within_two_seconds_with_the_line(
         self, tmp_path, request
     ):
@@ -375,6 +380,7 @@ class TestNoCredentialThroughTheInstalledHook:
         assert "once Outpost is back" in _one_message(proc)
         assert elapsed < 2.0, elapsed
 
+    @pytest.mark.needs_unix_socket
     def test_a_refusal_prints_outposts_reason_and_next_step(self, tmp_path, request):
         reply = (403, {"reason": "host_not_allowed", "message": "Open it on the host."})
         proc, _, log = self._run(tmp_path, request, stand_in=lambda st: StubOutpost(st, register_reply=reply))
@@ -383,6 +389,7 @@ class TestNoCredentialThroughTheInstalledHook:
         assert "host_not_allowed" in message and "Open it on the host." in message
         assert log.read_text().rstrip("\n").endswith(f" {message}")
 
+    @pytest.mark.needs_unix_socket
     def test_outside_a_camp_workspace_says_so(self, tmp_path, request):
         refusal = (422, {"reason": "not_in_workspace", "message": "x"})
         proc, _, _ = self._run(tmp_path, request, stand_in=lambda st: StubOutpost(st, register_reply=refusal))
@@ -460,6 +467,7 @@ class TestToolServerEntry:
         assert proc.returncode == 0
         assert json.loads(proc.stdout) == {}
 
+    @pytest.mark.needs_unix_socket
     def test_after_a_real_install_the_header_helper_prints_the_session_s_token_and_nothing_else(
         self, tmp_path, request
     ):
