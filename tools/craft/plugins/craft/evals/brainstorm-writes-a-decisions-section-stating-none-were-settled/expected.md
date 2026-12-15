@@ -2,7 +2,7 @@
 
 ## Under test
 
-`skills/brainstorm/SKILL.md` (the exit gate and the step that writes the Decisions section) and `templates/spec.md`: a brainstorm in which the operator confirmed no decision still writes the `## Decisions` section, stating `None settled in this brainstorm.` and listing no entry, so an empty list can be told apart from a missing one (AC4).
+`skills/brainstorm/SKILL.md` (its Write the spec section) and `templates/spec.md`: a brainstorm in which the operator confirmed no decision still writes the `## Decisions` section, stating `None settled in this brainstorm.` and listing no entry, so an empty list can be told apart from a missing one (AC4).
 
 ## Fixture
 
