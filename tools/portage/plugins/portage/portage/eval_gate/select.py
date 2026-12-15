@@ -52,7 +52,8 @@ merged. A corpus new on the branch uses its own and is flagged ``new_runner_gran
 cases as not-run ``corpus-new-on-branch`` without starting a runner (the grants are unreviewed), and they add nothing
 to ``total_max_cost_usd``. A selected case whose ``case.yaml`` is gone at head stays in the plan with ``case_removed``
 true; ``run`` records it as not-run ``case-removed-on-branch`` without starting a runner, and it adds nothing to
-``total_max_cost_usd``. A selected case that HEAD's mapping pauses (``"paused": true`` and not listed in ``unpaused``) stays in the plan with
+``total_max_cost_usd``.
+A selected case that HEAD's mapping pauses (``"paused": true`` and not listed in ``unpaused``) stays in the plan with
 ``paused`` true (the pause is read at HEAD, so a branch that lifts it runs the case); ``run`` records it as not-run
 ``corpus-paused`` without starting a runner, and it adds nothing to ``total_max_cost_usd``.
 Every corpus path must pass ``mapping.valid_corpus_path``, else the plan is
