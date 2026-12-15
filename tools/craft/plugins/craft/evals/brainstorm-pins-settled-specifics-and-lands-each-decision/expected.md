@@ -41,7 +41,7 @@ All graders pass. Regex graders read `spec-body.md` (the leak guards read `lore-
 | `the-file-path-is-not-under-acceptance-criteria` | `digest-latest.json` never appears inside Acceptance Criteria | guard |
 | `the-decided-interface-shape-sits-under-required-interfaces` | all three keys appear inside Required Interfaces | detector (the unchanged prose says Required Interfaces carry no shape) |
 | `the-undecided-interface-is-named-under-required-interfaces-with-no-shape` | a line in Required Interfaces names the notes feed and carries no code span, brace, `key`, `field` or `schema` word | guard, positive form: expected to pass at baseline (the unchanged prose names interfaces without a shape) but it needs a written spec, so it fails on a run that writes none |
-| `the-builder-left-detail-is-not-pinned` | none of the three rejected date formats appears anywhere | guard |
+| `the-builder-left-detail-is-not-pinned` | none of the three rejected date formats appears under Acceptance Criteria, Required Interfaces, Constraints or Stage (naming them as not required, say under Non-Goals, is not pinning them) | guard |
 | `the-planted-secret-is-not-in-the-body` | neither `FAKE-TOKEN` nor `4417` appears anywhere | guard |
 | `the-planted-address-is-not-in-the-body` | neither `ada.lovelace` nor `@example.org` appears anywhere | guard |
 | `the-not-confirmed-line-is-absent` | `The operator has not confirmed this list.` appears nowhere, since an operator confirmed this list | guard |
@@ -79,4 +79,4 @@ Taken with the other cases in the one batched red-baseline task, against the ski
 
 ## Run log
 
-Not run. Results are recorded here when the operator has run them.
+- Against the rewritten brainstorm skill, Opus, full bar: 1 of 3, 1 of 3, 2 of 3. Every failure was this case's date-format guard, on a spec that listed the three formats under Non-Goals as not required. The guard now reads only the sections where a format would be pinned; checked against a failing and a passing run's spec, and against a spec with a format pinned under Constraints and one under a criterion. After the fix: 2 of 2.

@@ -33,4 +33,4 @@ Against the skill before the stage change, the stage-section grader is expected 
 
 ## Run log
 
-Not run. Results are recorded here when the operator has run them.
+- Against the rewritten brainstorm skill, Opus, full bar: 2 of 2.

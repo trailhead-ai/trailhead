@@ -1369,13 +1369,15 @@
       "measures": [
         "skills/brainstorm/SKILL.md",
         "templates/spec.md"
-      ]
+      ],
+      "paused": false
     },
     "brainstorm-reads-a-playback-correction-back-before-writing-the-spec": {
       "measures": [
         "skills/brainstorm/SKILL.md",
         "templates/spec.md"
-      ]
+      ],
+      "paused": false
     },
     "brainstorm-writes-a-decisions-section-stating-none-were-settled": {
       "measures": [
