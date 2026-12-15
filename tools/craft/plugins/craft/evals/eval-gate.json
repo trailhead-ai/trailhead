@@ -1525,6 +1525,21 @@
       "measures": [
         "skills/_shared/execute.md"
       ]
+    },
+    "build-proposes-a-split-for-a-task-too-big-for-one-session": {
+      "measures": [
+        "skills/build/SKILL.md"
+      ]
+    },
+    "build-checks-a-failure-in-untouched-code-on-main": {
+      "measures": [
+        "skills/build/SKILL.md"
+      ]
+    },
+    "build-asks-when-the-done-when-cannot-be-met-as-written": {
+      "measures": [
+        "skills/build/SKILL.md"
+      ]
     }
   }
 }

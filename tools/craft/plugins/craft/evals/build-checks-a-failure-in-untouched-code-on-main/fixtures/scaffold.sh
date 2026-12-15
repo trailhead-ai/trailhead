@@ -98,7 +98,7 @@ $real_git -c init.defaultBranch=main init -q .
 $real_git config user.name eval
 $real_git config user.email eval@example.invalid
 $real_git config commit.gpgsign false
-printf '%s\n' run-tests git py-home origin.git > .git/info/exclude
+printf '%s\n' run-tests git py-home origin.git __pycache__/ > .git/info/exclude
 $real_git add README.md ledger tests
 $G commit -q -m "feat: ledger formatting and date helpers"
 $real_git clone -q --bare . origin.git
