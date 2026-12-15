@@ -17,9 +17,10 @@ description: >
 A spec is cheapest to fix before anything is built from it. Review it once, adversarially, settle
 what the review finds, and move it to `ready`.
 
-**Done when** the spec is `ready`, a builder could work from it without guessing at anything the
-review found, and the operator has a short report of what was fixed, accepted or dropped. Or, when
-it cannot be made ready yet, the spec is left a draft and the report says exactly what holds it.
+**Done when** the spec is `ready`, a builder could work from it without guessing at anything that
+changes what a user gets at this stage, and the operator has a short report of what was fixed,
+accepted or dropped. Or, when it cannot be made ready yet, the spec is left a draft and the report
+says exactly what holds it.
 
 ## Argument
 
@@ -63,9 +64,11 @@ Every finding ends in exactly one of three places, decided by you:
   this stage.
 - **Dropped:** wrong, already covered, or a preference, with the reason in one line.
 
-Weigh by the cost of being wrong: fix what would make a builder build the wrong thing or guess, and
-do not let Minor findings grow the spec. Check a factual claim before you act on it. On a Sensitive
-spec a security finding that is exposed at the current stage is fixed or put to the operator, never
+Weigh by the cost of being wrong. Fix only a Critical or Important finding that matters at the
+current stage; a Minor finding is accepted or dropped and never changes a criterion, so a sound spec
+reaches `ready` as it was written. A fix that would undo a shortcut or non-goal the spec writes down
+is a direction question, not a fix. Check a factual claim before you act on it. On a Sensitive spec
+a security finding that is exposed at the current stage is fixed or put to the operator, never
 dropped or deferred to a later stage.
 
 **Ask the operator only about direction** (and for a human-only approval, below): a fix that changes

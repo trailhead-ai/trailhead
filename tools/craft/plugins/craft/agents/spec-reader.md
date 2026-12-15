@@ -32,8 +32,10 @@ Spend your effort where a mistake would cost the most to find later. In order:
    cheaper change get most of the value? Is the spec several problems bundled together? A spec built
    on a false premise is the costliest miss there is.
 2. **What the spec leaves to chance.** Picture two careful builders who each satisfy every criterion
-   as written. Where would their builds differ in a way a user would notice? Each such point is a
-   decision the spec never made.
+   as written. Where would their builds differ in a way a user would notice at this stage? Each such
+   point is a decision the spec never made. A difference every sensible builder settles the same
+   way, or one where either choice serves the user equally (which stream an error goes to, the exact
+   failure status, the command's name, a trailing newline), is the builder's call, not a finding.
 3. **Contradictions.** Two criteria that cannot both hold; a criterion a non-goal rules out; an
    objective no criterion checks; a criterion that serves no objective; a criterion nobody could
    test as written.
@@ -42,7 +44,9 @@ Spend your effort where a mistake would cost the most to find later. In order:
 
 Judge completeness by the spec's stage. A Prove spec needs the happy path end to end, with its
 shortcuts written down; a gap that matters only at a later stage is Minor and starts
-`Later stage (<stage>):`. Drop wording and style preferences.
+`Later stage (<stage>):`. A shortcut or non-goal the spec writes down is a decision, not a gap:
+report it only when it defeats the problem, and then with Direction `yes`. Drop wording and style
+preferences.
 
 ## What you return
 
