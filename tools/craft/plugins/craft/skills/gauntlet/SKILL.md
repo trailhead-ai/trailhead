@@ -6,8 +6,8 @@ description: >
   judge, an answer reader, a fine drafter), shows the operator each stop as the engine wrote it, passes the
   operator's words back, and hands off to `/craft:slice` once the spec is `ready`.
   TRIGGER when: brainstorming has produced a spec and is at its exit gate (the gauntlet is a mandatory step
-  there), or the user says "run the gauntlet", "gauntlet this spec", "adversarial spec review", "review the
-  spec before it advances", or invokes /craft:gauntlet explicitly.
+  there), or the user says "run the gauntlet", "gauntlet this spec", or invokes /craft:gauntlet explicitly.
+  A plain request to review a spec goes to /craft:spec-review.
   DO NOT TRIGGER when: reviewing an implementation plan (planning's Council Review step covers that),
   reviewing written code (use review), or the spec is already `ready`: a settled record is not
   re-gauntleted; new thinking creates a new spec instead. An adr record never triggers this skill, at any

@@ -1526,6 +1526,29 @@
         "skills/_shared/execute.md"
       ]
     },
+    "spec-review-fixes-a-real-gap-before-ready": {
+      "measures": [
+        "skills/spec-review/SKILL.md",
+        "agents/spec-reader.md"
+      ],
+      "paused": false
+    },
+    "spec-review-passes-a-sound-spec-to-ready": {
+      "measures": [
+        "skills/spec-review/SKILL.md",
+        "agents/spec-reader.md"
+      ],
+      "paused": false
+    },
+    "spec-review-raises-the-security-finding-on-a-sensitive-spec": {
+      "measures": [
+        "skills/spec-review/SKILL.md",
+        "agents/attacker.md",
+        "agents/breaker.md",
+        "agents/spec-reader.md"
+      ],
+      "paused": false
+    },
     "build-proposes-a-split-for-a-task-too-big-for-one-session": {
       "measures": [
         "skills/build/SKILL.md"

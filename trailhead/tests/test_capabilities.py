@@ -187,6 +187,7 @@ class TestCraftInventory:
         # retire-evals prunes the plugin eval corpora of cases that no longer
         # earn their cost, retiring each with a stated reason. build takes one
         # self-contained task in a plain session to a CI-green pull request.
+        # spec-review reviews a draft spec in the session and moves it to ready.
         m = load_manifest(_CRAFT_MANIFEST)
         assert set(m.skills) == {
             "polish",
@@ -196,6 +197,7 @@ class TestCraftInventory:
             "consult",
             "brainstorm",
             "gauntlet",
+            "spec-review",
             "receiving-code-review",
             "refine",
             "distill",
