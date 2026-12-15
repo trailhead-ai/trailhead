@@ -45,7 +45,8 @@ How much to ask depends on what you were given:
 - **Too vague to settle** (no problem you could state, no one it is for): don't write a spec from
   guesses. Ask the question that most shapes it, with your recommendation, and wait.
 - **Already decided** (the operator states the problem, the behaviour and the bar): don't grill it
-  again. Fill any real gap with your recommendation, play it back and write the spec.
+  again. Put your recommendation for any real gap in the playback itself, not in questions before
+  it, then write the spec once the operator agrees.
 
 ### The first version
 
