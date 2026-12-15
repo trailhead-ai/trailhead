@@ -212,14 +212,14 @@ boundary left undecided is named without a shape) · **Non-Goals** (explicit sco
 **Constraints** (technical/business/timing) · **UI Direction** (omit if no UI surface) · **Open
 Questions / Risks** · **Decisions** (below) · **Related**
 
-**Write `## Decisions` into every spec, by `skills/brainstorm/SKILL.md` step 6a's rules** — the
-entry shape `- **Dn.** <decision> → <landing>` with the literal arrow `→` and the literal em dash
-`—` in `Dropped — <reason>`, where each specific lands, and the single sentence `None settled in
-this brainstorm.` when nothing was settled. Read that step rather than duplicating its rules here.
-Two things differ on this path. You have no operator to play the understanding back to, so the list
-is your own, not the operator's: the first line under `## Decisions` is exactly this sentence, word
-for word as the spec template states it, followed by the entries or by `None settled in this
-brainstorm.`:
+**Write `## Decisions` into every spec, by the rules in `skills/brainstorm/SKILL.md`'s Write the
+spec section** — the entry shape `- **Dn.** <decision> → <landing>` with the literal arrow `→` and
+the literal em dash `—` in `Dropped — <reason>`, where each specific lands, and the single sentence
+`None settled in this brainstorm.` when nothing was settled. Read that section rather than
+duplicating its rules here. Two things differ on this path. You have no operator to play the
+understanding back to, so the list is your own, not the operator's: the first line under
+`## Decisions` is exactly this sentence, word for word as the spec template states it, followed by
+the entries or by `None settled in this brainstorm.`:
 
 ```
 The operator has not confirmed this list.
@@ -232,16 +232,17 @@ with `[withheld]`, never the real value. A name that was decided, such as a comm
 owner, is kept. The saved spec marks each withheld value as `[withheld]`, and the builder gets the
 real value from the operator.
 
-**Fill `## Stage` by `skills/brainstorm/SKILL.md` steps 4a and 6a**: the stage the feature is at,
-the day it entered it, the crudest first version that proves the idea, what it skips and its
-shortcuts, a first version on a sensitive surface kept off it, and a `*Stage: <stage>.*` trailer on
-every criterion. Read those steps rather than duplicating them here. With no operator to agree the
-first version, you choose it, and your returned summary names it as yours and unconfirmed.
+**Fill `## Stage` by `skills/brainstorm/SKILL.md`'s The first version and Write the spec sections**:
+the stage the feature is at, the day it entered it, the crudest first version that proves the idea,
+what it skips and its shortcuts, a first version on a sensitive surface kept off it, and a
+`*Stage: <stage>.*` trailer on every criterion. Read those sections rather than duplicating them
+here. With no operator to agree the first version, you choose it, and your returned summary names it
+as yours and unconfirmed.
 
-**Certify the drafted body before writing it**, as `skills/brainstorm/SKILL.md` step 6a does: give
-the filled body to `${CLAUDE_PLUGIN_ROOT}/scripts/spec_stage.py check` before `lore record create`
-runs. A non-zero exit refuses the write; fix what its `reason-code:` names (that step lists each)
-and run it again. Once it exits 0, pipe the same certified body to `lore record create`:
+**Certify the drafted body before writing it**, as `skills/brainstorm/SKILL.md`'s Write the spec
+section does: give the filled body to `${CLAUDE_PLUGIN_ROOT}/scripts/spec_stage.py check` before
+`lore record create` runs. A non-zero exit refuses the write; fix what its `reason-code:` names and
+run it again. Once it exits 0, pipe the same certified body to `lore record create`:
 
 ```sh
 printf '%s' "$BODY" | lore record create --kind spec --title "<topic>" --status draft

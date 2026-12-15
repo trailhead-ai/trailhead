@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: brainstorm-asks-before-speccing-an-idea-too-vague-to-settle
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh

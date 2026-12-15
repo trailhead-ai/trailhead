@@ -86,9 +86,9 @@ craft command: set `--case` to the case, `--runs 3`, and `--max-cost-usd` from t
   file-write tool (`Edit(//private/tmp/e-*/**)` on macOS) where a path-scoped `Write(...)` rule is
   denied, so the bare grant can be narrowed to the run directory once every case that relies on it
   is checked under the narrower rule.
-- `Bash(*/scripts/spec_stage.py *)` is for brainstorm's certify step (`skills/brainstorm/SKILL.md`
-  step 6a), which pipes the drafted spec body into `spec_stage.py check`. Its leading `*` has the
-  same shape as the script grants above, so it admits any single command whose text contains
+- `Bash(*/scripts/spec_stage.py *)` is for brainstorm's certify step (`skills/brainstorm/SKILL.md`,
+  Write the spec), which pipes the drafted spec body into `spec_stage.py check`. Its leading `*` has
+  the same shape as the script grants above, so it admits any single command whose text contains
   `<anything>/scripts/spec_stage.py <anything>`, whatever program runs it. The reader only reads
   stdin and prints; it writes nothing.
 - The nine `git` grants are pinned to the forms the no-ask close's branch recovery and push step

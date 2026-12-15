@@ -1563,6 +1563,19 @@
       "measures": [
         "skills/build/SKILL.md"
       ], "paused": false
+    },
+    "brainstorm-asks-before-speccing-an-idea-too-vague-to-settle": {
+      "measures": [
+        "skills/brainstorm/SKILL.md"
+      ],
+      "merge_only": true,
+      "paused": false
+    },
+    "brainstorm-writes-a-decided-idea-without-grilling-it-again": {
+      "measures": [
+        "skills/brainstorm/SKILL.md"
+      ],
+      "paused": false
     }
   }
 }

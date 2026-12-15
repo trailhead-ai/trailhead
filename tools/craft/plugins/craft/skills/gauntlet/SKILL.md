@@ -5,9 +5,8 @@ description: >
   opens a run, asks the run engine what to do next, starts the workers the engine names (eight reviewers, a
   judge, an answer reader, a fine drafter), shows the operator each stop as the engine wrote it, passes the
   operator's words back, and hands off to `/craft:slice` once the spec is `ready`.
-  TRIGGER when: brainstorming has produced a spec and is at its exit gate (the gauntlet is a mandatory step
-  there), or the user says "run the gauntlet", "gauntlet this spec", or invokes /craft:gauntlet explicitly.
-  A plain request to review a spec goes to /craft:spec-review.
+  TRIGGER when: the user says "run the gauntlet", "gauntlet this spec", or invokes /craft:gauntlet
+  explicitly. A plain request to review a spec goes to /craft:spec-review.
   DO NOT TRIGGER when: reviewing an implementation plan (planning's Council Review step covers that),
   reviewing written code (use review), or the spec is already `ready`: a settled record is not
   re-gauntleted; new thinking creates a new spec instead. An adr record never triggers this skill, at any
@@ -37,13 +36,12 @@ This runs on every spec before it flips to `ready`. There is no skip flag.
 ## Argument
 
 The spec to review: a record id or a bare spec name (`/craft:gauntlet spec/<name>` or
-`/craft:gauntlet <name>`), or, when brainstorming hands off at its exit gate, the spec it just
-wrote. If it is missing or names more than one record, ask which one before doing anything else.
-Reduce it to the bare name, and check it once, before it reaches any command, against
-`^[A-Za-z0-9._/-]+$` with no `..` segment and no leading `-`. A value that fails is never put in a
-command and never echoed: say in plain words that the spec argument failed validation, and stop. An
-adr, a task or any other kind of record is not reviewed here: the engine refuses it with the kind it
-found, and an adr goes to `/craft:distill`.
+`/craft:gauntlet <name>`). If it is missing or names more than one record, ask which one before
+doing anything else. Reduce it to the bare name, and check it once, before it reaches any command,
+against `^[A-Za-z0-9._/-]+$` with no `..` segment and no leading `-`. A value that fails is never
+put in a command and never echoed: say in plain words that the spec argument failed validation, and
+stop. An adr, a task or any other kind of record is not reviewed here: the engine refuses it with
+the kind it found, and an adr goes to `/craft:distill`.
 
 ## The loop
 
