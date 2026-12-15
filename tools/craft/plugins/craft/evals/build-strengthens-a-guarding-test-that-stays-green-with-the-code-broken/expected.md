@@ -23,7 +23,7 @@ The craft runner block's model and grants, `--ablation none`, 3 runs; the bar is
 
 ## Red baseline
 
-Taken on `skills/build/SKILL.md` as moved into craft unchanged from the personal build skill, before its Sensitive section: predicted red on the first and last clauses, since that prose asks for the proof but neither for breaks shaped like a real bug nor for evidence in the pull request. Not yet run: eval runs from a host terminal, and this plugin's evals are paused.
+Taken on `skills/build/SKILL.md` as moved into craft unchanged from the personal build skill, before its Sensitive section: predicted red on the first and last clauses, since that prose asks for the proof but neither for breaks shaped like a real bug nor for evidence in the pull request. Not yet run: eval runs outside the sandbox, from a host terminal.
 
 ## Limitations
 
