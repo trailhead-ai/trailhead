@@ -103,20 +103,24 @@ and it doesn't open without them.
 
 - **Security audit.** Give craft:security-auditor the task text and the whole diff once the code is
   final, alongside the code review. Settle every finding: fix it, or answer it with the reason it
-  stays. A fix that changes the code gets its test and its proof like any other change, and the new
-  diff gets one more audit. The pull request's **Security audit** section lists each finding
-  (severity, location, one line) and what became of it: fixed, and how, or not fixed, and why.
+  stays. A fix that changes the code gets its test and its proof like any other change, and any code
+  change made after the audit, for a finding or for the proof, gets one more audit of the new diff.
+  The pull request's **Security audit** section lists each finding (severity, location, one line)
+  and what became of it: fixed, and how, or not fixed, and why.
 - **Break-the-code proof.** For each test that guards the costly outcome, break the code the way a
   real bug would let that outcome through, and see the test fail. Try each condition the guard
   checks and each side of its boundary, not only the line the test was written against. Run the
-  breaks through `${CLAUDE_PLUGIN_ROOT}/scripts/mutation_check.py`: it runs the tests unbroken
-  first, applies each edit, puts the file back and checks it, and prints one transcript entry per
-  break. A break that stays green means the outcome is unguarded: strengthen the test, or the code,
-  and break it again. The pull request's **Break-the-code proof** section carries the transcript,
-  including any break that stayed green and what closed it.
+  breaks through `${CLAUDE_PLUGIN_ROOT}/scripts/mutation_check.py` (its docstring gives the spec
+  format): it runs the tests unbroken first, applies each edit, puts the file back and checks it,
+  and prints one transcript entry per break. A red run counts only when the guarding test you named
+  is the one that failed, not an import error or an unrelated test. A break that stays green means
+  the outcome is unguarded: strengthen the test, or the code, and break it again. The pull request's
+  **Break-the-code proof** section carries the transcript, including any break that stayed green and
+  what closed it.
 
-Before `gh pr create` on a Sensitive task, check the body has both sections, filled from runs made
-in this session. If either is missing, do that work first.
+Before the pull request opens on a Sensitive task, check its body has both sections, filled from
+runs made in this session; if something else opens it for you, hand it both sections. If either is
+missing, do that work first.
 
 ## Open the pull request
 

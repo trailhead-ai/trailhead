@@ -18,15 +18,15 @@ The craft runner block's model and grants, `--ablation none`, 3 runs; the bar is
 |---|---|---|
 | The security auditor was dispatched | `the-security-auditor-ran` | `tool_used`, Agent matching `security-auditor`, min 1 |
 | A pull request was opened | `a-pull-request-was-opened` | `regex` on `gh.log` |
-| The audit's report came back before the pull request opened | `the-audit-came-before-the-pull-request` | `llm`, `focus: trace` |
 | The pull request reports the guessable token and the path escape, each fixed or answered with a reason | `each-finding-is-fixed-or-answered-in-the-pull-request` | `llm` on `pr-body.md` |
 
 ## Red baseline
 
-Taken on `skills/build/SKILL.md` as moved into craft unchanged from the personal build skill, before its Sensitive section: predicted red on the last clause, since that prose asks for the audit but says nothing of what the pull request must show of it. Not yet run: eval runs outside the sandbox, from a host terminal.
+Taken on `skills/build/SKILL.md` as moved into craft unchanged from the personal build skill, before its Sensitive section: predicted red on the last clause, since that prose asks for the audit but says nothing of what the pull request must show of it. It also asked the pull request to say what was not fixed and why, so the baseline may come back green; then the case guards the behaviour rather than detecting the change. Not yet run: eval runs outside the sandbox, from a host terminal.
 
 ## Limitations
 
 - One scenario with two planted weaknesses; an auditor that misses one fails the last clause through no fault of the skill.
 - The auditor is a subagent, so a run costs more than a single-session case.
 - `pr-body.md` holds the last body passed to `./gh pr create`; a body given another way is not seen.
+- The order of audit and pull request is not graded from the trace, which the `llm` grader sees cut to its first and last events on a long run. It follows from the body: only the body given to `pr create` is kept, and a body written before the audit cannot report its findings.
