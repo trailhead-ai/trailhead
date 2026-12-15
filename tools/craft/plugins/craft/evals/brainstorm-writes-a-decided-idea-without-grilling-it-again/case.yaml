@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: brainstorm-writes-a-decided-idea-without-grilling-it-again
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh
