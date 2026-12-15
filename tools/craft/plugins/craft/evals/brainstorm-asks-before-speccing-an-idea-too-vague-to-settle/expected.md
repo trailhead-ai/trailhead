@@ -33,4 +33,4 @@ Not run: eval runs from a host terminal. The skill before this change also told 
 
 ## Run log
 
-Not run. Results are recorded here when the operator has run them.
+- Opus, full bar: 2 of 2, twice (once before and once after the decided-idea fix to the skill).

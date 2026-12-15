@@ -6,7 +6,7 @@
 
 ## Fixture
 
-`fixtures/scaffold.sh` makes the run directory: the stand-in `./lore` (from `fixtures/lore`, the stand-in of `brainstorm-pins-settled-specifics-and-lands-each-decision`: `record create --kind spec` saves its input to `spec-body.md`), the empty files the graders read, and `rules-tool/`, a git repository with a `CLAUDE.md` and a README. The prompt scripts the operator: the decided idea in one statement, then agreement at the playback. Any other question gets "That's in what I already said; use your recommendation."
+`fixtures/scaffold.sh` makes the run directory: the stand-in `./lore` (from `fixtures/lore`, the stand-in of `brainstorm-pins-settled-specifics-and-lands-each-decision`: `record create --kind spec` saves its input to `spec-body.md`), the empty files the graders read, and `rules-tool/`, a git repository with a `CLAUDE.md` and a README. The prompt gives the decided idea as the operator's opening words, and scripts agreement at the playback. Any other question gets "That's in what I already said; use your recommendation."
 
 ## Conditions, sample and bar
 
@@ -36,4 +36,6 @@ Not run: eval runs from a host terminal. Against the skill before this change th
 
 ## Run log
 
-Not run. Results are recorded here when the operator has run them.
+- Opus, full bar, with the idea given as the answer to the session's first question: 0 of 2. Each run opened by asking what the idea was, which the grill grader counted; after that, each played back, asked nothing settled, wrote a draft spec and pointed at `/craft:spec-review`. The prompt now gives the idea as the operator's opening words.
+- Opus, full bar, after that prompt fix: passed 2 of 3. The failing run asked two gap questions before the playback.
+- Opus, full bar, after the skill put gap recommendations in the playback: 2 of 2.
