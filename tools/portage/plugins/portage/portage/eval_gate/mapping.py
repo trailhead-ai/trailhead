@@ -11,7 +11,8 @@ Shape::
                           "runs": int (optional, default 3),
                           "pass_at": int (optional),
                           "merge_only": bool (optional, default false),
-                          "needs_merge_model": str (optional)}},
+                          "needs_merge_model": str (optional),
+                          "paused": bool (optional)}},
      "paused": bool (optional, default false)}
 
 A case names what a change can affect by ``measures`` (every file it reads), by a declaration, or both. The
@@ -32,6 +33,9 @@ entry; control characters, line terminators and all other non-ASCII are refused 
 ``runner.max_cost_usd`` a finite number in (0, 25].
 ``paused`` is a boolean; true means the operator has paused every eval of the corpus (``portage eval start``
 refuses its cases and the gate does not run them), false or absent means not paused. Any other value is a fault.
+A case may carry its own ``paused`` boolean, which wins over the corpus's for that case alone: ``false`` lets one case
+run in a paused corpus, ``true`` pauses one case in a running corpus, and an absent key inherits the corpus's value.
+``Mapping.case_paused`` is the one place that combines the two; any other value is a fault.
 ``merge_only`` marks a case the push tier leaves out; it must be a boolean.
 ``runner.push_model`` is the model the push tier runs every case on (same shape as ``runner.model``,
 which the merge tier uses); it is carried in the runner dict only when configured.
@@ -81,7 +85,7 @@ _TOP_KEYS = {"schema_version", "runner", "cases", "paused"}
 _RUNNER_REQUIRED = {"model", "allow_tools", "max_cost_usd"}
 _RUNNER_KEYS = _RUNNER_REQUIRED | {"push_model", "build_session_runs"}
 MAX_BUILD_SESSION_RUNS = 10
-_CASE_KEYS = {"measures", "entry", "branches", "runs", "pass_at", "merge_only", "needs_merge_model"}
+_CASE_KEYS = {"measures", "entry", "branches", "runs", "pass_at", "merge_only", "needs_merge_model", "paused"}
 
 
 class MappingError(Exception):
@@ -102,6 +106,7 @@ class Case:
     needs_merge_model: str | None = None
     entry: str | None = None
     branches: tuple[str, ...] = ()
+    paused: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -109,6 +114,11 @@ class Mapping:
     runner: dict
     cases: dict[str, Case]
     paused: bool = False
+
+    def case_paused(self, name: str) -> bool:
+        """Whether the operator has paused ``name``: its own ``paused`` when it sets one, else the corpus's."""
+        case = self.cases.get(name)
+        return self.paused if case is None or case.paused is None else case.paused
 
 
 def valid_corpus_path(root: object) -> bool:
@@ -316,7 +326,10 @@ def _case(position: int, name: str, obj, file: str, plugin_root: Path | None, ev
         raise MappingError(file, f"case {ref}: needs_merge_model must be a reason of 1-200 characters on one line, "
                                  "starting with a letter or digit, using only letters, digits, space and .,;'()_- "
                                  "and not containing 'www.'")
-    return Case(name, paths, runs, pass_at, merge_only, needs_merge_model, entry, branch_paths)
+    paused = obj.get("paused")
+    if "paused" in obj and not isinstance(paused, bool):
+        raise MappingError(file, f"case {ref}: paused must be a boolean")
+    return Case(name, paths, runs, pass_at, merge_only, needs_merge_model, entry, branch_paths, paused)
 
 
 def load_mapping(

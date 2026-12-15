@@ -901,6 +901,25 @@ class TestPausedCorpus:
         assert "mapping invalid" in err and "paused" in err
         assert "request:" not in out
 
+    def test_a_case_that_lifts_its_plugin_pause_starts_alone_and_its_paused_neighbour_is_refused(self, ws):
+        cases = {**MAPPING["cases"], "c1": {**MAPPING["cases"]["c1"], "paused": False}}
+        self._pause(ws, {**MAPPING, "paused": True, "cases": cases})
+        request_id = ws.started("c1")
+        assert ws.wait(request_id)[0] == 0
+        rc, out, err = ws.start("c1", "c2")
+        assert rc == 2
+        assert "'c2'" in err and "paused by the operator" in err and "'c1'" not in err
+        assert "request:" not in out
+        assert ws.count("case-started-c2") == 0
+
+    def test_a_case_paused_on_its_own_is_refused_in_a_plugin_that_is_not_paused(self, ws):
+        cases = {**MAPPING["cases"], "c2": {**MAPPING["cases"]["c2"], "paused": True}}
+        self._pause(ws, {**MAPPING, "cases": cases})
+        rc, _, err = ws.start("c2")
+        assert rc == 2
+        assert "'c2'" in err and "paused by the operator" in err
+        assert ws.wait(ws.started("c1"))[0] == 0
+
     def test_pausing_is_per_plugin_so_a_sibling_plugin_still_starts(self, ws):
         sibling = ws.repo / "plugins" / "s"
         (sibling / "skills").mkdir(parents=True)
