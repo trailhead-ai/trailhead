@@ -182,6 +182,7 @@ class TestFailurePaths:
         (line,) = _log_lines(trailhead_state)
         assert line.split()[2] == "authority_missing"
 
+    @pytest.mark.needs_process_table
     def test_no_socket_exits_zero_well_inside_two_seconds(self, run, outpost_state, trailhead_state):
         write_authority(outpost_state)
         started = time.monotonic()
@@ -236,6 +237,7 @@ class TestFailurePaths:
 class TestNoCredentialMessage:
     """When no credential results, the hook says so in one line: on stdout for the session, and in the log."""
 
+    @pytest.mark.needs_process_table
     def test_unreachable_outpost_says_it_will_register_on_the_first_gateway_call(
         self, run, outpost_state, trailhead_state
     ):
@@ -325,6 +327,7 @@ class TestNoCredentialMessage:
         assert "once Outpost is back" in _hook_output(proc)
 
     @pytest.mark.skipif(os.geteuid() == 0, reason="root passes a folder's mode check, so no folder can deny it")
+    @pytest.mark.needs_process_table
     def test_a_socket_the_operating_system_denies_is_reason_coded_and_says_it_is_not_reachable(
         self, run, outpost_state, trailhead_state
     ):

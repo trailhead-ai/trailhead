@@ -284,6 +284,7 @@ class TestFailurePaths:
             "credential_revoked: This session has ended: start a new one.",
         )
 
+    @pytest.mark.needs_process_table
     def test_no_socket_says_outpost_is_unreachable(self, launcher, tmp_path, state):
         r = _run(launcher, tmp_path, state)
         self._fails_with(r, f"outpost-gateway: Outpost is unreachable at {gateway_socket_path(state)}; is it running?")
@@ -325,6 +326,7 @@ class TestHygiene:
                 assert all(secret not in k for k in r.env_after)
         assert "AssertionError" not in r.proc.stderr, "the command started a subprocess"
 
+    @pytest.mark.needs_process_table
     def test_secret_never_appears_when_outpost_is_unreachable(self, launcher, tmp_path, state):
         r = _run(launcher, tmp_path, state)
         assert r.proc.returncode != 0

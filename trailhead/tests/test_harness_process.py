@@ -31,6 +31,7 @@ def _child_cmd(tmp_path: Path) -> str:
 
 
 
+@pytest.mark.needs_process_table
 def test_the_real_lookup_finds_a_fake_harness_as_the_harness_on_this_host(tmp_path):
     launcher = make_fake_harness(tmp_path)
     script = tmp_path / "lookup.py"

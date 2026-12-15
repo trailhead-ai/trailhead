@@ -234,6 +234,7 @@ class TestScript:
         assert (proc.returncode, proc.stderr) == (0, "")
         _one_message(proc)
 
+    @pytest.mark.needs_process_table
     def test_after_a_real_install_the_hook_runs_the_cli_install_wrote(self, tmp_path):
         state = tmp_path / "state"
         env = {"TRAILHEAD_STATE_DIR": str(state), "HOME": str(tmp_path)}
@@ -361,6 +362,7 @@ class TestNoCredentialThroughTheInstalledHook:
             )
         return proc, time.monotonic() - started, state / "gateway" / "register.log"
 
+    @pytest.mark.needs_process_table
     def test_no_socket_exits_zero_within_two_seconds_with_the_line(self, tmp_path, request):
         proc, elapsed, log = self._run(tmp_path, request)
         assert proc.returncode == 0, proc.stderr
