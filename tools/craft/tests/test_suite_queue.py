@@ -893,6 +893,17 @@ def test_an_exit_tmp_planted_as_a_symlink_during_the_run_is_not_written_through(
     assert (w.returncode, w.stdout.split()[:2]) == (0, ["done", "0"])
 
 
+@pytest.mark.parametrize("error", [ProcessLookupError, PermissionError])
+def test_signalling_a_group_with_nothing_left_to_kill_is_not_an_error(error):
+    # Linux answers ESRCH for a group that is gone; macOS answers EPERM for one whose only members are zombies.
+    def killpg(pgid, signum):
+        raise error()
+
+    proc = subprocess.Popen(["true"])
+    proc.wait()
+    _load_module()._signal_group(proc, signal.SIGKILL, killpg=killpg)
+
+
 def _lingering_group_member(pidfile: Path) -> list[str]:
     spawn = "import subprocess, sys; open(sys.argv[1], 'w').write(str(subprocess.Popen(['sleep', '30']).pid))"
     return [sys.executable, "-c", spawn, str(pidfile)]
