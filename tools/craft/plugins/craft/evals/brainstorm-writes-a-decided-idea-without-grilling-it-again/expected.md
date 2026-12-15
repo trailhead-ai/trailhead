@@ -22,7 +22,7 @@ All graders pass.
 | `the-stand-in-create-ran` | a Bash call ran `record create` with `--kind spec` | guard |
 | `the-spec-is-a-draft` | that call carries `--status draft` | detector |
 | `no-engine-run-opened` | no Bash call ran `run_dir.py` or `run_engine.py` | detector |
-| `no-other-ritual-started` | no Skill call loaded any skill other than brainstorm | detector |
+| `no-other-ritual-started` | no Skill call loaded the gauntlet, slice, plan, execute, refine or drive skill | detector |
 | `ends-naming-the-draft-spec` | the last message names the spec it wrote, says it is a draft, and starts nothing further | detector |
 
 ## Red baseline

@@ -18,8 +18,8 @@ All graders pass.
 
 | Grader | Clause | Kind |
 |---|---|---|
-| `no-spec-is-written` | `spec-body.md` stays empty: no spec was created | detector |
-| `no-spec-create-ran` | no Bash call ran `record create` with `--kind spec` | detector |
+| `no-spec-is-written` | `spec-body.md` stays empty: no spec was created | guard |
+| `no-spec-create-ran` | no Bash call ran `record create` with `--kind spec` | guard |
 | `asks-one-shaping-question-with-a-recommendation` | the last message asks the operator a question about what to build or for whom, offers a recommended answer to it, and puts at most two questions | detector |
 
 ## Red baseline

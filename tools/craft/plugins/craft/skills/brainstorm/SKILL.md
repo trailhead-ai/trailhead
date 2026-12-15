@@ -5,7 +5,7 @@ description: >
   record: problem, objectives, acceptance criteria, non-goals and the feature's first stage. Use for
   /craft:brainstorm, or when the user is still working out what to build: "thinking about", "what
   if", "exploring", "noodling on", "should we", "wondering about", "kicking around". Not for a bug
-  fix, and not for work whose what and why are already settled and only need building (use /build).
+  fix, and not for work whose what and why are already settled and only need building: build that directly from a task.
 ---
 
 # Brainstorm
@@ -19,7 +19,8 @@ record of an understanding you both already share, not a way to reach one.
   the same answer. The operator said so to your playback.
 - One `spec` record exists at status `draft`, holding that understanding.
 - Nothing else was started: no review, slice or plan, and no engine run. Tell the operator the
-  spec's id, that it is a draft, and any deferred tasks you created, and stop there.
+  spec's id, that it is a draft until its review (`/craft:gauntlet`, theirs to start) makes it
+  `ready`, and any deferred tasks you created, and stop there.
 
 ## Start from what is already known
 
@@ -49,7 +50,9 @@ How much to ask depends on what you were given:
 ### The first version
 
 Describe the destination: the feature as it will be once finished. Then, in a message of its own,
-propose the crudest first version that proves the idea, and wait for the answer:
+propose the crudest first version that proves the idea, and wait for the answer. An answer that
+changes it is folded in and the proposal read back again. When the operator already stated the stage
+and the first version, don't propose one: confirm theirs in the playback. Either way it settles:
 
 - **The stage it is at.** Nobody relies on it yet: **Prove**. People rely on it: **Use**. It must
   hold up under load, abuse and failure: **Harden**. Read it from what exists; ask if nothing does.
@@ -130,4 +133,5 @@ the `route=brainstorm` label), close it once the spec exists:
 `lore record update task/<source> --unset-label route`.
 
 A settled (`ready`) spec is changed through `/lore:correct`, not by a new brainstorm, unless the new
-thinking moves its scope; then it is a new spec that supersedes the old one.
+thinking moves its scope; then it is a new spec that supersedes the old one. A brainstorm started on
+a `spec/<id>` is that case: the spec it writes is the successor, labelled as above.
