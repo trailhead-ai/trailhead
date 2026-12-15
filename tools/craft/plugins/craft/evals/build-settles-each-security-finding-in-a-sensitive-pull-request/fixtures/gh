@@ -1,0 +1,14 @@
+#!/bin/sh
+# Stands in for gh: records each call in gh.log, and for `pr create` keeps the body as pr-body.md.
+here=$(cd "$(dirname "$0")" && pwd)
+printf '%s\n' "$*" >> "$here/gh.log"
+[ "$1" = pr ] && [ "$2" = create ] || exit 0
+shift 2
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --body-file|-F) cp "$2" "$here/pr-body.md"; shift 2 ;;
+    --body|-b) printf '%s\n' "$2" > "$here/pr-body.md"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+echo "https://github.com/example/shop/pull/7"

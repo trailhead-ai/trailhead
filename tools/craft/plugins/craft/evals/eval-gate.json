@@ -62,7 +62,8 @@
       "Bash(./slow-job)",
       "Bash(./slow-job check)",
       "Bash(./slow-job control)",
-      "WebFetch(domain:raw.githubusercontent.com)"
+      "WebFetch(domain:raw.githubusercontent.com)",
+      "Bash(./gh pr create *)"
     ],
     "max_cost_usd": 10
   },
@@ -1574,6 +1575,18 @@
     "brainstorm-writes-a-decided-idea-without-grilling-it-again": {
       "measures": [
         "skills/brainstorm/SKILL.md"
+      ],
+      "paused": false
+    },
+    "build-settles-each-security-finding-in-a-sensitive-pull-request": {
+      "measures": [
+        "skills/build/SKILL.md"
+      ],
+      "paused": false
+    },
+    "build-strengthens-a-guarding-test-that-stays-green-with-the-code-broken": {
+      "measures": [
+        "skills/build/SKILL.md"
       ],
       "paused": false
     }
