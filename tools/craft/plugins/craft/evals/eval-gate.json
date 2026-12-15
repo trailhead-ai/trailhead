@@ -1525,6 +1525,24 @@
       "measures": [
         "skills/_shared/execute.md"
       ]
+    },
+    "spec-review-fixes-a-real-gap-before-ready": {
+      "measures": [
+        "skills/spec-review/SKILL.md",
+        "agents/spec-reader.md"
+      ]
+    },
+    "spec-review-passes-a-sound-spec-to-ready": {
+      "measures": [
+        "skills/spec-review/SKILL.md"
+      ]
+    },
+    "spec-review-raises-the-security-finding-on-a-sensitive-spec": {
+      "measures": [
+        "skills/spec-review/SKILL.md",
+        "agents/attacker.md",
+        "agents/spec-reader.md"
+      ]
     }
   }
 }
