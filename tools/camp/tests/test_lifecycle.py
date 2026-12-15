@@ -1754,6 +1754,10 @@ class TestSetupActivatePhaseRetry:
         import fcntl
 
         import camp.group.manifest as manifest_mod
+        # Import every consumer of write_central_manifest BEFORE patching it: a
+        # module first imported under the patch binds the spy permanently,
+        # and every later test in the same worker then calls it.
+        import camp.provision.reconcile  # noqa: F401
         from camp.provision.lifecycle import cmd_setup_group
 
         group_name = "actgroup"
@@ -1933,6 +1937,7 @@ class TestRemoveGuardRefusesOnADroppedStore:
         assert "flaky" in str(excinfo.value)
         assert "not absolute" in str(excinfo.value)
 
+    @pytest.mark.needs_process_table
     def test_camp_remove_itself_is_not_stopped_by_a_store_it_cannot_bind(
         self, monkeypatch, tmp_path, capsys
     ):

@@ -26,7 +26,7 @@ from docket.store import DocketList, Entry, Store, Workspace
 
 FIXTURES = Path(__file__).parent / "fixtures"
 ZERO_WIDTH = chr(0x200B)
-DEEP = "[" * 100_000 + "]" * 100_000
+DEEP = "[" * 1_000_000 + "]" * 1_000_000
 
 
 class FakeLore:

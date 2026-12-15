@@ -367,6 +367,7 @@ def test_a_suite_that_signals_itself_dies_of_that_signal_without_waiting(tmp_pat
     assert (r.returncode, time.monotonic() - t0 < 4) == (143, True)
 
 
+@pytest.mark.needs_process_table
 def test_a_second_term_during_shutdown_still_ends_with_the_suite_gone_and_an_exit_record(tmp_path, env):
     job = _job(tmp_path, "j")
     pidfile = tmp_path / "cmd.pid"
@@ -411,6 +412,7 @@ def test_a_run_that_finishes_between_the_exit_check_and_the_liveness_check_is_do
     assert mod._state(job) == ("done 0 head=none clean=false", 0)
 
 
+@pytest.mark.needs_process_table
 def test_a_suite_ignoring_term_is_killed_once_the_grace_has_passed(tmp_path, env):
     job = _job(tmp_path, "j")
     pidfile = tmp_path / "cmd.pid"
@@ -424,6 +426,7 @@ def test_a_suite_ignoring_term_is_killed_once_the_grace_has_passed(tmp_path, env
         _reap(pidfile)
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP, signal.SIGINT])
 def test_a_signalled_run_kills_the_suites_whole_process_group(tmp_path, env, sig):
     job = _job(tmp_path, "j")
@@ -451,6 +454,7 @@ def test_run_prints_the_suite_output_then_what_wait_prints_for_a_finished_red_jo
     assert r.stdout == "FAILED x\n" + w.stdout
 
 
+@pytest.mark.needs_process_table
 def test_a_command_outliving_the_hold_bound_is_killed_with_its_grandchild(tmp_path, env):
     job = _job(tmp_path, "j")
     pidfile = tmp_path / "grand.pid"
@@ -889,11 +893,23 @@ def test_an_exit_tmp_planted_as_a_symlink_during_the_run_is_not_written_through(
     assert (w.returncode, w.stdout.split()[:2]) == (0, ["done", "0"])
 
 
+@pytest.mark.parametrize("error", [ProcessLookupError, PermissionError])
+def test_signalling_a_group_with_nothing_left_to_kill_is_not_an_error(error):
+    # Linux answers ESRCH for a group that is gone; macOS answers EPERM for one whose only members are zombies.
+    def killpg(pgid, signum):
+        raise error()
+
+    proc = subprocess.Popen(["true"])
+    proc.wait()
+    _load_module()._signal_group(proc, signal.SIGKILL, killpg=killpg)
+
+
 def _lingering_group_member(pidfile: Path) -> list[str]:
     spawn = "import subprocess, sys; open(sys.argv[1], 'w').write(str(subprocess.Popen(['sleep', '30']).pid))"
     return [sys.executable, "-c", spawn, str(pidfile)]
 
 
+@pytest.mark.needs_process_table
 def test_a_signal_landing_after_the_suite_exits_still_kills_its_group_and_records_the_exit(
     tmp_path, env, monkeypatch, capfd
 ):
@@ -918,6 +934,7 @@ def test_a_signal_landing_after_the_suite_exits_still_kills_its_group_and_record
         _reap(pidfile)
 
 
+@pytest.mark.needs_process_table
 def test_a_signal_landing_in_the_timeout_kill_still_kills_the_group_and_records_the_exit(
     tmp_path, env, monkeypatch, capfd
 ):

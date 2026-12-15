@@ -102,7 +102,8 @@ def _idle_actor(state: Path) -> LateFileActor:
 
 @pytest.mark.parametrize("step", ["operator_read", "registration_read", "other_session_read", "db_read"])
 def test_a_denied_read_check_fails_when_the_file_can_be_read_and_passes_when_it_is_hidden(tmp_path, step):
-    check = check_read_is_refused(step)
+    # Hiding a file here removes it, which is how bubblewrap masks one; Seatbelt answers with EPERM instead.
+    check = check_read_is_refused(step, platform="linux")
     visible, hidden = _state(tmp_path, hidden=False), _state(tmp_path, hidden=True)
     steps_visible = denial_steps(visible, OTHER, visible / "rd", 1)
     steps_hidden = denial_steps(hidden, OTHER, hidden / "rd", 1)
@@ -496,6 +497,7 @@ def test_a_socket_probe_with_nothing_to_reach_exits_nonzero_and_reports_no_http_
     assert re.findall(r"http=(\d+)", done.stdout + done.stderr) == ["000"], done.stdout + done.stderr
 
 
+@pytest.mark.needs_unix_socket
 def test_a_socket_probe_reports_the_status_and_body_the_gateway_answers(tmp_path):
     """Needs a unix socket, so like every socket test it runs from a host terminal, not a sandboxed session."""
     state = Path(tempfile.mkdtemp(prefix="gw-probe-"))

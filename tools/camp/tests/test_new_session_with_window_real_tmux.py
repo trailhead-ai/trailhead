@@ -33,7 +33,8 @@ if str(_PLUGIN_DIR) not in sys.path:
 # PATH for every other test in the suite.
 _REAL_TMUX = shutil.which("tmux")
 
-pytestmark = pytest.mark.real_home  # this test intentionally talks to a real tmux server
+# real_home: this test intentionally talks to a real tmux server
+pytestmark = [pytest.mark.real_home, pytest.mark.needs_tmux]
 
 
 def _sock_run(sock: str, *args: str) -> subprocess.CompletedProcess[str]:

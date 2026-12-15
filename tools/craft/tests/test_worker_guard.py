@@ -2154,7 +2154,8 @@ class TestHookEntryFailures:
         assert "rule=guard-unavailable" in err
 
     def test_an_entry_that_cannot_be_started_is_a_block(self, stamped, capsys, monkeypatch):
-        monkeypatch.setenv("TOO_BIG_FOR_ONE_ARGUMENT", "x" * 300_000)
+        # Linux refuses one string over 128 KiB, macOS an environment over 1 MiB in all; 2 MB breaks both.
+        monkeypatch.setenv("TOO_BIG_FOR_THE_ENVIRONMENT", "x" * 2_000_000)
 
         code, err = stamped("import sys\nsys.exit(0)\n", capsys)
 

@@ -94,6 +94,7 @@ def run_stub_forward(rig: AttachRig, env, tag: str, sink) -> None:
     assert done.returncode == 0
 
 
+@pytest.mark.needs_process_table
 def test_rig_forward_shows_argv0_ssh_in_ps(rig: AttachRig) -> None:
     env = rig.environment("main")
     with tempfile.TemporaryFile() as sink:
@@ -120,6 +121,7 @@ def test_rig_forward_points_descriptors_0_1_2_at_dev_null_not_what_it_inherited(
     assert inherited != "/dev/null"
 
 
+@pytest.mark.needs_process_table
 def test_rig_works_when_its_root_directory_name_contains_a_space(tmp_path: Path) -> None:
     spaced = AttachRig(tmp_path / "a root with spaces")
     try:
@@ -134,6 +136,7 @@ def test_rig_works_when_its_root_directory_name_contains_a_space(tmp_path: Path)
         spaced.close()
 
 
+@pytest.mark.needs_process_table
 def test_rig_forward_relays_each_port_to_its_own_upstream(rig: AttachRig) -> None:
     env = rig.environment("main")
     with tempfile.TemporaryFile() as sink:
@@ -146,6 +149,7 @@ def test_rig_forward_relays_each_port_to_its_own_upstream(rig: AttachRig) -> Non
 # --- attaching ----------------------------------------------------------------------------------
 
 
+@pytest.mark.needs_process_table
 def test_attach_makes_each_standard_port_answer_with_the_upstream_and_names_the_ports(rig: AttachRig) -> None:
     env = attached_rig(rig, "main")
     other = rig.environment("other")
@@ -159,6 +163,7 @@ def test_attach_makes_each_standard_port_answer_with_the_upstream_and_names_the_
     assert all(port_is_free(p) for p in other.standard_ports)
 
 
+@pytest.mark.needs_process_table
 def test_a_successful_attach_returns_as_soon_as_the_forward_is_up_not_when_a_timeout_runs_out(rig: AttachRig) -> None:
     from camp.cli.env import START_MARGIN_SECONDS
 
@@ -175,6 +180,7 @@ def test_a_successful_attach_returns_as_soon_as_the_forward_is_up_not_when_a_tim
     assert elapsed < START_MARGIN_SECONDS / 2
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize("target", ["main", "perseus/main", "perseus/levr/main"])
 def test_every_target_form_reaches_the_same_environment(rig: AttachRig, target: str) -> None:
     env = attached_rig(rig)
@@ -189,6 +195,7 @@ def test_every_target_form_reaches_the_same_environment(rig: AttachRig, target: 
     ]
 
 
+@pytest.mark.needs_process_table
 def test_host_group_name_picks_the_group_when_the_name_exists_in_two(rig: AttachRig) -> None:
     levr = rig.environment("main", group="levr")
     acme = rig.environment("main", group="acme")
@@ -202,6 +209,7 @@ def test_host_group_name_picks_the_group_when_the_name_exists_in_two(rig: Attach
     assert [ask(p) for p in acme.standard_ports] == ["main-0", "main-1", "main-2"]
 
 
+@pytest.mark.needs_process_table
 def test_a_resolution_refusal_exits_1_with_its_message_on_stderr(rig: AttachRig) -> None:
     attached_rig(rig, "main")
 
@@ -216,6 +224,7 @@ def test_a_resolution_refusal_exits_1_with_its_message_on_stderr(rig: AttachRig)
     assert rig.forwards() == []
 
 
+@pytest.mark.needs_process_table
 def test_a_stopped_environment_is_refused_naming_its_state_and_no_forward_is_started(rig: AttachRig) -> None:
     attached_rig(rig, "main", state="stopped")
 
@@ -229,6 +238,7 @@ def test_a_stopped_environment_is_refused_naming_its_state_and_no_forward_is_sta
     assert rig.forwards() == []
 
 
+@pytest.mark.needs_process_table
 def test_a_running_environment_publishing_no_ports_is_refused(rig: AttachRig) -> None:
     attached_rig(rig, "main", count=0)
 
@@ -249,6 +259,7 @@ def hold(port: int, family: int, address: str) -> socket.socket:
     return sock
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize(
     "family, address", [(socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")], ids=["ipv4", "ipv6-only"]
 )
@@ -275,6 +286,7 @@ def test_a_held_standard_port_is_refused_naming_port_and_holder(rig: AttachRig, 
 # --- failures at the start --------------------------------------------------------------------
 
 
+@pytest.mark.needs_process_table
 def test_a_forward_that_binds_its_first_port_and_fails_on_the_second_leaves_everything_free(rig: AttachRig) -> None:
     env = attached_rig(rig)
     rig.configure(bind_first_then_fail=True)
@@ -291,6 +303,7 @@ def test_a_forward_that_binds_its_first_port_and_fails_on_the_second_leaves_ever
     assert_nothing_held(rig, env)
 
 
+@pytest.mark.needs_process_table
 def test_ssh_that_cannot_start_fails_with_the_sanitised_line_and_holds_nothing(rig: AttachRig) -> None:
     env = attached_rig(rig)
     rig.configure(fail_start="\x1b[31mssh: connect to host perseus port 22: Connection refused\nsecond line")
@@ -312,6 +325,7 @@ _PQ_WARNING = (
 )
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize(
     "preamble",
     [
@@ -334,6 +348,7 @@ def test_the_reason_skips_ssh_warning_and_debug_lines(rig: AttachRig, preamble: 
     assert_nothing_held(rig, env)
 
 
+@pytest.mark.needs_process_table
 def test_the_reason_falls_back_to_the_first_line_when_every_line_is_a_warning(rig: AttachRig) -> None:
     attached_rig(rig)
     rig.configure(fail_start="Warning: one\nWarning: two")
@@ -343,6 +358,7 @@ def test_the_reason_falls_back_to_the_first_line_when_every_line_is_a_warning(ri
     assert done.stderr == "camp env: attach failed: ssh could not start the forward: Warning: one\n"
 
 
+@pytest.mark.needs_process_table
 def test_an_interrupt_while_ending_a_forward_that_is_not_running_exits_130_without_a_traceback(
     rig: AttachRig, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
@@ -390,6 +406,7 @@ def _raises(error: BaseException):
     return raiser
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize(
     "path, patches",
     [
@@ -426,6 +443,7 @@ def test_an_interrupt_during_any_cleanup_exits_130_and_says_to_run_detach(
     )
 
 
+@pytest.mark.needs_process_table
 def test_a_forward_that_dies_just_after_backgrounding_fails_and_holds_nothing(rig: AttachRig) -> None:
     env = attached_rig(rig)
     rig.configure(die_after_fork=True)
@@ -440,6 +458,7 @@ def test_a_forward_that_dies_just_after_backgrounding_fails_and_holds_nothing(ri
 # --- one attachment per machine -----------------------------------------------------------------
 
 
+@pytest.mark.needs_process_table
 def test_attach_while_an_attachment_exists_is_refused_before_any_host_is_read(rig: AttachRig) -> None:
     first = rig.environment("a", group="levr")
     second = rig.environment("b", group="acme")
@@ -461,6 +480,7 @@ def test_attach_while_an_attachment_exists_is_refused_before_any_host_is_read(ri
     assert all(port_is_free(p) for p in second.standard_ports)
 
 
+@pytest.mark.needs_process_table
 def test_an_unreadable_process_table_refuses_with_its_reason_before_any_host_is_read(rig: AttachRig) -> None:
     attached_rig(rig)
     rig.break_ps_after(0)
@@ -489,6 +509,7 @@ def run_interrupted(rig: AttachRig, **switches) -> subprocess.Popen:
     return proc
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize("ignore_term", [False, True], ids=["term", "ignores-term"])
 def test_an_interrupt_after_the_forward_started_leaves_no_forward_running(rig: AttachRig, ignore_term: bool) -> None:
     env = attached_rig(rig)
@@ -500,6 +521,7 @@ def test_an_interrupt_after_the_forward_started_leaves_no_forward_running(rig: A
     assert_nothing_held(rig, env)
 
 
+@pytest.mark.needs_process_table
 def test_an_unexpected_exception_after_the_forward_started_still_ends_the_forward(
     rig: AttachRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -521,6 +543,7 @@ def test_an_unexpected_exception_after_the_forward_started_still_ends_the_forwar
     assert_nothing_held(rig, env)
 
 
+@pytest.mark.needs_process_table
 def test_failure_cleanup_ends_only_this_attachs_forward(rig: AttachRig) -> None:
     env = attached_rig(rig)
     rig.configure(die_after_fork=True, parent_hold=True)
@@ -538,6 +561,7 @@ def test_failure_cleanup_ends_only_this_attachs_forward(rig: AttachRig) -> None:
     assert all(port_is_free(p) for p in env.standard_ports)
 
 
+@pytest.mark.needs_process_table
 def test_a_failed_attach_says_so_when_it_could_not_end_its_forward(rig: AttachRig) -> None:
     attached_rig(rig)
     rig.break_ps_after(2)
@@ -556,6 +580,7 @@ def test_a_failed_attach_says_so_when_it_could_not_end_its_forward(rig: AttachRi
 # --- usage and refusals that are not about the environment ----------------------------------------
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize("args", [[], ["a", "b"]], ids=["no-target", "two-targets"])
 def test_attach_without_exactly_one_target_prints_the_usage_line(rig: AttachRig, args: list[str]) -> None:
     done = rig.camp("env", "attach", *args)
@@ -565,6 +590,7 @@ def test_attach_without_exactly_one_target_prints_the_usage_line(rig: AttachRig,
     assert done.stderr == USAGE
 
 
+@pytest.mark.needs_process_table
 def test_a_malformed_target_says_which_part_is_wrong_and_prints_the_usage_line(rig: AttachRig) -> None:
     done = rig.attach("perseus//main")
 
@@ -573,6 +599,7 @@ def test_a_malformed_target_says_which_part_is_wrong_and_prints_the_usage_line(r
     assert rig.inventory_reads() == []
 
 
+@pytest.mark.needs_process_table
 def test_an_invalid_tag_namespace_is_refused(rig: AttachRig) -> None:
     attached_rig(rig)
 
@@ -620,6 +647,7 @@ def _alive(pid: int) -> bool:
     return True
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize("whole_group", [True, False], ids=["process-group", "pid-only"])
 @pytest.mark.parametrize(
     ("target", "read_children"),
@@ -687,6 +715,7 @@ def connection_is_closed_without_data(port: int) -> bool:
         return sock.recv(1024) == b""
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize("target", ["local/main", "tomsmac/main", "main"], ids=["local", "self-name", "bare-name"])
 def test_attaching_this_machine_makes_each_standard_port_reach_the_published_listener(
     rig: AttachRig, target: str
@@ -702,6 +731,7 @@ def test_attaching_this_machine_makes_each_standard_port_reach_the_published_lis
     assert len(rig.tagged_pids()) == 1
 
 
+@pytest.mark.needs_process_table
 def test_a_stopped_environment_on_this_machine_is_refused_and_no_relay_is_started(rig: AttachRig) -> None:
     local_rig(rig, state="stopped")
 
@@ -714,6 +744,7 @@ def test_a_stopped_environment_on_this_machine_is_refused_and_no_relay_is_starte
     assert rig.tagged_pids() == []
 
 
+@pytest.mark.needs_process_table
 def test_an_environment_on_this_machine_publishing_no_ports_is_refused_and_no_relay_is_started(
     rig: AttachRig,
 ) -> None:
@@ -726,6 +757,7 @@ def test_an_environment_on_this_machine_publishing_no_ports_is_refused_and_no_re
     assert rig.tagged_pids() == []
 
 
+@pytest.mark.needs_process_table
 def test_docker_not_running_on_this_machine_refuses_a_local_target_and_starts_nothing(rig: AttachRig) -> None:
     rig.docker_down()
 
@@ -737,6 +769,7 @@ def test_docker_not_running_on_this_machine_refuses_a_local_target_and_starts_no
     assert rig.tagged_pids() == []
 
 
+@pytest.mark.needs_process_table
 def test_a_standard_port_held_before_a_local_attach_is_refused_and_no_relay_is_started(rig: AttachRig) -> None:
     env = local_rig(rig)
     held_port = env.standard_ports[1]
@@ -755,6 +788,7 @@ def test_a_standard_port_held_before_a_local_attach_is_refused_and_no_relay_is_s
         listener.close()
 
 
+@pytest.mark.needs_process_table
 def test_a_port_taken_between_the_probe_and_the_bind_names_its_holder_and_leaves_no_relay_and_no_port_held(
     rig: AttachRig, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
@@ -790,6 +824,7 @@ def test_a_port_taken_between_the_probe_and_the_bind_names_its_holder_and_leaves
     assert all(port_is_free(p) for p in env.standard_ports)
 
 
+@pytest.mark.needs_process_table
 def test_a_relay_blocks_a_remote_attach_and_its_refusal_has_no_dead_link_note(rig: AttachRig) -> None:
     local = local_rig(rig, "main")
     remote = rig.environment("other")
@@ -808,6 +843,7 @@ def test_a_relay_blocks_a_remote_attach_and_its_refusal_has_no_dead_link_note(ri
     assert [ask(p) for p in local.standard_ports] == ["main-0", "main-1", "main-2"]
 
 
+@pytest.mark.needs_process_table
 def test_a_forward_blocks_a_local_attach_and_its_refusal_keeps_the_dead_link_note(rig: AttachRig) -> None:
     remote = attached_rig(rig, "other")
     local = local_rig(rig, "main")
@@ -825,6 +861,7 @@ def test_a_forward_blocks_a_local_attach_and_its_refusal_keeps_the_dead_link_not
     assert [ask(p) for p in remote.standard_ports] == ["other-0", "other-1", "other-2"]
 
 
+@pytest.mark.needs_process_table
 def test_a_name_found_here_and_on_a_host_is_ambiguous_and_offers_local(rig: AttachRig) -> None:
     local = local_rig(rig, "main")
     remote = attached_rig(rig, "main")
@@ -840,6 +877,7 @@ def test_a_name_found_here_and_on_a_host_is_ambiguous_and_offers_local(rig: Atta
     assert all(port_is_free(p) for p in local.standard_ports + remote.standard_ports)
 
 
+@pytest.mark.needs_process_table
 def test_an_environment_gone_before_the_relay_starts_still_attaches_and_closes_connections_without_data(
     rig: AttachRig,
 ) -> None:
@@ -854,6 +892,7 @@ def test_an_environment_gone_before_the_relay_starts_still_attaches_and_closes_c
     assert [connection_is_closed_without_data(p) for p in env.standard_ports] == [True, True, True]
 
 
+@pytest.mark.needs_process_table
 def test_an_interrupt_after_the_relay_started_ends_it_names_the_relay_and_exits_130(
     rig: AttachRig, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
@@ -872,6 +911,7 @@ def test_an_interrupt_after_the_relay_started_ends_it_names_the_relay_and_exits_
     assert_nothing_held(rig, env)
 
 
+@pytest.mark.needs_process_table
 def test_an_interrupt_the_moment_start_relay_returns_ends_the_relay_and_holds_no_port(
     rig: AttachRig, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
@@ -930,6 +970,7 @@ def _remember_relay_handles(env_cli, monkeypatch) -> "list[subprocess.Popen]":
     return handles
 
 
+@pytest.mark.needs_process_table
 def test_a_relay_attach_that_cannot_read_the_process_table_ends_the_relay_and_says_only_what_happened(
     rig: AttachRig, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
@@ -961,6 +1002,7 @@ def test_a_relay_attach_that_cannot_read_the_process_table_ends_the_relay_and_sa
     assert_nothing_held(rig, env)
 
 
+@pytest.mark.needs_process_table
 def test_a_relay_attach_that_raises_unexpectedly_ends_the_relay_at_once_and_lets_the_error_out(
     rig: AttachRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -982,6 +1024,7 @@ def test_a_relay_attach_that_raises_unexpectedly_ends_the_relay_at_once_and_lets
     assert_nothing_held(rig, env)
 
 
+@pytest.mark.needs_process_table
 def test_an_interrupted_relay_attach_returns_at_once_having_ended_the_relay(
     rig: AttachRig, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
@@ -1005,6 +1048,7 @@ def test_an_interrupted_relay_attach_returns_at_once_having_ended_the_relay(
     assert_nothing_held(rig, env)
 
 
+@pytest.mark.needs_process_table
 def test_an_interrupt_while_the_relay_is_starting_does_not_claim_a_relay_was_ended(
     rig: AttachRig, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
@@ -1023,6 +1067,7 @@ def test_an_interrupt_while_the_relay_is_starting_does_not_claim_a_relay_was_end
     assert_nothing_held(rig, env)
 
 
+@pytest.mark.needs_process_table
 def test_a_relay_hidden_from_the_process_table_fails_the_attach_and_is_ended_through_its_handle(
     rig: AttachRig, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
@@ -1110,6 +1155,7 @@ def one_winner(done) -> "tuple[tuple, tuple]":
     return winners[0], losers[0]
 
 
+@pytest.mark.needs_process_table
 def test_two_simultaneous_attaches_of_one_remote_environment_end_with_one_attachment(rig: AttachRig) -> None:
     env = attached_rig(rig, "main")
 
@@ -1124,6 +1170,7 @@ def test_two_simultaneous_attaches_of_one_remote_environment_end_with_one_attach
     assert status.startswith("attached: perseus/levr/main")
 
 
+@pytest.mark.needs_process_table
 def test_the_loser_of_two_remote_attaches_to_different_environments_starts_no_forward_and_holds_no_port(
     rig: AttachRig,
 ) -> None:
@@ -1142,6 +1189,7 @@ def test_the_loser_of_two_remote_attaches_to_different_environments_starts_no_fo
     assert [ask(p) for p in won.standard_ports] == [f"{won.name}-{i}" for i in range(3)]
 
 
+@pytest.mark.needs_process_table
 def test_a_remote_attach_and_a_local_attach_started_together_end_with_one_attachment_naming_the_winner(
     rig: AttachRig,
 ) -> None:
@@ -1161,6 +1209,7 @@ def test_a_remote_attach_and_a_local_attach_started_together_end_with_one_attach
     assert [ask(p) for p in won.standard_ports] == ["main-0", "main-1", "main-2"]
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize("same_environment", [True, False])
 def test_two_local_attaches_started_together_end_with_one_relay_and_no_stray_one(
     rig: AttachRig, same_environment: bool
@@ -1184,6 +1233,7 @@ def test_two_local_attaches_started_together_end_with_one_relay_and_no_stray_one
     assert rig.camp("env", "status").stdout.count("attached:") == 1
 
 
+@pytest.mark.needs_process_table
 def test_a_lone_attach_prints_what_it_always_did_leaves_the_lock_file_empty_and_detaches(rig: AttachRig) -> None:
     env = attached_rig(rig)
 
@@ -1233,6 +1283,7 @@ def attach_in_process(rig: AttachRig, monkeypatch: pytest.MonkeyPatch, margin: f
     env_cli._cmd_env_attach(["perseus/levr/main"])
 
 
+@pytest.mark.needs_process_table
 def test_an_attach_whose_lock_wait_runs_out_says_so_starts_nothing_and_says_it_waited(
     rig: AttachRig, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
@@ -1253,6 +1304,7 @@ def test_an_attach_whose_lock_wait_runs_out_says_so_starts_nothing_and_says_it_w
     assert rig.tagged_pids() == []
 
 
+@pytest.mark.needs_process_table
 def test_an_attach_that_gets_the_lock_before_the_bound_attaches_and_says_it_waited(
     rig: AttachRig, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
@@ -1269,6 +1321,7 @@ def test_an_attach_that_gets_the_lock_before_the_bound_attaches_and_says_it_wait
     assert len(rig.tagged_pids()) == 1
 
 
+@pytest.mark.needs_process_table
 def test_a_lock_wait_that_runs_out_leaves_the_winner_still_attaching_untouched(
     rig: AttachRig, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
@@ -1306,6 +1359,7 @@ def test_a_lock_wait_that_runs_out_leaves_the_winner_still_attaching_untouched(
     assert rig.camp("env", "status").stdout.startswith("attached: perseus/levr/main")
 
 
+@pytest.mark.needs_process_table
 def test_a_lock_file_that_cannot_be_opened_refuses_naming_it_and_starts_nothing(rig: AttachRig, tmp_path: Path) -> None:
     attached_rig(rig)
     blocker = tmp_path / "a-regular-file"
@@ -1324,6 +1378,7 @@ def test_a_lock_file_that_cannot_be_opened_refuses_naming_it_and_starts_nothing(
     assert rig.tagged_pids() == []
 
 
+@pytest.mark.needs_process_table
 def test_a_fifo_planted_at_the_lock_path_refuses_naming_it_and_starts_nothing(rig: AttachRig, tmp_path: Path) -> None:
     attached_rig(rig)
     state = tmp_path / "state"
@@ -1342,6 +1397,7 @@ def test_a_fifo_planted_at_the_lock_path_refuses_naming_it_and_starts_nothing(ri
     assert rig.tagged_pids() == []
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize("variable", ["CAMP_STATE_DIR", "XDG_STATE_HOME"])
 def test_a_relative_state_directory_refuses_cleanly_and_starts_nothing(rig: AttachRig, variable: str) -> None:
     attached_rig(rig)
@@ -1361,6 +1417,7 @@ def test_a_relative_state_directory_refuses_cleanly_and_starts_nothing(rig: Atta
     assert rig.tagged_pids() == []
 
 
+@pytest.mark.needs_process_table
 def test_the_path_in_a_cannot_take_the_lock_refusal_has_its_control_characters_removed(
     rig: AttachRig, tmp_path: Path
 ) -> None:
@@ -1379,6 +1436,7 @@ def test_the_path_in_a_cannot_take_the_lock_refusal_has_its_control_characters_r
     assert rig.forwards() == []
 
 
+@pytest.mark.needs_process_table
 def test_an_interrupt_while_waiting_for_the_lock_exits_130_starts_nothing_and_leaves_the_winner(
     rig: AttachRig,
 ) -> None:

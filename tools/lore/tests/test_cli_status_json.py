@@ -481,6 +481,7 @@ def _pid_gone(pid, wait=3.0):
     return False
 
 
+@pytest.mark.needs_process_table
 def test_no_probe_process_outlives_the_call_when_the_cap_expires(tmp_path, healthy):
     pidfile = tmp_path / "probe.pid"
     release = threading.Event()

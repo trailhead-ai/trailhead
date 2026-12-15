@@ -82,6 +82,7 @@ def _log_lines(trailhead_state):
     return log.read_text().splitlines() if log.exists() else []
 
 
+@pytest.mark.needs_unix_socket
 class TestRequest:
     def test_sends_the_authority_and_exactly_the_harness_pid_and_start_time(self, run, outpost_state):
         write_authority(outpost_state)
@@ -116,6 +117,7 @@ class TestRequest:
         assert len(stub.requests) == 2
 
 
+@pytest.mark.needs_unix_socket
 class TestIgnoresTheCaller:
     def test_arguments_and_environment_do_not_change_the_registered_process(self, run, outpost_state):
         write_authority(outpost_state)
@@ -153,6 +155,7 @@ FAILURES = [
 
 
 class TestFailurePaths:
+    @pytest.mark.needs_unix_socket
     @pytest.mark.parametrize(("status", "reason"), FAILURES)
     def test_a_refusal_exits_zero_names_the_reason_on_stderr_and_logs_one_line(
         self, run, outpost_state, trailhead_state, status, reason
@@ -169,6 +172,7 @@ class TestFailurePaths:
         assert parts[1] == f"ws-{harness[0]}-{harness[1]}"
         assert line.endswith(f" {message}")
 
+    @pytest.mark.needs_unix_socket
     def test_a_missing_authority_file_exits_zero_and_is_reason_coded(self, run, outpost_state, trailhead_state):
         with StubOutpost(outpost_state) as stub:
             proc, _ = run()
@@ -178,6 +182,7 @@ class TestFailurePaths:
         (line,) = _log_lines(trailhead_state)
         assert line.split()[2] == "authority_missing"
 
+    @pytest.mark.needs_process_table
     def test_no_socket_exits_zero_well_inside_two_seconds(self, run, outpost_state, trailhead_state):
         write_authority(outpost_state)
         started = time.monotonic()
@@ -188,6 +193,7 @@ class TestFailurePaths:
         assert _log_lines(trailhead_state)[0].split()[2] == "outpost_unreachable"
         assert elapsed < 2.0
 
+    @pytest.mark.needs_unix_socket
     def test_a_reply_that_is_not_the_contract_is_reason_coded_without_echoing_it(
         self, run, outpost_state, trailhead_state
     ):
@@ -198,6 +204,7 @@ class TestFailurePaths:
         assert proc.stderr.strip() == "unexpected_reply"
         assert _log_lines(trailhead_state)[0].split()[2] == "unexpected_reply"
 
+    @pytest.mark.needs_unix_socket
     def test_no_harness_ancestor_registers_nothing_and_is_reason_coded(self, run, outpost_state, trailhead_state):
         write_authority(outpost_state)
         with StubOutpost(outpost_state) as stub:
@@ -208,6 +215,7 @@ class TestFailurePaths:
         (line,) = _log_lines(trailhead_state)
         assert line.split()[1:3] == ["-", "no_harness"]
 
+    @pytest.mark.needs_unix_socket
     @pytest.mark.parametrize("scenario", ["refused", "missing", "unreachable"])
     def test_no_secret_reaches_stdout_stderr_or_the_log(self, run, outpost_state, trailhead_state, scenario):
         write_authority(outpost_state)
@@ -229,6 +237,7 @@ class TestFailurePaths:
 class TestNoCredentialMessage:
     """When no credential results, the hook says so in one line: on stdout for the session, and in the log."""
 
+    @pytest.mark.needs_process_table
     def test_unreachable_outpost_says_it_will_register_on_the_first_gateway_call(
         self, run, outpost_state, trailhead_state
     ):
@@ -240,6 +249,7 @@ class TestNoCredentialMessage:
         assert "it will register on the first gateway call once Outpost is back" in message
         assert _log_lines(trailhead_state)[0].endswith(f" {message}")
 
+    @pytest.mark.needs_unix_socket
     def test_a_refusal_carries_outposts_reason_and_its_next_step(self, run, outpost_state):
         write_authority(outpost_state)
         reply = (403, {"reason": "host_not_allowed", "message": "Open Outpost from the host."})
@@ -249,6 +259,7 @@ class TestNoCredentialMessage:
         assert "host_not_allowed" in message
         assert "Open Outpost from the host." in message
 
+    @pytest.mark.needs_unix_socket
     def test_a_refusal_without_a_message_carries_the_reasons_next_step(self, run, outpost_state):
         write_authority(outpost_state)
         with StubOutpost(outpost_state, register_reply=(500, {"reason": "internal"})):
@@ -256,6 +267,7 @@ class TestNoCredentialMessage:
         message = _hook_output(proc)
         assert "internal" in message
 
+    @pytest.mark.needs_unix_socket
     def test_outside_a_camp_workspace_says_so_in_the_gateway_commands_words(self, run, outpost_state):
         from trailhead.gateway.register import NO_GATEWAY_OUTSIDE_WORKSPACE
 
@@ -266,6 +278,7 @@ class TestNoCredentialMessage:
         assert NO_GATEWAY_OUTSIDE_WORKSPACE in message
         assert ECHOED_SECRET not in message
 
+    @pytest.mark.needs_unix_socket
     @pytest.mark.parametrize("status", [404, 502])
     def test_a_reply_that_is_not_the_contract_names_its_status_and_not_its_body(self, run, outpost_state, status):
         write_authority(outpost_state)
@@ -276,6 +289,7 @@ class TestNoCredentialMessage:
         assert f"HTTP {status}" in message
         assert ECHOED_SECRET not in message
 
+    @pytest.mark.needs_unix_socket
     def test_a_local_failure_names_its_reason_and_next_step(self, run, outpost_state):
         with StubOutpost(outpost_state):
             proc, _ = run()
@@ -283,6 +297,7 @@ class TestNoCredentialMessage:
         assert "authority_missing" in message
         assert "Start Outpost" in message
 
+    @pytest.mark.needs_unix_socket
     def test_a_message_with_control_characters_and_newlines_stays_one_clean_line(self, run, outpost_state):
         write_authority(outpost_state)
         dirty = "Do this.\nThen\tthat\x1b[31m now\x07."
@@ -292,6 +307,7 @@ class TestNoCredentialMessage:
         assert "Do this. Then that" in message
         assert not any(ord(c) < 0x20 or 0x7f <= ord(c) <= 0x9f for c in message)
 
+    @pytest.mark.needs_unix_socket
     def test_a_silent_outpost_exits_zero_with_the_line_well_inside_two_seconds(self, run, outpost_state):
         write_authority(outpost_state)
         with silent_socket(outpost_state):
@@ -302,6 +318,7 @@ class TestNoCredentialMessage:
         assert "once Outpost is back" in _hook_output(proc)
         assert elapsed < 2.0, elapsed
 
+    @pytest.mark.needs_unix_socket
     def test_a_socket_that_refuses_connections_says_it_will_register_once_outpost_is_back(self, run, outpost_state):
         write_authority(outpost_state)
         stale_socket(outpost_state)
@@ -310,6 +327,7 @@ class TestNoCredentialMessage:
         assert "once Outpost is back" in _hook_output(proc)
 
     @pytest.mark.skipif(os.geteuid() == 0, reason="root passes a folder's mode check, so no folder can deny it")
+    @pytest.mark.needs_process_table
     def test_a_socket_the_operating_system_denies_is_reason_coded_and_says_it_is_not_reachable(
         self, run, outpost_state, trailhead_state
     ):
@@ -334,6 +352,7 @@ class TestAuthorityIsReadSafely:
     """The registration authority is read as the gateway credential is: no link followed, a regular file, the
     operator's, mode 0600."""
 
+    @pytest.mark.needs_unix_socket
     def test_an_authority_that_is_a_link_is_refused_with_a_message_and_nothing_is_sent(self, run, outpost_state):
         real = write_authority(outpost_state)
         planted = real.with_name("elsewhere")
@@ -347,6 +366,7 @@ class TestAuthorityIsReadSafely:
         assert "symbolic link" in message and "refusing to read" in message
         assert REGISTRATION_AUTHORITY not in proc.stdout + proc.stderr
 
+    @pytest.mark.needs_unix_socket
     @pytest.mark.parametrize("mode", [0o644, 0o640, 0o660, 0o700, 0o400])
     def test_an_authority_whose_mode_is_not_0600_is_refused_and_nothing_is_sent(self, run, outpost_state, mode):
         write_authority(outpost_state, mode=mode)
@@ -356,6 +376,7 @@ class TestAuthorityIsReadSafely:
         message = _hook_output(proc)
         assert f"mode {mode:04o}" in message and "0600" in message
 
+    @pytest.mark.needs_unix_socket
     def test_an_authority_that_is_not_a_regular_file_is_refused_and_nothing_is_sent(self, run, outpost_state):
         path = outpost_state / "registration" / "credential"
         path.mkdir(parents=True)
@@ -384,6 +405,7 @@ class TestAuthorityIsReadSafely:
         assert register._read_authority() == "an-authority-SEEDED-5"
 
 
+@pytest.mark.needs_unix_socket
 class TestWithoutHookFlag:
     def test_reports_success_and_exit_zero(self, run, outpost_state):
         write_authority(outpost_state)
@@ -400,6 +422,7 @@ class TestWithoutHookFlag:
         assert "not_in_workspace" in proc.stderr
 
 
+@pytest.mark.needs_unix_socket
 class TestAuthorityProblems:
     @pytest.mark.parametrize(
         ("setup", "reason"),
@@ -432,6 +455,7 @@ class TestAuthorityProblems:
         assert "日本語" not in proc.stderr + "".join(_log_lines(trailhead_state))
 
 
+@pytest.mark.needs_unix_socket
 class TestRefusalCarriesOutpostsNextStep:
     """What the on-demand registration of the gateway command reads from a refusal; the hook prints only the reason
     code."""

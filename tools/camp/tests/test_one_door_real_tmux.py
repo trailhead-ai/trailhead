@@ -252,6 +252,7 @@ def _attach_on_a_server_carrying_a_parent_session(
     return server, session
 
 
+@pytest.mark.needs_tmux
 @pytest.mark.skipif(_REAL_TMUX is None, reason="no tmux binary on PATH (captured at import time)")
 @pytest.mark.parametrize("pane", ["first", "hand-opened"])
 def test_a_declared_accounts_session_starts_every_pane_on_that_account(
@@ -269,6 +270,7 @@ def test_a_declared_accounts_session_starts_every_pane_on_that_account(
     assert "CLAUDECODE" not in env
 
 
+@pytest.mark.needs_tmux
 @pytest.mark.skipif(_REAL_TMUX is None, reason="no tmux binary on PATH (captured at import time)")
 @pytest.mark.parametrize("pane", ["first", "hand-opened"])
 def test_a_group_declaring_no_account_starts_every_pane_on_the_default_account(
@@ -321,6 +323,7 @@ def test_camp_launch_redirects_and_leaves_the_socket_untouched(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.needs_tmux
 @pytest.mark.skipif(_REAL_TMUX is None, reason="no tmux binary on PATH (captured at import time)")
 def test_roots_prints_the_notice_exactly_once_on_every_separate_camp_invocation(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, make_server
@@ -363,6 +366,7 @@ def test_roots_prints_the_notice_exactly_once_on_every_separate_camp_invocation(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.needs_tmux
 @pytest.mark.skipif(_REAL_TMUX is None, reason="no tmux binary on PATH (captured at import time)")
 def test_a_transferred_conversations_member_subpath_roots_the_resurrected_window_there(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, make_server
@@ -496,6 +500,7 @@ def _wire_workspace_with_account(
     monkeypatch.setattr(lifecycle, "cmd_ls_group", fake_cmd_ls_group)
 
 
+@pytest.mark.needs_tmux
 @pytest.mark.skipif(_REAL_TMUX is None, reason="no tmux binary on PATH (captured at import time)")
 def test_a_declared_accounts_resurrected_pane_has_the_binding_in_its_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, make_server

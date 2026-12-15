@@ -30,7 +30,7 @@ from pathlib import Path
 
 import pytest
 
-from .env_ssh_stub import AttachRig, port_is_free, quiet_ports, wait_for
+from .env_ssh_stub import AttachRig, interpreter_keeping_argv0, port_is_free, quiet_ports, wait_for
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _PLUGIN_DIR = _REPO_ROOT / "tools" / "camp" / "plugins" / "camp"
@@ -256,6 +256,7 @@ def test_a_runner_that_cannot_run_raises_unverifiable() -> None:
         attachment.attachments(runner=runner)
 
 
+@pytest.mark.needs_process_table
 def test_a_working_ps_lists_the_real_table_without_error() -> None:  # inert-gate: allow real ps parses on this platform
     assert isinstance(attachment.attachments(), list)
 
@@ -358,7 +359,7 @@ class _Child:
             ["ssh", "-c", "__import__('runpy').run_path(__import__('os').environ['CHILD_SCRIPT'])",
              "-N", "-o", f"Tag={tag}",
              "-L", f"127.0.0.1:{self.port}:127.0.0.1:{self.port + 1}", "--", "dest"],
-            executable=sys.executable, env=env, stdout=subprocess.PIPE, text=True,
+            executable=interpreter_keeping_argv0(), env=env, stdout=subprocess.PIPE, text=True,
         )
         assert self.proc.stdout.readline().strip() == "ready"
         self.reaper = threading.Thread(target=self.proc.wait, daemon=True)
@@ -397,16 +398,19 @@ def child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         made.proc.stdout.close()
 
 
+@pytest.mark.needs_process_table
 def test_a_child_whose_script_lives_under_a_directory_with_a_space_is_still_found(child) -> None:
     made = child("term", "a directory with spaces")
     assert made.attachment in attachment.attachments()
 
 
+@pytest.mark.needs_process_table
 def test_the_real_table_finds_a_real_child_under_the_test_namespace(child) -> None:
     made = child("term")
     assert made.attachment in attachment.attachments()
 
 
+@pytest.mark.needs_process_table
 def test_end_stops_a_forward_that_exits_on_sigterm_without_sigkill(child) -> None:
     made = child("term")
     assert attachment.end([made.attachment], grace=5.0) == []
@@ -414,6 +418,7 @@ def test_end_stops_a_forward_that_exits_on_sigterm_without_sigkill(child) -> Non
     assert made.proc.returncode == -signal.SIGTERM
 
 
+@pytest.mark.needs_process_table
 def test_end_kills_a_forward_that_ignores_sigterm_after_the_grace(child) -> None:
     made = child("ignore")
     started = time.monotonic()
@@ -424,6 +429,7 @@ def test_end_kills_a_forward_that_ignores_sigterm_after_the_grace(child) -> None
     assert made.marker.exists()
 
 
+@pytest.mark.needs_process_table
 def test_end_reports_a_pid_it_could_not_end(child, monkeypatch: pytest.MonkeyPatch) -> None:
     made = child("ignore")
     real_kill = os.kill
@@ -437,6 +443,7 @@ def test_end_reports_a_pid_it_could_not_end(child, monkeypatch: pytest.MonkeyPat
     assert attachment.end([made.attachment], grace=0.2) == [made.proc.pid]
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize("refused, survives", [(signal.SIGTERM, False), (signal.SIGKILL, True)])
 def test_end_treats_a_pid_that_became_another_users_as_not_signalled(
     child, monkeypatch: pytest.MonkeyPatch, refused: int, survives: bool
@@ -695,7 +702,7 @@ def test_on_linux_a_listener_on_a_specific_non_loopback_address_leaves_the_port_
         ssh_like.bind(("127.0.0.1", port))
 
 
-def test_on_linux_a_dual_stack_wildcard_listener_is_still_held_by_the_loopback_probes(listener) -> None:
+def test_a_dual_stack_wildcard_listener_is_held_by_the_probes_of_this_host(listener) -> None:
     sock = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
     try:
         sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
@@ -706,19 +713,20 @@ def test_on_linux_a_dual_stack_wildcard_listener_is_still_held_by_the_loopback_p
     sock.listen(1)
     try:
         port = sock.getsockname()[1]
-        holder = attachment.port_holder(port, lsof_runner=lambda argv: "", platform="linux")
+        holder = attachment.port_holder(port, lsof_runner=lambda argv: "", platform=sys.platform)
         assert holder == "a process camp cannot see"
     finally:
         sock.close()
 
 
 @pytest.mark.parametrize("address, family", [("0.0.0.0", socket.AF_INET), ("::", socket.AF_INET6)])
-def test_on_linux_a_wildcard_listener_is_held_without_the_wildcard_probes(listener, address: str, family: int) -> None:
+def test_a_wildcard_listener_is_held_by_the_probes_of_this_host(listener, address: str, family: int) -> None:
     try:
         port = listener(address, family)
     except OSError:
         pytest.skip("no IPv6 on this host")
-    assert attachment.port_holder(port, lsof_runner=lambda argv: "", platform="linux") == "a process camp cannot see"
+    holder = attachment.port_holder(port, lsof_runner=lambda argv: "", platform=sys.platform)
+    assert holder == "a process camp cannot see"
 
 
 def test_a_free_port_is_released_at_once() -> None:
@@ -961,6 +969,7 @@ def _mine(tag: str) -> list[Attachment]:
     return [a for a in attachment.attachments() if a.attach_id == attach_id]
 
 
+@pytest.mark.needs_process_table
 def test_a_started_relay_is_found_by_attachments_as_a_relay_from_another_cwd(relays, monkeypatch, tmp_path) -> None:
     handle, tag, pairs = _start(relays, monkeypatch)
     assert isinstance(handle, subprocess.Popen), handle
@@ -970,6 +979,7 @@ def test_a_started_relay_is_found_by_attachments_as_a_relay_from_another_cwd(rel
     assert [(a.kind, a.host, a.group, a.name, a.ports) for a in found] == expected
 
 
+@pytest.mark.needs_process_table
 def test_start_relay_returns_a_handle_whose_process_is_the_recognised_relay(relays, monkeypatch) -> None:
     handle, tag, _ = _start(relays, monkeypatch)
     assert isinstance(handle, subprocess.Popen), handle
@@ -995,6 +1005,7 @@ def _from_checkout(root: Path, mode: str, attach_id: str, cwd: Path) -> dict:
     return json.loads(done.stdout)
 
 
+@pytest.mark.needs_process_table
 @pytest.mark.parametrize("starter", ["real", "copy"])
 @pytest.mark.parametrize("reader", ["real", "copy"])
 def test_a_relay_is_recognised_and_ended_from_a_checkout_whose_path_contains_a_space(
@@ -1013,6 +1024,7 @@ def test_a_relay_is_recognised_and_ended_from_a_checkout_whose_path_contains_a_s
     assert all(port_is_free(standard) for standard, _ in pairs)
 
 
+@pytest.mark.needs_process_table
 def test_end_stops_a_relay_on_sigterm_without_sigkill(relays, monkeypatch) -> None:
     handle, tag, _ = _start(relays, monkeypatch)
     assert attachment.end(_mine(tag), grace=5.0) == []
@@ -1020,6 +1032,7 @@ def test_end_stops_a_relay_on_sigterm_without_sigkill(relays, monkeypatch) -> No
     assert handle.returncode == 0
 
 
+@pytest.mark.needs_process_table
 def test_end_kills_a_relay_that_ignores_sigterm_after_the_grace(relays, monkeypatch, tmp_path) -> None:
     deaf = (
         "signal.signal(which, lambda *_: None)",
@@ -1034,6 +1047,7 @@ def test_end_kills_a_relay_that_ignores_sigterm_after_the_grace(relays, monkeypa
     assert time.monotonic() - started >= 0.4
 
 
+@pytest.mark.needs_process_table
 def test_start_relay_with_a_held_port_names_that_port_and_leaves_nothing_behind(relays, monkeypatch) -> None:
     holder = socket.socket()
     holder.bind(("127.0.0.1", 0))
@@ -1049,6 +1063,7 @@ def test_start_relay_with_a_held_port_names_that_port_and_leaves_nothing_behind(
         holder.close()
 
 
+@pytest.mark.needs_process_table
 def test_start_relay_names_the_held_port_even_when_the_interpreter_printed_a_warning_first(
     relays, monkeypatch, tmp_path
 ) -> None:
@@ -1071,6 +1086,7 @@ def test_start_relay_names_the_held_port_even_when_the_interpreter_printed_a_war
         holder.close()
 
 
+@pytest.mark.needs_process_table
 def test_start_relay_whose_relay_never_says_ready_times_out_and_leaves_nothing_running(
     relays, monkeypatch, tmp_path
 ) -> None:
@@ -1084,6 +1100,7 @@ def test_start_relay_whose_relay_never_says_ready_times_out_and_leaves_nothing_r
     assert all(port_is_free(standard) for standard, _ in pairs)
 
 
+@pytest.mark.needs_process_table
 def test_start_relay_reports_the_exit_status_of_a_relay_that_dies_without_a_port_line(
     relays, monkeypatch, tmp_path
 ) -> None:
@@ -1136,7 +1153,8 @@ def test_the_relay_gets_a_scratch_environment_and_imports_camp_only_from_its_own
     assert seen["env"]["PYTHONHOME"] == f"{sys.base_prefix}:{sys.base_exec_prefix}"
     assert seen["env"]["HOME"] == os.environ["HOME"]
     assert not {"PYTHONSTARTUP", "CAMP_TEST_SECRET_TOKEN", "GITHUB_TOKEN", "CAMP_ENV_TAG_NAMESPACE"} & set(seen["env"])
-    allowed = {"PYTHONPATH", "PYTHONSAFEPATH", "PYTHONHOME", "PATH", "HOME", "LC_CTYPE", "PYTHONNOUSERSITE"}
+    allowed = {"PYTHONPATH", "PYTHONSAFEPATH", "PYTHONHOME", "PATH", "HOME", "LC_CTYPE", "PYTHONNOUSERSITE",
+               "__CF_USER_TEXT_ENCODING"}  # macOS adds it when it execs the interpreter
     assert set(seen["env"]) <= allowed
 
 

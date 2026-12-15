@@ -137,6 +137,7 @@ def _failure_file(env, session):
     return state_dir("trailhead", env=env) / "broker-header" / f"{session}.failure"
 
 
+@pytest.mark.needs_unix_socket
 def test_a_200_prints_the_authorization_header_with_the_issued_token(tmp_path, monkeypatch, capsys, stub, state):
     env = _fence(tmp_path, state)
     rc, out, err = _run(monkeypatch, capsys, env, _credential(tmp_path))
@@ -151,6 +152,7 @@ def test_a_200_prints_the_authorization_header_with_the_issued_token(tmp_path, m
     assert not _failure_file(env, "sess-1").exists()
 
 
+@pytest.mark.needs_unix_socket
 def test_it_exchanges_from_a_directory_with_no_hub_configuration(tmp_path, monkeypatch, capsys, stub, state):
     env = _fence(tmp_path, state)
     bare = tmp_path / "bare-workspace"
@@ -172,6 +174,7 @@ FAILURES = [
 ]
 
 
+@pytest.mark.needs_unix_socket
 @pytest.mark.parametrize("mode,category", FAILURES)
 def test_a_bad_answer_fails_closed_with_a_secret_free_failure_line(
     tmp_path, monkeypatch, capsys, stub, mode, category, state,
@@ -198,6 +201,7 @@ def test_no_socket_is_outpost_not_running_naming_the_socket(tmp_path, monkeypatc
     assert SECRET not in err + line
 
 
+@pytest.mark.needs_unix_socket
 def test_a_socket_nothing_listens_on_is_unreachable(tmp_path, monkeypatch, capsys, state):
     stale_socket(state)
     env = _fence(tmp_path, state)
@@ -228,6 +232,7 @@ def test_a_tcp_listener_on_the_outpost_port_with_no_socket_is_sent_nothing(tmp_p
     assert SECRET not in err
 
 
+@pytest.mark.needs_unix_socket
 def test_a_slow_outpost_gives_up_inside_the_harness_budget(tmp_path, monkeypatch, capsys, stub, state):
     stub.mode = "hang"
     monkeypatch.setattr(broker_header, "TIMEOUT_SECONDS", 0.3)
@@ -238,6 +243,7 @@ def test_a_slow_outpost_gives_up_inside_the_harness_budget(tmp_path, monkeypatch
     assert "unreachable" in _failure_file(env, "sess-1").read_text()
 
 
+@pytest.mark.needs_unix_socket
 def test_a_missing_credential_file_fails_without_contacting_outpost(tmp_path, monkeypatch, capsys, stub, state):
     env = _fence(tmp_path, state)
     missing = tmp_path / "outpost-state" / "sessions" / "sess-1" / "broker-client.json"
@@ -246,6 +252,7 @@ def test_a_missing_credential_file_fails_without_contacting_outpost(tmp_path, mo
     assert "credential-missing" in _failure_file(env, "sess-1").read_text()
 
 
+@pytest.mark.needs_unix_socket
 def test_an_unreadable_credential_file_is_reported_as_such(tmp_path, monkeypatch, capsys, stub, state):
     env = _fence(tmp_path, state)
     directory = tmp_path / "outpost-state" / "sessions" / "sess-1" / "broker-client.json"
@@ -255,6 +262,7 @@ def test_an_unreadable_credential_file_is_reported_as_such(tmp_path, monkeypatch
     assert "credential-unreadable" in _failure_file(env, "sess-1").read_text()
 
 
+@pytest.mark.needs_unix_socket
 @pytest.mark.parametrize(
     "body",
     ["not json", "[]", json.dumps({"client_id": CLIENT_ID}), json.dumps({"client_id": "", "client_secret": SECRET}),
@@ -271,6 +279,7 @@ def test_a_malformed_credential_file_fails_and_does_not_echo_its_contents(
     assert SECRET not in err + line and body not in err + line
 
 
+@pytest.mark.needs_unix_socket
 def test_the_failure_line_is_named_for_the_session_dir_and_overwritten(tmp_path, monkeypatch, capsys, stub, state):
     stub.mode = "401"
     env = _fence(tmp_path, state)
@@ -282,6 +291,7 @@ def test_the_failure_line_is_named_for_the_session_dir_and_overwritten(tmp_path,
     assert "http-500" in line and "http-401" not in line and line.count("\n") == 1
 
 
+@pytest.mark.needs_unix_socket
 def test_a_credential_outside_a_session_dir_files_its_failure_under_unknown(tmp_path, monkeypatch, capsys, stub, state):
     stub.mode = "401"
     env = _fence(tmp_path, state)
@@ -295,6 +305,7 @@ def test_a_credential_outside_a_session_dir_files_its_failure_under_unknown(tmp_
     assert "http-401" in _failure_file(env, "unknown").read_text()
 
 
+@pytest.mark.needs_unix_socket
 def test_an_unwritable_state_dir_still_fails_closed(tmp_path, monkeypatch, capsys, stub, state):
     stub.mode = "401"
     env = _fence(tmp_path, state)

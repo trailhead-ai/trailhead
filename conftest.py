@@ -1,7 +1,9 @@
-"""Root pytest hooks: the closing line naming the opt-in tiers a run left out, and the opt-in files."""
+"""Root pytest hooks: the closing lines naming what a run left out (opt-in tiers, tests needing a capability
+the host denies), the host-capability deselection, and the opt-in files."""
 
 import os
 
+from host_capability_gate import pytest_collection_modifyitems, pytest_testnodedown  # noqa: F401
 from tier_closing_line import pytest_unconfigure  # noqa: F401
 
 # The gateway end-to-end file needs a real Outpost, the Claude Code sandbox and the operator's

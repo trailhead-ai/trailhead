@@ -29,6 +29,8 @@ from pathlib import Path
 
 import pytest
 
+from ._helpers import copy_executable
+
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _PLUGIN_DIR = _REPO_ROOT / "tools" / "camp" / "plugins" / "camp"
 if str(_PLUGIN_DIR) not in sys.path:
@@ -64,7 +66,7 @@ def _named_sleep(tmp_path: Path, name: str) -> Path:
     bin_dir.mkdir(exist_ok=True)
     target = bin_dir / name
     if not target.exists():
-        shutil.copy2(shutil.which("sh"), target)
+        copy_executable(shutil.which("sh"), target)
     return target
 
 
@@ -151,9 +153,10 @@ class TestAPartialProcTableIsUnreadable:
 
 class TestReadTableFromPsAndLsof:
     PS = (
-        "  100     1  1000 Sat Nov 29 15:37:20 2026 /usr/bin/tmux new -s x\n"
-        "  200   100  1000 Sat Nov 29 15:37:21 2026 claude --resume abc\n"
-        "  300   100   501 Sun Nov 30 01:02:03 2026 /bin/sleep 30\n"
+        "  100     1  1000 Ss   Sat Nov 29 15:37:20 2026 /usr/bin/tmux new -s x\n"
+        "  200   100  1000 S+   Sat Nov 29 15:37:21 2026 claude --resume abc\n"
+        "  300   100   501 S    Sun Nov 30 01:02:03 2026 /bin/sleep 30\n"
+        "  400   100  1000 Z    Sun Nov 30 01:02:04 2026 (claude)\n"
     )
     LSOF = "p200\nn/work/ws/repo\np300\nn/elsewhere\n"
 
@@ -179,6 +182,13 @@ class TestReadTableFromPsAndLsof:
         assert by_pid[200].cwd == Path("/work/ws/repo")
         assert by_pid[300].uid == 501
         assert by_pid[100].cwd is None
+
+    def test_a_zombie_is_not_a_live_process(self):
+        from camp.launch.workspace_processes import read_table
+
+        table = read_table(platform="darwin", run=self._run())
+
+        assert 400 not in {p.pid for p in table}
 
     def test_a_failing_ps_is_an_error_not_an_empty_table(self):
         from camp.launch.workspace_processes import ProcessTableUnreadable, read_table
@@ -215,9 +225,33 @@ class TestDarwinStartTimeRecheck:
             calls.append((argv, kwargs.get("env")))
             if child.poll() is not None:
                 return subprocess.CompletedProcess(argv, 1, "", "")
-            return subprocess.CompletedProcess(argv, 0, lstart + "\n", "")
+            return subprocess.CompletedProcess(argv, 0, "S    " + lstart + "\n", "")
 
         return run
+
+    def _zombie_aware_runner(self, lstart, child_pid):
+        """Answers as `ps` does: a child that has exited but has not been reaped is still
+        listed, in state Z."""
+
+        def run(argv, **kwargs):
+            exited = os.waitid(os.P_PID, child_pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+            return subprocess.CompletedProcess(argv, 0, ("Z    " if exited else "S    ") + lstart + "\n", "")
+
+        return run
+
+    def test_a_killed_child_nobody_has_reaped_yet_is_gone_not_a_survivor(self, tmp_path, spawned):
+        from camp.launch.workspace_processes import Proc, kill_processes
+
+        child = spawned([str(_named_sleep(tmp_path, "sleeper")), *_IDLE], cwd=tmp_path)
+        tracked = Proc(
+            pid=child.pid, ppid=os.getpid(), uid=os.getuid(), started="Sat Nov 9 15:37:20 2026",
+            comm="sleeper", argv=("sleeper",), cwd=tmp_path,
+        )
+        runner = self._zombie_aware_runner("Sat Nov  9 15:37:20 2026", child.pid)
+
+        survivors = kill_processes([tracked], grace=0.5, platform="darwin", run=runner)
+
+        assert survivors == []
 
     def test_a_process_whose_day_is_a_single_digit_is_still_signalled(self, tmp_path, spawned):
         from camp.launch.workspace_processes import Proc, kill_processes
@@ -239,7 +273,7 @@ class TestDarwinStartTimeRecheck:
         from camp.launch.workspace_processes import kill_processes, read_table
 
         calls: list = []
-        ps = "  200   100  1000 Sat Nov  9 15:37:21 2026 claude --resume abc\n"
+        ps = "  200   100  1000 S+   Sat Nov  9 15:37:21 2026 claude --resume abc\n"
 
         def run(argv, **kwargs):
             calls.append((argv[0], (kwargs.get("env") or {}).get("LC_ALL")))

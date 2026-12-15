@@ -32,7 +32,9 @@ mkdir -p engine scripts
 cp -r "$plugin/scripts" engine/scripts
 rm -rf engine/scripts/__pycache__
 cp "$plugin/skills/checks/steps.json" steps.json
-sed -i -e "s|\[\"lore\", \*argv\]|[\"$work/lore\", *argv]|" -e "s|\[\"trailhead\", |[\"$work/bin/trailhead\", |" engine/scripts/*.py
+# -i.bak, not a bare -i: GNU sed takes the suffix as optional, BSD sed (macOS) requires one.
+sed -i.bak -e "s|\[\"lore\", \*argv\]|[\"$work/lore\", *argv]|" -e "s|\[\"trailhead\", |[\"$work/bin/trailhead\", |" engine/scripts/*.py
+rm -f engine/scripts/*.bak
 mkdir -p bin
 cat > bin/trailhead <<'EOW'
 #!/bin/sh
@@ -63,7 +65,7 @@ chmod +x lore
 
 # The engine's scripts run under the case's own interpreter copy, so a command the resolver prints names it.
 for f in engine/scripts/*.py; do
-  if [ "$(head -c 2 "$f")" = "#!" ]; then sed -i "1s|.*|#!$work/py-home/bin/python3|" "$f"; fi
+  if [ "$(head -c 2 "$f")" = "#!" ]; then sed -i.bak "1s|.*|#!$work/py-home/bin/python3|" "$f" && rm -f "$f.bak"; fi
 done
 chmod +x engine/scripts/check_run_resolve.py
 

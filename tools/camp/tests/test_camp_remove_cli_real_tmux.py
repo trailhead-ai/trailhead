@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 
+from ._helpers import copy_executable
 from .test_camp_remove_cli import _camp, _manifest_path, _provision_removable_workspace
 from .test_stop_workspace_real_tmux import _REAL_TMUX, _sock_run, redirected_tmux_socket
 
@@ -42,6 +43,8 @@ def _pane_pid(sock: str, session: str) -> int:
     return int(listed.stdout.split()[0])
 
 
+@pytest.mark.needs_tmux
+@pytest.mark.needs_process_table
 @pytest.mark.skipif(_REAL_TMUX is None, reason="no tmux binary on PATH (captured at import time)")
 def test_camp_rm_stops_the_real_session_and_removes_the_workspace(
     real_tmux_socket: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -63,6 +66,8 @@ def test_camp_rm_stops_the_real_session_and_removes_the_workspace(
     assert not _manifest_path(remove_env).exists()
 
 
+@pytest.mark.needs_tmux
+@pytest.mark.needs_process_table
 @pytest.mark.skipif(_REAL_TMUX is None, reason="no tmux binary on PATH (captured at import time)")
 def test_a_claude_running_in_the_real_session_blocks_camp_rm_and_force_kills_it(
     real_tmux_socket: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -77,7 +82,7 @@ def test_a_claude_running_in_the_real_session_blocks_camp_rm_and_force_kills_it(
     standin_dir = tmp_path / "standins"
     standin_dir.mkdir()
     claude = standin_dir / "claude"
-    shutil.copy2(shutil.which("sh"), claude)
+    copy_executable(shutil.which("sh"), claude)
     created = _sock_run(
         sock, "new-session", "-d", "-s", session, "-c", str(remove_env["ws_dir"]), f"{claude} -c 'read _'"
     )

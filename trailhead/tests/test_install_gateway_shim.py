@@ -8,6 +8,8 @@ import json
 import shlex
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -25,6 +27,30 @@ def _env(tmp_path: Path) -> dict[str, str]:
 def _shared_group(gid):
     """A group that also holds an ordinary account other than the operator."""
     return ("staff", [("operator", os.geteuid()), ("colleague", 60001)])
+
+
+def _run_with_no_harness_above(argv, env, tmp_path, timeout=60):
+    """Run *argv* in a process whose ancestry ends at init, so no harness can be found above it.
+
+    A plain child of pytest has pytest's own ancestors, which include the Claude Code session when the suite
+    runs under one, and the register step then reports a found harness (authority_missing) instead of none.
+    The command is backgrounded from a shell that exits at once, which hands it to init; its result is read
+    from files, since it is no longer a child to wait on.
+    """
+    scratch = Path(tempfile.mkdtemp(dir=tmp_path))
+    out, err, rc = scratch / "out", scratch / "err", scratch / "rc"
+    script = '( "$@" >"$O" 2>"$E" </dev/null; echo $? >"$R.tmp"; /bin/mv "$R.tmp" "$R" ) >/dev/null 2>&1 </dev/null &'
+    subprocess.run(
+        ["/bin/sh", "-c", 'O=$1 E=$2 R=$3; shift 3; ' + script, "sh", str(out), str(err), str(rc), *argv],
+        env=env,
+        check=True,
+        timeout=timeout,
+    )
+    deadline = time.monotonic() + timeout
+    while not rc.exists():
+        assert time.monotonic() < deadline, f"{argv[0]} did not finish within {timeout}s"
+        time.sleep(0.02)
+    return subprocess.CompletedProcess(argv, int(rc.read_text()), out.read_text(), err.read_text())
 
 
 def _tools() -> dict[str, Path]:
@@ -58,12 +84,10 @@ class TestShimBuild:
         state = tmp_path / "trailhead-state"
         env = {**_env(tmp_path), "TRAILHEAD_STATE_DIR": str(state)}
         build_gateway_shims(_tools(), env=env, checkout=trusted_checkout)
-        proc = subprocess.run(
+        proc = _run_with_no_harness_above(
             [str(resolve_shim_dir(env=env) / "trailhead-gateway-register"), "--hook"],
-            capture_output=True,
-            text=True,
-            env={"HOME": env["HOME"], "PATH": "/usr/bin:/bin"},
-            timeout=60,
+            {"HOME": env["HOME"], "PATH": "/usr/bin:/bin"},
+            tmp_path,
         )
         assert proc.returncode == 0, proc.stderr
         assert json.loads(proc.stdout)["hookSpecificOutput"]["hookEventName"] == "SessionStart"
@@ -381,8 +405,14 @@ class TestInstallRefusesAnUntrustedPin:
         ["bin/_outpost_gateway.py", "bin/_gateway_register.py", "trailhead/gateway/command.py", "trailhead/gateway"],
     )
     def test_a_group_writable_script_module_or_package_folder_is_refused_naming_it(
-        self, trusted_checkout, tmp_path, relative
+        self, trusted_checkout, tmp_path, relative, monkeypatch
     ):
+        # The refusal must come from the checkout file: pin the interpreter to a stub in tmp_path, since the
+        # host's own (Homebrew's, say) can sit under a folder the user's group writes.
+        interpreter = tmp_path / "python"
+        interpreter.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+        interpreter.chmod(0o755)
+        monkeypatch.setattr("trailhead.pathint.sys.executable", str(interpreter))
         target = trusted_checkout / relative
         target.chmod(target.stat().st_mode | 0o020)
         env = _env(tmp_path)
@@ -545,6 +575,7 @@ class TestInstalledShimOnItsOwnState:
             on_start=on_start,
         )
 
+    @pytest.mark.needs_unix_socket
     def test_a_credential_planted_as_a_link_under_a_folder_the_session_names_is_never_read(
         self, trusted_checkout, tmp_path, request
     ):
@@ -579,6 +610,7 @@ class TestInstalledShimOnItsOwnState:
 
         assert [q.headers["authorization"] for q in tokens] == [basic_auth(CLIENT_ID, CLIENT_SECRET)]
 
+    @pytest.mark.needs_unix_socket
     def test_a_session_with_no_credential_registers_on_demand_through_the_installed_shim_with_a_scrubbed_env(
         self, trusted_checkout, tmp_path, request
     ):
@@ -611,12 +643,10 @@ class TestInstalledShimOnItsOwnState:
         planted.mkdir()
         env = {**_env(tmp_path), "TRAILHEAD_STATE_DIR": str(state)}
         build_gateway_shims(_tools(), env=env, checkout=trusted_checkout)
-        proc = subprocess.run(
+        proc = _run_with_no_harness_above(
             [str(resolve_shim_dir(env=env) / "trailhead-gateway-register"), "--hook"],
-            capture_output=True,
-            text=True,
-            env={"PATH": "/usr/bin:/bin", "TRAILHEAD_STATE_DIR": str(planted), "XDG_STATE_HOME": str(planted)},
-            timeout=60,
+            {"PATH": "/usr/bin:/bin", "TRAILHEAD_STATE_DIR": str(planted), "XDG_STATE_HOME": str(planted)},
+            tmp_path,
         )
         assert proc.returncode == 0, proc.stderr
         assert (state / "gateway" / "register.log").read_text().split()[2] == "no_harness"

@@ -338,10 +338,14 @@ def _raise_signalled(signum, _frame) -> None:
     raise _Signalled(signum)
 
 
-def _signal_group(proc: subprocess.Popen, signum: int) -> None:
+def _signal_group(proc: subprocess.Popen, signum: int, killpg=os.killpg) -> None:
     try:
-        os.killpg(proc.pid, signum)
+        killpg(proc.pid, signum)
     except ProcessLookupError:
+        pass
+    except PermissionError:
+        # macOS answers EPERM, where Linux answers ESRCH, for a group of ours whose only members are zombies:
+        # nothing is left to signal.
         pass
 
 

@@ -200,10 +200,14 @@ def test_hub_denies_the_vaults_of_a_group_bound_to_another_account_and_keeps_its
 
 def test_a_hub_config_file_named_like_no_account_names_no_other_hub(tmp_path):
     env = _env(tmp_path)
+    hubs = config_dir("ranger", env=env, platform="linux") / "hubs"
     write_hub_config(HubConfig(name="Hub A", account="a", launch_account="default"), env=env, platform="linux")
     write_hub_config(HubConfig(name="Hub C", account="c", launch_account="default"), env=env, platform="linux")
-    hubs = config_dir("ranger", env=env, platform="linux") / "hubs"
-    for stray in ("A.json", "a_b.json", "-x.json", "b.json.bak"):
+    # On a case-insensitive disk (macOS) A.json would be the hub's own a.json, so it is no stray there.
+    strays = ["a_b.json", "-x.json", "b.json.bak"]
+    if not (hubs / "A.json").exists():
+        strays.append("A.json")
+    for stray in strays:
         (hubs / stray).write_text("{}")
     r = resolve_profile(HUB_PROFILE, "a", env=env, platform="linux", install_root=tmp_path)
     homes = {p for p in r.read_denied if hubs_root(env=env, platform="linux") in p.parents}

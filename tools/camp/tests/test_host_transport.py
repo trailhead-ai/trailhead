@@ -284,6 +284,7 @@ def throwaway_sshd(tmp_path: Path):
             proc.wait()
 
 
+@pytest.mark.needs_local_ssh
 def test_never_pinned_host_key_classifies_as_identity_unknown(
     tmp_path: Path, throwaway_sshd: int
 ) -> None:
@@ -302,6 +303,7 @@ def test_never_pinned_host_key_classifies_as_identity_unknown(
     assert isinstance(outcome, transport.IdentityUnknown)
 
 
+@pytest.mark.needs_local_ssh
 def test_changed_host_key_classifies_as_identity_changed(
     tmp_path: Path, throwaway_sshd: int
 ) -> None:

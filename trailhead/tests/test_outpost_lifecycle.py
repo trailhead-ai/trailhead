@@ -1017,6 +1017,7 @@ def _socket_outpost_handler(seen: list, credential: str):
     return Handler
 
 
+@pytest.mark.needs_unix_socket
 def test_open_mints_its_code_over_outposts_socket_and_sends_nothing_to_tcp(outpost, tcp_outpost):
     # Host-only: binding a unix socket is refused inside the sandbox.
     state = short_state_dir()
@@ -1036,6 +1037,7 @@ def test_open_mints_its_code_over_outposts_socket_and_sends_nothing_to_tcp(outpo
     assert tcp_outpost.tcp_credential_posts == []
 
 
+@pytest.mark.needs_unix_socket
 def test_open_reports_a_credential_outpost_refuses_over_its_socket(outpost, tcp_outpost):
     # Host-only: binding a unix socket is refused inside the sandbox.
     state = short_state_dir()
