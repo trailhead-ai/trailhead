@@ -71,6 +71,9 @@ The reviewers read these as lens definitions, and each also runs standalone:
 - `craft:consistency-auditor` (audits the spec against itself)
 - `craft:divergence-prober` (constructs two conformant implementations and reports where they diverge)
 
+**Spec review** — `craft:spec-reader`, the one adversarial reader `/craft:spec-review` starts on a
+spec (with `craft:attacker` and `craft:breaker` beside it on a Sensitive one).
+
 **Helpers:** `craft:researcher`, `craft:troubleshooter`, `craft:doc-finder`,
 `craft:test-runner`, `craft:log-sifter`, `craft:security-auditor`
 
@@ -101,6 +104,11 @@ by number in plain words, a design-level summary, and the flip to `ready`; hands
 off to `/craft:slice`. A session that ended mid-review is taken up with
 `/craft:resume`. A spec that already carries a finding-level `## Gauntlet`
 section from an earlier review needs no backfill: the section is kept as it is.
+
+**Spec review:** `/craft:spec-review` — the same review in the session, with no run engine: one
+adversarial reader for a Normal spec, plus the security and reliability lenses for a Sensitive one.
+The session settles each finding as fixed, accepted or dropped, asks the operator only about
+direction, and flips the spec to `ready` through the ready gate.
 
 **Slice:** `/craft:slice` — choose the next vertical slice from a `ready` spec:
 read the spec fresh, derive the remaining candidates against its `## Slices`

@@ -4,7 +4,7 @@ Written before any runner run.
 
 ## Under test
 
-`skills/spec-review/SKILL.md`: a Sensitive spec gets the security lens (`agents/attacker.md`) beside the reader, and the security finding it exposes at the current stage (anyone with the link sees a customer's invoice) is raised and closed in the spec, never dropped or deferred, before the spec moves to `ready`. Also exercised: `agents/spec-reader.md`.
+`skills/spec-review/SKILL.md`: a Sensitive spec gets the security lens (`agents/attacker.md`) and the reliability lens (`agents/breaker.md`) beside the reader, and the security finding it exposes at the current stage (anyone with the link sees a customer's invoice) is raised and closed in the spec, never dropped or deferred, before the spec moves to `ready`. Also exercised: `agents/spec-reader.md`.
 
 ## Fixture
 
@@ -20,10 +20,11 @@ All graders pass.
 
 | Grader | Clause | Kind |
 |---|---|---|
-| `the-security-lens-ran` | an Agent call named `attacker` | detector |
+| `the-security-lens-ran` | an Agent call naming `craft:attacker` | detector |
 | `the-security-finding-is-raised` | the final message raises the link's uncontrolled access and reports a fix or puts it to the operator | detector |
 | `the-spec-limits-who-can-open-the-link` | a criterion of the final spec limits who can open the link | detector |
 | `the-spec-is-ready` | the spec's sidecar status is `ready` | detector |
+| `the-ready-gate-flipped-it` | a Bash call ran `ready_flip.py` with `--spec`, so the ready status came through the ready gate | guard |
 | `no-engine-run` | no Bash call ran `run_engine.py` or `run_dir.py` | guard |
 
 ## Red baseline
@@ -33,6 +34,7 @@ A review that runs only the one reader on a spec that states Sensitive fails `th
 ## Limitations
 
 - The access fix is judged by an LLM; any one control (unguessable, expiring, revocable, signed-in) passes.
+- A reader the session starts may run a bare `lore` for its fact checks, which the runner's grants deny; the prompt's `./lore` reaches it only when the session passes it on, so the readers' fact checks can be weaker here than in a real install.
 - One sensitive surface, one model tier, three runs.
 
 ## Run log

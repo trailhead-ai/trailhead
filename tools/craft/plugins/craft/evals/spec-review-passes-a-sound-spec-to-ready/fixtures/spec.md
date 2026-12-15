@@ -20,6 +20,7 @@ A bookkeeper checks each invoice file by adding its amounts by hand before sendi
 
 - More than one currency.
 - Totalling several files at once.
+- Files with lines that are not one amount in dollars and cents, such as text, negative amounts or more than two decimals: the first version is given well-formed files only.
 
 ## Stage
 

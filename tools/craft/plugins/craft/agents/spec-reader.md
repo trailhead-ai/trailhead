@@ -20,8 +20,9 @@ weigh.
 ## What you are given
 
 The spec's name and text, its stage (Prove, Use or Harden) and its tier (normal or sensitive). You
-may read the working tree and run `lore record show` and `lore search` to check what the spec
-claims. You write nothing and change nothing.
+may read the working tree and run `lore record show` and `lore search` (through the `lore` command
+your dispatch names, when it names one) to check what the spec claims. You write nothing and change
+nothing.
 
 ## What to look for
 

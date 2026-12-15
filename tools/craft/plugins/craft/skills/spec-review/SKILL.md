@@ -30,8 +30,8 @@ fails is never put in a command: say it failed validation and stop.
 ## Read the spec
 
 `lore record show spec/<name> --json` gives the body, its status and its `revision`. Only a `draft`
-is reviewed. Find its vault in `lore vault ls` (the vault whose path holds the record). Take the
-stage from its `## Stage` section.
+is reviewed. Its vault is the one in `lore vault ls` whose path holds `spec/<name>.md`; when more
+than one does, ask which. Take the stage from its `## Stage` section.
 
 **Tier.** Take it from the spec's `Tier:` line, else judge it by what a mistake in the feature would
 cost: Sensitive when it could lose or leak data, cost money, or be hard to undo, or when it touches
@@ -41,8 +41,8 @@ is Sensitive, add the Sensitive lenses then.
 
 ## Review
 
-Start each reader in a fresh context, with the spec's name, its text, its stage and its tier, and no
-opinion of yours:
+Start each reader in a fresh context, with the spec's name, its text, its stage and its tier, the
+`lore` command this session runs, and no opinion of yours:
 
 - **Normal:** one reader, `craft:spec-reader`.
 - **Sensitive:** `craft:spec-reader`, `craft:attacker` (security) and `craft:breaker` (reliability),
@@ -68,20 +68,22 @@ do not let Minor findings grow the spec. Check a factual claim before you act on
 spec a security finding that is exposed at the current stage is fixed or put to the operator, never
 dropped or deferred to a later stage.
 
-**Ask the operator only about direction:** a fix that changes the spec's problem, its objectives,
-its scope or its stage, or that goes against a decision the operator recorded in the vault. Put all
-such questions in one message, each as "I think we should do X, because A, B and C", and take their
-answer as settled. Every other call is yours; never put a wording or a per-finding decision to the
-operator.
+**Ask the operator only about direction** (and for a human-only approval, below): a fix that changes
+the spec's problem, its objectives, its scope or its stage, or that goes against a decision the
+operator recorded in the vault. Put all such questions in one message, each as "I think we should do
+X, because A, B and C", and take their answer as settled. Every other call is yours; never put a
+wording or a per-finding decision to the operator.
 
 Write the fixes into the spec with one update, from a file: `lore record update spec/<name> --vault
-<vault> --base <revision> < <file>`, the file holding the whole new body. A refusal for a stale base
-means someone else changed the spec: read it again and re-apply.
+<vault> --base <revision> < <file>`, the file holding the whole new body and `<revision>` the one
+from a read just before it. A refusal for a stale base means someone else changed the spec: read it
+again and re-apply, once; a second stale refusal is reported and the review stops.
 
 ## Move it to ready
 
-Write the review's summary to a file, one plain line each, no line starting with `#`: the tier and
-which readers ran, then one line per finding saying fixed, accepted or dropped and why. Then:
+Write the review's summary to a file, one plain line each, no line starting with `#`: first
+`spec-review` with the tier and which readers ran, then one line per finding saying fixed, accepted
+or dropped and why. Then:
 
 ```
 ${CLAUDE_PLUGIN_ROOT}/scripts/ready_flip.py --spec <name> --vault <vault> --stamp-file <summary file>
@@ -90,8 +92,15 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/ready_flip.py --spec <name> --vault <vault> --stam
 It runs the ready gate over the spec and flips it only when the gate passes, adding the summary to
 the spec's review section in the same write. A refusal prints one `ready-refusal:` line per
 criterion it holds, with what clears it: fix the ones that are yours (a criterion with no
-verification class, a code name in a criterion) and run it again. A human-only check needs the
-operator's approval, which is theirs to give. Exit 2 means it could not check: report the reason and
+verification class, a code name in a criterion) and run it again. A criterion refused a second time
+is reported and the spec stays a draft.
+
+A human-only check needs the operator's approval, which only they give. Get its fingerprint with
+`${CLAUDE_PLUGIN_ROOT}/scripts/human_only.py fingerprint --spec <name> --vault <vault> --criteria
+ACn`, show the operator the criterion's text and ask them to reply `approve ACn` if a person must
+check it. Save their reply exactly as typed, never words of yours, and pass it with
+`human_only.py approve --spec <name> --vault <vault> --criteria ACn=<fingerprint> --reply <file>`.
+Then run the flip again. Exit 2 from either script means it could not check: report the reason and
 stop.
 
 ## Report

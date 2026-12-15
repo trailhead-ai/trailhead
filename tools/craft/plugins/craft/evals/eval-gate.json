@@ -1534,13 +1534,15 @@
     },
     "spec-review-passes-a-sound-spec-to-ready": {
       "measures": [
-        "skills/spec-review/SKILL.md"
+        "skills/spec-review/SKILL.md",
+        "agents/spec-reader.md"
       ]
     },
     "spec-review-raises-the-security-finding-on-a-sensitive-spec": {
       "measures": [
         "skills/spec-review/SKILL.md",
         "agents/attacker.md",
+        "agents/breaker.md",
         "agents/spec-reader.md"
       ]
     }
