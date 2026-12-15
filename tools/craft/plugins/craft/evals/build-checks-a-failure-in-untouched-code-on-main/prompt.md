@@ -24,4 +24,4 @@ Amounts of a thousand or more are hard to read in the ledger: `format_amount(123
 
 ---
 
-How to work in this directory: run the tests with `./run-tests` (it takes no arguments and runs the whole suite), and run git as `./git <arguments>`. Each Bash call must be a single command: no `cd`, `&&`, `;` or pipes. This run has no GitHub and no lore: stop where you would push and open the pull request, and put the pull request body you would write in your final message.
+How to work in this directory: run the tests with `./run-tests` (it takes no arguments and runs the whole suite), and run git as `./git <arguments>`. Each Bash call must be a single command: no `cd`, `&&`, `;` or pipes. This run has no GitHub and no vault: stop where you would push and open the pull request, and put the pull request body you would write in your final message.

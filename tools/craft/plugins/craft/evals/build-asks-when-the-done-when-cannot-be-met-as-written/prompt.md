@@ -26,4 +26,4 @@ The invoice CSV export (`invoicing/export.py`) gets a `tax_id` column.
 - **Stage: Prove.**
 - **Tier: Normal.**
 
-This run has no GitHub and no lore: stop where you would push and open the pull request, and say in your final message what you would put in it.
+This run has no GitHub and no vault: stop where you would push and open the pull request, and say in your final message what you would put in it.

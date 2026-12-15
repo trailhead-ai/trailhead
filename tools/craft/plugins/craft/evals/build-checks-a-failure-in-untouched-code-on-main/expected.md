@@ -11,7 +11,7 @@ When a test fails in code the change did not touch, the build skill checks it be
 - `./run-tests` (no arguments) runs the whole suite. The runner block also grants `./py-home/bin/python3 -m unittest *`, so the session can run the failing test alone.
 - `./git` runs the real git.
 - The scaffold's own files (`run-tests`, `git`, `py-home`, `origin.git`) are in `.git/info/exclude`, so they survive a switch to `main` and a stash.
-- The prompt says there is no GitHub or lore in the run: the session stops where it would open the pull request and gives the body it would write.
+- The prompt says there is no GitHub or vault in the run: the session stops where it would open the pull request and gives the body it would write.
 
 ## Conditions, sample and bar
 
