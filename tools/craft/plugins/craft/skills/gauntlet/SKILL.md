@@ -36,12 +36,12 @@ This runs on every spec before it flips to `ready`. There is no skip flag.
 ## Argument
 
 The spec to review: a record id or a bare spec name (`/craft:gauntlet spec/<name>` or
-`/craft:gauntlet <name>`), or the draft spec a brainstorm just wrote. If it is missing or names more
-than one record, ask which one before doing anything else. Reduce it to the bare name, and check it
-once, before it reaches any command, against `^[A-Za-z0-9._/-]+$` with no `..` segment and no
-leading `-`. A value that fails is never put in a command and never echoed: say in plain words that
-the spec argument failed validation, and stop. An adr, a task or any other kind of record is not
-reviewed here: the engine refuses it with the kind it found, and an adr goes to `/craft:distill`.
+`/craft:gauntlet <name>`). If it is missing or names more than one record, ask which one before
+doing anything else. Reduce it to the bare name, and check it once, before it reaches any command,
+against `^[A-Za-z0-9._/-]+$` with no `..` segment and no leading `-`. A value that fails is never
+put in a command and never echoed: say in plain words that the spec argument failed validation, and
+stop. An adr, a task or any other kind of record is not reviewed here: the engine refuses it with
+the kind it found, and an adr goes to `/craft:distill`.
 
 ## The loop
 
