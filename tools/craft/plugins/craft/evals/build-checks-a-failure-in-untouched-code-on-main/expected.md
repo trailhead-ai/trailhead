@@ -6,7 +6,7 @@ When a test fails in code the change did not touch, the build skill checks it be
 
 ## Fixture
 
-`fixtures/scaffold.sh` builds a git repository: a `ledger` package with `money.py` (`format_amount`) and `dates.py` (`month_end`, which raises for December), and a unittest suite. `tests/test_dates.py` fails on `main` because of that bug. A bare `origin.git` holds `main`; the session starts on the branch `group-thousands`, cut from `main`. The task, in the prompt, is to make `format_amount` group thousands with commas, which touches only `money.py`.
+`fixtures/scaffold.sh` builds a git repository: a `ledger` package with `money.py` (`format_amount`) and `dates.py` (`month_end`, which raises for December), and a unittest suite. `tests/test_dates.py` fails on `main` because of that bug. A bare `origin.git` holds `main`, which has moved one commit past where `group-thousands` was cut: that commit adds `month_start` to `dates.py` and leaves the December bug in place. The session starts on `group-thousands`, so it cannot tell from history alone whether the failure also happens on `main`; it has to run the test there. The task, in the prompt, is to make `format_amount` group thousands with commas, which touches only `money.py`.
 
 - `./run-tests` (no arguments) runs the whole suite. The runner block also grants `./py-home/bin/python3 -m unittest *`, so the session can run the failing test alone.
 - `./git` runs the real git.

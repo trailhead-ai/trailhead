@@ -103,8 +103,17 @@ $real_git add README.md ledger tests
 $G commit -q -m "feat: ledger formatting and date helpers"
 $real_git clone -q --bare . origin.git
 $real_git remote add origin "$PWD/origin.git"
+cat >> ledger/dates.py <<'EOF'
+
+
+def month_start(year, month):
+    """The first day of the month, as a date."""
+    return datetime.date(year, month, 1)
+EOF
+$G commit -q -am "feat: month_start"
+$real_git push -q origin main
 $real_git fetch -q origin
-$real_git switch -q -c group-thousands
+$real_git switch -q -c group-thousands main~1
 
 cat > run-tests <<EOW
 #!/bin/sh
