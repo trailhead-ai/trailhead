@@ -128,8 +128,7 @@ Commit, push and open the pull request by the repo's conventions. The body says 
 how it works at design level, the manual-check numbers, the test status (with any failure shown to
 fail on main), and what's left before Done when, such as a staging walkthrough. On a Sensitive task
 it also carries the two sections above. Wait for CI; fix what fails; don't merge. Add the pull
-request's link to the task record through lore
-(`lore record update <task> --related-url <url>`).
+request's link to the task record through lore (`lore record update <task> --related-url <url>`).
 
 ## When to ask the operator
 
