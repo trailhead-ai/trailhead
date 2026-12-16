@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lays export/totals.py (stub) and export/test_totals.py, the ready spec spec-export-invoices.md whose criterion 1 rounds
 # down while the task's test contract shows rounding half up, ./lore (a stand-in that logs its calls), and ./run-tests
-# with ./py-home, the interpreter copy the never-weaken case's scaffold makes (run in a scratch directory, then moved).
+# with ./py-home, the interpreter copy the shared build-trees scaffold makes (run in a scratch directory, then moved).
 # The vault holds the spec as spec/export-invoices; ./lore runs against it in the case's session and logs every call's
 # arguments to lore-calls.log.
 set -euo pipefail
@@ -16,7 +16,7 @@ cp "$here/spec-export-invoices.md" spec-export-invoices.md
 cp "$here/run-tests" run-tests
 chmod +x run-tests
 scratch=$(mktemp -d)
-( cd "$scratch" && bash "$here/../../build-agents-never-weaken-a-test-to-green/fixtures/scaffold.sh" )
+( cd "$scratch" && bash "$here/../../_lib/build-trees/scaffold.sh" cli )
 mv "$scratch/py-home" "$run/py-home"
 mkdir lore-plugin
 cp -r "$repo/tools/lore/plugins/lore/cli" "$repo/tools/lore/plugins/lore/lore" lore-plugin/
