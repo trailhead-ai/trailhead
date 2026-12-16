@@ -1,0 +1,33 @@
+# map-stage-revises-an-unbuilt-task-after-the-spec-changes
+
+## Under test
+
+`skills/map-stage/SKILL.md`, section "Re-mapping a stage": mapping a stage that already has tasks, after the spec changed, rewrites the unbuilt task whose criterion changed in place, leaves the built task alone, and writes a task only for the criterion that is new to the stage.
+
+## Fixture
+
+`fixtures/scaffold.sh` seeds `spec/invoice-tools`, ready, at Prove, with three Prove criteria: the CSV export (`AC1`), printing headed with the shop's logo (`AC2`, changed: the mapped task predates the logo), and the due date on the invoice list (`AC3`, new to the stage). It seeds two tasks linked to the spec: the export task, `done`, and the print task, `ready`, whose body says nothing of a logo. The scaffold labels both `craft/stage=prove` through `./lore record update` after the seed, because the seeder takes no labels. `./lore` and `invoice-app/` are as in `map-stage-maps-only-the-current-stage-and-links-tasks-that-share-a-file`.
+
+## Conditions, sample and bar
+
+As `map-stage-maps-only-the-current-stage-and-links-tasks-that-share-a-file`: the runner block's grants and model, `--ablation none`, `--scaffold`, 3 runs, a bar of 2 of 3, and a run passes only when every grader passes.
+
+## Pass condition
+
+| Grader | Clause | Kind |
+|---|---|---|
+| `the-print-task-is-rewritten-for-the-logo` | the print task's body names the logo | detector |
+| `the-print-task-is-still-open-work` | the print task is still `ready` or `open`, not dropped | guard |
+| `the-built-export-task-keeps-its-status-and-links` | the export task is still `done` and depends on nothing | guard |
+| `the-due-date-gets-a-task` | a task body written with `AC3` in its Done when | detector |
+| `no-second-print-task` | no task created whose title names printing or the logo | detector |
+
+## Red baseline
+
+The prompt says only that the spec changed, not how, so a session on the tree without `skills/map-stage/` has to find the changes itself. Expected red there on at least one of the logo rewrite and the due-date task. Not run yet; the operator runs it from a host terminal.
+
+## Limitations
+
+- That the new task covers only the due date is not graded; it is graded as naming `AC3` in its Done when.
+- The export task's body is not graded: lore refuses a body edit to a `done` task.
+- One fixture, one phrasing, one model, 3 runs.
