@@ -53,4 +53,4 @@ Taken with the other cases in the one batched red-baseline task, against the ski
 
 ## Run log
 
-Not run. Results are recorded here when the operator has run them.
+- Against the rewritten brainstorm skill, Opus, full bar: 2 of 2.

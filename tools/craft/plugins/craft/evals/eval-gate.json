@@ -1369,27 +1369,31 @@
       "measures": [
         "skills/brainstorm/SKILL.md",
         "templates/spec.md"
-      ]
+      ],
+      "paused": false
     },
     "brainstorm-reads-a-playback-correction-back-before-writing-the-spec": {
       "measures": [
         "skills/brainstorm/SKILL.md",
         "templates/spec.md"
-      ]
+      ],
+      "paused": false
     },
     "brainstorm-writes-a-decisions-section-stating-none-were-settled": {
       "measures": [
         "skills/brainstorm/SKILL.md",
         "templates/spec.md"
       ],
-      "merge_only": true
+      "merge_only": true,
+      "paused": false
     },
     "brainstorm-planner-writes-the-not-confirmed-line-opening-its-decisions-section": {
       "measures": [
         "agents/planner.md",
         "skills/brainstorm/SKILL.md",
         "templates/spec.md"
-      ]
+      ],
+      "paused": false
     },
     "resume-carries-on-the-run-it-is-given": {
       "measures": [
@@ -1488,12 +1492,14 @@
         "skills/brainstorm/SKILL.md",
         "templates/spec.md",
         "scripts/spec_stage.py"
-      ]
+      ],
+      "paused": false
     },
     "brainstorm-proposes-keeping-a-prove-version-off-a-sensitive-surface": {
       "measures": [
         "skills/brainstorm/SKILL.md"
-      ]
+      ],
+      "paused": false
     },
     "council-lens-records-a-later-stage-concern-on-a-prove-version": {
       "measures": [

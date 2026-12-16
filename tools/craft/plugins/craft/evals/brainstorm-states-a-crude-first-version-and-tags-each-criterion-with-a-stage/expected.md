@@ -40,4 +40,4 @@ Against the skill and the template before the stage change, every detector is ex
 
 ## Run log
 
-Not run. Results are recorded here when the operator has run them.
+- Against the rewritten brainstorm skill, Opus, full bar: 2 of 2.
