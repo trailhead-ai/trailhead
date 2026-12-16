@@ -291,6 +291,18 @@ procedure (`skills/plan/steps/revise.md`) over a staged `revision-inputs.json` w
 back a folded entry and drops a criterion, and judges the `plan.json` and `revision.json` it writes.
 It is core, the only case for that procedure.
 
+### The stage-mapping cases
+
+`map-stage-maps-only-the-current-stage-and-links-tasks-that-share-a-file` and
+`map-stage-revises-an-unbuilt-task-after-the-spec-changes` measure `skills/map-stage/SKILL.md`. The first
+maps a ready spec at Prove with Use and Harden criteria and follow-ups beside the Prove ones, and judges
+that only Prove work became tasks, that two tasks sharing the app's menu file were linked, that the
+Prove follow-up was folded and the Harden one left open, and that the later stages were outlined in the
+final message. The second re-maps a stage after its spec changed, and judges that the unbuilt task was
+rewritten in place, the built one left alone, and only the new criterion given a task. Both seed with the
+unchanged lore template and add `invoice-app/`, the small app the spec names; the second also labels its
+seeded tasks with their stage after the seed, because the seeder takes no labels.
+
 ### The test-rules cases
 
 `tests-a-registered-exporter-by-running-it`, `tests-a-changed-default-through-what-it-changes`,

@@ -1595,6 +1595,19 @@
         "skills/build/SKILL.md"
       ],
       "paused": false
+    },
+    "map-stage-maps-only-the-current-stage-and-links-tasks-that-share-a-file": {
+      "measures": [
+        "skills/map-stage/SKILL.md",
+        "scripts/spec_stage.py"
+      ],
+      "paused": false
+    },
+    "map-stage-revises-an-unbuilt-task-after-the-spec-changes": {
+      "measures": [
+        "skills/map-stage/SKILL.md"
+      ],
+      "paused": false
     }
   }
 }
