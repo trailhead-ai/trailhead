@@ -188,6 +188,7 @@ class TestCraftInventory:
         # earn their cost, retiring each with a stated reason. build takes one
         # self-contained task in a plain session to a CI-green pull request.
         # spec-review reviews a draft spec in the session and moves it to ready.
+        # map-stage turns a ready spec's current stage into session-sized tasks.
         m = load_manifest(_CRAFT_MANIFEST)
         assert set(m.skills) == {
             "polish",
@@ -198,6 +199,7 @@ class TestCraftInventory:
             "brainstorm",
             "gauntlet",
             "spec-review",
+            "map-stage",
             "receiving-code-review",
             "refine",
             "distill",
