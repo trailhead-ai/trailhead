@@ -89,9 +89,12 @@ command cannot start a worker that reads Outpost's credentials, so the shim runs
 from a session only when the operator's harness settings exclude it from the sandbox
 (in Claude Code, `sandbox.excludedCommands` naming the shim's path and that path
 followed by ` *`). The exclusion matches the command's text, so the shim's absolute
-path must be the command's first word, unquoted; start one case per request, since a
-`start` naming several cases has been refused as sandboxed where the same `start`
-with one case ran. Without the exclusion, a `start` from a session is not run
+path must be the command's first word, unquoted. In Claude Code, call it from the
+plain Bash tool: with Code Mode on, a Bash call made from inside a REPL script is not
+reliably excluded, and the same command text has run outside the sandbox and then
+been refused as sandboxed seconds later. To tell whether a call gets out without
+starting anything, run `start` with `--case no-such-case`: a refusal that the case is
+not declared means it ran outside. Without the exclusion, a `start` from a session is not run
 (`could-not-leave-sandbox`) and prints the shim command for the operator to run from a
 terminal: report the eval as not run and ask the operator to run it there.
 
