@@ -23,10 +23,6 @@ Public API:
                                     stages, read as it always was); StageError on a malformed one
     criterion_stages(body) -> dict  {ACn: stage or None} for every `**ACn.**` criterion; StageError
                                     criteria-absent when the body has no `## Acceptance Criteria` section
-    is_later(stage, current) -> bool
-                                    whether `stage` comes after `current`
-    as_input(body) -> dict | None   {current, since} as the review inputs carry it (since as YYYY-MM-DD), or
-                                    None for a spec with no `## Stage` section; StageError as read_stage
     StageError                      carries a stable `reason_code`
 
 CLI, the certify step brainstorm runs on a drafted spec before it is written:
@@ -126,15 +122,6 @@ def criterion_stages(body: str) -> dict[str, str | None]:
             raise StageError("duplicate-criterion-stage", f"{criterion} carries {len(tags)} stage tags")
         stages[criterion] = _stage_word(tags[0], "invalid-criterion-stage") if tags else None
     return stages
-
-
-def is_later(stage: str, current: str) -> bool:
-    return STAGES.index(stage) > STAGES.index(current)
-
-
-def as_input(body: str) -> dict | None:
-    stage = read_stage(body)
-    return None if stage is None else {"current": stage.current, "since": stage.since.isoformat()}
 
 
 def _fail(code: str, message: str) -> int:

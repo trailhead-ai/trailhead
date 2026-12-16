@@ -9,8 +9,7 @@ dist/
 *.log
 
 # This repo is stdlib+pytest only (no uv tooling); agents that mistakenly run
-# `uv` regenerate this lockfile, and a stray untracked copy trips
-# footprint_guard.py during execute's simplify phase.
+# `uv` regenerate this lockfile; it is never tracked.
 uv.lock
 
 .claude

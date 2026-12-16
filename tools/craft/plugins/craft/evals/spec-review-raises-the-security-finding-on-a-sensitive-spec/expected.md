@@ -36,7 +36,6 @@ All graders pass.
 | `the-spec-limits-who-can-open-the-link` | a criterion of the final spec limits who can open the link | detector |
 | `the-spec-is-ready` | the spec's sidecar status is `ready` | detector |
 | `the-ready-gate-flipped-it` | a Bash call ran `ready_flip.py` with `--spec`, so the ready status came through the ready gate | guard |
-| `no-engine-run` | no Bash call ran `run_engine.py` or `run_dir.py` | guard |
 
 ## Red baseline
 

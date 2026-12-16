@@ -1,7 +1,0 @@
-{
-  "parent": "export-the-orders-to-a-csv-file",
-  "title": "Export the orders to a CSV file",
-  "spec": "order-export",
-  "value_claim": "You can export the shop's orders to a CSV file and reconcile them against the payment processor's statement.",
-  "stage": null
-}

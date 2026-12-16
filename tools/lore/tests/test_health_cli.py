@@ -1238,7 +1238,7 @@ from datetime import datetime, timedelta, timezone  # noqa: E402
 
 STALE_NOW = datetime(2026, 11, 1, 12, 0, tzinfo=timezone.utc)
 ACTION = ("Act on these: if the work already landed, mark the task done; if it still applies, "
-          "resume it with /craft:execute; if it was abandoned, drop it with a note saying why "
+          "resume it with /craft:build; if it was abandoned, drop it with a note saying why "
           "(lore record update task/<name> --status dropped --diff). "
           "The id is task/<name>, without the vault prefix.")
 
@@ -3095,7 +3095,7 @@ stale-tasks — 7 findings, oldest first (window: 30 days): 5 stale on age, 1 ti
   trailhead/task/shared  2026-09-25  open  last updated 61 days ago; a task of this name is also in vault default; to drop this one, run `lore record update task/shared --status dropped --diff --vault trailhead`
   default/task/aged  2026-09-26  open  last updated 60 days ago
   default/task/tied  2026-11-23  open  linked to spec/dead-spec, which is dropped
-Act on these: if the work already landed, mark the task done; if it still applies, resume it with /craft:execute; if it was abandoned, drop it with a note saying why (lore record update task/<name> --status dropped --diff). The id is task/<name>, without the vault prefix.
+Act on these: if the work already landed, mark the task done; if it still applies, resume it with /craft:build; if it was abandoned, drop it with a note saying why (lore record update task/<name> --status dropped --diff). The id is task/<name>, without the vault prefix.
 
 missing-paths — 2 findings, oldest first
   default: repository <tmp>/repos/alpha: origin/main, no fetch recorded

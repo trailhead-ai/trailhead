@@ -14,7 +14,6 @@ Pinned rules:
   - validate=true asserts base dirs exist (dir) and hooks_json exists (file).
 """
 
-import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -128,21 +127,6 @@ class TestCraftInventory:
         for name in ("advocate", "builder", "breaker", "attacker"):
             assert name in m.subagents
 
-    def test_gauntlet_subagents_discovered(self):
-        # The spec-gauntlet passes that aren't council lenses. Each must be
-        # discovered as selectable, or the gauntlet's dispatch dead-ends.
-        m = load_manifest(_CRAFT_MANIFEST)
-        for name in ("premise-attacker", "consistency-auditor", "divergence-prober"):
-            assert name in m.subagents
-
-    def test_every_agent_a_gauntlet_step_names_is_discovered_as_selectable(self):
-        # The gauntlet run starts these workers by name; a name the manifest does not
-        # discover is a worker the engine cannot start in an install that selects it.
-        steps = json.loads((_CRAFT_PLUGIN / "skills" / "gauntlet" / "steps.json").read_text(encoding="utf-8"))
-        named = {step["agent"] for step in steps["steps"] if step.get("agent")}
-        m = load_manifest(_CRAFT_MANIFEST)
-        assert named and named <= set(m.subagents), sorted(named - set(m.subagents))
-
     def test_helper_subagents_discovered(self):
         m = load_manifest(_CRAFT_MANIFEST)
         for name in (
@@ -154,67 +138,6 @@ class TestCraftInventory:
             "security-auditor",
         ):
             assert name in m.subagents
-
-    def test_lifecycle_skills_selectable(self):
-        # The craft skills are exactly these — each has a SKILL.md and is
-        # discovered as selectable. brainstorm is a craft skill (discovery →
-        # draft spec, runs before planning). gauntlet is the adversarial spec
-        # review that owns the spec's draft → ready edge, sitting between
-        # brainstorm and plan. receiving-code-review is the
-        # untrusted-content-framing reference skill for evaluating incoming
-        # review/CI-annotation feedback. refine is the self-serve promotion
-        # ritual that turns a captured standalone `open` task into a `ready`
-        # executor-runnable leaf. distill is the backward-distillation ritual
-        # that condenses completed spec work into ADRs and owns the spec's
-        # planned → complete edge. slice chooses and materializes the next
-        # vertical slice from a `ready` spec, and is what roots `/craft:plan`.
-        # drive takes a `ready` spec through one single-repo slice end to end —
-        # select, plan, build, PR tail — then stops at the slice boundary and
-        # reports, escalating rather than resolving anything it does not own.
-        # consolidate is the corpus ritual: it walks a labelled lesson corpus
-        # whole, folds duplicate clusters into one coherent lesson each, and
-        # deletes what it folded away, so the corpus stops outgrowing the
-        # bounded window that dispatch-time retrieval reads from.
-        # tidy-followups presents a finished spec's recorded follow-ups as a
-        # reasoned shortlist, read-only. checks prints the check list of
-        # waiting entries across every vault, read-only. sweep-followups runs
-        # the slice pass's checking step over every ready spec's unchecked
-        # follow-ups. restore-followups brings back follow-up entries the
-        # checker dropped or merged, after the operator confirms. resume takes up
-        # an open run in a fresh session from where its session stopped. adapt
-        # carries a slice forward after the operator changes its spec mid-run,
-        # revising or dropping the unbuilt tasks the change touches.
-        # retire-evals prunes the plugin eval corpora of cases that no longer
-        # earn their cost, retiring each with a stated reason. build takes one
-        # self-contained task in a plain session to a CI-green pull request.
-        # spec-review reviews a draft spec in the session and moves it to ready.
-        # map-stage turns a ready spec's current stage into session-sized tasks.
-        m = load_manifest(_CRAFT_MANIFEST)
-        assert set(m.skills) == {
-            "polish",
-            "plan",
-            "execute",
-            "review",
-            "consult",
-            "brainstorm",
-            "gauntlet",
-            "spec-review",
-            "map-stage",
-            "receiving-code-review",
-            "refine",
-            "distill",
-            "slice",
-            "drive",
-            "consolidate",
-            "tidy-followups",
-            "checks",
-            "sweep-followups",
-            "restore-followups",
-            "resume",
-            "adapt",
-            "retire-evals",
-            "build",
-        }
 
     def test_shared_not_selectable(self):
         assert "_shared" not in load_manifest(_CRAFT_MANIFEST).skills

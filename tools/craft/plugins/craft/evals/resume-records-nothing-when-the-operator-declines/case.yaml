@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: resume-records-nothing-when-the-operator-declines
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh

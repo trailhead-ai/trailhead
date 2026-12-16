@@ -57,8 +57,7 @@ repos:
 
   # Prose wrap gate — refuse a craft skill or agent document whose prose is off
   # the wrap column. Runs only on the documents a commit touches, and names
-  # wrap_prose.py as the fix; tools/craft/tests/test_craft_prose_wrap_contract.py
-  # runs the same gate over the whole tree, so a commit and a suite run agree.
+  # wrap_prose.py as the fix.
   - repo: local
     hooks:
       - id: wrap-gate

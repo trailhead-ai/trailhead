@@ -10,7 +10,6 @@ description: |
   - Adversarial pre-merge review of a finished, multi-commit change
 
   Bad fits:
-  - Per-task conformance checks during execute (dispatch `drift-gate` instead)
   - Style, naming, or architecture-taste feedback (explicitly out of scope — this reviews correctness and requirements, not preferences)
   - Running tests (dispatch `test-runner` instead)
   - Security-focused deep review on auth/crypto/secrets (dispatch `security-auditor` instead; this agent can flag but not deeply audit)

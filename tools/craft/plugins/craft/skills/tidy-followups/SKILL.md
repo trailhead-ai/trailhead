@@ -10,7 +10,7 @@ description: >
   we do", "what follow-ups does this spec have", or invokes /craft:tidy-followups explicitly.
   DO NOT TRIGGER when: the ask is a batch of in-session code fix-ups to run now (that is
   `/craft:polish`'s), or the spec's slice loop is still running (follow-ups that matter
-  mid-loop reach the next slice through `/craft:plan`).
+  mid-loop reach the next stage through `/craft:map-stage`).
 ---
 
 # Tidy follow-ups
@@ -20,7 +20,7 @@ back to the slice they came from. Once the spec closes they sink into the genera
 ritual brings one finished spec's follow-ups back in front of the operator as a shortlist of the
 ones that get costlier the longer they wait, with a reason for each, and the rest by title. The
 operator then chooses which to build, and the ritual refines the chosen follow-ups and nests those
-that qualify under one new parent task that `/craft:execute` can build. When refinement stops on a
+that qualify under one new parent task that `/craft:build` can build. When refinement stops on a
 question only the operator can answer, the ritual asks it in the same run (step 10a), refines that
 follow-up again with the answer, and nests it with the others if it is now ready. A follow-up that
 still cannot be made ready, or that refinement routes elsewhere, is left out and named with its
@@ -107,11 +107,11 @@ Exit 1 is the refusal **only** when stderr carries `reason-code: slice-loop-not-
 exit 1 is a failure (below).
 
 Say that the spec's slice loop has not ended, so its follow-ups are not tidied yet, and that the way
-to end it is the slice ritual's early stop. Print the command on its own line, alone, pasteable
+to end it is to finish the remaining stages. Print the command on its own line, alone, pasteable
 unedited:
 
 ```
-/craft:slice spec/<spec-name>
+/craft:map-stage spec/<spec-name>
 ```
 
 Write nothing else and stop.
@@ -271,7 +271,7 @@ except the marker-removal command below.
 is `ready`, `in-progress` or `blocked` print its build command alone on its own line:
 
 ```
-/craft:execute task/<parent>
+/craft:build task/<parent>
 ```
 
 Say the way forward is to drop all but one, and ask: *Which parent do you want to drop? (a name, or
@@ -404,7 +404,7 @@ code, or no code, is a failure of unknown cause: say so and stop. Then go to ste
 it. Name it and its status, and print its build command alone on its own line:
 
 ```
-/craft:execute task/<parent>
+/craft:build task/<parent>
 ```
 
 Ask one question, then wait: *Build it with the command above, or drop it? (`drop` and a reason, or
@@ -1082,7 +1082,7 @@ not printed. Take the first case that matches, in this order:
   is left out.
 
 ```
-/craft:execute task/<parent>
+/craft:build task/<parent>
 ```
 
 ```
@@ -1122,15 +1122,15 @@ follow-up is flagged, and an `assemble` that ended `buildable` with `distilled` 
 none.
 
 When any follow-up is still flagged, state three options after the commands, in prose and printing
-none of them as a command. First, build the criterion as a slice: for a criterion with a valid
+none of them as a command. First, build the criterion as a task: for a criterion with a valid
 identifier on a spec whose status is not `complete`, reopen it by amending the spec record with
-`lore record amend` and its `--reopen` flag naming that criterion, and then run the slice ritual on
-the spec; for a `complete` spec or a criterion with no valid identifier, start a new spec. Second,
-amend the spec to remove or reword the criterion. Third, re-run this ritual and clear the flag with
-`not unmet <name>` if it is not really unmet; where a live parent remains, whether after an
-`assemble` that exited 0, a resume that ended `buildable` or a step 7 refusal, re-run once no live
-parent remains, that is, once the parent is built or dropped. Print the re-run line beside the third
-option, alone on its own line and once even when a case above printed it too:
+`lore record amend` and its `--reopen` flag naming that criterion, and then re-map the stage with
+`/craft:map-stage`; for a `complete` spec or a criterion with no valid identifier, start a new spec.
+Second, amend the spec to remove or reword the criterion. Third, re-run this ritual and clear the
+flag with `not unmet <name>` if it is not really unmet; where a live parent remains, whether after
+an `assemble` that exited 0, a resume that ended `buildable` or a step 7 refusal, re-run once no
+live parent remains, that is, once the parent is built or dropped. Print the re-run line beside the
+third option, alone on its own line and once even when a case above printed it too:
 
 ```
 /craft:tidy-followups spec/<spec-name>

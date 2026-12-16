@@ -849,10 +849,7 @@ HUB_PROFILE = LaunchProfile(
     network_allowed_hosts=(),
     mcp_servers=(BROKER_SERVER,),
     # The hub drives a spec through the broker's drive tool, which runs the slice loop in its
-    # own workspace session; craft's driver would run that loop inside the hub instead. Turning
-    # craft off keeps its skills out of the hub's view, so the hub is not offered a driver whose
-    # trigger matches "drive this spec"; the deny stays as the refusal if the plugin is loaded.
-    denied_skills=("craft:drive",),
+    # own workspace session. Turning craft off keeps its skills out of the hub's view.
     disabled_plugins=("craft",),
     role_instructions=HUB_ROLE_INSTRUCTIONS,
     never_prompt=True,

@@ -188,7 +188,7 @@ One dispatch per brief (per working directory). Use the `Agent` tool with
 - **plan path** — absolute path to the brief you just wrote
 - **task name** — `Task 1: Follow-ups batch`
 - **proven unknowns** — `None`
-- **assumption-prover tests to clean up** — `None`
+- **scratch test files to clean up** — `None`
 - **working directory** — absolute path to the worktree for this brief
 
 Default model is Sonnet (the agent's frontmatter default). Escalate to Opus only after a Sonnet

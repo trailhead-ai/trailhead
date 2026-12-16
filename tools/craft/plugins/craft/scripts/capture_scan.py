@@ -35,7 +35,7 @@ two such shapes occur in this repository:
 
   - lore record URLs, e.g. `7313/records/harborlight/spec/dock` — a
     `records/<vault>/<kind>/<slug-fragment>` segment run
-  - repository paths, e.g. `tools/craft/plugins/craft/skills/slice/SKILL`
+  - repository paths, e.g. `tools/craft/plugins/craft/skills/build/SKILL`
     (printed without its extension — `.` is not in the base64 character
     class, so the match truncates at the first `.`)
 
@@ -210,7 +210,7 @@ def _resolves_to_repo_path(segments: list[str]) -> bool:
     """True when `segments`, walked from the repo root, name a real file or
     directory at every step. The base64 character class excludes `.`, `-`,
     and other path-legal characters, so a real path involving them (e.g.
-    `skills/slice/steps/propose.md`, `evals/ritual-deliverable-.../runs`) prints
+    `skills/build/steps/draft.md`, `evals/ritual-deliverable-.../runs`) prints
     truncated — a segment is accepted when it exactly names an entry, or is
     an unambiguous prefix of exactly one entry, at that level.
     """

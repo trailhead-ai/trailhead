@@ -8,7 +8,7 @@ shapes, high-entropy base64, high-entropy hex, and PEM private-key blocks. These
 tests are derived from that list and from the task's test contract, never from
 the scanner's own implementation.
 
-Exit-code contract (mirrors `leak_gate.py` and `footprint_guard.py`):
+Exit-code contract (mirrors `leak_gate.py` and `wrap_gate.py`):
   0 → clean (no credential-class finding in the scanned tree)
   1 → finding(s) — commit blocked (prints `relpath:lineno:class:token` per hit)
   2 → error — fail-closed (a given tree path does not exist)
@@ -225,7 +225,7 @@ def test_a_slash_heavy_path_alone_does_not_trip_the_exit_code(tmp_path):
     f = _write(
         tmp_path,
         "path-only.txt",
-        "Read tools/craft/plugins/craft/skills/slice/steps/propose.md for the ritual.\n",
+        "Read tools/craft/plugins/craft/skills/build/SKILL.md for the ritual.\n",
     )
     result = _run(f)
     assert result.returncode == 0, (

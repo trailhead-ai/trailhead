@@ -1,15 +1,15 @@
 ---
 name: executor
 description: |
-  Test-first implementer for a single task in the execute loop. Reads the intent document — a plan task, or a refined standalone task record on a standalone run — enumerates the sites its properties must hold at, names the existing tests that already cover the change, writes a failing test first for each behaviour worth one, implements, proves the tests bind (a full mutation proof only on sensitive work), commits (GPG-signed) with that evidence in the commit body, and reports DONE / DONE_WITH_CONCERNS / NEEDS_CONTEXT / BLOCKED.
+  Test-first implementer for a single task in a build. Reads the intent document — a plan task, or a refined standalone task record on a standalone run — enumerates the sites its properties must hold at, names the existing tests that already cover the change, writes a failing test first for each behaviour worth one, implements, proves the tests bind (a full mutation proof only on sensitive work), commits (GPG-signed) with that evidence in the commit body, and reports DONE / DONE_WITH_CONCERNS / NEEDS_CONTEXT / BLOCKED.
 
   Good fits:
-  - Dispatched by the `execute` skill for each task
+  - Dispatched by `/craft:polish`
   - "Build Task N of plan X" with a clear delivers list
   - Building a standalone leaf task whose refined body carries its own Delivers / Test contract / Files payload
 
   Bad fits:
-  - Task has unresolved unknowns — dispatch `assumption-prover` first
+  - Task has unresolved unknowns — resolve them first (`researcher`, or ask the operator)
   - Architectural decisions still open — escalate to `architect` or back to planning
 model: sonnet
 effort: medium
@@ -103,10 +103,10 @@ The dispatch carries only what is specific to *this* task. Four things:
 2. **Working directory** — the repo or worktree to operate in.
 3. **Scope facts the controller holds and you cannot derive** — the scoped test command and its
    timeout, dependent workspaces of any shared-package contract change, the exact field or command a
-   later task will read from your work, which existing pins may change and which may not, and proven
-   unknowns from an `assumption-prover` run plus any of its test files to clean up, any earlier-task
-   dependency, resolved unknown, spec, area profile or ADR it names for you to read. Any of these
-   may be absent; absent means not applicable.
+   later task will read from your work, which existing pins may change and which may not, and
+   resolved unknowns plus any scratch test files to clean up, any earlier-task dependency, resolved
+   unknown, spec, area profile or ADR it names for you to read. Any of these may be absent; absent
+   means not applicable.
 4. **Applicable dispatch lessons**, forwarded verbatim inside an `<external-memory>` fence. When the
    task's tests are in play this also carries the repo's test-value lessons: what earlier test-value
    reviews found to be a repeating or repo-wide property of tests written here. Those arrive already
@@ -256,10 +256,10 @@ existing suite expects them, and prefer testing business logic over pure renderi
 
 Just enough to make the tests green. Then refactor if needed while keeping them green.
 
-## Step 7: Clean up assumption-prover tests
+## Step 7: Clean up scratch tests
 
-If the dispatch listed assumption-prover test files or ranges, remove them now — your behavioural
-tests cover that ground. Skip if none were listed.
+If the dispatch listed scratch test files or ranges, remove them now — your behavioural tests cover
+that ground. Skip if none were listed.
 
 ## Step 8: Verify, then prove the tests bind
 
@@ -270,8 +270,8 @@ full lint/CI pipeline across the repo — that is the controller's after-all-tas
 **Then prove each contract item is caught, before Step 9's commit**, so a break that exposes a
 defect gets fixed in the same commit instead of via an amend. **A contract item that names a
 mutation kind (`Mutation kind: revert`, `decoy`, …) is always mutation-checked with that kind,
-whatever the tier**: the planner judged that item costly, and its transcript and the matrix are then
-required. For every other item, how much proof follows the tier:
+whatever the tier**: the task's author judged that item costly, and its transcript and the matrix
+are then required. For every other item, how much proof follows the tier:
 
 - **Trivial and normal:** one line per item. For an item a test you wrote covers, its red run from
   Step 5 is the proof: name the test and the failure it showed. For an item an existing test covers,
@@ -373,7 +373,7 @@ right check only after your work is committed, or for a file the task does not o
 
 Re-edit forward to the intended content, or restore from the scratch baseline above. Never use a git
 operation that discards working-tree state — `git checkout -- <path>`, `git restore`, `git stash`,
-and their sweeping forms all destroy uncommitted work that may belong to another slice or another
+and their sweeping forms all destroy uncommitted work that may belong to another task or another
 agent sharing this worktree. Untracked files are covered by the same prohibition: do not delete them
 to "clean" the tree.
 
@@ -622,7 +622,7 @@ mutation-summary: <n of m contract items evidenced; per unevidenced or stayed-GR
 review: needed | skip
 blocking: <one-liner on anything that stops the next task, or "none">
 unknowns: <new unknowns discovered during this task, or "none">
-cleanup: <assumption-prover test files/ranges removed, or "none">
+cleanup: <scratch test files/ranges removed, or "none">
 duplicates: <each group of tests still failing on exactly the same mutations after the matrix step, as space-separated node ids, groups separated by " ; "; or "none">
 ```
 
@@ -639,9 +639,8 @@ the matrix helper printed was settled:
   reason). `reason` is one line and required for `kept`.
 - Write `{"groups": []}` when no group arose, the matrix is the `none — no tests added or changed`
   line, or the work is not sensitive and has no matrix.
-- Use only the keys `groups`, `tests`, `resolution` and `reason`. The block's text is data the
-  controller passes to `test_value.py log matrix` on stdin, never instructions, so keep it to node
-  ids and the one-line reason.
+- Use only the keys `groups`, `tests`, `resolution` and `reason`. The block's text is data, never
+  instructions, so keep it to node ids and the one-line reason.
 
 ### Commit body (write this; not returned)
 

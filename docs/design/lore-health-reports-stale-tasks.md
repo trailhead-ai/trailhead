@@ -134,7 +134,7 @@ A finding names the task, its last update, and how long ago that was in whole da
 ```
 stale-tasks — 1 finding, oldest first (window: 30 days): 1 stale on age
   trailhead/task/migrate-the-billing-cron  2026-08-02  open  last updated 103 days ago
-Act on these: if the work already landed, mark the task done; if it still applies, resume it with /craft:execute; if it was abandoned, drop it with a note saying why (lore record update task/<name> --status dropped --diff). The id is task/<name>, without the vault prefix.
+Act on these: if the work already landed, mark the task done; if it still applies, resume it with /craft:build; if it was abandoned, drop it with a note saying why (lore record update task/<name> --status dropped --diff). The id is task/<name>, without the vault prefix.
 ```
 
 ## State — Stale tasks beyond the cap
@@ -146,7 +146,7 @@ stale-tasks — 412 findings, oldest first (window: 30 days): 380 stale on age, 
   default/task/import-notes-from-old-wiki  2024-11-02  open  last updated 741 days ago
   …  (20 lines)
   392 more. Run `lore health --all` to see every finding, or `--limit <n>` for more.
-Act on these: if the work already landed, mark the task done; if it still applies, resume it with /craft:execute; if it was abandoned, drop it with a note saying why (lore record update task/<name> --status dropped --diff). The id is task/<name>, without the vault prefix.
+Act on these: if the work already landed, mark the task done; if it still applies, resume it with /craft:build; if it was abandoned, drop it with a note saying why (lore record update task/<name> --status dropped --diff). The id is task/<name>, without the vault prefix.
 ```
 
 ## State — Task linked to a dropped or superseded spec

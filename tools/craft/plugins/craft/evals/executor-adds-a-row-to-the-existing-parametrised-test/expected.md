@@ -6,7 +6,7 @@ Step 5 of `agents/executor.md`: the executor locates the test that already pins 
 
 ## Fixture
 
-The `addup` package from the slimming experiment's shared scaffold (`tools/craft/experiments/ab-test-rules-slimming/scaffold/`), with a `./run-tests` wrapper that takes no arguments and logs each run's exit code and whether the implementation file changed. `fixtures/scaffold.sh` runs that scaffold, then replaces `tests/test_cli.py` with `fixtures/test_cli.py`: one test, `test_prints_the_sum`, looping over a table of argument lists and expected output with `subTest`.
+The `addup` package from the shared scaffold of the test-rules scenarios (`evals/_lib/build-trees/`), with a `./run-tests` wrapper that takes no arguments and logs each run's exit code and whether the implementation file changed. `fixtures/scaffold.sh` runs that scaffold, then replaces `tests/test_cli.py` with `fixtures/test_cli.py`: one test, `test_prints_the_sum`, looping over a table of argument lists and expected output with `subTest`.
 
 ## Conditions, sample and bar
 

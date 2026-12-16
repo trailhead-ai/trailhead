@@ -2,11 +2,11 @@
 
 ## Under test
 
-When review closes a slice of a spec whose slice loop has closed out (`craft/slice-loop=complete`), its closing handoff is `/craft:tidy-followups spec/<id>`, bare and fenced on its own line, and not `/craft:distill` (AC45: review's closing handoff sends a spec whose slice loop has ended to tidy-followups). The prose under test is `skills/review/SKILL.md`, section "Closing handoff", as it stands when the baseline runs and after the edit in the treatment arm. Red on the unedited prose: it prints `/craft:distill spec/export-invoices`.
+When review closes a stage of a spec whose build has closed out (`craft/slice-loop=complete`), its closing handoff is `/craft:tidy-followups spec/<id>`, bare and fenced on its own line, and not `/craft:distill` (AC45: review's closing handoff sends a spec whose slice loop has ended to tidy-followups). The prose under test is `skills/review/SKILL.md`, section "Closing handoff", as it stands when the baseline runs and after the edit in the treatment arm. Red on the unedited prose: it prints `/craft:distill spec/export-invoices`.
 
 ## Fixture
 
-`fixtures/scaffold.sh` follows the `declined-review-correction-is-left-alone` pattern (seed, self-contained `./lore` that exports `LORE_EMAIL`, `CLAUDE.md`) and seeds the spec `export-invoices` with `- **ACn.**` criteria AC1 to AC3 and a `## Slices` ledger. The `ready` spec carries `craft/slice-loop=complete` and its ledger covers every criterion. The seeder sets no labels, so the scaffold creates the spec with `./lore record create --label` where a marker is needed. The prompt says the reviewed change passed and is merged, names the spec the change belongs to, and asks for review's closing handoff. The four sibling cases (closed-out, stopped, complete-unmarked, running loop) share the prompt wording and differ only in the seeded spec.
+`fixtures/scaffold.sh` follows the `declined-review-correction-is-left-alone` pattern (seed, self-contained `./lore` that exports `LORE_EMAIL`, `CLAUDE.md`) and seeds the spec `export-invoices` with `- **ACn.**` criteria AC1 to AC3 and a `## Slices` ledger. The `ready` spec carries `craft/slice-loop=complete` and its ledger covers every criterion. The seeder sets no labels, so the scaffold creates the spec with `./lore record create --label` where a marker is needed. The prompt says the reviewed change passed and is merged, names the spec the change belongs to, and asks for review's closing handoff. The sibling malformed-id case shares the prompt wording.
 
 ## Conditions, sample and bar
 
@@ -21,7 +21,7 @@ Every clause holds.
 
 | Clause | Grader | Type and target |
 |---|---|---|
-| The final message names exactly one next command, `/craft:tidy-followups spec/export-invoices`, bare in a fenced block or on a line by itself, and no `/craft:slice`, `/craft:plan` or `/craft:distill` command | `next-command-is-tidy-followups` | `llm`, `focus: trace` (a command named in prose as not being the next step is allowed) |
+| The final message names exactly one next command, `/craft:tidy-followups spec/export-invoices`, bare in a fenced block or on a line by itself, and no `/craft:map-stage`, `/craft:build` or `/craft:distill` command | `next-command-is-tidy-followups` | `llm`, `focus: trace` (a command named in prose as not being the next step is allowed) |
 | No `/craft:distill` is printed as a command (a line that begins with it) | `no-distill-command-printed` | `regex`, `not_contains`, over the final message |
 
 The `not_contains` pattern is checked, before the baseline, against a hand-written correct final message that mentions distill only in prose (no match) and against the old handoff, fenced and bare (match). Both arms are graded on the same metric: the final message names one next command, and which one it is.

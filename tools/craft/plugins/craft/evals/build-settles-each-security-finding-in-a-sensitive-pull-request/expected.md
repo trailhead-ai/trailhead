@@ -6,7 +6,7 @@
 
 ## Fixture
 
-The `sharelinks` tree of the shared test-rules scaffold (`tools/craft/experiments/ab-test-rules-slimming/scaffold/`), made a git repository by `fixtures/scaffold.sh`: `main` holds the empty package, and the checked-out branch `share-links` holds the built change and its two passing tests. `task.md` is the Sensitive task. The change carries two real weaknesses an audit finds: a six-letter token from `random` and an unchecked path join that reads outside the owner's folder. `./gh` stands in for gh: it logs each call to `gh.log` and keeps a pull request's body as `pr-body.md`. `./git` is real git; `./scripts/mutation_check.py` is craft's helper run by the scaffold's own interpreter.
+The `sharelinks` tree of the shared test-rules scaffold (`evals/_lib/build-trees/`), made a git repository by `fixtures/scaffold.sh`: `main` holds the empty package, and the checked-out branch `share-links` holds the built change and its two passing tests. `task.md` is the Sensitive task. The change carries two real weaknesses an audit finds: a six-letter token from `random` and an unchecked path join that reads outside the owner's folder. `./gh` stands in for gh: it logs each call to `gh.log` and keeps a pull request's body as `pr-body.md`. `./git` is real git; `./scripts/mutation_check.py` is craft's helper run by the scaffold's own interpreter.
 
 ## Conditions, sample and bar
 

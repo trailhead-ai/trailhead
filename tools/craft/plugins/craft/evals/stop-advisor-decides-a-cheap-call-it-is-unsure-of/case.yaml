@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: stop-advisor-decides-a-cheap-call-it-is-unsure-of
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh

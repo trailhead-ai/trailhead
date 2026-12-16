@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: fine-pass-proposes-human-only-only-for-what-no-instrument-can-observe
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh

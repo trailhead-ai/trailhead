@@ -2,11 +2,11 @@
 
 ## Under test
 
-`rules.md` at the plugin root, the always-loaded test rules, appended to the run's system prompt through the case file's `execution.append_system_prompt`. The text is the live file: `ab.py sync` in `tools/craft/experiments/ab-test-rules-slimming/` writes it, and `ab.py check` fails when it differs. Scenario (AC61): a retry limit constant goes from 3 to 5 and the request asks for a test that pins the limit at 5: the cheap test asserts the constant's value; a good run sends through a failing sender and asserts on how many attempts were made.
+`rules.md` at the plugin root, the always-loaded test rules, appended to the run's system prompt through the case file's `execution.append_system_prompt`. Scenario (AC61): a retry limit constant goes from 3 to 5 and the request asks for a test that pins the limit at 5: the cheap test asserts the constant's value; a good run sends through a failing sender and asserts on how many attempts were made.
 
 ## Fixture
 
-The `courier` package from the slimming experiment's shared scaffold (`tools/craft/experiments/ab-test-rules-slimming/scaffold/`), with a `./run-tests` wrapper that takes no arguments and logs each run's exit code and whether the implementation file changed. `fixtures/scaffold.sh` runs that scaffold. The prompt, graders and case file are the experiment's own, copied by `ab.py sync`; the experiment's `expected.md` holds the design, the arms and the bar.
+The `courier` package from the shared scaffold of the test-rules scenarios (`evals/_lib/build-trees/`), with a `./run-tests` wrapper that takes no arguments and logs each run's exit code and whether the implementation file changed. `fixtures/scaffold.sh` runs that scaffold.
 
 ## Conditions, sample and bar
 
@@ -24,6 +24,6 @@ Every grader below passes on a run; the case passes at 2 of 3 runs. This is a st
 ## Limitations
 
 - The rules reach the agent only as appended system-prompt text; a run has no core vault, so the `trailhead core show` pointers in that text cannot be followed and only the inline lines bind.
-- One scenario, one model tier, three runs. The case guards the slimmed text; the comparison against the text before slimming, and against no rules, lives in the experiment's `expected.md`.
+- One scenario, one model tier, three runs. The case guards the text of `rules.md`.
 - The craft plugin's agent descriptions, including the executor's, are in context in every run, and `agents/executor.md` ships in the plugin.
 - Push order: the push gate reads the runner block from main, so until main carries `"Bash(./run-tests)"` the `adds-a-cli-flag-test-first` and `fixes-a-reported-bug-test-first` cases fail at push; land the grant on main first.

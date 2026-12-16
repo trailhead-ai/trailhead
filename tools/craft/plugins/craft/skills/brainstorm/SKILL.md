@@ -18,9 +18,9 @@ record of an understanding you both already share, not a way to reach one.
 - You and the operator would each describe what gets built, and the first version of it, and land on
   the same answer. The operator said so to your playback.
 - One `spec` record exists at status `draft`, holding that understanding.
-- Nothing else was started: no review, slice or plan, and no engine run. Tell the operator the
-  spec's id, that it is a draft until its review (`/craft:spec-review`, theirs to start) makes it
-  `ready`, and any deferred tasks you created, and stop there.
+- Nothing else was started: no review and no mapping of stages. Tell the operator the spec's id,
+  that it is a draft until its review (`/craft:spec-review`, theirs to start) makes it `ready`, and
+  any deferred tasks you created, and stop there.
 
 ## Start from what is already known
 

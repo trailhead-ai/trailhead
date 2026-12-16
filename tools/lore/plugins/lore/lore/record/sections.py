@@ -35,17 +35,16 @@ class Section(NamedTuple):
 # is done: the body outside it is the author's. ``repeatable=False`` means a
 # second unmasked heading is ambiguous, so the section is not exempted at all.
 #
-# Craft consumers of this table:
-#   - ``## Slices`` (spec): the slice ledger, written by ``craft:slice`` /
-#     slice close and read by ``candidate_set.py`` and ``covers_gate.py``.
+# Craft consumers of this table (a section is exempted when it is present on a record; no
+# current craft skill writes ``## Slices``, ``## Driver run`` or ``## Unattended run``):
+#   - ``## Slices`` (spec): the slice ledger, read by ``covers_gate.py`` when present.
 #   - ``## Follow-ups`` (spec): the follow-up ledger, parsed by craft's
 #     ``followups.py``; every write is certified by ``followups_gate.py``.
 #   - ``## Waiting`` (spec): the operator-check ledger, parsed by craft's
 #     ``waiting.py``; every write is certified by ``waiting_gate.py``.
-#   - ``## Driver run`` (task): the drive checkpoint, one block appended at
-#     each phase boundary by ``craft:drive``.
-#   - ``## Unattended run`` (task): the unattended-run record, one block per
-#     session, written by craft's execute and portage's pull_request.
+#   - ``## Driver run`` (task): a checkpoint block, read when present on an existing record.
+#   - ``## Unattended run`` (task): a run record, one block per session, read when present on an
+#     existing record.
 PIPELINE_SECTIONS: dict[str, tuple[Section, ...]] = {
     "spec": (
         Section("## Slices", repeatable=False),

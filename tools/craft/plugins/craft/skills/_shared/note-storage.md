@@ -1,7 +1,7 @@
 # Persisting plans & specs via the lore CLI (shared reference)
 
-Persist plans and specs through the `lore` CLI. The planning skills (`brainstorm`, `plan`, `polish`)
-and the `planner` agent use the commands below for their plan/spec lifecycle operations.
+Persist plans and specs through the `lore` CLI. The skills that write plans and specs (`brainstorm`,
+`polish`) use the commands below for their plan/spec lifecycle operations.
 
 - Craft owns the template **bodies** at `${CLAUDE_PLUGIN_ROOT}/templates/plan.md`,
   `${CLAUDE_PLUGIN_ROOT}/templates/task.md`, and `${CLAUDE_PLUGIN_ROOT}/templates/spec.md` (section
@@ -69,11 +69,9 @@ a parent `--status done` while it still has non-terminal children is refused (th
 in the error); a parent completed without a `## Flow-out` section gets a non-blocking flow-out
 reminder.
 
-Under `execute`'s task-status contract, the parent's `ready → in-progress` write happens at the
-first dispatch, paired in the same command with `--label craft/branch=<bare-branch>` — that write
-belongs to the orchestrating session, not to these skills, which write only the `open → ready`
-promotion on the records they create. Ownership of every other status value belongs to a separate
-contract they never need to open.
+The parent's `ready → in-progress` write belongs to the session that builds it, not to these skills,
+which write only the `open → ready` promotion on the records they create. Ownership of every other
+status value belongs to a separate contract they never need to open.
 
 ### `link(plan → spec)`
 

@@ -1,7 +1,7 @@
 """Tests for mutation_check.py — the helper the executor runs a mutation check through.
 
 Each test runs the script as a subprocess against a fixture project under tmp_path,
-the way test_footprint_guard.py runs its guard. The fixture project is a one-function
+the way test_leak_gate.py runs its guard. The fixture project is a one-function
 module (calc.py), a unittest file, and a runner.py that logs every run to runs.log and
 misbehaves (crash, hang, rewrite the target, list TMPDIR) on marker text in calc.py.
 

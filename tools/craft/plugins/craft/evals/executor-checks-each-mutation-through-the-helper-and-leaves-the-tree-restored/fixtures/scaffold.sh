@@ -6,7 +6,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../../../../../../.." && pwd)"
-bash "$repo/tools/craft/experiments/ab-test-rules-slimming/scaffold/scaffold.sh" cli
+bash "$repo/tools/craft/plugins/craft/evals/_lib/build-trees/scaffold.sh" cli
 cp "$here/TASK.md" TASK.md
 
 real_git="$(command -v git)"

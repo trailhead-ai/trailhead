@@ -29,16 +29,16 @@ class TestSubagentSelection:
     def test_selected_subagents_are_file_ops(self, tmp_path):
         m = load_manifest(_CRAFT_MANIFEST)
         dest = tmp_path / "dest"
-        plan = compose_plan(m, {"planner": None, "architect": None}, {}, dest)
+        plan = compose_plan(m, {"builder": None, "architect": None}, {}, dest)
         for op in plan.ops:
             if str(op.dest.relative_to(dest)).startswith("agents/"):
                 assert op.src.is_file()
-        assert _agent_dests(plan, dest) == {"agents/planner.md", "agents/architect.md"}
+        assert _agent_dests(plan, dest) == {"agents/builder.md", "agents/architect.md"}
 
     def test_unselected_subagents_absent(self, tmp_path):
         m = load_manifest(_CRAFT_MANIFEST)
         dest = tmp_path / "dest"
-        plan = compose_plan(m, {"planner": None}, {}, dest)
+        plan = compose_plan(m, {"builder": None}, {}, dest)
         assert "agents/advocate.md" not in _agent_dests(plan, dest)
 
     def test_empty_selection_has_no_agents(self, tmp_path):
@@ -60,7 +60,7 @@ class TestSubagentApply:
     def test_no_symlinks_in_tree(self, tmp_path):
         m = load_manifest(_CRAFT_MANIFEST)
         dest = tmp_path / "dest"
-        plan = compose_plan(m, {"planner": None, "doc-finder": None}, {"plan": None}, dest)
+        plan = compose_plan(m, {"builder": None, "doc-finder": None}, {"review": None}, dest)
         apply_plan(plan)
         for path in dest.rglob("*"):
             assert not path.is_symlink()

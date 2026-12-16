@@ -98,7 +98,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import time
 import unicodedata
 from collections.abc import Callable, Iterator, Mapping
 from datetime import datetime, timezone
@@ -115,8 +114,6 @@ from trailhead.harness.base import (
     SessionRecord,
     SessionStart,
     SessionTranscript,
-    UsageUnreadable,
-    WorkerDispatch,
 )
 from trailhead.paths import state_dir as _state_dir
 from trailhead.launch_profile import (
@@ -181,7 +178,7 @@ def _projects_key(resolved: Path) -> str:
 
 # -- transcript reading core ------------------------------------------------
 #
-# One reader for Claude Code's JSONL transcripts, shared by worker/session token usage here and by
+# One reader for Claude Code's JSONL transcripts, used by
 # ``scripts/preamble-report``. It opens only regular files, bounds every line, and leaves a message
 # counted once to its callers (a streamed API call is written as several rows sharing one id).
 
@@ -190,9 +187,6 @@ USAGE_KEYS = (*USAGE_CONTEXT_KEYS, "output_tokens")
 _MAX_COUNT = 2**53
 _META_MAX_BYTES = 1 << 20
 MAX_LINE_BYTES = 64 << 20
-_SYNTHETIC_MODEL = "<synthetic>"
-_ROLE_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
-_WORKER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
 
 def usage_count(v) -> int:
@@ -265,93 +259,6 @@ def transcript_rows(path: Path):
                 yield None, line
                 continue
             yield (row, line) if isinstance(row, dict) else (None, line)
-
-
-class _TranscriptUnreadable(Exception):
-    def __init__(self, reason: str):
-        super().__init__(reason)
-        self.reason = reason
-
-
-def _message_usage(row: dict):
-    """``(message id or None, model, usage dict)`` of an assistant row with nonzero usage, else None."""
-    if row.get("type") != "assistant":
-        return None
-    msg = row.get("message")
-    if not isinstance(msg, dict):
-        return None
-    usage = msg.get("usage")
-    if not isinstance(usage, dict) or not any(usage_count(usage.get(k)) for k in USAGE_KEYS):
-        return None
-    mid = msg.get("id")
-    model = msg.get("model")
-    return (mid if isinstance(mid, str) else None), (model if isinstance(model, str) else "unknown"), usage
-
-
-def _read_message_usage(path: Path, unreadable: str):
-    """``(calls, fork_parent)`` of one transcript: each message id once, in file order.
-
-    ``calls`` is a list of ``(id or None, model, usage)``. ``fork_parent`` is the ``parentSessionId`` of a
-    leading ``fork-context-ref`` row, else None. A line that cannot be read as a JSON object makes the
-    whole transcript unreadable, so a cut-off file never reads as a short total.
-    """
-    calls: list = []
-    seen: set[str] = set()
-    parent = None
-    first = True
-    try:
-        for row, _line in transcript_rows(path):
-            if row is None:
-                raise _TranscriptUnreadable("malformed-line")
-            if first:
-                first = False
-                if row.get("type") == "fork-context-ref" and isinstance(row.get("parentSessionId"), str):
-                    parent = row["parentSessionId"]
-            found = _message_usage(row)
-            if found is None:
-                continue
-            mid = found[0]
-            if mid is not None:
-                if mid in seen:
-                    continue
-                seen.add(mid)
-            calls.append(found)
-    except OSError:
-        raise _TranscriptUnreadable(unreadable) from None
-    return calls, parent
-
-
-def _assistant_ids(path: Path) -> set[str]:
-    ids: set[str] = set()
-    try:
-        for row, _line in transcript_rows(path):
-            if row is None:
-                raise _TranscriptUnreadable("fork-parent-unreadable")
-            msg = row.get("message")
-            if row.get("type") == "assistant" and isinstance(msg, dict) and isinstance(msg.get("id"), str):
-                ids.add(msg["id"])
-    except OSError:
-        raise _TranscriptUnreadable("fork-parent-unreadable") from None
-    return ids
-
-
-def _totals(calls) -> dict[str, dict[str, int]]:
-    totals: dict[str, dict[str, int]] = {}
-    for _mid, model, usage in calls:
-        if model == _SYNTHETIC_MODEL:
-            continue
-        slot = totals.setdefault(model, dict.fromkeys(USAGE_KEYS, 0))
-        for key in USAGE_KEYS:
-            slot[key] += usage_count(usage.get(key))
-    return totals
-
-
-def _is_safe_session_id(session_id) -> bool:
-    return _is_session_id(session_id) and ".." not in session_id
-
-
-def _is_safe_worker_id(worker_id) -> bool:
-    return isinstance(worker_id, str) and _WORKER_ID_RE.match(worker_id) is not None
 
 
 def _directories_munging_to(key: str) -> list[Path]:
@@ -2557,125 +2464,9 @@ class ClaudeCodeHarness(Harness):
                 return True
         return False
 
-    # -- workers ----------------------------------------------------------------
-    #
-    # A worker is one Agent-tool call. Its result carries the worker's id as ``agentId``, and Claude Code
-    # writes its transcript to ``<claude-dir>/projects/<key>/<session-id>/subagents/agent-<id>.jsonl``
-    # beside the operator's ``<session-id>.jsonl``. The operator's file never holds a worker's own calls.
-    # An Agent call returns as soon as the worker is launched, with its id already in the result; beside the
-    # transcript, ``agent-<id>.meta.json`` gains ``"finished": true`` when the worker completes. A worker
-    # stopped before it completed never gains it, so one whose files have not changed for
-    # ``_WORKER_SILENT_SECONDS`` counts as ended.
-
-    _WORKER_TOOL = "Agent"
-    _WORKER_ID_FIELD = "agentId"
-    _WORKER_PLUGIN = "craft"
-    _WORKER_SILENT_SECONDS = 600
-
-    def worker_dispatch(
-        self, role: str, kind: str, model: str | None, effort: str | None = None
-    ) -> WorkerDispatch | None:
-        if kind == "ordinary" and model:
-            arguments = {"subagent_type": f"{self._WORKER_PLUGIN}:{role}", "model": model}
-            if effort is not None:
-                # The Agent tool takes a per-call reasoning effort beside the model.
-                arguments["effort"] = effort
-        elif kind == "forked" and model is None and effort is None:
-            # A fork ignores a per-call model and runs on the operator's model, so none is rendered.
-            arguments = {"subagent_type": "fork"}
-        else:
-            return None
-        return WorkerDispatch(
-            kind=kind,
-            role=role,
-            model=model,
-            tool=self._WORKER_TOOL,
-            arguments=arguments,
-            worker_id_field=self._WORKER_ID_FIELD,
-            effort=effort if kind == "ordinary" else None,
-        )
-
-    def worker_role(self, payload: object) -> str | None:
-        # A subagent's hook payload carries ``agent_type`` as "<plugin>:<agent>"; the operator's has no such key.
-        if not isinstance(payload, dict):
-            return None
-        agent_type = payload.get("agent_type")
-        prefix = f"{self._WORKER_PLUGIN}:"
-        if not isinstance(agent_type, str) or not agent_type.startswith(prefix):
-            return None
-        role = agent_type[len(prefix) :]
-        return role if _ROLE_RE.fullmatch(role) else None
-
     def current_session_id(self, env: dict[str, str]) -> str | None:
         value = env.get("CLAUDE_CODE_SESSION_ID")
         return value or None
-
-    def worker_usage(self, session_id, worker_id, *, env=None):
-        if not _is_safe_session_id(session_id):
-            return UsageUnreadable("invalid-session-id")
-        if not _is_safe_worker_id(worker_id):
-            return UsageUnreadable("invalid-worker-id")
-        _env = env if env is not None else dict(os.environ)
-        projects_dir = _claude_dir(_env) / _PROJECTS_SUBDIR
-        pattern = f"*/{session_id}/subagents/agent-{worker_id}.jsonl"
-        try:
-            found = sorted(projects_dir.glob(pattern))
-        except OSError:
-            return UsageUnreadable("worker-transcript-unreadable")
-        if not found:
-            return UsageUnreadable("worker-transcript-missing")
-        path = found[0]
-        try:
-            calls, parent = _read_message_usage(path, "worker-transcript-unreadable")
-            if parent is not None:
-                if not _is_safe_session_id(parent):
-                    raise _TranscriptUnreadable("fork-parent-unreadable")
-                # A fork's file replays the operator's spawning message with the operator's own usage.
-                replayed = _assistant_ids(path.parent.parent.parent / f"{parent}.jsonl")
-                calls = [c for c in calls if c[0] is None or c[0] not in replayed]
-        except _TranscriptUnreadable as exc:
-            return UsageUnreadable(exc.reason)
-        return _totals(calls)
-
-    def worker_running(self, session_id, worker_id, *, env=None, now=None):
-        if not _is_safe_session_id(session_id) or not _is_safe_worker_id(worker_id):
-            return None
-        _env = env if env is not None else dict(os.environ)
-        projects_dir = _claude_dir(_env) / _PROJECTS_SUBDIR
-        try:
-            found = sorted(projects_dir.glob(f"*/{session_id}/subagents/agent-{worker_id}.meta.json"))
-            if not found or found[0].is_symlink():
-                return None
-            meta = json.loads(found[0].read_text(encoding="utf-8"))
-            if not isinstance(meta, dict):
-                return None
-            if meta.get("finished") is True:
-                return False
-            touched = [found[0].stat().st_mtime]
-            transcript = found[0].with_name(f"agent-{worker_id}.jsonl")
-            if transcript.is_file():
-                touched.append(transcript.stat().st_mtime)
-        except (OSError, ValueError):
-            return None
-        current = time.time() if now is None else now
-        return current - max(touched) < self._WORKER_SILENT_SECONDS
-
-    def session_usage(self, session_id, *, env=None):
-        if not _is_safe_session_id(session_id):
-            return UsageUnreadable("invalid-session-id")
-        _env = env if env is not None else dict(os.environ)
-        projects_dir = _claude_dir(_env) / _PROJECTS_SUBDIR
-        try:
-            found = sorted(projects_dir.glob(f"*/{session_id}.jsonl"))
-        except OSError:
-            return UsageUnreadable("session-transcript-unreadable")
-        if not found:
-            return UsageUnreadable("session-transcript-missing")
-        try:
-            calls, _parent = _read_message_usage(found[0], "session-transcript-unreadable")
-        except _TranscriptUnreadable as exc:
-            return UsageUnreadable(exc.reason)
-        return _totals(calls)
 
     # -- session transcript destination ----------------------------------------
     #

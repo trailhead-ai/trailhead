@@ -1112,7 +1112,7 @@ def _ship_at(root: Path, rel: str, text: str) -> Path:
 
 def test_a_clean_deep_shipped_path_is_printed_verbatim_on_a_pointer_finding(tmp_path):
     root = _vault(tmp_path)
-    rel = "tools/craft/plugins/craft/skills/_shared/slice.md"
+    rel = "tools/craft/plugins/craft/skills/_shared/council.md"
     _ship_at(root, rel, "trailhead core show adr/missing\n")
 
     result = _run(root)

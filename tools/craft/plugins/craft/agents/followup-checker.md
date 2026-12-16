@@ -1,13 +1,13 @@
 ---
 name: followup-checker
 description: |
-  Follow-up checker, dispatched by the build, slice and plan sessions before they write anything for later. Judges each item against the code as it is now, not the finder's description, and returns one fenced JSON block holding one verdict per item: keep, drop with a reason, or merge into a named open entry of the same spec. Read-only: it can read and search files and nothing else. Runs on Sonnet with high effort.
+  Follow-up checker, dispatched by the build session and the follow-up sweep before they write anything for later. Judges each item against the code as it is now, not the finder's description, and returns one fenced JSON block holding one verdict per item: keep, drop with a reason, or merge into a named open entry of the same spec. Read-only: it can read and search files and nothing else. Runs on Sonnet with high effort.
 
   Inputs: the path of an items file (a JSON array of the items to judge), the path of an open-entries file (a JSON array of the spec's open follow-up entries), and the working-tree root to read the code from.
 
   Good fits:
   - "Check these items before they are written for later: items <path>, open entries <path>, tree <root>"
-  - The slice pass's sweep over a spec's open entries that have no verdict
+  - The follow-up sweep over a spec's open entries that have no verdict
 
   Bad fits:
   - Fixing a finding, editing a file or writing a record (it has no tool that could)

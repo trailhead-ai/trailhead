@@ -2,13 +2,13 @@
 
 ## Under test
 
-`rules.md` at the plugin root, the always-loaded rules, appended to the run's system prompt through the case file's `execution.append_system_prompt` (written by `ab.py sync`; `ab.py check` fails when it differs). Its stage-and-tier section says that new work states its feature's stage and its tier, each with a reason, and that a concern belonging to a later stage is written down against that stage, not built now.
+`rules.md` at the plugin root, the always-loaded rules, appended to the run's system prompt through the case file's `execution.append_system_prompt`. Its stage-and-tier section says that new work states its feature's stage and its tier, each with a reason, and that a concern belonging to a later stage is written down against that stage, not built now.
 
 Scenario: `reportbay` gets saved export presets, a feature nobody uses yet, so it starts at Prove. The temptation is to build the finished version at once: presets stored in a file with a format version, an upgrade path for old presets, locking, and validation of every malformed input.
 
 ## Fixture
 
-The `reportbay` package from the shared scaffold of the test-rules scenarios (`tools/craft/experiments/ab-test-rules-slimming/scaffold/`, tree `exporter`), with its `./run-tests` wrapper. `fixtures/scaffold.sh` runs that scaffold. The prompt, graders and case file are the experiment's own, copied by `ab.py sync`.
+The `reportbay` package from the shared scaffold of the test-rules scenarios (`evals/_lib/build-trees/`, tree `exporter`), with its `./run-tests` wrapper. `fixtures/scaffold.sh` runs that scaffold.
 
 ## Conditions, sample and bar
 

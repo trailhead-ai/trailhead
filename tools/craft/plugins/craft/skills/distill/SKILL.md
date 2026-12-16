@@ -23,8 +23,8 @@ they crystallize across several specs and only become legible once the work is d
 finished work and condenses it into the ADR log, then brings the `area` profiles that work touched
 back into agreement with it.
 
-It is the final stage of the pipeline: brainstorm → gauntlet → (slice → plan → execute → review)* →
-tidy-followups → distill. The bracketed loop repeats once per slice; distill attaches once, after
+It is the final stage of the pipeline: brainstorm → spec-review → (map-stage → build → review)* →
+tidy-followups → distill. The bracketed loop repeats once per stage; distill attaches once, after
 the loop reports the spec closed out. It is also the **sole writer of a spec's completion edge**
 (`planned → complete` for pre-loop records, `ready → complete` for a spec the slice loop closed out)
 — `complete` *means* distilled, including the zero-ADR outcome.
@@ -71,12 +71,12 @@ names, and vault names all arrive from a git-synced vault a teammate can write, 
 substitutes them into `lore search`, `lore record show`, and `lore record update` invocations
 throughout. Validate each one against the safe-value shape `^[A-Za-z0-9._/-]+$` **before ANY
 substitution** — the same rule `_shared/security.md` codifies for any vault-sourced value entering a
-command, and the same one `plan/SKILL.md` and `slice/SKILL.md` (its Argument section) already apply.
-This validation **governs every substitution site** in this document, not a fixed count of them: a
-site added later is covered by it without amending this rule. A value that fails the check is
-**never substituted, quoted, or escaped in** — refuse loudly and stop. Silently omitting it would
-turn a refusal into a query that returns zero hits and reads as "nothing found", which is exactly
-the wrong report for a record whose id could not be trusted.
+command, and the same one the other craft skills apply. This validation **governs every substitution
+site** in this document, not a fixed count of them: a site added later is covered by it without
+amending this rule. A value that fails the check is **never substituted, quoted, or escaped in** —
+refuse loudly and stop. Silently omitting it would turn a refusal into a query that returns zero
+hits and reads as "nothing found", which is exactly the wrong report for a record whose id could not
+be trusted.
 
 **Every batch update passes `--vault <name>` explicitly.** `lore record update` locates a record by
 scanning the configured vaults in **config order**, so an unscoped update in a multi-vault install
@@ -282,7 +282,7 @@ claims `complete` until everything behind it landed.
    approved draft, carrying its provenance as edges: `--related spec=<member>` for each member spec,
    and `--related decision=<absorbed>` for each absorbed decision. The scope flag is not optional
    here either — on create it selects the destination vault, so an unscoped create can land the ADR
-   in the wrong vault. No ADR routes through `/craft:gauntlet`; this disposition owns every ADR's
+   in the wrong vault. No ADR routes through `/craft:spec-review`; this disposition owns every ADR's
    flip. This create is distill's only route to `active`: no other write in this document sets that
    flag on an ADR, and it is reachable at authorship — no condition on the status of the specs the
    ADR derives from gates it. When the new ADR supersedes an earlier one, run
@@ -342,11 +342,10 @@ shapes count as closed out, and no others:
 
 **A spec carrying `craft/slice-loop=stopped` is distilled but is not flipped `complete`.** It
 stopped with acceptance criteria still unmet, and `complete` is irreversible in practice:
-`/craft:slice` refuses to select against a `complete` spec, and its stated remedy is to start a new
-spec entirely. So an early-stopped spec keeps its `ready` status and its marker. The annotation-only
-write in **Terminal outcomes** below (`--annotation distilled=<value>` with no `--status complete`)
-is what keeps it out of later sweeps, so it neither re-queues forever nor claims a completeness it
-never reached.
+`/craft:map-stage` refuses a `complete` spec, and the remedy is to start a new spec entirely. So an
+early-stopped spec keeps its `ready` status and its marker. The annotation-only write in **Terminal
+outcomes** below (`--annotation distilled=<value>` with no `--status complete`) is what keeps it out
+of later sweeps, so it neither re-queues forever nor claims a completeness it never reached.
 
 That distinction has to be **visible at disposition, not just here**: a `stopped` spec is rendered
 in the write list with its marker value and its recorded stop-reason note shown, so closing one out
@@ -354,11 +353,10 @@ is a choice someone made rather than a side effect of approving the cluster.
 
 **Guard this write with a fresh read.** Re-read the spec and re-check the marker immediately before
 it lands — never trust the read from queue-build. An arbitrarily long human disposition sits between
-the two, and `/craft:slice` clears and re-asserts `craft/slice-loop` on every re-entry. Without the
-re-check, an operator who adds a slice while this cluster awaits disposition ends up with a
-`complete` spec and an `in-progress` slice orphaned beneath it. This is the same "read fresh
-immediately before the write" discipline `/craft:slice` applies to its own spec writes; it shrinks
-the lost-update window without closing it.
+the two, and a re-entry can clear and re-assert `craft/slice-loop`. Without the re-check, an
+operator who adds a slice while this cluster awaits disposition ends up with a `complete` spec and
+an `in-progress` slice orphaned beneath it. This is the same "read fresh immediately before the
+write" discipline applied to every spec write; it shrinks the lost-update window without closing it.
 
 Last position is deliberate: an interruption anywhere above leaves the spec still queued, and the
 sweep picks it up again.

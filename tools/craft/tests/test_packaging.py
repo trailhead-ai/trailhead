@@ -127,8 +127,8 @@ def test_plugin_json_parses_and_has_required_keys():
 
 
 def test_scripts_directory_installs_as_a_unit_with_the_sibling_import_intact(tmp_path):
-    """`candidate_set.py` imports its sibling `covers_gate.py` at runtime — the
-    first cross-script import in `plugins/craft/scripts/`. `capabilities.toml`
+    """`spec_stage.py` imports its sibling `covers_gate.py` at runtime — a
+    cross-script import in `plugins/craft/scripts/`. `capabilities.toml`
     declares `scripts` as a whole-directory `base` entry, and trailhead's
     composer (`trailhead/compose.py`) copies a `base` entry with
     `shutil.copytree`, the whole directory as one unit, for every install.
@@ -154,7 +154,6 @@ def test_scripts_directory_installs_as_a_unit_with_the_sibling_import_intact(tmp
     shutil.copytree(PLUGIN_ROOT / "scripts", dest)
 
     assert (dest / "covers_gate.py").is_file()
-    assert (dest / "candidate_set.py").is_file()
     assert (dest / "markdown_section.py").is_file()
     assert (dest / "spec_stage.py").is_file()
 

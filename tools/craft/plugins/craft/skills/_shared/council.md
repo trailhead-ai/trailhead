@@ -1,11 +1,8 @@
 # Council membership — shared reference
 
 The **council** is a four-agent review panel. This file is the single source of truth for who the
-members are. `/craft:consult` and the `gauntlet` skill's lens pass read membership from here and
-dispatch the agents **directly** via the Agent tool — none delegates to another. The `plan` skill's
-run starts the four members as run workers (`council-builder`, `council-breaker`, `council-attacker`
-and `council-advocate`, one per lens, handed their lens file and this file as procedure) and has no
-Agent tool in the run; the `drive` skill no longer runs a council.
+members are. `/craft:consult` and the `spec-review` skill's lens pass read membership from here and
+dispatch the agents **directly** via the Agent tool — none delegates to another.
 
 <!-- toc:start -->
 **Contents**
@@ -41,14 +38,6 @@ Each member resolves to `agents/<stem>.md` in this plugin. The stems are exactly
   returns only a summary; members do not see each other's responses.
 - Substitute the lens label (`Builder` / `Reliability` / `Security` / `Advocate`) into the
   per-member prompt.
-- **A run step starts the four members as branches of one group step**, not through the `Agent`
-  tool: the plan run's review step names four branches, one per lens, each run by its own agent
-  (`council-builder`, `council-breaker`, `council-attacker`, `council-advocate`; a group step's
-  branches never share an agent), each handed its lens agent file, this file and the plan run's
-  council step file as procedure and the run's `council-inputs.json` as its only pointer. A reviewer
-  writes `findings.json` (shape in that step file), and a `council-synthesizer` worker combines the
-  four under the Synthesis rules below; the run's `plan_council.py` keeps every reviewer Critical or
-  lists it as downgraded with a reason.
 - The **synthesizer is the main session, never a subagent** — it de-duplicates by issue (not by
   member), groups findings by severity, and notes which lenses raised each one.
 
@@ -101,8 +90,8 @@ dispatch (the `<lens-critical-bars>` token):
 
 | Reviewing | Use |
 |---|---|
-| An implementation plan (`/craft:plan`'s council step, run by the run engine) | **Per-lens Critical bars** (below) — phrased at task altitude |
-| A draft spec (`gauntlet` lens pass) | **Per-lens Critical bars — spec review** (further below) — phrased at spec altitude |
+| An implementation plan | **Per-lens Critical bars** (below) — phrased at task altitude |
+| A draft spec (`spec-review` lens pass) | **Per-lens Critical bars — spec review** (further below) — phrased at spec altitude |
 | A standalone question (`consult`) | The plan bars, read as applying to the unit under review; skip any bar with no analogue |
 
 The sets are **not** interchangeable. A spec has no tasks, no test contracts, and no code paths yet
@@ -152,13 +141,13 @@ internal UX is high-cost.
 
 ## Per-lens Critical bars — spec review
 
-Used by the `gauntlet` skill's lens pass. A spec is reviewed for what it *commits the project to*,
-not for how it will be built — the lenses here fire on objectives, acceptance criteria, Required
-Interfaces, non-goals, and constraints.
+Used by the `spec-review` skill's lens pass. A spec is reviewed for what it *commits the project
+to*, not for how it will be built — the lenses here fire on objectives, acceptance criteria,
+Required Interfaces, non-goals, and constraints.
 
 The four lenses accept the spec's framing and review within it. Attacking the framing itself is the
-`premise-attacker`'s job, not a lens's — a lens finding of the form "this is the wrong problem"
-belongs to that pass and should not be raised here.
+`craft:spec-reader`'s job, not a lens's — a lens finding of the form "this is the wrong problem"
+belongs to that reader and should not be raised here.
 
 *Builder — spec review:*
 - An objective has no implementable reading — no build satisfies it as stated
@@ -168,13 +157,13 @@ belongs to that pass and should not be raised here.
 - The spec requires a new subsystem where an existing one already covers the need
 
 *Reliability — spec review:* (criterion **testability** and objective **coverage** belong to the
-`consistency-auditor` pass — do not raise them here; stay on failure behavior)
+`craft:spec-reader` — do not raise them here; stay on failure behavior)
 - A failure mode named in the Problem has no criterion proving it is addressed
 - The spec commits to something irreversible (a migration, a deletion, a published contract) without
   naming the rollback or migration path
 - The spec defines no behavior for a state the system will certainly reach — empty, partial,
   concurrent, or interrupted — a state-coverage gap: a state no acceptance criterion covers,
-  distinct from the criterion-coverage matrix the consistency-auditor pass already builds
+  distinct from the criterion-coverage check the spec reader makes
 - When this fails in production, the spec names no signal a human would see; the first reporter is a
   user
 
@@ -244,15 +233,8 @@ After all four members return:
    gives, most serious first, noting the member count behind each multi-lens finding, and writing
    each finding in the shape "How a finding reads" defines below.
 
-The plan run's council step adds a disposition gate and persists findings into the plan file through
-its scripts; `consult` stops here and hands the synthesized view back to the user, with any
-corrections to other records listed apart under "Corrections to other records" below.
-
-(The `## Council Review` section `plan` persists into the plan file is a separate,
-one-line-per-finding record schema for a file rather than for someone reading in session;
-`plan_council.py` owns its shape, and neither the narrative shape nor this contract governs it. The
-carve-out is that one persisted section — what `plan` *presents* to the user in session is governed
-here like any other caller's.)
+`consult` stops here and hands the synthesized view back to the user, with any corrections to other
+records listed apart under "Corrections to other records" below.
 
 ### How the synthesis reads
 
@@ -356,24 +338,20 @@ reader, including the synthesis's account of each pass:
 - breaker / Reliability: failure cases
 - attacker / Security: security
 - advocate / Advocate: ease of use
-- premise-attacker: right problem
-- consistency-auditor: self-consistency
-- divergence-prober: left undecided
+- spec-reader: spec read
 - fact-verification pass: fact check
 - code-reviewer: code review
 
 **Where the plain forms stop.** They are for what the reader is shown in session: findings, the
 synthesis, and summaries of them (progress narration while passes run is out of scope). Reviewer
-reports, the `## Council Review` block `plan` and the driver persist, the driver's `plan-critical`
-trigger and its `*Critical:* none` convention, and the spec review's status stamp keep the internal
-levels. When that block is written, each plain group maps back to its internal level: the "needs
-your decision" group is the `*Critical:*` list, "worth fixing, your call" is `*Important:*`, and
-"nothing to decide" is `*Minor:*`.
+reports and the spec review's status stamp keep the internal levels. When a record carries them,
+each plain group maps back to its internal level: the "needs your decision" group is the
+`*Critical:*` list, "worth fixing, your call" is `*Important:*`, and "nothing to decide" is
+`*Minor:*`.
 
-For a code review, the reviewer's report to its caller, its verdict words (`SHIP` / `FIX_FIRST` /
-`BLOCK`), and what a build persists on its parent task (the `## End Phases` notes and the
-`## Measurement tally`) keep the internal forms. A count of code review findings the reader is shown
-uses the plain readings.
+For a code review, the reviewer's report to its caller and its verdict words (`SHIP` / `FIX_FIRST` /
+`BLOCK`) keep the internal forms. A count of code review findings the reader is shown uses the plain
+readings.
 
 ## Corrections to other records
 

@@ -114,14 +114,6 @@ def test_a_bad_criterion_tag_is_refused(tag, code):
     assert err.value.reason_code == code
 
 
-@pytest.mark.parametrize(
-    ("entry", "current", "later"),
-    [("use", "prove", True), ("harden", "use", True), ("prove", "prove", False), ("prove", "use", False)],
-)
-def test_a_stage_is_later_only_when_it_comes_after_the_current_one(entry, current, later):
-    assert spec_stage.is_later(entry, current) is later
-
-
 def _check(body: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, str(SCRIPTS / "spec_stage.py"), "check"],

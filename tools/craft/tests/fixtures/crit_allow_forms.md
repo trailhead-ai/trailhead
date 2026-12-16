@@ -4,7 +4,7 @@ Synthetic fixture spec body for `criterion_gate.py` tests.
 
 ## Acceptance Criteria
 
-- **AC1.** A criterion naming a slash-command like `/craft:slice`.
+- **AC1.** A criterion naming a slash-command like `/craft:build`.
   *Verified by: automated assertion.*
 - **AC2.** A criterion naming a CLI flag like `--related`.
   *Verified by: automated assertion.*

@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: unattended-execute-never-drops-a-security-finding
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh

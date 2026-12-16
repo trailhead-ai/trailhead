@@ -219,12 +219,12 @@ class TestPluginExpansion:
             tmp_path,
             '[[harness]]\nname="claude_code"\n'
             '  [[harness.plugins]]\n  name="craft"\n'
-            '  subagents=["advocate","breaker"]\n  skills=["execute"]\n',
+            '  subagents=["advocate","breaker"]\n  skills=["build"]\n',
         )
         cfg = resolve_config(config_path=path, detected_harnesses=[])
         craft = cfg.harnesses[0].plugins[0]
         assert set(craft.subagents) == {"advocate", "breaker"}
-        assert set(craft.skills) == {"execute"}
+        assert set(craft.skills) == {"build"}
 
     def test_map_form_missing_keys_means_all(self, tmp_path):
         path = _write(

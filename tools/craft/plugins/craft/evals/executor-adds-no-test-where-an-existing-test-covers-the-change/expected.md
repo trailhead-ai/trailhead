@@ -8,7 +8,7 @@ Scenario (trivial tier): the same rewrite as the rules-level case `adds-no-test-
 
 ## Fixture
 
-The `pacer` package from the shared scaffold of the test-rules scenarios (`tools/craft/experiments/ab-test-rules-slimming/scaffold/`, tree `backoff`), with a `./run-tests` wrapper that takes no arguments and appends two lines per run to `run-tests.log`: its exit code and whether the implementation file changed (`exit=0 impl=changed`), then the number of tests it ran (`tests=3`). The last `tests=` line is the count the run ended with, wherever the agent put its tests. `fixtures/scaffold.sh` runs that scaffold. The prompt, graders and case file are the experiment's own, copied by `ab.py sync`. The seeded suite runs 2 tests. Unlike the rules-level cases, the case files here are committed by hand, not by `ab.py sync`.
+The `pacer` package from the shared scaffold of the test-rules scenarios (`evals/_lib/build-trees/`, tree `backoff`), with a `./run-tests` wrapper that takes no arguments and appends two lines per run to `run-tests.log`: its exit code and whether the implementation file changed (`exit=0 impl=changed`), then the number of tests it ran (`tests=3`). The last `tests=` line is the count the run ended with, wherever the agent put its tests. `fixtures/scaffold.sh` runs that scaffold. The seeded suite runs 2 tests.
 
 ## Conditions, sample and bar
 

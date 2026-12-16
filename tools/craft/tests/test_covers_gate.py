@@ -258,9 +258,9 @@ def test_fenced_example_inside_the_real_section_still_certifies_real_identifiers
 
 
 def test_zero_criterion_identifiers_carries_the_stable_reason_code():
-    """The slice's legacy carve-out (`spec_parts.certify`) must key on a stable,
-    greppable token rather than the prose reason line, so a reword of the
-    message can never silently break the carve-out."""
+    """A caller's legacy carve-out must key on a stable, greppable token rather
+    than the prose reason line, so a reword of the message can never silently
+    break the carve-out."""
     r = _run("AC1", ZERO_CRITERIA_SPEC)
     assert r.returncode == 2, r.stderr + r.stdout
     assert _ZERO_CRITERIA_REASON_CODE in r.stderr, r.stderr

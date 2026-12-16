@@ -54,7 +54,7 @@ capturing it:
 - **High-entropy literals** — `\b[A-Za-z0-9+/]{32,}={0,2}\b` (base64/hex-shaped secrets),
   `\b[A-Fa-f0-9]{40,}\b`. `/` is in the base64 alphabet, so the first also matches a long file path;
   a match with at least two `/` whose parts are each lowercase letters alone, the last part
-  excepted, which may be letters of either case (tools/craft/plugins/craft/skills/slice/SKILL), is a
+  excepted, which may be letters of either case (tools/craft/plugins/craft/skills/build/SKILL), is a
   path and is left alone, since every secret format above has digits, or capitals spread through it
 - **PEM private-key blocks** — `-----BEGIN [A-Z ]*PRIVATE KEY-----` (the high-entropy pattern
   catches the body but not this header, so pin it separately)

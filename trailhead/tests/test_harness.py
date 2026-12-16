@@ -313,19 +313,7 @@ class TestSessionTranscriptDestinationBaseDefault:
         assert _BareHarness().session_transcript_destination("sess-1", tmp_path) is None
 
 
-class TestWorkerSeamBaseDefaults:
-    """A harness with no worker concept starts no worker of either kind and cannot read usage:
-    each answer is None, never a substituted kind and never an estimate."""
-
-    @pytest.mark.parametrize("kind,model", [("ordinary", "sonnet"), ("forked", None)])
-    def test_dispatch_is_unavailable_for_each_kind(self, kind, model):
-        assert _BareHarness().worker_dispatch("executor", kind, model) is None
-
-    def test_worker_and_session_usage_are_unknown(self):
-        h = _BareHarness()
-        assert h.worker_usage("sess-1", "aaa", env={}) is None
-        assert h.session_usage("sess-1", env={}) is None
-
+class TestCurrentSessionIdBaseDefault:
     def test_current_session_id_is_unknown(self):
         assert _BareHarness().current_session_id({"CLAUDE_CODE_SESSION_ID": "sess-1"}) is None
 
@@ -2451,20 +2439,3 @@ class TestEvalRunnerHook:
             return argv[argv.index("-j") + 1]
 
         assert (j(1), j(8), j(20)) == ("1", "8", "8")
-
-
-class TestWorkerRoleBaseDefault:
-    """A harness with no worker concept cannot name the role behind a hook payload."""
-
-    @pytest.mark.parametrize(
-        "payload",
-        [
-            {"agent_type": "craft:slice-proposer", "agent_id": "a1"},
-            {"tool_name": "Read"},
-            {},
-            None,
-            "text",
-        ],
-    )
-    def test_answers_no_role_for_any_payload(self, payload):
-        assert _BareHarness().worker_role(payload) is None
