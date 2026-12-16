@@ -179,8 +179,9 @@ fallback, no GNU `readlink -f`, macOS-safe).
 - **Eval runs outside the sandbox.** A session's sandbox hides Outpost's credentials, so
   `claude plugin eval` and `portage eval-gate` run from a host terminal. The
   `portage-eval` shim runs from a session when the operator's settings exclude it from the
-  sandbox: put its absolute path, unquoted, first in the command, and start one case per
-  request (see `docs/eval-protocol.md`, the agent route). A sandboxed `start` stops with
+  sandbox: put its absolute path, unquoted, first in the command, and call it from the plain
+  Bash tool, never from a Code Mode REPL script, whose calls are not reliably excluded (see
+  `docs/eval-protocol.md`, the agent route). A sandboxed `start` stops with
   `could-not-leave-sandbox` and names the command to run from a terminal: report that case
   as not run and ask the operator to run it.
 - **A test needs an input it can vary.** Running the subject is the floor; the bar is
