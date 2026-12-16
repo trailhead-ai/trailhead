@@ -197,7 +197,7 @@ jobs:
             budget: 130
           - tier: seam_real
             workers: auto
-            baseline: 554
+            baseline: 517
             max_skipped: 0
             budget: 120
     steps:
