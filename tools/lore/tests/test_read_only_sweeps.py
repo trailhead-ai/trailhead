@@ -7,6 +7,12 @@ objects, the index) without taking any lore lock. So every sweep drops the vault
 from its target set before the first git call, a named target is refused before
 it, and the read-only vault stays byte-identical.
 
+``lore sync`` is the one exception: a read-only vault that is a git repository
+with an ``origin`` remote is mirrored from it — fetched and hard-reset to the
+remote branch, so commits and tracked edits made in it locally are discarded,
+and nothing is ever staged, committed or pushed. A read-only vault without an
+``origin`` is still skipped, or refused when named.
+
 Every read-only vault here is a git repository with a bare remote and an
 uncommitted change, so a sweep that touched it would visibly stage, commit, pull
 or push. Each test snapshots the folder INCLUDING ``.git/`` (relative paths and
@@ -140,23 +146,59 @@ def _skip_lines(r) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def test_sync_with_no_vault_named_skips_the_read_only_vault_and_syncs_the_writable_one(install):
-    frozen = install.frozen()
-    w1_head_before = _git(install.vaults["w1"], "rev-parse", "HEAD").stdout.strip()
+def _assert_mirrored(install, sha: str) -> None:
+    """``ro`` sits exactly at *sha* with no tracked change; untracked files are kept."""
+    ro = install.ro
+    assert _git(ro, "rev-parse", "HEAD").stdout.strip() == sha
+    assert _git(ro, "status", "--porcelain", "--untracked-files=no").stdout == ""
+    assert (ro / "task" / "ahead-ro.md").read_text() == "# from another device\n"
+    assert (ro / "task" / "by-hand.md").read_text() == "# edited outside lore\n"
+
+
+def test_sync_with_no_vault_named_mirrors_the_read_only_vault_and_syncs_the_writable_one(install):
+    ro_sha = install.push_ahead("ro")
+    remote_before = _snapshot(install.remotes["ro"])
+    w1 = install.vaults["w1"]
+    w1_head_before = _git(w1, "rev-parse", "HEAD").stdout.strip()
     r = install.run(["sync"])
     assert r.returncode == 0, r.stdout + r.stderr
-    assert _skip_lines(r) == [SKIP_LINE], r.stdout + r.stderr
-    assert install.frozen() == frozen
-    w1 = install.vaults["w1"]
+    assert _skip_lines(r) == [], r.stdout + r.stderr
+    _assert_mirrored(install, ro_sha)
+    assert _snapshot(install.remotes["ro"]) == remote_before
     assert _git(w1, "rev-parse", "HEAD").stdout.strip() != w1_head_before
     assert _remote_head(install.remotes["w1"], _branch(w1)) == _git(w1, "rev-parse", "HEAD").stdout.strip()
 
 
-def test_sync_skips_a_read_only_vault_whose_remote_is_ahead_without_pulling_it(install):
-    install.push_ahead("ro")
+def test_sync_discards_a_local_commit_in_the_read_only_vault_and_pushes_nothing(install):
+    _git(install.ro, "add", "task/README.md")
+    _git(install.ro, "commit", "-m", "committed by hand")
+    local_sha = _git(install.ro, "rev-parse", "HEAD").stdout.strip()
+    ro_sha = install.push_ahead("ro")
+    remote_before = _snapshot(install.remotes["ro"])
+    r = install.run(["sync"])
+    assert r.returncode == 0, r.stdout + r.stderr
+    _assert_mirrored(install, ro_sha)
+    assert _git(install.ro, "merge-base", "--is-ancestor", local_sha, "HEAD").returncode != 0
+    assert _snapshot(install.remotes["ro"]) == remote_before
+
+
+def test_sync_reports_an_unreachable_origin_and_leaves_the_read_only_vault_alone(install):
+    _git(install.ro, "remote", "set-url", "origin", str(install.tmp / "gone.git"))
+    head = _git(install.ro, "rev-parse", "HEAD").stdout
+    tree = {k: v for k, v in _snapshot(install.ro).items() if not k.startswith(".git")}
+    r = install.run(["sync"])
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "fetch failed" in r.stderr, r.stderr
+    assert _git(install.ro, "rev-parse", "HEAD").stdout == head
+    assert {k: v for k, v in _snapshot(install.ro).items() if not k.startswith(".git")} == tree
+
+
+def test_sync_skips_a_read_only_vault_with_no_origin_and_leaves_it_untouched(install):
+    _git(install.ro, "remote", "remove", "origin")
     frozen = install.frozen()
     r = install.run(["sync"])
     assert r.returncode == 0, r.stdout + r.stderr
+    assert _skip_lines(r) == [SKIP_LINE], r.stdout + r.stderr
     assert install.frozen() == frozen
 
 
@@ -225,8 +267,22 @@ def test_sync_naming_a_read_only_vault_whose_folder_is_absent_is_refused_as_read
 # ---------------------------------------------------------------------------
 
 
-def test_sync_naming_the_read_only_vault_is_refused_and_nothing_changes(install):
-    install.push_ahead("ro")
+def test_sync_naming_the_read_only_vault_mirrors_it_and_nothing_else(install):
+    ro_sha = install.push_ahead("ro")
+    remote_before = _snapshot(install.remotes["ro"])
+    w1 = install.vaults["w1"]
+    w1_head_before = _git(w1, "rev-parse", "HEAD").stdout.strip()
+    r = install.run(["sync", "--vault", "ro", "--json"])
+    assert r.returncode == 0, r.stdout + r.stderr
+    _assert_mirrored(install, ro_sha)
+    assert _snapshot(install.remotes["ro"]) == remote_before
+    assert _git(w1, "rev-parse", "HEAD").stdout.strip() == w1_head_before
+    report = json.loads(r.stdout[r.stdout.index("{"):])
+    assert [(v["vault"], v["outcome"]) for v in report["vaults"]] == [("ro", "converged")]
+
+
+def test_sync_naming_a_read_only_vault_with_no_origin_is_refused_and_nothing_changes(install):
+    _git(install.ro, "remote", "remove", "origin")
     frozen = install.frozen()
     _refused(install.run(["sync", "--vault", "ro"]))
     assert install.frozen() == frozen
@@ -261,7 +317,7 @@ def test_publish_naming_a_writable_vault_publishes_it(install):
 # ---------------------------------------------------------------------------
 
 
-def test_pull_only_with_no_vault_named_skips_the_read_only_vault_and_fetches_the_writable_one(
+def test_pull_only_with_no_vault_named_mirrors_the_read_only_vault_and_fetches_the_writable_one(
     install,
 ):
     ro_sha = install.push_ahead("ro")
@@ -270,21 +326,21 @@ def test_pull_only_with_no_vault_named_skips_the_read_only_vault_and_fetches_the
     _git(w1, "add", "-A")
     _git(w1, "commit", "-m", "by hand")
     _git(w1, "push", "origin", _branch(w1))
-    frozen = install.frozen()
+    remote_before = _snapshot(install.remotes["ro"])
     r = install.run(["sync", "--pull-only"])
     assert r.returncode == 0, r.stdout + r.stderr
-    assert _skip_lines(r) == [SKIP_LINE], r.stdout + r.stderr
-    assert install.frozen() == frozen
-    assert _git(install.ro, "cat-file", "-e", ro_sha).returncode != 0, "fetched into ro"
+    assert _skip_lines(r) == [], r.stdout + r.stderr
+    _assert_mirrored(install, ro_sha)
+    assert _snapshot(install.remotes["ro"]) == remote_before
     w2 = install.vaults["w2"]
     assert _git(w2, "rev-parse", f"origin/{_branch(w2)}").stdout.strip() == w2_sha
 
 
-def test_pull_only_naming_the_read_only_vault_is_refused_and_git_is_untouched(install):
-    install.push_ahead("ro")
-    frozen = install.frozen()
-    _refused(install.run(["sync", "--pull-only", "--vault", "ro"]))
-    assert install.frozen() == frozen
+def test_pull_only_naming_the_read_only_vault_mirrors_it(install):
+    ro_sha = install.push_ahead("ro")
+    r = install.run(["sync", "--pull-only", "--vault", "ro"])
+    assert r.returncode == 0, r.stdout + r.stderr
+    _assert_mirrored(install, ro_sha)
 
 
 def test_resolve_naming_the_read_only_vault_is_refused_before_its_fetch(install):

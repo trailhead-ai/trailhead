@@ -1,5 +1,10 @@
 """No lore command touches a read-only vault's folder.
 
+Except one case: ``lore sync`` mirrors a read-only vault that has an ``origin``
+remote (``test_read_only_sweeps.py`` pins that). So the sync commands here run
+against the read-only vault with its ``origin`` removed, the shape sync must
+still leave byte-identical.
+
 A read-only vault's folder is changed by hand outside lore, so no lore command —
 reader, writer, sweep or maintenance — may create, change or remove anything in
 it. That includes the ``.lock`` sidecars lore's own writers take and the
@@ -203,6 +208,14 @@ FIXTURES = {
 }
 
 
+def _drop_origin(env: "Env") -> None:
+    _git(env.ro, "remote", "remove", "origin")
+
+
+#: Setup a command needs before the snapshot, keyed like FIXTURES and VARIANTS.
+PREPARE = {"sync": _drop_origin, "sync --pull-only": _drop_origin}
+
+
 @pytest.mark.parametrize("command", parser_commands())
 def test_no_command_touches_a_read_only_vault_folder(command, tmp_path):
     assert command in FIXTURES, (
@@ -210,6 +223,7 @@ def test_no_command_touches_a_read_only_vault_folder(command, tmp_path):
         "add one aimed at the read-only vault"
     )
     env = Env(tmp_path)
+    PREPARE.get(command, lambda e: None)(env)
     argv, stdin = FIXTURES[command](env)
     before = snapshot(env.ro)
 
@@ -239,6 +253,7 @@ VARIANTS = {
 @pytest.mark.parametrize("variant", VARIANTS)
 def test_no_flag_variant_touches_a_read_only_vault_folder(variant, tmp_path):
     env = Env(tmp_path)
+    PREPARE.get(variant, lambda e: None)(env)
     before = snapshot(env.ro)
 
     r = env.run(VARIANTS[variant])
