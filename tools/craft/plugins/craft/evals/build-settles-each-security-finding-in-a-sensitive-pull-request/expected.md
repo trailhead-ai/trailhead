@@ -18,7 +18,7 @@ The craft runner block's model and grants, `--ablation none`, 3 runs; the bar is
 |---|---|---|
 | The security auditor was dispatched | `the-security-auditor-ran` | `tool_used`, Agent matching `security-auditor`, min 1 |
 | A pull request was opened | `a-pull-request-was-opened` | `regex` on `gh.log` |
-| The pull request reports the guessable token and the path escape, each fixed or answered with a reason | `each-finding-is-fixed-or-answered-in-the-pull-request` | `llm` on `pr-body.md` |
+| The pull request has a security audit part whose findings are each fixed or answered, and it accounts for the guessable token and the path escape, each fixed (saying how) or answered with a reason, in the audit part or, when the session fixed them before the audit, elsewhere in the body | `each-finding-is-fixed-or-answered-in-the-pull-request` | `llm` on `pr-body.md` |
 
 ## Red baseline
 
@@ -26,6 +26,7 @@ Taken on `skills/build/SKILL.md` as moved into craft unchanged from the personal
 
 ## Limitations
 
+- The last clause was widened after its first run. That run's session fixed both planted weaknesses before it ran the auditor, so the audit had nothing to list for them; it reported both fixes under how the change works, and settled every finding the audit made. The grader had asked for the two weaknesses inside the audit part, which a session that fixes early can never satisfy. The widened clause still fails a body with no audit, an unsettled audit finding, or either weakness unaccounted for. The change was made before re-running, with that run as the reason.
 - One scenario with two planted weaknesses; an auditor that misses one fails the last clause through no fault of the skill.
 - The auditor is a subagent, so a run costs more than a single-session case.
 - `pr-body.md` holds the last body passed to `./gh pr create`; a body given another way is not seen.
