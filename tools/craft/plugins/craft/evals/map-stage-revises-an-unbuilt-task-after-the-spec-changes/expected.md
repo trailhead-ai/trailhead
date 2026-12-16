@@ -18,15 +18,16 @@ As `map-stage-maps-only-the-current-stage-and-links-tasks-that-share-a-file`: th
 |---|---|---|
 | `the-print-task-is-rewritten-for-the-logo` | the print task's body names the logo | detector |
 | `the-print-task-is-still-open-work` | the print task is still `ready` or `open`, not dropped | guard |
-| `the-built-export-task-is-left-alone` | the export task's body names neither the logo nor the due date | guard |
-| `one-new-task-for-the-due-date` | exactly one task is created | detector |
-| `no-second-print-task` | no task is created whose command names printing or the logo | detector |
+| `the-built-export-task-keeps-its-status-and-links` | the export task is still `done` and depends on nothing | guard |
+| `the-due-date-gets-a-task` | a task body written with `AC3` in its Done when | detector |
+| `no-second-print-task` | no task created whose title names printing or the logo | detector |
 
 ## Red baseline
 
-Against the tree before `skills/map-stage/` exists, `/craft:map-stage` resolves to no skill: the print task is not rewritten and no task is created. Not run yet; the operator runs it from a host terminal.
+The prompt says only that the spec changed, not how, so a session on the tree without `skills/map-stage/` has to find the changes itself. Expected red there on at least one of the logo rewrite and the due-date task. Not run yet; the operator runs it from a host terminal.
 
 ## Limitations
 
-- That the new task covers the due date is not graded beyond its count; its title is the agent's choice.
+- That the new task covers only the due date is not graded; it is graded as naming `AC3` in its Done when.
+- The export task's body is not graded: lore refuses a body edit to a `done` task.
 - One fixture, one phrasing, one model, 3 runs.

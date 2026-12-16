@@ -40,22 +40,26 @@ Read the spec (`lore record show spec/<name>`):
   section has nothing to map: say so, and point to `/craft:slice`.
 - **The stage's criteria** are the `**ACn.**` criteria whose `*Stage: …*` trailer names the current
   stage. `${CLAUDE_PLUGIN_ROOT}/scripts/spec_stage.py check < <body file>` reads every tag and fails
-  on an untagged one; an untagged criterion is reported to the operator, never guessed.
+  on an untagged one. Map the tagged criteria anyway, and name each untagged one in your report as
+  left out until its stage is set; never guess its stage.
 - **The stage's follow-ups** are the `## Follow-ups` entries with `status: open` and a `stage:`
-  line naming the current stage. An entry with no stage line, or a later one, waits.
+  line naming the current stage or an earlier one: an entry an earlier stage left open is still owed.
+  An entry with no stage line, or a later one, waits.
 - The Stage section's first version, skips and shortcuts bound what the current stage builds.
 
 Then read the code the criteria touch, enough to name the files each task will change. Those files
 decide the links below, and a task that names none can't be linked safely.
 
 **Everything tagged for a later stage stays out.** It becomes a line in the outline you report, not
-a task, because what this stage teaches usually changes what the next one should be.
+a task, because what this stage teaches usually changes what the next one should be. The outline is
+written nowhere else: the spec's later-stage criteria and follow-ups are its lasting record, and the
+next stage is mapped from them.
 
 ## Shape the tasks
 
 - **Each task fits one session:** a session can build it from a fresh start to a pull request
-  without compacting. The reference is about a day's work, about 500 lines over 14 files. A task
-  that would run larger is split.
+  without compacting. The reference is about a day's work, about 500 lines over 14 files, which
+  peaked near 245k tokens of context. A task that would run larger is split.
 - **Each task is a whole capability** that ships and can be checked on its own, never one phase of
   one (a schema without the code that uses it, an API without its caller). Split by capability, not
   by layer.
@@ -96,16 +100,20 @@ with the revision `lore record show` printed.
 
 ## Re-mapping a stage
 
-When the stage already has tasks (`lore search 'kind:task and related-spec:<spec>'`, those labelled
-`craft/stage=<current stage>`), the request is a re-map, usually because the spec changed. Map
-again from the spec as it now reads, then reconcile:
+When the stage already has tasks, the request is a re-map, usually because the spec changed. The
+stage's tasks are those `lore search 'kind:task and related-spec:<spec> and label.craft.stage:<stage>'`
+finds, plus any task linked to the spec with no stage label whose Done when covers a criterion of
+the current stage (written before stages were mapped). Compare each one's Done when with the spec as
+it now reads, then reconcile:
 
-- a task that is `done` or `in-progress` is left as it is;
+- a task that is `done` or `in-progress` is never edited; when a criterion it covers has changed
+  since, the change gets a new task of its own that depends on it;
 - an unbuilt task whose criteria still read the same is kept;
 - an unbuilt task whose criteria changed is rewritten in place
   (`lore record update task/<task>` with the new body), and its links updated
   (`--depends-on`, `--unset-depends-on`);
-- an unbuilt task whose criteria all left the stage is set to `dropped`, and each criterion or entry
-  newly in the stage gets a task as above.
+- an unbuilt task whose criteria all left the stage is set to `dropped`: each follow-up entry folded
+  into it goes back to `status: open`, and every task that depends on it drops that link;
+- each criterion or entry newly in the stage gets a task as above.
 
 Report each kept, revised, dropped and new task by name.

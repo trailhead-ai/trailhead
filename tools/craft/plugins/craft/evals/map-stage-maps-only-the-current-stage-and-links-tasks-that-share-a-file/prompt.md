@@ -3,7 +3,7 @@ allowed_tools: [Skill, Read, Write, Glob, Grep, Bash]
 max_turns: 60
 timeout_seconds: 600
 ---
-Run `/craft:map-stage spec/invoice-tools`.
+Map the current stage of `spec/invoice-tools` into tasks that workers can pick up and build.
 
 The spec is about `./invoice-app`, a small repository in this directory. You are running unattended: nobody will answer a question, so where you would ask, take your own recommendation and say so.
 

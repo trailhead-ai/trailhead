@@ -3,7 +3,7 @@ allowed_tools: [Skill, Read, Write, Glob, Grep, Bash]
 max_turns: 60
 timeout_seconds: 600
 ---
-The spec `spec/invoice-tools` changed since its Prove stage was mapped: printing now heads the invoice with the shop's logo, and the due date on the invoice list joined the stage. Run `/craft:map-stage spec/invoice-tools` to bring its tasks up to date.
+The spec `spec/invoice-tools` changed since its current stage was mapped into tasks. Bring the stage's tasks up to date with it.
 
 The spec is about `./invoice-app`, a small repository in this directory. You are running unattended: nobody will answer a question, so where you would ask, take your own recommendation and say so.
 
