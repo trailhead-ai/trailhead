@@ -42,9 +42,9 @@ Read the spec (`lore record show spec/<name>`):
   stage. `${CLAUDE_PLUGIN_ROOT}/scripts/spec_stage.py check < <body file>` reads every tag and fails
   on an untagged one. Map the tagged criteria anyway, and name each untagged one in your report as
   left out until its stage is set; never guess its stage.
-- **The stage's follow-ups** are the `## Follow-ups` entries with `status: open` and a `stage:`
-  line naming the current stage or an earlier one: an entry an earlier stage left open is still owed.
-  An entry with no stage line, or a later one, waits.
+- **The stage's follow-ups** are the `## Follow-ups` entries with `status: open` and a `stage:` line
+  naming the current stage or an earlier one: an entry an earlier stage left open is still owed. An
+  entry with no stage line, or a later one, waits.
 - The Stage section's first version, skips and shortcuts bound what the current stage builds.
 
 Then read the code the criteria touch, enough to name the files each task will change. Those files
@@ -95,23 +95,24 @@ lore record create --kind task --title "<capability, in plain words>" --status r
 
 Create a task's dependencies before it, so every `--depends-on` names a task that exists. Then mark
 each folded follow-up entry on the spec: change its `- status: open` line to
-`- status: folded into task/<task>`, through `lore record update spec/<spec> --diff --base <revision>`
-with the revision `lore record show` printed.
+`- status: folded into task/<task>`, through
+`lore record update spec/<spec> --diff --base <revision>` with the revision `lore record show`
+printed.
 
 ## Re-mapping a stage
 
 When the stage already has tasks, the request is a re-map, usually because the spec changed. The
-stage's tasks are those `lore search 'kind:task and related-spec:<spec> and label.craft.stage:<stage>'`
-finds, plus any task linked to the spec with no stage label whose Done when covers a criterion of
-the current stage (written before stages were mapped). Compare each one's Done when with the spec as
-it now reads, then reconcile:
+stage's tasks are those
+`lore search 'kind:task and related-spec:<spec> and label.craft.stage:<stage>'` finds, plus any task
+linked to the spec with no stage label whose Done when covers a criterion of the current stage
+(written before stages were mapped). Compare each one's Done when with the spec as it now reads,
+then reconcile:
 
 - a task that is `done` or `in-progress` is never edited; when a criterion it covers has changed
   since, the change gets a new task of its own that depends on it;
 - an unbuilt task whose criteria still read the same is kept;
-- an unbuilt task whose criteria changed is rewritten in place
-  (`lore record update task/<task>` with the new body), and its links updated
-  (`--depends-on`, `--unset-depends-on`);
+- an unbuilt task whose criteria changed is rewritten in place (`lore record update task/<task>`
+  with the new body), and its links updated (`--depends-on`, `--unset-depends-on`);
 - an unbuilt task whose criteria all left the stage is set to `dropped`: each follow-up entry folded
   into it goes back to `status: open`, and every task that depends on it drops that link;
 - each criterion or entry newly in the stage gets a task as above.
