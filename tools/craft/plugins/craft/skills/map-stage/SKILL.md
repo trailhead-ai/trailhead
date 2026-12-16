@@ -93,9 +93,10 @@ lore record create --kind task --title "<capability, in plain words>" --status r
   --related spec=<spec> --label craft/stage=<stage> [--depends-on <task> ...] < <body file>
 ```
 
-Create a task's dependencies before it, so every `--depends-on` names a task that exists. Then mark
-each folded follow-up entry on the spec: change its `- status: open` line to
-`- status: folded into task/<task>`, through
+The stage in the label is lowercase, as `spec_stage.py check` prints it (`craft/stage=prove`), since
+the stage's tasks are found by that exact value. Create a task's dependencies before it, so every
+`--depends-on` names a task that exists. Then mark each folded follow-up entry on the spec: change
+its `- status: open` line to `- status: folded into task/<task>`, through
 `lore record update spec/<spec> --diff --base <revision>` with the revision `lore record show`
 printed.
 
