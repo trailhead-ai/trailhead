@@ -142,7 +142,7 @@ def _wire_group_with_workspace(
             ],
             unmanaged=[],
             unmanaged_count=0,
-            notice=None,
+            notices=[],
         )
 
     monkeypatch.setattr(lifecycle, "cmd_ls_group", fake_cmd_ls_group)

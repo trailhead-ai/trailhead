@@ -32,7 +32,10 @@ from ..group.manifest import (
     read_central_manifest,
     reconcile_lock,
 )
+from ..launch.cmux import row_name
 from ..launch.inventory import (
+    BACKEND_CMUX,
+    BACKEND_TMUX,
     DisclosureScope,
     STATE_NONE,
     STATE_UNMANAGED,
@@ -237,15 +240,17 @@ class GroupListing:
     the two scopes' counts is comparing the same fact — see
     :func:`~camp.launch.inventory.classify_sessions`.
 
-    ``notice``, when not ``None``, is the one stderr line owed when tmux
-    never answered the enumeration at all (distinct from tmux answering "no
-    server running", which is silently ``STATE_NONE`` with no notice).
+    ``notices`` are the stderr lines owed for a backend whose state the
+    listing could not read: tmux never answering the enumeration at all
+    (distinct from tmux answering "no server running", which is silently
+    ``STATE_NONE`` with no notice), the host's cmux server not answering, or
+    a hosts.toml that does not say which backend the host uses.
     """
 
     entries: list[dict[str, Any]]
     unmanaged: list[dict[str, Any]]
     unmanaged_count: int
-    notice: str | None
+    notices: list[str]
 
 
 #: The stderr line owed when tmux's enumeration never answered at all.
@@ -253,6 +258,34 @@ class GroupListing:
 #: it: `Tmux.list_sessions` collapses every non-"no server" non-zero exit to
 #: the UNANSWERED sentinel without preserving it (see `launch/stop.py`).
 _TMUX_UNANSWERED_NOTICE = "camp list: tmux did not answer — session state is unknown"
+_CMUX_UNANSWERED_NOTICE = "camp list: cmux did not answer — cmux session state is unknown"
+
+
+def _host_cmux(
+    env: dict[str, str] | None, cmux: Any | None
+) -> tuple[str | None, dict[str, int] | None, list[str]]:
+    """On a host switched to cmux: this host's name in a row name and the
+    cmux enumeration (each row's tab count, ``None`` when cmux did not
+    answer). On a host using tmux the name is ``None`` and cmux is not
+    asked. A hosts.toml camp cannot read lists tmux alone, with a notice."""
+    from trailhead.paths import PathResolutionError
+
+    from ..host.config import HostConfigError, session_backend
+    from ..launch.backend import CMUX, local_host_name
+    from ..launch.cmux import Cmux
+
+    try:
+        setting = session_backend(env)
+    except PathResolutionError:
+        # No config directory resolves, so there is no hosts.toml to name cmux.
+        return None, None, []
+    except HostConfigError as exc:
+        return None, None, [f"camp list: cannot tell this host's session backend — {exc}"]
+    if setting.kind != CMUX:
+        return None, None, []
+    cmux = cmux if cmux is not None else Cmux(setting.cmux_bin)
+    tabs = cmux.tab_counts()
+    return local_host_name(env), tabs, ([] if tabs is not None else [_CMUX_UNANSWERED_NOTICE])
 
 
 def cmd_ls_group(
@@ -261,8 +294,9 @@ def cmd_ls_group(
     env: dict[str, str] | None = None,
     scope: DisclosureScope = DisclosureScope.GROUP,
     tmux: Any | None = None,
+    cmux: Any | None = None,
 ) -> GroupListing:
-    """Return every worktree for the group, annotated with tmux session state.
+    """Return every worktree for the group, annotated with session state.
 
     Reads tmux exactly once (via the injectable *tmux* seam, defaulting to a
     real :class:`~camp.launch.stop.Tmux`) and runs
@@ -279,9 +313,16 @@ def cmd_ls_group(
     (:data:`~camp.launch.inventory.DisclosureScope.WIDENED`) or only as a
     count (:data:`~camp.launch.inventory.DisclosureScope.GROUP`, the
     default) — see :class:`GroupListing`.
+
+    On a host switched to cmux it also reads the host's cmux server once
+    (via the injectable *cmux* seam, defaulting to the host's configured
+    cmux command line): a workspace's session not running in tmux is then
+    its cmux row, ``<group>/<slug>@<host>``, which ``tmux_session``
+    carries and ``backend`` names.
     """
     tmux = tmux if tmux is not None else Tmux()
     group_name = group["group"]["name"]
+    host, cmux_tabs, notices = _host_cmux(env, cmux)
 
     pairs = _list_group_worktrees(group, env=env)
     entries: list[dict[str, Any]] = []
@@ -307,7 +348,14 @@ def cmd_ls_group(
                 "tmux_session": workspace_session_name(group_name, slug_name),
             }
         )
-        workspaces.append(Workspace(group=group_name, slug=slug_name, path=ws_path))
+        workspaces.append(
+            Workspace(
+                group=group_name,
+                slug=slug_name,
+                path=ws_path,
+                cmux_row=row_name(group_name, slug_name, host) if host else None,
+            )
+        )
         member_paths_by_slug[slug_name] = [
             Path(m["worktree_path"]) for m in data.get("members", [])
         ]
@@ -319,12 +367,16 @@ def cmd_ls_group(
         listing,
         scope=scope,
         host_claimed_names=host_claimed_session_names(env=env),
+        cmux_tabs=cmux_tabs,
     )
 
     by_slug = {row.slug: row for row in classification.workspaces}
     for e in entries:
         row = by_slug[e["slug"]]
         e["state"] = row.state
+        e["backend"] = row.backend
+        if row.backend == BACKEND_CMUX:
+            e["tmux_session"] = row_name(group_name, e["slug"], host)
         # A running session with no windows exists in no circumstance, so 0
         # is the true count for a workspace with no session — a null there
         # would only invite a caller to special-case it. An unknown row
@@ -347,19 +399,21 @@ def cmd_ls_group(
             "state": STATE_UNMANAGED,
             "window_count": u.windows,
             "tmux_session": u.name,
+            "backend": BACKEND_TMUX,
             "last_touched": float(u.activity) if u.activity is not None else None,
             "attached": u.attached,
         }
         for u in classification.unmanaged
     ]
 
-    notice = _TMUX_UNANSWERED_NOTICE if isinstance(listing, _Unanswered) else None
+    if isinstance(listing, _Unanswered):
+        notices.insert(0, _TMUX_UNANSWERED_NOTICE)
 
     return GroupListing(
         entries=entries,
         unmanaged=unmanaged,
         unmanaged_count=classification.unmanaged_count,
-        notice=notice,
+        notices=notices,
     )
 
 
@@ -376,6 +430,7 @@ _LIST_JSON_KEYS = (
     "tmux_session",
     "last_touched",
     "attached",
+    "backend",
 )
 
 
@@ -402,6 +457,7 @@ def project_list_rows(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "tmux_session": e.get("tmux_session"),
             "last_touched": to_iso_utc(e.get("last_touched")),
             "attached": e.get("attached"),
+            "backend": e.get("backend"),
         }
         for e in entries
     ]
@@ -409,11 +465,14 @@ def project_list_rows(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 #: The `camp list --json` keys an older remote camp may not send.
 _LIST_ROW_DEFAULT_KEYS = ("last_touched", "attached")
+#: The backend an older camp's row is in: a camp predating `backend` had only tmux.
+_LIST_ROW_DEFAULT_BACKEND = "tmux"
 
 
 def fill_list_row_defaults(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """*rows* with `last_touched` and `attached` set to null on every `ok`
-    row that omits them — an older camp's answer, which predates those keys.
+    """*rows* with `last_touched` and `attached` set to null, and `backend`
+    to `tmux`, on every `ok` row that omits them — an older camp's answer,
+    which predates those keys and could only have run sessions in tmux.
     The row keeps its own key order; only the missing keys are appended.
 
     Applied to relayed rows before they are printed: `--host --json` (through
@@ -425,7 +484,11 @@ def fill_list_row_defaults(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     reading `camp.host.merge` gives it.
     """
     return [
-        {**row, **{key: None for key in _LIST_ROW_DEFAULT_KEYS if key not in row}}
+        {
+            **row,
+            **{key: None for key in _LIST_ROW_DEFAULT_KEYS if key not in row},
+            **({} if "backend" in row else {"backend": _LIST_ROW_DEFAULT_BACKEND}),
+        }
         if row.get("ok", True)
         else row
         for row in rows

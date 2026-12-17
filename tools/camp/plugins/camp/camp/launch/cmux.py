@@ -138,6 +138,23 @@ class Cmux:
         rows, _why = self._rows([])
         return rows
 
+    def tab_counts(self) -> dict[str, int] | None:
+        """Every row's name mapped to its tab count, or ``None`` when cmux did
+        not answer. Where two rows share a name, the first one cmux lists is
+        the one counted — the same row :meth:`find` acts on."""
+        done, _why = self._ask(["workspace", "list", "--tree", "--json"])
+        if done is None or done.returncode != 0:
+            return None
+        try:
+            counts: dict[str, int] = {}
+            for row in json.loads(done.stdout or "[]"):
+                counts.setdefault(
+                    str(row["name"]), sum(len(pane.get("tabs", [])) for pane in row.get("panes", []))
+                )
+            return counts
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return None
+
     def find(self, name: str) -> tuple[list[CmuxRow] | None, str | None]:
         """The rows named exactly *name*, or ``(None, why)`` when cmux did not answer."""
         rows, why = self._rows(["--name", name])

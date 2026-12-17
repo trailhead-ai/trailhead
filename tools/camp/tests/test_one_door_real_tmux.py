@@ -183,7 +183,7 @@ def _wire_group_listing(monkeypatch: pytest.MonkeyPatch, *, ws_dir: Path, slug: 
             ],
             unmanaged=[],
             unmanaged_count=0,
-            notice=None,
+            notices=[],
         )
 
     monkeypatch.setattr(lifecycle, "cmd_ls_group", fake_cmd_ls_group)
@@ -494,7 +494,7 @@ def _wire_workspace_with_account(
             ],
             unmanaged=[],
             unmanaged_count=0,
-            notice=None,
+            notices=[],
         )
 
     monkeypatch.setattr(lifecycle, "cmd_ls_group", fake_cmd_ls_group)

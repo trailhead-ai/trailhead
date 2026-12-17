@@ -703,7 +703,7 @@ def test_every_documented_teardown_host_form_hands_the_far_side_an_argv_its_pars
             ],
             unmanaged=[],
             unmanaged_count=0,
-            notice=None,
+            notices=[],
         ),
     )
     stopped: list[tuple[str, str]] = []

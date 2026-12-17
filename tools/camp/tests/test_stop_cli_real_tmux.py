@@ -76,7 +76,7 @@ def _wire_workspace(monkeypatch: pytest.MonkeyPatch, *, ws_dir: Path, slug: str,
             ],
             unmanaged=[],
             unmanaged_count=0,
-            notice=None,
+            notices=[],
         )
 
     monkeypatch.setattr(lifecycle, "cmd_ls_group", fake_cmd_ls_group)

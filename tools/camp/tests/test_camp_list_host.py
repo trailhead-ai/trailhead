@@ -643,6 +643,7 @@ def test_collection_failure_relays_rows_with_host_and_remote_exit_status(
             "host": "andromeda",
             "last_touched": None,
             "attached": None,
+            "backend": "tmux",
         },
         {"ok": False, "group": None, "reason": "levr.toml: invalid TOML", "host": "andromeda"},
     ]

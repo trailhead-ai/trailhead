@@ -281,6 +281,7 @@ class TestListJson:
         "tmux_session",
         "last_touched",
         "attached",
+        "backend",
     }
 
     def test_json_carries_workspace_path(self, camp_cli, tmp_path, capsys):
@@ -330,6 +331,7 @@ class TestListJson:
             "tmux_session",
             "last_touched",
             "attached",
+            "backend",
         }
         assert "host" not in rows[0]
 
@@ -595,6 +597,7 @@ class TestListAllGroups:
             "tmux_session",
             "last_touched",
             "attached",
+            "backend",
         }
         assert rows[0]["ok"] is True
 

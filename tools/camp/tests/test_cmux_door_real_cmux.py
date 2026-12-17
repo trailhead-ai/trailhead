@@ -40,6 +40,8 @@ if str(_TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(_TESTS_DIR))
 
 from camp.host.config import default_cmux_bin  # noqa: E402
+from camp.launch.stop import SessionListing  # noqa: E402
+from camp.provision.lifecycle import cmd_ls_group as _real_cmd_ls_group  # noqa: E402
 
 from test_one_door_real_tmux import _CLAUDE_STUB, _wire_group_listing  # noqa: E402
 from test_stop_cli import _run  # noqa: E402
@@ -312,6 +314,44 @@ def test_attaching_from_a_cmux_terminal_switches_to_the_row_and_never_moves_it(
     sent = [word for argv in server.calls() for word in argv]
     assert "focus" in sent
     assert not _MOVING_WORDS.intersection(sent), server.calls()
+
+
+class _NoTmuxSessions:
+    def list_sessions(self) -> SessionListing:
+        return SessionListing(sessions=())
+
+
+def test_a_row_the_operator_closed_lists_as_not_running_and_reopens_as_a_fresh_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, make_server
+) -> None:
+    from camp.group.manifest import manifest_path_for
+
+    server = make_server()
+    manifest_path_for(_GROUP, _SLUG, env=server.env).write_text(
+        json.dumps({"schema_version": 1, "group": _GROUP, "slug": _SLUG, "members": []}), encoding="utf-8"
+    )
+
+    def listed() -> dict:
+        listing = _real_cmd_ls_group({"group": {"name": _GROUP}}, env=server.env, tmux=_NoTmuxSessions())
+        (entry,) = listing.entries
+        return {k: entry[k] for k in ("state", "tmux_session", "backend")}
+
+    assert _run(["attach", _SLUG, "--group", _GROUP], monkeypatch) == 0, capsys.readouterr().err
+    (first,) = _camp_rows(server)
+    assert listed() == {"state": "running", "tmux_session": _ROW, "backend": "cmux"}
+
+    assert server.call("workspace", first["id"], "close").returncode == 0
+    assert listed() == {"state": "none", "tmux_session": _ROW, "backend": "cmux"}
+
+    code = _run(["attach", _SLUG, "--group", _GROUP], monkeypatch)
+    captured = capsys.readouterr()
+
+    assert code == 0, captured.err
+    assert f"created {_ROW}" in captured.out + captured.err
+    (second,) = _camp_rows(server)
+    assert second["id"] != first["id"]
+    assert sum(len(pane["tabs"]) for pane in second["panes"]) == 1
+    assert listed()["state"] == "running"
 
 
 _REAL_TMUX = shutil.which("tmux")
