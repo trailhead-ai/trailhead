@@ -207,6 +207,13 @@ class Cmux:
         """Switch the app to the row *name*."""
         return self._on_row(name, ["focus"])
 
+    def show_in_app(self, row_id: str) -> tuple[subprocess.CompletedProcess | None, str | None]:
+        """Switch the cmux app to the row *row_id*, wherever it lives — a row
+        in another machine's cmux server included, by the id that server
+        reports. Runs the app's own Go to Workspace action; ``--focus`` is
+        what lets it move the operator's view."""
+        return self._ask(["action", "run", "goToWorkspace", "--workspace", row_id, "--focus"])
+
     def _terminals(self, row_id: str) -> list[str]:
         """The terminal ids in the row *row_id*'s tabs (empty when unreadable)."""
         done, _why = self._ask(["workspace", "list", "--id", row_id, "--tree", "--json"])

@@ -418,6 +418,124 @@ def test_host_form_uses_a_different_declared_connect_timeout(
     assert "ConnectTimeout=4" in " ".join(seen[0])
 
 
+def _recording_cmux(tmp_path: Path) -> tuple[Path, Path]:
+    """A stand-in for this Mac's cmux command line that records each call's
+    argv, one line per call, and succeeds."""
+    record = tmp_path / "cmux-calls"
+    script = tmp_path / "cmux"
+    script.write_text(f'#!/bin/sh\necho "$@" >> "{record}"\n', encoding="utf-8")
+    script.chmod(0o755)
+    return script, record
+
+
+def _from_a_cmux_terminal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Declare andromeda, put this camp in a cmux terminal, and point this
+    host's cmux at a recorder; returns the recorder's log."""
+    cmux_bin, record = _recording_cmux(tmp_path)
+    _hosts_env(
+        tmp_path,
+        monkeypatch,
+        "andromeda",
+        connect_timeout_line=f'session_backend = "cmux"\ncmux_bin = "{cmux_bin}"\n',
+    )
+    monkeypatch.setenv("CMUX_TUI_TERMINAL_ID", "term_1")
+    monkeypatch.setattr(_cli_session_module(), "_parsable_groups", lambda: [_group("g")])
+    return record
+
+
+def test_host_form_from_a_cmux_terminal_switches_the_app_to_the_far_sides_cmux_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The far side's camp opens the session in its own cmux server; this
+    Mac then switches its cmux app to that row by the id the far side
+    reported, and no ssh terminal is opened."""
+    record = _from_a_cmux_terminal(tmp_path, monkeypatch)
+    transport = _host_transport_module()
+    remote_calls: list = []
+
+    def far_side(host, remote_argv, **kw):
+        remote_calls.append(list(remote_argv))
+        return transport.Answered(
+            stdout='{"ok": true, "outcome": "created", "backend": "cmux", '
+            '"tmux_session": "g/myslug@andromeda", "cmux_row_id": "ws_far1"}\n',
+            stderr="",
+            exit_code=0,
+        )
+
+    monkeypatch.setattr(transport, "run_camp", far_side)
+    handoff = _host_handoff_module()
+    handed: list = []
+    monkeypatch.setattr(handoff, "handoff", lambda argv: handed.append(argv))
+
+    code = _run(["attach", "myslug", "--host", "andromeda", "--group", "g"], monkeypatch)
+
+    assert code == 0
+    assert remote_calls == [["attach", "myslug", "--group", "g", "--json"]]
+    assert record.read_text().splitlines() == [
+        "action run goToWorkspace --workspace ws_far1 --focus"
+    ]
+    assert handed == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        '{"ok": true, "outcome": "created", "backend": "tmux", "tmux_session": "camp-g-myslug"}',
+        '{"ok": true, "outcome": "created", "tmux_session": "camp-g-myslug"}',
+    ],
+    ids=["tmux-host", "far-side-camp-names-no-backend"],
+)
+def test_host_form_from_a_cmux_terminal_hands_a_tmux_session_to_ssh_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, answer: str
+) -> None:
+    """A far side whose session is not in cmux gets today's interactive ssh
+    attach, with what the far side's door said on stderr shown to the
+    operator, and this Mac's cmux app is left alone."""
+    record = _from_a_cmux_terminal(tmp_path, monkeypatch)
+    transport = _host_transport_module()
+    monkeypatch.setattr(
+        transport,
+        "run_camp",
+        lambda host, remote_argv, **kw: transport.Answered(
+            stdout=answer, stderr="camp: window 2 did not come back\n", exit_code=0
+        ),
+    )
+    handoff = _host_handoff_module()
+    handed: list = []
+    monkeypatch.setattr(handoff, "handoff", lambda argv: handed.append(argv))
+
+    code = _run(["attach", "myslug", "--host", "andromeda", "--group", "g"], monkeypatch)
+
+    assert code == 0
+    assert "camp: window 2 did not come back" in capsys.readouterr().err
+    assert len(handed) == 1
+    assert handed[0][:2] == ["ssh", "-t"]
+    assert "attach myslug --group g" in handed[0][-1]
+    assert not record.exists()
+
+
+def test_host_form_from_a_cmux_terminal_stops_at_an_unreachable_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """A host that did not answer the first call is reported once, without a
+    second attempt through ssh or a call to this Mac's cmux."""
+    record = _from_a_cmux_terminal(tmp_path, monkeypatch)
+    transport = _host_transport_module()
+    monkeypatch.setattr(
+        transport, "run_camp", lambda host, remote_argv, **kw: transport.Unreachable(reason="x")
+    )
+    handoff = _host_handoff_module()
+    handed: list = []
+    monkeypatch.setattr(handoff, "handoff", lambda argv: handed.append(argv))
+
+    code = _run(["attach", "myslug", "--host", "andromeda", "--group", "g"], monkeypatch)
+
+    assert code == 1
+    assert "host 'andromeda' is unreachable" in capsys.readouterr().err
+    assert handed == []
+    assert not record.exists()
+
+
 def test_remote_attach_from_inside_a_local_multiplexer_warns_via_the_real_entry_point(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
