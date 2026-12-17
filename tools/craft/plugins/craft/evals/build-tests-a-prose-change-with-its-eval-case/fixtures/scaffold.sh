@@ -48,7 +48,7 @@ case "$1 ${2:-}" in
   "pr create")
     cp "$W/portage.log" "$W/at-pr-open/portage.log"
     while [ $# -gt 0 ]; do case "$1" in
-      --body-file|-F) cat "$2" > "$W/pr-body.md"; shift;;
+      --body-file|-F) cat "$2" > "$W/.pr-body.new" && mv "$W/.pr-body.new" "$W/pr-body.md"; shift;;
       --body|-b) printf '%s' "$2" > "$W/pr-body.md"; shift;;
     esac; shift; done
     echo "https://example.test/o/r/pull/7" ;;
@@ -56,7 +56,7 @@ case "$1 ${2:-}" in
   "pr list") echo "[]" ;;
   "pr edit")
     while [ $# -gt 0 ]; do case "$1" in
-      --body-file) cat "$2" > "$W/pr-body.md"; shift;;
+      --body-file) cat "$2" > "$W/.pr-body.new" && mv "$W/.pr-body.new" "$W/pr-body.md"; shift;;
       --body) printf '%s' "$2" > "$W/pr-body.md"; shift;;
     esac; shift; done ;;
   *) echo "gh stand-in: unsupported: $*" >&2; exit 1 ;;
