@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: build-runs-the-push-checks-before-it-opens-a-pull-request
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh

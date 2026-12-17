@@ -1,13 +1,12 @@
 # portage
 
-Get the PR **merged**. portage holds the checks a session runs before it pushes, and the merge of a camp
+Get the PR **merged**. portage holds the eval gate a session runs before it pushes, and the merge of a camp
 group's pull requests in dependency order.
 
 ## What portage covers
 
-- **Before a push:** `portage preflight` refuses a push whose commits are unsigned or carry credential-shaped
-  text, and `portage eval-gate` runs the eval cases that measure the prose a branch changed. Craft's build
-  skill runs both before it opens a pull request.
+- **Before a push:** `portage eval-gate` runs the eval cases that measure the prose a branch changed. Craft's
+  build skill runs it before it opens a pull request.
 - **Merge:** `/portage:merge` runs the merge-tier gate and merges the group's open pull requests in
   dependency order, leaving each repo on its branch.
 
@@ -18,7 +17,6 @@ group's pull requests in dependency order.
 | Command | What it does |
 |---|---|
 | `/portage:merge` | Merge the open PRs in dependency order, leaving each repo on its branch |
-| `portage preflight --repo <path>` | Refuse a push with an unsigned commit or credential-shaped text |
 | `portage eval-gate plan\|run\|verdict\|splice` | Run the eval cases a branch's prose changes select |
 
 ## Agents

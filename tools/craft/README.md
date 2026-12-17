@@ -122,7 +122,7 @@ PR lifecycle lives in the sibling [portage](../portage) (get it merged) plugin:
 
 | Task | Command |
 |---|---|
-| Check a push before it goes out | `portage preflight`, `portage eval-gate` (run by `/craft:build`) |
+| Check a push before it goes out | `portage eval-gate` (run by `/craft:build`) |
 | Merge a PR | `/portage:merge` |
 | Resume a shelved session | camp session-resume (`claude -r <slug>`) |
 
