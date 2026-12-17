@@ -56,7 +56,13 @@ def _seed(state_dir: Path, slug: str) -> None:
     )
 
 
-def _list(tmp_path: Path, *, cmux_rows: list[dict] | None) -> tuple[dict[str, dict], str]:
+def _list(
+    tmp_path: Path,
+    *,
+    cmux_rows: list[dict] | None,
+    self_name: str = _HOST,
+    argv: tuple[str, ...] = ("list", "-ag", "--json"),
+) -> tuple[dict[str, dict], str]:
     """`camp list -ag --json` on a cmux host holding the workspaces
     `running`, `closed` and `in-tmux`, where tmux runs only `in-tmux`'s
     session and cmux holds *cmux_rows* (``None``: cmux does not answer)."""
@@ -75,7 +81,7 @@ def _list(tmp_path: Path, *, cmux_rows: list[dict] | None) -> tuple[dict[str, di
     config_dir = tmp_path / "config"
     (config_dir / "groups").mkdir(parents=True)
     (config_dir / "hosts.toml").write_text(
-        f'self_name = "{_HOST}"\nsession_backend = "cmux"\ncmux_bin = "{cmux_bin}"\n', encoding="utf-8"
+        f'self_name = "{self_name}"\nsession_backend = "cmux"\ncmux_bin = "{cmux_bin}"\n', encoding="utf-8"
     )
     (config_dir / "groups" / f"{_GROUP}.toml").write_text(
         f'[group]\nname = "{_GROUP}"\n\n[[members]]\nname = "m"\nrepo_root = "/nonexistent/m"\n',
@@ -92,7 +98,7 @@ def _list(tmp_path: Path, *, cmux_rows: list[dict] | None) -> tuple[dict[str, di
         "CAMP_STATE_DIR": str(state_dir),
     }
     done = subprocess.run(
-        [sys.executable, str(_CLI_CAMP), "list", "-ag", "--json"],
+        [sys.executable, str(_CLI_CAMP), *argv],
         capture_output=True, text=True, env=env, cwd=tmp_path, timeout=60,
     )
     assert done.returncode == 0, done.stderr
@@ -140,3 +146,21 @@ def test_a_cmux_server_that_does_not_answer_leaves_its_sessions_unknown(tmp_path
     assert rows["closed"]["state"] == "unknown"
     assert rows["in-tmux"]["state"] == "running"
     assert "cmux did not answer" in err
+
+
+def test_a_hosts_toml_camp_cannot_read_lists_tmux_alone_and_says_why(tmp_path: Path) -> None:
+    # `-a` itself refuses a hosts.toml whose self_name it cannot read; this
+    # host's own listing is what camp attach and camp stop read too.
+    rows, err = _list(
+        tmp_path,
+        cmux_rows=[_row(f"{_GROUP}/running@{_HOST}", 1)],
+        self_name="Not A Host",
+        argv=("list", "--group", _GROUP, "--json"),
+    )
+
+    assert {slug: r["backend"] for slug, r in rows.items()} == {
+        "running": "tmux", "closed": "tmux", "in-tmux": "tmux",
+    }
+    assert rows["running"]["state"] == "none"
+    assert rows["in-tmux"]["state"] == "running"
+    assert "cannot tell this host's session backend" in err

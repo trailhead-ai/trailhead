@@ -138,22 +138,24 @@ class Cmux:
         rows, _why = self._rows([])
         return rows
 
-    def tab_counts(self) -> dict[str, int] | None:
-        """Every row's name mapped to its tab count, or ``None`` when cmux did
-        not answer. Where two rows share a name, the first one cmux lists is
-        the one counted — the same row :meth:`find` acts on."""
-        done, _why = self._ask(["workspace", "list", "--tree", "--json"])
-        if done is None or done.returncode != 0:
-            return None
+    def tab_counts(self) -> tuple[dict[str, int] | None, str | None]:
+        """Every row's name mapped to its tab count, or ``(None, why)`` when
+        cmux did not answer. Where two rows share a name, the first one cmux
+        lists is the one counted — the same row :meth:`find` acts on."""
+        done, why = self._ask(["workspace", "list", "--tree", "--json"])
+        if done is None:
+            return None, why
+        if done.returncode != 0:
+            return None, self.failure_text(done)
         try:
             counts: dict[str, int] = {}
             for row in json.loads(done.stdout or "[]"):
                 counts.setdefault(
                     str(row["name"]), sum(len(pane.get("tabs", [])) for pane in row.get("panes", []))
                 )
-            return counts
-        except (ValueError, KeyError, TypeError, AttributeError):
-            return None
+            return counts, None
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            return None, f"cmux answered something camp cannot read — {exc}"
 
     def find(self, name: str) -> tuple[list[CmuxRow] | None, str | None]:
         """The rows named exactly *name*, or ``(None, why)`` when cmux did not answer."""

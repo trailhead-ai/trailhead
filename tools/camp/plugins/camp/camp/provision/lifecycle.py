@@ -261,13 +261,24 @@ _TMUX_UNANSWERED_NOTICE = "camp list: tmux did not answer — session state is u
 _CMUX_UNANSWERED_NOTICE = "camp list: cmux did not answer — cmux session state is unknown"
 
 
-def _host_cmux(
-    env: dict[str, str] | None, cmux: Any | None
-) -> tuple[str | None, dict[str, int] | None, list[str]]:
-    """On a host switched to cmux: this host's name in a row name and the
-    cmux enumeration (each row's tab count, ``None`` when cmux did not
-    answer). On a host using tmux the name is ``None`` and cmux is not
-    asked. A hosts.toml camp cannot read lists tmux alone, with a notice."""
+@dataclass(frozen=True)
+class HostCmuxRead:
+    """What one listing learned about this host's cmux sessions.
+
+    ``host`` is this host's name in a row name, ``None`` on a host using tmux
+    (cmux was not asked). ``tabs`` maps each cmux row's name to its tab count,
+    ``None`` when cmux did not answer. ``notices`` are the stderr lines owed."""
+
+    host: str | None
+    tabs: dict[str, int] | None
+    notices: tuple[str, ...]
+
+
+def read_host_cmux(env: dict[str, str] | None, cmux: Any | None = None) -> HostCmuxRead:
+    """Ask this host's cmux server for its rows, once, when the host is
+    switched to cmux. A hosts.toml camp cannot read lists tmux alone, with a
+    notice; *cmux* is the injectable seam, defaulting to the host's configured
+    cmux command line."""
     from trailhead.paths import PathResolutionError
 
     from ..host.config import HostConfigError, session_backend
@@ -276,16 +287,19 @@ def _host_cmux(
 
     try:
         setting = session_backend(env)
+        host = local_host_name(env) if setting.kind == CMUX else None
     except PathResolutionError:
         # No config directory resolves, so there is no hosts.toml to name cmux.
-        return None, None, []
+        return HostCmuxRead(None, None, ())
     except HostConfigError as exc:
-        return None, None, [f"camp list: cannot tell this host's session backend — {exc}"]
-    if setting.kind != CMUX:
-        return None, None, []
+        return HostCmuxRead(None, None, (f"camp list: cannot tell this host's session backend — {exc}",))
+    if host is None:
+        return HostCmuxRead(None, None, ())
     cmux = cmux if cmux is not None else Cmux(setting.cmux_bin)
-    tabs = cmux.tab_counts()
-    return local_host_name(env), tabs, ([] if tabs is not None else [_CMUX_UNANSWERED_NOTICE])
+    tabs, why = cmux.tab_counts()
+    if tabs is None:
+        return HostCmuxRead(host, None, (f"{_CMUX_UNANSWERED_NOTICE} ({why})",))
+    return HostCmuxRead(host, tabs, ())
 
 
 def cmd_ls_group(
@@ -294,7 +308,7 @@ def cmd_ls_group(
     env: dict[str, str] | None = None,
     scope: DisclosureScope = DisclosureScope.GROUP,
     tmux: Any | None = None,
-    cmux: Any | None = None,
+    cmux_read: HostCmuxRead | None = None,
 ) -> GroupListing:
     """Return every worktree for the group, annotated with session state.
 
@@ -315,14 +329,16 @@ def cmd_ls_group(
     default) — see :class:`GroupListing`.
 
     On a host switched to cmux it also reads the host's cmux server once
-    (via the injectable *cmux* seam, defaulting to the host's configured
-    cmux command line): a workspace's session not running in tmux is then
-    its cmux row, ``<group>/<slug>@<host>``, which ``tmux_session``
-    carries and ``backend`` names.
+    (:func:`read_host_cmux`), unless the caller passes the *cmux_read* it
+    already made, so a listing spanning groups reads cmux once for all of
+    them. A workspace's session not running in tmux is then its cmux row,
+    ``<group>/<slug>@<host>``, which ``tmux_session`` carries and ``backend``
+    names.
     """
     tmux = tmux if tmux is not None else Tmux()
     group_name = group["group"]["name"]
-    host, cmux_tabs, notices = _host_cmux(env, cmux)
+    cmux_read = cmux_read if cmux_read is not None else read_host_cmux(env)
+    host, cmux_tabs, notices = cmux_read.host, cmux_read.tabs, list(cmux_read.notices)
 
     pairs = _list_group_worktrees(group, env=env)
     entries: list[dict[str, Any]] = []

@@ -355,5 +355,15 @@ session reads `none`, and opening it again creates a fresh row.
 A cmux row that is no workspace's own row — anything the operator opened in the app, or a
 camp row they renamed — is never listed. Only tmux has unmanaged sessions.
 
+When tmux does not answer on a switched host, a workspace is still read from cmux: a
+session with no cmux row reads `none`, beside the tmux notice. A switched host may have no
+tmux at all, and its sessions are cmux rows, so the cmux answer is the one the row gives;
+the notice is what says a session left running in tmux could not be seen.
+
+cmux is asked once per listing, however many groups it spans. A `hosts.toml` camp cannot
+read — a `session_backend` it does not know, a `self_name` it cannot use — lists tmux alone,
+with `camp list: cannot tell this host's session backend — <why>` on stderr, rather than
+failing the listing that `camp attach` and `camp stop` also read.
+
 A remote camp too old to send `backend` could only have run tmux sessions, so its rows
 are relayed with `backend: "tmux"`.

@@ -91,13 +91,16 @@ def _merged_widened_entries(
     than printed, because one of the two callers must not print at all.
     """
     from ..launch.inventory import DisclosureScope
-    from ..provision.lifecycle import cmd_ls_group
+    from ..provision.lifecycle import cmd_ls_group, read_host_cmux
 
     entries: list[dict] = []
     notices: list[str] = []
     seen_unmanaged: set[str] = set()
+    cmux_read = read_host_cmux(env)
     for group in groups:
-        listing = cmd_ls_group(group, env=env, scope=DisclosureScope.WIDENED, tmux=tmux)
+        listing = cmd_ls_group(
+            group, env=env, scope=DisclosureScope.WIDENED, tmux=tmux, cmux_read=cmux_read
+        )
         notices.extend(n for n in listing.notices if n not in notices)
         entries.extend(listing.entries)
         for u in listing.unmanaged:
