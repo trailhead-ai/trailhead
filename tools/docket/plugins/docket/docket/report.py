@@ -3,10 +3,7 @@
 Bare `docket` and `docket report` print it. Docket itself takes no lock, never syncs and writes no
 docket file to produce it. It calls `lore vault ls` and `lore record show`, and what lore does inside those
 calls (for instance its own journal recovery writes) is lore's behaviour, not docket's. Bare `docket` always runs
-inside the sandbox; there, camp's all-hosts listing fails and where workspaces run is unknown, unless
-`--workspace-state FILE` names a file holding Outpost's gateway reply (the session skill fetches it with
-`outpost-gateway docket workspaces`): then `running_on` comes from it, the hosts it could not ask are reported
-unanswered, and a file that cannot be used leaves Outpost itself among the hosts that did not answer.
+inside the sandbox; there, camp's all-hosts listing fails and where workspaces run is unknown.
 
 Document:
 
@@ -138,8 +135,7 @@ def _lookup_all(resolver: Resolver, lists: dict[str, list[Entry] | None]) -> dic
 
 
 def build_report(runner: Runner, camp_runner: Runner, *, budget: float = LOOKUP_BUDGET_SECONDS,
-                 cap: int = LOOKUP_CAP, clock: Callable[[], float] = time.monotonic,
-                 workspace_state: str | None = None) -> dict:
+                 cap: int = LOOKUP_CAP, clock: Callable[[], float] = time.monotonic) -> dict:
     vaults = configured_vaults(runner)
     store = Store(vaults.default_path)
     try:
@@ -147,8 +143,6 @@ def build_report(runner: Runner, camp_runner: Runner, *, budget: float = LOOKUP_
     except UnreadableListError:
         raise DocketError(f"cannot read the vault order file under {vaults.default_path}/sites/docket") from None
     state = camp.fetch(camp_runner)
-    if state.rows is None and workspace_state is not None:
-        state = camp.from_outpost(workspace_state)
     resolver = Resolver(runner, budget, cap, clock)
     lists: dict[str, list[Entry] | None] = {}
     for vault in order:
@@ -193,14 +187,11 @@ def make_command(runner: Runner | None = None, **options: Any) -> Any:
     from docket.cli import Command
 
     def add_arguments(parser: argparse.ArgumentParser) -> None:
-        parser.add_argument("--workspace-state", metavar="FILE",
-                            help="a file holding Outpost's gateway reply, used for where workspaces run "
-                                 "when camp cannot run")
+        pass
 
     def run(args: argparse.Namespace) -> int:
         report = build_report(runner or _timed_runner(LOOKUP_TIMEOUT_SECONDS),
-                              runner or _timed_runner(CAMP_TIMEOUT_SECONDS),
-                              workspace_state=args.workspace_state, **options)
+                              runner or _timed_runner(CAMP_TIMEOUT_SECONDS), **options)
         print(json.dumps(report, indent=2))
         return 0
 

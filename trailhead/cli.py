@@ -224,12 +224,6 @@ def _cmd_core(args: argparse.Namespace) -> int:
     return result.code
 
 
-def _cmd_gateway(args: argparse.Namespace) -> int:
-    from trailhead.gateway.register import run as register_run
-
-    return register_run(["--hook"] if args.hook else [])
-
-
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="trailhead",
@@ -415,16 +409,6 @@ def _build_parser() -> argparse.ArgumentParser:
     # Carry the parser so the handler can print help when no verb is given.
     outpost_p.set_defaults(outpost_parser=outpost_p)
 
-    gateway_p = subparsers.add_parser(
-        "gateway",
-        help="Outpost gateway helpers (register).",
-    )
-    gateway_sub = gateway_p.add_subparsers(dest="gateway_command", metavar="<verb>", required=True)
-    register_p = gateway_sub.add_parser(
-        "register", help="Register this session with Outpost's gateway (the SessionStart hook runs the same step)."
-    )
-    register_p.add_argument("--hook", action="store_true", help="Run as a hook: silent on success, always exit 0.")
-
     core_p = subparsers.add_parser(
         "core",
         help="Read records from trailhead's own core vault (show <kind>/<name>).",
@@ -443,11 +427,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     """Entry point. Returns an int exit code."""
     parser = _build_parser()
-    args, unrecognised = parser.parse_known_args()
-    # The registration step ignores whatever its caller passes (it takes nothing from it);
-    # every other command rejects stray arguments as argparse would.
-    if unrecognised and args.command != "gateway":
-        parser.error(f"unrecognized arguments: {' '.join(unrecognised)}")
+    args = parser.parse_args()
 
     if args.command is None:
         _print_curated_help()
@@ -461,7 +441,6 @@ def main() -> int:
         "shellenv": _cmd_shellenv,
         "outpost": _cmd_outpost,
         "core": _cmd_core,
-        "gateway": _cmd_gateway,
     }
     handler = dispatch.get(args.command)
     if handler is None:

@@ -1,4 +1,4 @@
-"""Reading a file Outpost wrote for the operator alone, the one way the gateway commands do it."""
+"""Reading a file Outpost wrote for the operator alone, the one way trailhead does it."""
 
 from __future__ import annotations
 

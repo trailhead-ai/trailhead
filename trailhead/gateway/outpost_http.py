@@ -1,9 +1,9 @@
-"""Small client for Outpost's gateway routes, shared by the gateway commands.
+"""Small client for Outpost's operator routes on its gateway socket, used by ``trailhead outpost open``.
 
 Stdlib only. Talks HTTP over the unix socket Outpost serves the gateway on, at a fixed place under
 Outpost's state folder (``socket_path``). The socket path is derived from that folder the way Outpost derives it
 (``OUTPOST_STATE_DIR``, then ``XDG_STATE_HOME``); there is no argument or variable that names the socket, and no
-TCP: a credential, token or registration authority is never sent to a port, so a process squatting on one is sent
+TCP: the operator credential is never sent to a port, so a process squatting on one is sent
 nothing. The folder is operator-only, which is the access control: a session that cannot write it cannot plant a
 socket there. Proxy environment variables do not apply to a socket, redirects are refused, and every call has a short
 timeout. Replies are JSON in and out; a non-2xx status is a result, not an exception, so the caller can name the
@@ -11,8 +11,8 @@ refusal. Only an unreachable Outpost raises: ``OutpostUnreachable`` when the soc
 not running), ``SocketNotReachable`` when the operating system denies this process the socket.
 
 Reaching Outpost has one overall budget (``reach_budget``): every call made without an
-explicit timeout draws on what is left of it until the caller says ``reached``, so a command
-that registers, exchanges a token and makes its first call is bounded as a whole. After that each
+explicit timeout draws on what is left of it until the caller says ``reached``, so a command's
+first calls are bounded as a whole. After that each
 further call has ``CONNECT_TIMEOUT_SECONDS`` to itself.
 
 A request body can be streamed from a file, and a reply can be read as it arrives
@@ -23,7 +23,6 @@ talking and a stalled connection is given up on.
 
 from __future__ import annotations
 
-import base64
 import http.client
 import json
 import os
@@ -206,10 +205,6 @@ def _timeout_for(timeout: float | None, env: dict[str, str] | None = None) -> fl
     if remaining <= 0:
         raise OutpostUnreachable(socket_path(env))
     return remaining
-
-
-def basic_auth(client_id: str, client_secret: str) -> str:
-    return "Basic " + base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
 
 
 def request(

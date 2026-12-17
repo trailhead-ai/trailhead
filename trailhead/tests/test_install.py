@@ -126,8 +126,6 @@ class TestDetectionDrivenInstall:
             "portage",
             "docket",
             "trailhead",
-            "outpost-gateway",
-            "trailhead-gateway-register",
             "portage-eval",
         }
 

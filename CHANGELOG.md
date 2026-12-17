@@ -5,6 +5,13 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Sessions no longer reach Outpost. The `outpost-gateway` command and `trailhead gateway register`
+  are gone, with their shims, and the Outpost plugin no longer registers a session when it starts.
+  The docket skill no longer asks Outpost where workspaces run when camp cannot, and `docket` no
+  longer takes `--workspace-state`: inside the sandbox, an attached entry's workspace state is
+  reported unknown. Outpost no longer needs a native build step on macOS. Under Outpost's state
+  folder (`~/.local/state/outpost/`), `sessions/` and `registration/` are no longer read and can
+  be deleted, as can the checkout's `build/` folder left by the old macOS build step.
 - A session can no longer have Outpost create a camp workspace: `outpost-gateway workspace new` and
   `trailhead session-start` are gone, and the docket skill no longer offers to start an entry in a new
   workspace; run `camp new` yourself and `docket attach` the entry. Outpost no longer confines camp

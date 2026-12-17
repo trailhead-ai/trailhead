@@ -11,7 +11,6 @@ from tier_closing_line import pytest_unconfigure  # noqa: F401
 # count their tests as skips against the suite's skipped-count ceiling. The real-forge ship-state test needs a merged, deleted branch
 # on a real repository and an authenticated gh, so it has its own switch, TRAILHEAD_SHIP_STATE_REAL=1.
 _OPT_IN_FILES = {
-    "test_gateway_command_real_outpost.py": "TRAILHEAD_REAL_OUTPOST",
     "test_outpost_open_real_outpost.py": "TRAILHEAD_REAL_OUTPOST",
     "test_ship_state_real_forge.py": "TRAILHEAD_SHIP_STATE_REAL",
 }
