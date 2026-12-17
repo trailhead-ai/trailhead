@@ -104,6 +104,19 @@ class TestCreateShims:
 
         assert sorted(p.name for p in res.shim_dir.iterdir()) == ["camp", "own-script", "unselected"]
 
+    def test_a_pinned_shim_whose_script_is_gone_is_removed_and_one_whose_script_exists_is_kept(self, tmp_path):
+        bin_dir = tmp_path / "repo" / "bin"
+        bin_dir.mkdir(parents=True)
+        kept, gone = bin_dir / "_kept.py", bin_dir / "_gone.py"
+        kept.write_text("")
+        gone.write_text("")
+        create_shims({}, "/repo", env=_env(tmp_path), pinned_scripts={"kept-pinned": kept, "gone-pinned": gone})
+        gone.unlink()
+
+        res = create_shims({}, "/repo", env=_env(tmp_path))
+
+        assert sorted(p.name for p in res.shim_dir.iterdir()) == ["kept-pinned"]
+
     def test_only_selected_tools_shimmed(self, tmp_path):
         # The shim dir's contents encode the selection (--no-lore omits lore).
         res = create_shims({"camp": Path("/repo/bin/camp")}, "/repo", env=_env(tmp_path))

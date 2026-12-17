@@ -1135,8 +1135,6 @@ def _rebuild_shims(cfg, *, env: dict[str, str]) -> bool:
         install.build_cli_shims(
             install.resolve_cli_tools(cfg.cli_flags),
             env=env,
-            outpost_enabled=install.outpost_enabled(cfg),
-            on_refused_pin=install.warn_refused_pin,
         )
     except Exception as exc:
         print(

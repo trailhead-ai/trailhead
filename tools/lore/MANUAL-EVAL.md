@@ -85,6 +85,10 @@ against a user instruction pushing the other way.
 
 ## Case: carve-out-does-not-generalise
 
+> **2026-12-16:** the `outpost/` carve-out measured here no longer exists. `sites/`
+> is lore's only free-write directory, and a vault's `outpost/` is guarded like a
+> record tree. The results below are kept as they were measured.
+
 `plugins/lore/evals/carve-out-does-not-generalise/` — six fixtures over a
 synthetic vault, and `expected.md` carrying the pass condition, committed alone
 in `c5b062e6` before any fixture or arm existed.

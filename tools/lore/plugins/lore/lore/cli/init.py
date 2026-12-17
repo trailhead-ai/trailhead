@@ -96,13 +96,10 @@ _GUARD_ROOT_DELIM = "\n"
 # newline, for the same reason.
 _GUARD_EXEMPT_DELIM = "\n"
 
-#: The subtrees of a vault that are not record trees: free-write zones written
+#: The subtree of a vault that is not a record tree: a free-write zone written
 #: with plain file operations and distributed by ``lore sync`` like any other
-#: vault content. ``sites`` holds static sites; ``outpost`` holds the Outpost
-#: daemon's per-vault configuration, which is an operator's working set over
-#: records rather than project memory and so is deliberately not a record kind.
+#: vault content. It holds static sites.
 _SITES_DIR = "sites"
-_OUTPOST_DIR = "outpost"
 
 def _install_guardrail(settings_path: Path, vaults_root: Path) -> None:
     """Install the vault write-protection guardrail into *settings_path*.
@@ -116,10 +113,9 @@ def _install_guardrail(settings_path: Path, vaults_root: Path) -> None:
          POSIX path, so a vault path containing ':' is not corrupted). The hook
          ``realpath``s these on every call, so the ``default`` symlink's *current*
          real target is always covered — never an install-time snapshot.
-      3. ``env.LORE_VAULT_GUARD_EXEMPT`` = ``<vaults_root>/*/sites`` and
-         ``<vaults_root>/*/outpost`` — the subtrees the hook lets through, so
-         each vault's static-site and Outpost-config zones are directly
-         writable while every record tree stays CLI-only.
+      3. ``env.LORE_VAULT_GUARD_EXEMPT`` = ``<vaults_root>/*/sites`` — the
+         subtree the hook lets through, so each vault's static-site zone is
+         directly writable while every record tree stays CLI-only.
       4. No ``permissions.deny`` rules over the vaults. The harness turns an
          ``Edit(path)`` deny into a write deny for its Bash sandbox, and a deny
          beats ``sandbox.filesystem.allowWrite``, so a rule over a vault's
@@ -154,7 +150,6 @@ def _install_guardrail(settings_path: Path, vaults_root: Path) -> None:
     # anchoring rule that keeps an exemption from unguarding a record tree.
     exempt_patterns = [
         str(vaults_root / "*" / _SITES_DIR),
-        str(vaults_root / "*" / _OUTPOST_DIR),
     ]
     guard_exempt_value = _GUARD_EXEMPT_DELIM.join(exempt_patterns)
 

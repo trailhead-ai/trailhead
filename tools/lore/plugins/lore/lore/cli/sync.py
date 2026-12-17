@@ -518,7 +518,7 @@ def _fetch_origin(vault: Path, say_err, *, pull_only: bool = False) -> bool:
 
 #: ``git status``/``git add`` pathspec-magic exclusions applied to every UNSCOPED
 #: probe of a vault's tree: the write-lock sidecar (merely taking the lock
-#: create-or-opens it) and the ``outpost/`` daemon-config carve-out (deliberately
+#: create-or-opens it) and a top-level ``outpost/`` directory (deliberately
 #: never committed — see :func:`_vault_is_dirty`). Excluding via pathspec magic
 #: means a vault whose OWN ``.gitignore`` was scaffolded before ``outpost/`` was
 #: added to :data:`config.installer._GITIGNORE_PATTERNS` still reads clean,
@@ -535,14 +535,13 @@ def _vault_is_dirty(vault: Path) -> bool:
     Excludes the same two paths :data:`_STATUS_EXCLUDE_PATHSPECS` (and
     :func:`_stage_and_commit_one`) excludes: the write-lock sidecar — merely
     taking the lock create-or-opens ``.lore.lock``, so counting it would make
-    every locked vault read as dirty — and the ``outpost/`` daemon-config
-    carve-out, which is deliberately never committed. Excluding ``outpost/``
+    every locked vault read as dirty — and a top-level ``outpost/`` directory,
+    which is deliberately never committed. Excluding ``outpost/``
     here, not just at the commit-scope allow-list, matters because this
     function gates whether ``--pull-only`` integrates at all
     (:func:`_pull_only_one`) and whether the implicit pull's own pull-only call
-    does the same: without it, ANY vault carrying an `outpost/` directory —
-    which is every daemon-managed vault — reads as permanently dirty and never
-    integrates.
+    does the same: without it, a vault carrying an `outpost/` directory reads as
+    permanently dirty and never integrates.
     """
     rc, out, _ = _git(vault, "status", "--porcelain", "--", ".", *_STATUS_EXCLUDE_PATHSPECS)
     return rc != 0 or bool(out.strip())

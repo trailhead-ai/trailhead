@@ -63,10 +63,10 @@ vault — but this module no longer requires anyone to.
 conflicted ``.md`` parks as slot ``body``. A conflict under the vault's
 top-level ``sites/`` tree, or at vault-root administrivia, is not a record at
 all — it is settled automatically by path CLASS, never by record id (see
-``_is_free_write_path``). The vault's OTHER free-write zone, ``outpost/``, is
-unreachable here by construction: it is gitignored at scaffold time, excluded
-from every status and staging probe, and never committed, so it can never
-appear in ``git ls-files -u`` and this module needs no case for it.
+``_is_free_write_path``). A top-level ``outpost/`` directory is unreachable
+here by construction: it is gitignored at scaffold time, excluded from every
+status and staging probe, and never committed, so it can never appear in
+``git ls-files -u`` and this module needs no case for it.
 
 **Exit codes.** A produced report is a SUCCESS: parked judgment conflicts exit 0,
 because reporting them is what this command is for, and the caller distinguishes

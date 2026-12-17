@@ -1,4 +1,4 @@
-"""The pinned ``portage-eval`` shim: built beside ``outpost-gateway`` when portage's CLI is enabled."""
+"""The pinned ``portage-eval`` shim: built when portage's CLI is enabled."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from trailhead.install import build_cli_shims, resolve_cli_tools
-from trailhead.tests._trusted_checkout import build_gateway_shims, make_trusted_checkout
 from trailhead.pathint import PathIntegrationError, resolve_eval_runner, resolve_shim_dir
 
 
@@ -43,7 +42,7 @@ def _seen_by_interpreter(tmp_path, monkeypatch, shim_name, session_env, args=("s
     fake.chmod(0o755)
     monkeypatch.setattr("trailhead.pathint.sys.executable", str(fake))
     env = _env(tmp_path)
-    build_gateway_shims(_tools(), env=env, checkout=make_trusted_checkout(tmp_path / f"checkout-{shim_name}"))
+    build_cli_shims(_tools(), env=env)
     proc = subprocess.run(
         [str(resolve_shim_dir(env=env) / shim_name), *args],
         capture_output=True, text=True, env=session_env, timeout=60,
@@ -96,11 +95,6 @@ class TestBuild:
         build_cli_shims({"camp": _tools()["camp"]}, env=env)
         assert not (resolve_shim_dir(env=env) / "portage-eval").exists()
 
-    def test_the_shim_is_built_whether_or_not_outpost_is_enabled(self, tmp_path):
-        env = _env(tmp_path)
-        build_cli_shims(_tools(), env=env, outpost_enabled=False)
-        assert (resolve_shim_dir(env=env) / "portage-eval").exists()
-
 
 class TestEnvironment:
     def test_the_marker_and_locale_reach_the_command_and_loader_and_cache_and_unrelated_variables_do_not(
@@ -127,18 +121,6 @@ class TestEnvironment:
         seen = _seen_by_interpreter(tmp_path, monkeypatch, "portage-eval", SESSION)
         env = _env(tmp_path)
         assert seen["PORTAGE_EVAL_SHIM"] == str(resolve_shim_dir(env=env) / "portage-eval")
-
-    def test_the_extras_reach_only_the_eval_shim_and_the_gateway_shim_gets_only_what_install_fixed(
-            self, tmp_path, monkeypatch):
-        gateway = _seen_by_interpreter(tmp_path, monkeypatch, "outpost-gateway", SESSION, args=("run", "list"))
-        eval_seen = _seen_by_interpreter(tmp_path, monkeypatch, "portage-eval", SESSION)
-        # PWD, SHLVL and _ are what the shell running the shim adds; macOS adds __CF_USER_TEXT_ENCODING.
-        added_by_the_host = {"PWD", "SHLVL", "_", "__CF_USER_TEXT_ENCODING"}
-        assert set(gateway) - added_by_the_host == {"HOME", "PATH", "TRAILHEAD_ROOT", "XDG_STATE_HOME"}
-        assert gateway["HOME"] == _env(tmp_path)["HOME"] != SESSION["HOME"]
-        assert {"SANDBOX_RUNTIME", "USER", "LANG", "TERM", "LC_ALL", "LC_TIME"} <= set(eval_seen)
-        assert not {"SANDBOX_RUNTIME", "USER", "LANG", "TERM", "LC_ALL", "PORTAGE_EVAL_RUNNER",
-                    "PORTAGE_EVAL_SHIM"} & set(gateway)
 
 
 class TestRunnerResolution:
@@ -231,8 +213,8 @@ class TestUnsafeRunnerPath:
     def test_a_build_with_such_a_runner_warns_and_skips_the_eval_shim_and_still_builds_the_others(
             self, tmp_path, capsys, dirname):
         env = self._env_with_runner_in(tmp_path, dirname)
-        shim_dir = build_gateway_shims(_tools(), env=env, checkout=make_trusted_checkout(tmp_path / "checkout"))
-        assert (shim_dir / "camp").exists() and (shim_dir / "outpost-gateway").exists()
+        shim_dir = build_cli_shims(_tools(), env=env)
+        assert (shim_dir / "camp").exists()
         assert not (shim_dir / "portage-eval").exists()
         err = capsys.readouterr().err
         assert "portage-eval" in err and "unsafe character" in err

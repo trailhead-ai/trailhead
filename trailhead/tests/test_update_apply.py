@@ -1659,22 +1659,6 @@ class TestUpdateRebuildsTheCliShims:
         assert read_stamp(env=env)["sha"] == _NEW_SHA
 
 
-class TestRebuildShimsAfterARefusedPin:
-    def test_a_refused_gateway_pin_is_reported_and_the_rebuild_still_succeeds(self, capsys):
-        from types import SimpleNamespace
-        from unittest.mock import patch
-
-        from trailhead import update
-        from trailhead.pathint import PinnedCodeRefused, ShimDirResult
-
-        cfg = SimpleNamespace(cli_flags={"camp": True}, harnesses=[])
-        built = ShimDirResult(shim_dir=Path("/b"), shims={})
-        refusal = PinnedCodeRefused("refused to build the outpost-gateway shim: /x")
-        with patch("trailhead.install.create_shims", side_effect=[refusal, built]):
-            assert update._rebuild_shims(cfg, env={}) is True
-        assert "refused to build the outpost-gateway shim: /x" in capsys.readouterr().err
-
-
 class TestHostGitConfigStaysOutOfFakeRunnerTests:
     def test_a_fetch_through_a_fake_runner_forwards_nothing_from_the_host_s_git_config(self, tmp_path):
         host_config = tmp_path / "host-gitconfig"

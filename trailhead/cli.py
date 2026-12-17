@@ -12,7 +12,6 @@ Output hygiene:
 """
 
 import argparse
-import json
 import os
 import sys
 
@@ -27,19 +26,11 @@ from trailhead.compose import (
 )
 from trailhead.core_vault import core_show, resolve_lore_bin
 from trailhead.doctor import run_doctor
-from trailhead.harness import HarnessError, detect_harnesses, get_harness
+from trailhead.harness import HarnessError
 from trailhead.install import run_install
 from trailhead.install_config import ConfigResolveError
-from trailhead.launch_profile import (
-    DEFAULT_ACCOUNT,
-    RITUAL_PROFILE,
-    RITUAL_ROLE,
-    LaunchProfileError,
-    resolve_profile,
-)
 from trailhead.outpost_lifecycle import (
     OutpostLifecycleError,
-    open_ui,
     restart,
     start,
     status,
@@ -75,7 +66,6 @@ _TRAILHEAD_ERRORS = (
     PathIntegrationError,
     PathResolutionError,
     OutpostLifecycleError,
-    LaunchProfileError,
 )
 
 _CURATED_HELP = """\
@@ -211,7 +201,6 @@ def _cmd_outpost(args: argparse.Namespace) -> int:
         "stop": stop,
         "status": status,
         "restart": restart,
-        "open": open_ui,
         "enable": supervisor_enable,
         "disable": supervisor_disable,
     }
@@ -231,50 +220,6 @@ def _cmd_core(args: argparse.Namespace) -> int:
     sys.stdout.write(result.stdout)
     sys.stderr.write(result.stderr)
     return result.code
-
-
-def _cmd_gateway(args: argparse.Namespace) -> int:
-    from trailhead.gateway.register import run as register_run
-
-    return register_run(["--hook"] if args.hook else [])
-
-
-def _cmd_session_start(args: argparse.Namespace) -> int:
-    """Print the setup sandbox a workspace's setup step runs in, for the default account.
-
-    Outpost's gateway calls this before it creates a workspace for a sandboxed session. The
-    section is the user's network lists and read denials plus the ritual profile's own read
-    denials. Only the default account has a launch account, the harness's own configuration,
-    so any other account is refused.
-    """
-    if not args.json:
-        print("trailhead: session-start prints JSON; pass --json", file=sys.stderr)
-        return 1
-    if not args.setup_sandbox_only:
-        print("trailhead: session-start prints only the setup sandbox; pass --setup-sandbox-only", file=sys.stderr)
-        return 1
-    if args.account != DEFAULT_ACCOUNT:
-        print(
-            f"trailhead: account {args.account!r} has no launch account; only the "
-            f"{DEFAULT_ACCOUNT!r} account has one",
-            file=sys.stderr,
-        )
-        return 1
-    env = dict(os.environ)
-    profile = resolve_profile(RITUAL_PROFILE, args.account, env=env, without_workspace=True)
-    harnesses = [get_harness(args.harness)] if args.harness else detect_harnesses(env)
-    if not harnesses:
-        print("trailhead: no harness detected; pass --harness", file=sys.stderr)
-        return 1
-    section = harnesses[0].setup_sandbox(profile, account=None, env=env)
-    if section is None:
-        print(
-            f"trailhead: harness {harnesses[0].name!r} cannot derive a setup sandbox; refusing",
-            file=sys.stderr,
-        )
-        return 1
-    print(json.dumps({"setup_sandbox": section}))
-    return 0
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -449,28 +394,17 @@ def _build_parser() -> argparse.ArgumentParser:
 
     outpost_p = subparsers.add_parser(
         "outpost",
-        help="Manage the outpost daemon (start | stop | status | restart | open).",
+        help="Manage the outpost daemon (start | stop | status | restart).",
     )
     outpost_sub = outpost_p.add_subparsers(dest="outpost_command", metavar="<verb>")
     outpost_sub.add_parser("start", help="Spawn the outpost daemon detached (idempotent).")
     outpost_sub.add_parser("stop", help="Stop the outpost daemon and remove its pidfile.")
     outpost_sub.add_parser("status", help="Report daemon liveness + /health (structured exit codes).")
     outpost_sub.add_parser("restart", help="Rebuild the outpost checkout, then stop and start the daemon.")
-    outpost_sub.add_parser("open", help="Open the outpost web UI in your browser.")
     outpost_sub.add_parser("enable", help="Register the outpost daemon with the host supervisor (launchd/systemd).")
     outpost_sub.add_parser("disable", help="Deregister and remove the outpost daemon's host-supervisor entry.")
     # Carry the parser so the handler can print help when no verb is given.
     outpost_p.set_defaults(outpost_parser=outpost_p)
-
-    gateway_p = subparsers.add_parser(
-        "gateway",
-        help="Outpost gateway helpers (register).",
-    )
-    gateway_sub = gateway_p.add_subparsers(dest="gateway_command", metavar="<verb>", required=True)
-    register_p = gateway_sub.add_parser(
-        "register", help="Register this session with Outpost's gateway (the SessionStart hook runs the same step)."
-    )
-    register_p.add_argument("--hook", action="store_true", help="Run as a hook: silent on success, always exit 0.")
 
     core_p = subparsers.add_parser(
         "core",
@@ -484,36 +418,13 @@ def _build_parser() -> argparse.ArgumentParser:
     core_show_p.add_argument("record_id", metavar="<kind>/<name>", help="The record to read from core.")
     core_p.set_defaults(core_parser=core_p)
 
-    session_p = subparsers.add_parser(
-        "session-start",
-        help="Print the setup sandbox a new workspace's setup step runs in (JSON).",
-    )
-    session_p.add_argument(
-        "--role", required=True, choices=[RITUAL_ROLE], help="The role whose profile confines setup."
-    )
-    session_p.add_argument(
-        "--account", required=True, help=f"Account short name; only {DEFAULT_ACCOUNT!r} is accepted."
-    )
-    session_p.add_argument("--harness", metavar="NAME", default=None, help="Default: first detected.")
-    session_p.add_argument(
-        "--setup-sandbox-only",
-        action="store_true",
-        default=False,
-        help="Print only the setup_sandbox section (required).",
-    )
-    session_p.add_argument("--json", action="store_true", default=False, help="Print JSON (required).")
-
     return parser
 
 
 def main() -> int:
     """Entry point. Returns an int exit code."""
     parser = _build_parser()
-    args, unrecognised = parser.parse_known_args()
-    # The registration step ignores whatever its caller passes (it takes nothing from it);
-    # every other command rejects stray arguments as argparse would.
-    if unrecognised and args.command != "gateway":
-        parser.error(f"unrecognized arguments: {' '.join(unrecognised)}")
+    args = parser.parse_args()
 
     if args.command is None:
         _print_curated_help()
@@ -527,8 +438,6 @@ def main() -> int:
         "shellenv": _cmd_shellenv,
         "outpost": _cmd_outpost,
         "core": _cmd_core,
-        "session-start": _cmd_session_start,
-        "gateway": _cmd_gateway,
     }
     handler = dispatch.get(args.command)
     if handler is None:

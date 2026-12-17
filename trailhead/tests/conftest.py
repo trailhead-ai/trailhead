@@ -128,11 +128,3 @@ def _no_host_credential_config(request, monkeypatch: pytest.MonkeyPatch) -> None
     if "seam_real" in request.keywords:
         return
     monkeypatch.setattr(provenance, "read_credential_config", lambda checkout, env, *, timeout: [])
-
-
-@pytest.fixture()
-def trusted_checkout(tmp_path: Path) -> Path:
-    """A copy of the code the pinned gateway shims run that install accepts to pin them to."""
-    from ._trusted_checkout import make_trusted_checkout
-
-    return make_trusted_checkout(tmp_path / "trusted-checkout")

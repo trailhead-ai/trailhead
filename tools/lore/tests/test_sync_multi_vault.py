@@ -1662,10 +1662,9 @@ def test_sync_reports_untracked_content_outside_the_allowlist_in_a_notice(tmp_pa
 
 # ── lore sync: commit scope is bounded to records and sites ────────────────
 #
-# `outpost/` is a vault's free-write daemon-config zone (like `sites/`), but
-# unlike `sites/` it is an operator's local working set, never content to
-# publish — so `lore sync`'s own commit step must never stage it, regardless
-# of what a vault's `.gitignore` does or doesn't cover.
+# A top-level `outpost/` is never content to publish, so `lore sync`'s own
+# commit step must never stage it, regardless of what a vault's `.gitignore`
+# does or doesn't cover.
 
 
 def test_sync_integrates_a_behind_vault_carrying_an_untracked_outpost_dir(tmp_path):

@@ -1362,7 +1362,7 @@ def _mountinfo(ws, monkeypatch, *masked):
 
 
 def _in_sandbox(ws, monkeypatch):
-    _mountinfo(ws, monkeypatch, "operator", "registration", "sessions", "db")
+    _mountinfo(ws, monkeypatch, "registration", "sessions", "db")
 
 
 def _outside_sandbox(ws, monkeypatch):

@@ -73,7 +73,7 @@ jobs:
           # docket declares no hooks_json.
           - area: rest
             baseline: 5968
-            max_skipped: 27
+            max_skipped: 28
             budget: 100
     steps:
       - name: Check out the repository
@@ -89,16 +89,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-
-      - name: Make the runner's Python writable only by its owner
-        # The gateway and eval shims refuse to pin an interpreter that anyone but its owner could
-        # replace, checking the interpreter and every folder above it. The hosted tool cache ships
-        # Python, and the folders holding it, group-writable.
-        run: |
-          prefix="$(python -c 'import sys, os; print(os.path.realpath(sys.base_prefix))')"
-          sudo chmod -R go-w "$prefix"
-          dir="$prefix"
-          while [ "$dir" != / ]; do dir="$(dirname "$dir")"; sudo chmod go-w "$dir"; done
 
       - name: Install tmux
         # tmux is not on the ubuntu-latest runner image. camp's real-tmux
@@ -194,7 +184,7 @@ jobs:
             budget: 130
           - tier: seam_real
             workers: auto
-            baseline: 515
+            baseline: 513
             max_skipped: 0
             budget: 120
     steps:
@@ -206,16 +196,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-
-      - name: Make the runner's Python writable only by its owner
-        # The gateway and eval shims refuse to pin an interpreter that anyone but its owner could
-        # replace, checking the interpreter and every folder above it. The hosted tool cache ships
-        # Python, and the folders holding it, group-writable.
-        run: |
-          prefix="$(python -c 'import sys, os; print(os.path.realpath(sys.base_prefix))')"
-          sudo chmod -R go-w "$prefix"
-          dir="$prefix"
-          while [ "$dir" != / ]; do dir="$(dirname "$dir")"; sudo chmod go-w "$dir"; done
 
       - name: Install pytest
         run: python -m pip install --upgrade pip "pytest==9.0.3" "pytest-xdist==3.8.0"

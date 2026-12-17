@@ -40,10 +40,6 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from trailhead.launch_profile import ResolvedProfile
 
 
 class HarnessError(Exception):
@@ -209,15 +205,6 @@ class Harness(ABC):
 
     #: Canonical harness key, e.g. ``"claude_code"``.  Set on each subclass.
     name: str = ""
-
-    def recognizes_process(self, comm: str, exe: str | None) -> bool:
-        """Whether a running process, by command name *comm* and resolved executable
-        path *exe* (``None`` when unreadable), is this harness itself.
-
-        Recognition is from the process alone; the base default recognises nothing,
-        so a harness that cannot be found by its process is simply never matched.
-        """
-        return False
 
     # -- detection ------------------------------------------------------------
 
@@ -728,24 +715,6 @@ class Harness(ABC):
 
         Returns ``None`` only from this base default — the harness cannot launch
         sessions at all.
-        """
-        return None
-
-    def setup_sandbox(
-        self,
-        profile: ResolvedProfile,
-        *,
-        account: str | None,
-        env: dict[str, str] | None = None,
-        platform: str | None = None,
-    ) -> dict[str, list[str]] | None:
-        """The ``setup_sandbox`` section a session of *profile* would carry, needing no directory.
-
-        Three keys, ``allowed_domains``, ``denied_domains`` and ``denied_reads``, for a
-        caller that needs the rules before the session's directory exists. Raises
-        :class:`HarnessError` for settings it cannot read or confine. Returns ``None`` only
-        from this base default: the harness cannot derive one, and a caller must treat that
-        as a refusal.
         """
         return None
 

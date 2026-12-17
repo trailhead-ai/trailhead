@@ -397,7 +397,7 @@ trailhead outpost enable
 It needs `node`, `git`, and `lore` on the PATH, so prefix it with the
 `shellenv` eval from step 1. For a one-off run instead, use
 `trailhead outpost start`. To check: `trailhead outpost status` should exit 0,
-and `trailhead outpost open` opens `http://127.0.0.1:7313`.
+and the dashboard opens in a browser at its plain URL, `http://127.0.0.1:7313/`.
 
 ## 8. Run `trailhead doctor`, and report only what it says
 

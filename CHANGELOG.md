@@ -5,6 +5,29 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- The Outpost dashboard has no login: open it at its plain URL, `http://127.0.0.1:7313/`. It
+  answers only requests addressed to this machine's loopback names and refuses a change sent from
+  another site's page. `trailhead outpost open` is gone, and nothing reads Outpost's operator
+  credential any more. Under Outpost's state folder (`~/.local/state/outpost/`), `operator/` and
+  `gateway/` are no longer read and can be deleted.
+- Sessions no longer reach Outpost. The `outpost-gateway` command and `trailhead gateway register`
+  are gone, with their shims, and the Outpost plugin no longer registers a session when it starts.
+  The docket skill no longer asks Outpost where workspaces run when camp cannot, and `docket` no
+  longer takes `--workspace-state`: inside the sandbox, an attached entry's workspace state is
+  reported unknown. Outpost no longer needs a native build step on macOS. Under Outpost's state
+  folder (`~/.local/state/outpost/`), `sessions/` and `registration/` are no longer read and can
+  be deleted, as can the checkout's `build/` folder left by the old macOS build step.
+- A session can no longer have Outpost create a camp workspace: `outpost-gateway workspace new` and
+  `trailhead session-start` are gone, and the docket skill no longer offers to start an entry in a new
+  workspace; run `camp new` yourself and `docket attach` the entry. Outpost no longer confines camp
+  setup steps, so it no longer needs bubblewrap, socat or ripgrep (Linux) or `sandbox-exec` (macOS)
+  for them. The setup policies Outpost kept under `~/.local/state/outpost/gateway-workspaces/` are no
+  longer read and can be deleted.
+- `outpost-gateway` no longer starts, follows, lists or cancels CI runs: its `run` verbs are gone,
+  and Outpost no longer runs workflow jobs on the host. Outpost ignores a `[runs]` table left in its
+  `config.toml`. The runner state folders `/var/lib/outpost-runner-engine` and `/var/lib/outpost-runs`
+  are no longer read and can be deleted, as can the `outpost-runner` account, the `outpost-run` group
+  and `/usr/local/lib/outpost-runner` where a host was provisioned with them.
 - Outpost no longer starts hub sessions or drives specs, so the Outpost supervisor no longer needs
   tmux or a harness CLI on its PATH: `trailhead outpost enable` writes a PATH of the trailhead
   shims plus node, git and lore, and `trailhead doctor` reports the supervisor healthy on a host
@@ -17,9 +40,7 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   installed only there must name it by its full path.
 - The unattended drive loop is removed: the `ranger` CLI and its shim, and the `trailhead`
   subcommands `drive-groups`, `forge-rules`, `pr-state`, `read-outcome` and `broker-header`.
-  `trailhead session-start` now does only what Outpost's workspace creation asks of it: with
-  `--setup-sandbox-only --json` it prints the setup sandbox for the default account, and it refuses
-  any other account. `trailhead install` and `trailhead update` remove a trailhead-managed shim
+  `trailhead install` and `trailhead update` remove a trailhead-managed shim
   whose binary no longer exists, so the `ranger` shim goes on the next update. The ranger config,
   state and cache folders (`~/.config/ranger`, `~/.local/state/ranger`, `~/.cache/ranger`) are no
   longer read by trailhead and can be deleted.

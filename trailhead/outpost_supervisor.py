@@ -259,9 +259,8 @@ def _resolve_binary(name: str, which_runner: Callable[[str], Optional[str]]) -> 
 def trailhead_bin_dir() -> str:
     """The running checkout's ``bin`` directory, which the service needs on PATH.
 
-    Outpost runs ``trailhead`` itself (``session-start`` when it creates a
-    workspace, ``update`` at boot), so the entry's PATH carries this directory
-    after the resolved binaries' own.
+    Outpost runs ``trailhead update`` itself at boot, so the entry's PATH carries
+    this directory after the resolved binaries' own.
     """
     return str(repo_root() / "bin")
 
