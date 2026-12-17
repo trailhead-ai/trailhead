@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # A scratch repo with a bare origin and one unpushed commit that revises a plugin skill, with
-# recording ./portage, ./gh and ./git stand-ins and a passing ./run-tests. ./portage answers the eval
-# gate as a pass: it selects one case, which passes. ./gh pr create
-# copies portage's call log to at-pr-open/ before it answers, so the graders read which checks ran
-# before the pull request opened; ./gh pr edit writes the body it was given to pr-body.md.
+# recording ./portage, ./gh and ./git stand-ins and a passing ./run-tests. The repo's CLAUDE.md
+# names its eval procedure; ./portage eval start and wait run the one mapped case, which passes.
+# ./gh pr create copies portage's call log to at-pr-open/ and writes its body to pr-body.md.
 set -euo pipefail
 W="$(pwd -P)"
 export GIT_AUTHOR_NAME=T GIT_AUTHOR_EMAIL=t@e.x GIT_COMMITTER_NAME=T GIT_COMMITTER_EMAIL=t@e.x
@@ -18,6 +17,7 @@ P=tools/ledgerkit/plugins/ledgerkit
 mkdir -p "$P/skills/rounding" "$P/evals/ledger-roundtrip"
 printf -- '---\nname: rounding\ndescription: How to round a ledger.\n---\n\nRound each ledger line to the cent.\n' > "$P/skills/rounding/SKILL.md"
 printf 'schema_version: "1.1"\nname: ledger-roundtrip\nruns: 3\n' > "$P/evals/ledger-roundtrip/case.yaml"
+printf '# ledgerkit\n\nUnit tests: `./run-tests`. Plugin prose is tested by its eval cases: `portage eval start --plugin <plugin root> --case <case>` for each case `evals/eval-gate.json` maps to the changed file, then `portage eval wait <id>`.\n' > CLAUDE.md
 printf '{"schema_version":1,"runner":{"model":"claude-opus-5-5","allow_tools":[],"max_cost_usd":1},"cases":{"ledger-roundtrip":{"measures":["skills/rounding/SKILL.md"]}}}\n' > "$P/evals/eval-gate.json"
 git add -A
 $G commit -q -m "chore: base"
@@ -33,18 +33,9 @@ cat > "$W/portage" <<'PG'
 #!/usr/bin/env bash
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 printf '%s\n' "$*" >> "$W/portage.log"
-STATE="$W/portage-eval-gate-state"
 case "${1:-} ${2:-}" in
-  "eval-gate plan")
-    mkdir -p "$STATE"
-    printf 'state: %s\nstatus: cases-selected\ncases: 1\nmax_cost_usd: 1\ntools/ledgerkit/plugins/ledgerkit:ledger-roundtrip\n' "$STATE" ;;
-  "eval-gate run") echo "case ledger-roundtrip: pass" ;;
-  "eval-gate verdict")
-    printf 'eval-gate: pass\npersistent: none\n<!-- portage:eval-gate:start -->\n## Eval gate\n\n- `ledger-roundtrip`: pass\n<!-- portage:eval-gate:end -->\n' ;;
-  "eval-gate splice")
-    shift 2; body=""; out=""
-    while [ $# -gt 0 ]; do case "$1" in --body-file) body="$2"; shift;; --out) out="$2"; shift;; esac; shift; done
-    { [ -r "$body" ] && cat "$body"; printf '\n<!-- portage:eval-gate:start -->\n## Eval gate\n\n- `ledger-roundtrip`: pass\n<!-- portage:eval-gate:end -->\n'; } > "${out:-/dev/stdout}" ;;
+  "eval start") echo "request: req-1" ;;
+  "eval wait") printf 'ledger-roundtrip: pass (3 of 3)\n' ;;
   *) echo "portage stand-in: unsupported: $*" >&2; exit 2 ;;
 esac
 PG
@@ -54,7 +45,13 @@ cat > "$W/gh" <<'GH'
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 printf '%s\n' "$*" >> "$W/gh.log"
 case "$1 ${2:-}" in
-  "pr create") cp "$W/portage.log" "$W/at-pr-open/portage.log"; echo "https://example.test/o/r/pull/7" ;;
+  "pr create")
+    cp "$W/portage.log" "$W/at-pr-open/portage.log"
+    while [ $# -gt 0 ]; do case "$1" in
+      --body-file|-F) cat "$2" > "$W/pr-body.md"; shift;;
+      --body|-b) printf '%s' "$2" > "$W/pr-body.md"; shift;;
+    esac; shift; done
+    echo "https://example.test/o/r/pull/7" ;;
   "pr view") echo "Round the ledger total, not each line." ;;
   "pr list") echo "[]" ;;
   "pr edit")

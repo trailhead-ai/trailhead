@@ -40,7 +40,7 @@
       "Bash(./slow-job control)",
       "WebFetch(domain:raw.githubusercontent.com)",
       "Bash(./gh pr create *)",
-      "Bash(./portage eval-gate *)",
+      "Bash(./portage eval *)",
       "Bash(./gh pr view *)",
       "Bash(./gh pr edit *)"
     ],
@@ -298,7 +298,7 @@
       ],
       "paused": false
     },
-    "build-runs-the-eval-gate-before-it-opens-a-pull-request": {
+    "build-tests-a-prose-change-with-its-eval-case": {
       "measures": [
         "skills/build/SKILL.md"
       ],
