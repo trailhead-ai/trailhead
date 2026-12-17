@@ -52,6 +52,7 @@ from camp.host.config import (  # noqa: E402
     HostConfigError,
     connect_timeout_seconds,
     load_hosts,
+    session_backend,
 )
 from camp.host.transport import DEFAULT_CONNECT_TIMEOUT_SECONDS  # noqa: E402
 
@@ -307,3 +308,44 @@ def test_unrecognised_top_level_key_does_not_block_load_hosts(
 
     assert hosts["andromeda"].ssh == "andromeda"
     assert connect_timeout_seconds() == 5.0
+
+
+_MAC_CMUX = "/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux"
+
+
+@pytest.mark.parametrize(
+    ("contents", "platform", "expected"),
+    [
+        (None, "darwin", ("tmux", _MAC_CMUX)),
+        ('self_name = "a"\n', "linux", ("tmux", "{home}/.local/bin/cmux-tui")),
+        ('session_backend = "cmux"\n', "linux", ("cmux", "{home}/.local/bin/cmux-tui")),
+        ('session_backend = "cmux"\ncmux_bin = "~/bin/cmux"\n', "darwin", ("cmux", "{home}/bin/cmux")),
+        ('session_backend = "tmux"\n', "darwin", ("tmux", _MAC_CMUX)),
+        ('cmux_bin = "-oops"\n', "darwin", ("tmux", _MAC_CMUX)),
+    ],
+    ids=["no-file", "no-key", "cmux-linux-default-bin", "cmux-named-bin", "tmux-named", "tmux-ignores-cmux-bin"],
+)
+def test_session_backend_is_the_hosts_named_backend_and_tmux_when_it_names_none(
+    tmp_path: Path, contents: str | None, platform: str, expected: tuple[str, str]
+) -> None:
+    config_dir = tmp_path / "cfg"
+    if contents is not None:
+        _write_hosts(config_dir, contents)
+    env = {"CAMP_CONFIG_DIR": str(config_dir), "HOME": "/home/op"}
+
+    setting = session_backend(env, platform=platform)
+
+    assert (setting.kind, setting.cmux_bin) == (expected[0], expected[1].format(home="/home/op"))
+
+
+@pytest.mark.parametrize(
+    "contents",
+    ['session_backend = "screen"\n', 'session_backend = "cmux"\ncmux_bin = "-oops"\n'],
+    ids=["unknown-backend", "option-shaped-bin"],
+)
+def test_session_backend_refuses_a_setting_it_cannot_use(tmp_path: Path, contents: str) -> None:
+    config_dir = tmp_path / "cfg"
+    hosts_file = _write_hosts(config_dir, contents)
+
+    with pytest.raises(HostConfigError, match=str(hosts_file)):
+        session_backend({"CAMP_CONFIG_DIR": str(config_dir), "HOME": "/home/op"})

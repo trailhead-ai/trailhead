@@ -27,6 +27,11 @@ from __future__ import annotations
 import os
 import sys
 
+#: Set by cmux in every terminal it starts. Its presence means the caller runs
+#: in a cmux terminal, where opening a cmux session switches the app to that
+#: session's row instead of nesting anything in this terminal.
+_CMUX_TERMINAL_ENV_VAR = "CMUX_TUI_TERMINAL_ID"
+
 #: Set by tmux in every pane it starts. Its presence is the standard signal
 #: that the calling process is already running inside a tmux session.
 _MULTIPLEXER_ENV_VAR = "TMUX"
@@ -49,6 +54,15 @@ def inside_multiplexer(env: dict[str, str] | None = None) -> bool:
     if env is None:
         env = os.environ
     return bool(env.get(_MULTIPLEXER_ENV_VAR))
+
+
+def inside_cmux_terminal(env: dict[str, str] | None = None) -> bool:
+    """Whether *env* (defaulting to ``os.environ``) indicates the caller runs
+    in a cmux terminal — the case where opening a cmux session switches the
+    app to its row rather than taking over this terminal."""
+    if env is None:
+        env = os.environ
+    return bool(env.get(_CMUX_TERMINAL_ENV_VAR))
 
 
 def warn_if_nested(env: dict[str, str] | None = None) -> None:

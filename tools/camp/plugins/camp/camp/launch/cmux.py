@@ -1,0 +1,225 @@
+"""The cmux seam: camp's one way to drive a host's own cmux server.
+
+On a host whose hosts.toml names ``session_backend = "cmux"``, a camp workspace
+session is one cmux workspace — one sidebar row — in that host's own cmux
+server, named ``<group>/<slug>@<host>`` (:func:`row_name`). This module does for
+those rows the jobs :mod:`camp.launch.tmux` does for tmux sessions: create one
+(with its environment stated), check whether one exists, list them, switch the
+app to one, and close one.
+
+A row IS the session only while it carries exactly the session's name: camp
+finds it by that exact name, so a row the operator renamed is no longer the
+session. camp never moves a row once it exists — no command here places,
+groups, pins or reorders one — so a row the operator put in one of their own
+sidebar groups stays there.
+
+The same three answers as the tmux seam: a session is present, absent, or
+cmux did not answer (:data:`None` from :meth:`Cmux.has_session`). A server
+with nothing running at its socket is "did not answer": on a host switched to
+cmux the server is expected to be up, and camp does not start one.
+
+Every call goes through one argv, ``[<cmux_bin>, *args]``, run with
+``subprocess.run`` and a timeout; the runner is injectable for tests.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Mapping, Sequence
+
+from .session import SessionEnvironment
+
+#: Budget for a read or a focus; a create gets the wider
+#: :data:`CMUX_CREATE_TIMEOUT_SECONDS` because it starts a shell.
+CMUX_TIMEOUT_SECONDS = 5.0
+CMUX_CREATE_TIMEOUT_SECONDS = 30.0
+
+#: The ``env`` that states a new terminal's environment. Absolute, so the
+#: answer does not depend on the cmux server's own PATH.
+_ENV_BIN = "/usr/bin/env"
+
+Runner = Callable[..., subprocess.CompletedProcess]
+
+
+def row_name(group_name: str, slug: str, host: str) -> str:
+    """The sidebar row name of the session for *slug* in *group_name* on *host*."""
+    return f"{group_name}/{slug}@{host}"
+
+
+@dataclass(frozen=True)
+class CmuxRow:
+    """One cmux workspace: its id and its name."""
+
+    id: str
+    name: str
+
+
+def terminal_argv(session_env: SessionEnvironment, env: Mapping[str, str]) -> list[str] | None:
+    """The command a new session's terminal runs, so it starts with
+    *session_env* stated: ``env -u <removal>... <name>=<value>... <shell> -l``.
+
+    ``None`` when *session_env* states nothing: the terminal then runs cmux's
+    own default shell. Only the names *session_env* removes are removed, so
+    the ``CMUX_TUI_*`` variables cmux gives the terminal — which carry
+    Claude's status to the row — always reach it.
+    """
+    if not session_env.removals and not session_env.assignments:
+        return None
+    argv = [_ENV_BIN]
+    for name in session_env.removals:
+        argv += ["-u", name]
+    argv += [f"{name}={value}" for name, value in session_env.assignments]
+    argv += [env.get("SHELL") or "/bin/sh", "-l"]
+    return argv
+
+
+class Cmux:
+    """One host's cmux server, driven through its command line *binary*."""
+
+    def __init__(
+        self,
+        binary: str,
+        *,
+        timeout: float = CMUX_TIMEOUT_SECONDS,
+        runner: Runner = subprocess.run,
+    ) -> None:
+        self.binary = binary
+        self.timeout = timeout
+        self._runner = runner
+
+    # -- the one call path -------------------------------------------------
+
+    def _call(self, args: Sequence[str], *, timeout: float | None = None) -> subprocess.CompletedProcess:
+        """Run cmux; raises ``OSError`` / ``subprocess.TimeoutExpired``."""
+        return self._runner(
+            [self.binary, *args],
+            capture_output=True,
+            text=True,
+            timeout=timeout if timeout is not None else self.timeout,
+        )
+
+    def _ask(self, args: Sequence[str]) -> tuple[subprocess.CompletedProcess | None, str | None]:
+        """Run cmux; ``(None, why)`` when it could not be asked at all."""
+        try:
+            return self._call(args), None
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return None, str(exc)
+
+    @staticmethod
+    def failure_text(done: subprocess.CompletedProcess) -> str:
+        """cmux's own words for a refused call: its error message when it
+        printed its JSON error shape, else its output, else its exit code."""
+        text = (done.stderr or "").strip() or (done.stdout or "").strip()
+        try:
+            message = json.loads(text).get("message")
+        except (ValueError, AttributeError):
+            message = None
+        return message or text or f"cmux exited {done.returncode}"
+
+    # -- reads -------------------------------------------------------------
+
+    def _rows(self, args: Sequence[str]) -> tuple[list[CmuxRow] | None, str | None]:
+        done, why = self._ask(["workspace", "list", *args, "--json"])
+        if done is None:
+            return None, why
+        if done.returncode != 0:
+            return None, self.failure_text(done)
+        try:
+            raw = json.loads(done.stdout or "[]")
+            return [CmuxRow(id=str(r["id"]), name=str(r["name"])) for r in raw], None
+        except (ValueError, KeyError, TypeError) as exc:
+            return None, f"cmux answered something camp cannot read — {exc}"
+
+    def list_sessions(self) -> list[CmuxRow] | None:
+        """Every row in this server, or ``None`` when cmux did not answer."""
+        rows, _why = self._rows([])
+        return rows
+
+    def find(self, name: str) -> tuple[list[CmuxRow] | None, str | None]:
+        """The rows named exactly *name*, or ``(None, why)`` when cmux did not answer."""
+        rows, why = self._rows(["--name", name])
+        if rows is None:
+            return None, why
+        return [r for r in rows if r.name == name], None
+
+    def has_session_with_reason(self, name: str) -> tuple[bool | None, str | None]:
+        """Whether a row named exactly *name* exists; ``None`` with cmux's
+        reason when it did not answer."""
+        rows, why = self.find(name)
+        if rows is None:
+            return None, why
+        return bool(rows), None
+
+    def has_session(self, name: str) -> bool | None:
+        present, _why = self.has_session_with_reason(name)
+        return present
+
+    # -- changes -----------------------------------------------------------
+
+    def new_session(
+        self, name: str, *, cwd: Path, argv: Sequence[str] | None
+    ) -> subprocess.CompletedProcess:
+        """Create the row *name*: one workspace holding one terminal rooted at
+        *cwd*, running *argv* (or cmux's default shell when ``None``). Placed
+        where cmux puts new rows, never focused.
+
+        Raises ``OSError`` / ``subprocess.TimeoutExpired`` like the tmux seam's
+        create, so the door can report why.
+        """
+        args = ["workspace", "create", "--name", name, "--cwd", str(cwd), "--json"]
+        if argv:
+            args += ["--", *argv]
+        return self._call(args, timeout=CMUX_CREATE_TIMEOUT_SECONDS)
+
+    def _on_row(self, name: str, verb: Sequence[str]) -> tuple[subprocess.CompletedProcess | None, str | None]:
+        """Run ``workspace <id> <verb>`` on the one row named *name*, by id, so
+        a name cmux would read as an id or a command word cannot misroute."""
+        rows, why = self.find(name)
+        if rows is None:
+            return None, why
+        if not rows:
+            return None, f"no cmux row is named {name}"
+        return self._ask(["workspace", rows[0].id, *verb])
+
+    def focus(self, name: str) -> tuple[subprocess.CompletedProcess | None, str | None]:
+        """Switch the app to the row *name*."""
+        return self._on_row(name, ["focus"])
+
+    def _terminals(self, row_id: str) -> list[str]:
+        """The terminal ids in the row *row_id*'s tabs (empty when unreadable)."""
+        done, _why = self._ask(["workspace", "list", "--id", row_id, "--tree", "--json"])
+        if done is None or done.returncode != 0:
+            return []
+        try:
+            return [
+                tab["content_id"]
+                for row in json.loads(done.stdout or "[]")
+                for pane in row.get("panes", [])
+                for tab in pane.get("tabs", [])
+                if tab.get("content_kind") == "terminal" and tab.get("content_id")
+            ]
+        except (ValueError, AttributeError, TypeError):
+            return []
+
+    def kill_session(self, name: str) -> tuple[subprocess.CompletedProcess | None, str | None]:
+        """Close the row *name* and end its terminals.
+
+        Closing a row leaves its terminals running in the server, so each
+        terminal the row held is then ended — only when nothing else shows it
+        (``close --if-unplaced``).
+        """
+        rows, why = self.find(name)
+        if rows is None:
+            return None, why
+        if not rows:
+            return None, f"no cmux row is named {name}"
+        terminals = self._terminals(rows[0].id)
+        done, why = self._ask(["workspace", rows[0].id, "close"])
+        if done is not None and done.returncode == 0:
+            for terminal in terminals:
+                self._ask(["terminal", terminal, "close", "--if-unplaced"])
+        return done, why
+

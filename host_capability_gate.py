@@ -7,6 +7,9 @@ carries the marker of the capability it needs:
 - `needs_process_table`: the test, or the code it runs, reads processes it did not start.
 - `needs_tmux`: the test starts a real tmux server.
 - `needs_local_ssh`: the test drives the real `ssh` client to a listener on this machine's loopback address.
+- `needs_cmux`: the test drives a real cmux server, from cmux installed where camp looks for it by
+  default (the cmux NIGHTLY app on a Mac, `~/.local/bin/cmux-tui` on Linux). Hosts without it,
+  which CI is, leave these tests out.
 - `needs_linux_proc`: the subject, or a fixture the test cannot do without, reads Linux's `/proc` by
   design. Hosts without it (macOS, sandboxed or not) leave these tests out; Linux, which CI is, runs them.
 
@@ -33,6 +36,7 @@ from __future__ import annotations
 import shutil
 import socket
 import subprocess
+import os
 import tempfile
 import threading
 from collections.abc import Callable, Mapping, MutableMapping
@@ -49,6 +53,7 @@ WHERE_THEY_RUN = {
     "tmux": _SANDBOX_DENIED,
     "local_ssh": _SANDBOX_DENIED,
     "linux_proc": "run on Linux (CI runs them)",
+    "cmux": "run on a host with cmux installed (CI has none)",
 }
 _MARKER_PREFIX = "needs_"
 _COUNTS_KEY = "host_capability_left_out"
@@ -168,12 +173,28 @@ def probe_linux_proc(*, proc_root: Path = Path("/proc")) -> bool:
     return True
 
 
+def cmux_candidates(home: str | None = None) -> list[Path]:
+    """Where camp looks for cmux when a host names no `cmux_bin`."""
+    home_dir = Path(home if home is not None else os.path.expanduser("~"))
+    return [
+        Path("/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux"),
+        home_dir / ".local" / "bin" / "cmux-tui",
+    ]
+
+
+def probe_cmux(*, candidates: list[Path] | None = None) -> bool:
+    """True when one of camp's default cmux binaries is an executable file."""
+    paths = cmux_candidates() if candidates is None else candidates
+    return any(path.is_file() and os.access(path, os.X_OK) for path in paths)
+
+
 PROBES: dict[str, Callable[[], bool]] = {
     "unix_socket": probe_unix_socket,
     "process_table": probe_process_table,
     "tmux": probe_tmux,
     "local_ssh": probe_local_ssh,
     "linux_proc": probe_linux_proc,
+    "cmux": probe_cmux,
 }
 _RESULTS: dict[str, bool] = {}
 

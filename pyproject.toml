@@ -51,6 +51,7 @@ markers = [
     "needs_tmux: starts a real tmux server; left out of a run on a host that denies it (the Claude Code sandbox), see host_capability_gate.py",
     "needs_local_ssh: drives the real ssh client to a listener on the loopback address; left out of a run on a host that denies it (the Claude Code sandbox), see host_capability_gate.py",
     "needs_linux_proc: reads Linux's /proc, which the subject needs by design; left out of a run on a host without it (macOS), see host_capability_gate.py",
+    "needs_cmux: drives a real cmux server; left out of a run on a host without cmux installed (CI), see host_capability_gate.py",
 ]
 
 # The default selection runs as parallel CI jobs, one per area here plus `rest` (every other path in

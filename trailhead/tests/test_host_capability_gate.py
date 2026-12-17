@@ -20,7 +20,7 @@ import host_capability_gate as gate
 
 from ._tier_runs import REPO, run_pytest
 
-CAPS = ("unix_socket", "process_table", "tmux", "local_ssh", "linux_proc")
+CAPS = ("unix_socket", "process_table", "tmux", "local_ssh", "linux_proc", "cmux")
 SCRATCH_TESTS = """
 import pytest
 
@@ -325,6 +325,21 @@ def test_the_proc_probe_reads_the_given_root_and_reports_whether_it_has_a_self_e
     (tmp_path / "self" / "stat").write_text("1 (init) S 0")
     assert gate.probe_linux_proc(proc_root=tmp_path) is True
     assert gate.probe_linux_proc(proc_root=tmp_path / "absent") is False
+
+
+@pytest.mark.parametrize(
+    ("installed", "mode", "expected"),
+    [("cmux-tui", 0o755, True), ("cmux-tui", 0o644, False), (None, 0, False)],
+    ids=["executable", "not-executable", "absent"],
+)
+def test_the_cmux_probe_answers_whether_a_default_cmux_binary_can_be_run(tmp_path, installed, mode, expected):
+    candidates = gate.cmux_candidates(home=str(tmp_path))[1:]
+    if installed:
+        binary = tmp_path / ".local" / "bin" / installed
+        binary.parent.mkdir(parents=True)
+        binary.write_text("#!/bin/sh\n")
+        binary.chmod(mode)
+    assert gate.probe_cmux(candidates=candidates) is expected
 
 
 def test_the_proc_probe_reports_unavailable_when_the_entry_cannot_be_read(tmp_path):
