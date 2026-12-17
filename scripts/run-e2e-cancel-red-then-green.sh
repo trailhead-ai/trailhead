@@ -80,5 +80,5 @@ startup=$?
 
 echo
 echo "red verdict: $red_verdict_text; green run exit: $green (expected 0); outpost startup-check exit: $startup (expected 0)"
-echo "opt-in tiers this run skipped: sandbox denial probes (run-e2e-sandbox-denials.sh), run scenario (run-e2e-red-then-green.sh), ritual harness (run-e2e-ritual-harness-red-then-green.sh), tool-server header (run-e2e-tool-server-auth-header.sh), UI open in a real browser (run-e2e-ui-open.sh)"
+echo "opt-in tiers this run skipped: sandbox denial probes (run-e2e-sandbox-denials.sh), run scenario (run-e2e-red-then-green.sh), ritual harness (run-e2e-ritual-harness-red-then-green.sh), UI open in a real browser (run-e2e-ui-open.sh)"
 [ "$red_ok" -eq 0 ] && [ "$green" -eq 0 ] && [ "$startup" -eq 0 ]

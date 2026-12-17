@@ -89,7 +89,6 @@ _TRAILHEAD_BIN = _REPO_ROOT / "bin" / "trailhead"
 _GATEWAY_BIN = _REPO_ROOT / "bin" / "outpost-gateway"
 _GATEWAY_SCRIPT = _REPO_ROOT / "bin" / "_outpost_gateway.py"
 _REGISTER_SCRIPT = _REPO_ROOT / "bin" / "_gateway_register.py"
-_AUTH_HEADER_SCRIPT = _REPO_ROOT / "bin" / "_gateway_auth_header.py"
 _EVAL_SCRIPT = _REPO_ROOT / "bin" / "_portage_eval.py"
 
 
@@ -150,11 +149,9 @@ def build_cli_shims(
     on_refused_pin: Callable[[PinnedCodeRefused], None] | None = None,
 ) -> Path | None:
     """Build the CLI shim dir for *cli_tools* plus ``bin/trailhead``
-    (plus, when *outpost_enabled*, the ``outpost-gateway``, ``trailhead-gateway-register`` and
-    ``trailhead-gateway-auth-header`` shims pinned to this interpreter, because the harness runs
-    all three outside its sandbox: the first as an excluded command, the others from the Outpost
-    plugin's SessionStart hook and its tool server's headersHelper; the header shim is deliberately
-    not an excluded command, so a sandboxed call of it cannot read the credential), and, when portage's CLI
+    (plus, when *outpost_enabled*, the ``outpost-gateway`` and ``trailhead-gateway-register`` shims
+    pinned to this interpreter, because the harness runs both outside its sandbox: the first as an
+    excluded command, the second from the Outpost plugin's SessionStart hook), and, when portage's CLI
     is among *cli_tools*, the ``portage-eval`` shim pinned the same
     way with the eval runner resolved now; the one shim build shared by ``trailhead install`` and ``trailhead update``.
 
@@ -183,7 +180,6 @@ def build_cli_shims(
         for name, default in (
             ("outpost-gateway", _GATEWAY_SCRIPT),
             ("trailhead-gateway-register", _REGISTER_SCRIPT),
-            ("trailhead-gateway-auth-header", _AUTH_HEADER_SCRIPT),
         ):
             script = default if root is None else root / "bin" / default.name
             if script.exists():

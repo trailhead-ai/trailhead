@@ -1,8 +1,7 @@
 """Tests for the vault file-edit guard.
 
 The guard guards the harness's file-edit tools only: Bash-mediated writes to a
-vault are not mechanically blocked, apart from the hub-session ``.git/config``,
-``.git/hooks`` and ``.git/info`` sandbox denies. It is a path-canonicalizing PreToolUse hook (``hooks/vault-guard.py``)
+vault are not mechanically blocked. It is a path-canonicalizing PreToolUse hook (``hooks/vault-guard.py``)
 that denies Write/Edit targeting paths under ``$XDG_STATE_HOME/lore/vaults/**``
 **and** the resolved real target of the ``default`` symlink. Symlink resolution
 happens at hook EXECUTION time, not install time, so a

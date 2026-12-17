@@ -23,12 +23,7 @@ not execute, 2 anything else that went wrong, including every refusal from Outpo
 unreachable or silent Outpost, a dropped stream and a usage error.
 
 This command never prints a credential or an access token: it runs outside the sandbox, so
-anything it printed would reach the session's transcript. The harness's ``headersHelper`` for
-Outpost's tool server is a separate entry, ``auth_header_main``, run through its own shim that is
-not an excluded command: it prints one JSON object, ``{"Authorization": "Bearer <token>"}``, or
-``{}`` when the session has no usable credential, and always exits 0, so a session with no
-credential still connects (the tool server answers a tool call it cannot authenticate with a 401
-that makes the harness run the helper again). The reason it printed ``{}`` goes to stderr.
+anything it printed would reach the session's transcript.
 
 The secret and token are never printed by this command, logged, written, exported or passed to a
 subprocess; an unexpected failure reports its exception type and nothing else.
@@ -627,14 +622,3 @@ def main(argv: list[str] | None = None, *, scratch_home: Path | None = None) -> 
     finally:
         outpost_http.reached()
 
-
-def auth_header_main(argv: list[str] | None = None) -> int:
-    """The headersHelper entry: print the session's ``Authorization`` header as JSON, or ``{}`` and the reason on
-    stderr, and exit 0 whatever happens. Takes no arguments (any given are ignored)."""
-    try:
-        with outpost_http.reach_budget():
-            print(json.dumps({"Authorization": f"Bearer {gateway_token()}"}))
-    except Exception as err:  # noqa: BLE001 — a traceback must never carry credential material
-        _report(err)
-        print("{}")
-    return 0

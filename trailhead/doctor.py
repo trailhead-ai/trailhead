@@ -205,7 +205,6 @@ def run_doctor(
             supervisor_dir=supervisor_dir,
             lore_runner=lore_runner,
             platform=platform,
-            which_runner=_which,
         ),
     }
 
@@ -563,12 +562,11 @@ def _supervisor_item(
     env: dict[str, str],
     supervisor_dir: Path | None,
     platform: str | None,
-    which_runner: Callable[[str], Optional[str]],
 ) -> dict:
     try:
         enabled = outpost_supervisor.is_enabled(env, platform=platform, supervisor_dir=supervisor_dir)
         lacking = (
-            _supervisor_path_lacks(env, supervisor_dir, platform, which_runner) if enabled else []
+            _supervisor_path_lacks(env, supervisor_dir, platform) if enabled else []
         )
     except Exception as exc:
         return {
@@ -582,7 +580,7 @@ def _supervisor_item(
             "state": _MISSING,
             "summary": (
                 "the supervisor entry's PATH lacks " + ", ".join(lacking)
-                + "; hubs cannot start from the service"
+                + "; Outpost cannot run trailhead from the service"
             ),
         }
     if enabled:
@@ -601,7 +599,6 @@ def _supervisor_path_lacks(
     env: dict[str, str],
     supervisor_dir: Path | None,
     platform: str | None,
-    which_runner: Callable[[str], Optional[str]],
 ) -> list[str]:
     """The directories the registered entry's PATH should carry and does not.
 
@@ -613,8 +610,8 @@ def _supervisor_path_lacks(
     if path_value is None:
         return []
     carried = path_value.split(":")
-    required, _ = outpost_supervisor.hub_path_dirs(env, which_runner)
-    return [d for d in required if d not in carried]
+    required = outpost_supervisor.trailhead_bin_dir()
+    return [] if required in carried else [required]
 
 
 def build_readiness(
@@ -623,7 +620,6 @@ def build_readiness(
     supervisor_dir: Path | None = None,
     lore_runner: Callable | None = None,
     platform: str | None = None,
-    which_runner: Callable[[str], Optional[str]] | None = None,
 ) -> dict:
     """The host-readiness items in INSTALL.md step order, plus one verdict line.
 
@@ -631,7 +627,7 @@ def build_readiness(
     and ``step`` from this module's table.  Lore's own text is used only as the
     summary, never as a fix.
     """
-    raw = [_outpost_item(env), _supervisor_item(env, supervisor_dir, platform, which_runner or shutil.which)]
+    raw = [_outpost_item(env), _supervisor_item(env, supervisor_dir, platform)]
     raw.extend(_lore_items(lore_runner or _default_lore_runner))
 
     items = []

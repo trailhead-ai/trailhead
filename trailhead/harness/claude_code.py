@@ -1298,9 +1298,6 @@ class ClaudeCodeHarness(Harness):
     def detect(cls, env: dict[str, str]) -> bool:
         return _claude_dir(env).is_dir()
 
-    def cli_binary_name(self) -> str | None:
-        return "claude"
-
     def recognizes_process(self, comm: str, exe: str | None) -> bool:
         """The process is named ``claude`` AND runs a version-named file under a
         ``claude/versions`` directory (the installed layout; ``claude`` on PATH is a

@@ -61,13 +61,6 @@
       "message": "camp new failed (camp new timed out); the workspace folder does not exist at that path."
     }
   },
-  "account_has_no_hub": {
-    "status": 503,
-    "body": {
-      "reason": "account_has_no_hub",
-      "message": "This host has no Ranger hub for account A, so Outpost cannot confine the new workspace's setup and did not create it; the operator can run `! camp new fresh --group grp-a` themselves."
-    }
-  },
   "camp_status_unknown": {
     "status": 502,
     "body": {
@@ -95,7 +88,7 @@
     "status": 403,
     "body": {
       "reason": "account_unknown",
-      "message": "\"workspace.create\" has own-account reach, and the account of this workspace-session is unknown. Ask the operator to check the camp group and hub configuration, then try again."
+      "message": "\"workspace.create\" has own-account reach, and the account of this workspace-session is unknown. Ask the operator to check the camp group's launch account, then try again."
     }
   },
   "timeline_unwritable": {
