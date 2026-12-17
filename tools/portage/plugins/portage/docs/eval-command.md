@@ -127,7 +127,9 @@ case runner starts.
 
 The worker runs the canary once per request (never cached or reused), then each case through the eval
 core. It writes `results/<case>.json` as each case is decided and always writes `result.json` last; every
-file is written to a temporary name and renamed into place. Its output is in `worker.log` and its pid in
+file is written to a temporary name and renamed into place. The trace of each run that did not pass is kept
+as `runs/<case>/traces/run-<n>.jsonl` in the request's directory, so a failure can be read after the runner's
+temp directory is gone. Its output is in `worker.log` and its pid in
 `worker.pid`, which is informational only. The worker holds an exclusive lock on `worker.lock` in the
 request directory from before it starts until it exits; the kernel releases it however the worker ends.
 On SIGTERM it stops its runner's process group before exiting. Liveness is that lock, never the pid:

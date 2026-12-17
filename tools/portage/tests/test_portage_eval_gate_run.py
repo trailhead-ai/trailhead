@@ -70,6 +70,12 @@ if POOL and not CANARY:
     off = int(open(LOG + ".off").read()) if os.path.exists(LOG + ".off") else 0
     asked = int(sys.argv[sys.argv.index("--runs") + 1])
     doc["cases"][0]["arms"]["with"] = pool[off:off + asked]
+    for i, r in enumerate(doc["cases"][0]["arms"]["with"]):
+        if r.get("tracePath") == "TRACE":
+            t = os.path.join(os.environ["TMPDIR"], "run%d" % (off + i), "out", "trace.jsonl")
+            os.makedirs(os.path.dirname(t))
+            open(t, "w").write("trace of run %d\\n" % (off + i + 1))
+            r["tracePath"] = t
     open(LOG + ".off", "w").write(str(off + asked))
     payload = LOG + ".pooled"
     json.dump(doc, open(payload, "w"))

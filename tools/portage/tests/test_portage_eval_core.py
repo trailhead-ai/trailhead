@@ -192,6 +192,32 @@ class TestRunTimingFields:
                                                         (None, None, None)]
 
 
+class TestFailedRunTraces:
+    """A run's trace lives in the runner's temp directory, which is removed when the call ends;
+    a run that did not pass keeps a copy beside the case's results, numbered by run."""
+
+    def _traces(self, env):
+        d = env.state / "runs" / "c1" / "traces"
+        return {p.name: p.read_text() for p in sorted(d.iterdir())} if d.is_dir() else {}
+
+    def test_a_failed_runs_trace_is_kept_after_the_runner_temp_dir_is_gone(self, env):
+        traced = dict(HALF, tracePath="TRACE")
+        env.fake(pool=_result([dict(PASS, tracePath="TRACE"), traced, traced], costUsd=0.1))
+        result = _call(env)
+        assert result["verdict"] == "fail"
+        assert self._traces(env) == {"run-2.jsonl": "trace of run 2\n",
+                                     "run-3.jsonl": "trace of run 3\n"}
+
+    def test_a_trace_path_outside_the_runner_temp_dir_is_not_copied(self, env):
+        outside = env.tmp / "secret.txt"
+        outside.write_text("not a trace")
+        bad = dict(HALF, tracePath=str(outside))
+        env.fake(pool=_result([bad, bad, bad], costUsd=0.1))
+        r = _call(env)
+        assert r["verdict"] == "fail", r
+        assert self._traces(env) == {}
+
+
 class TestInjection:
     def test_the_injected_executor_runs_the_canary_and_every_batch(self, env):
         env.fake(pool=_result([PASS, HALF, PASS], costUsd=0.1))
