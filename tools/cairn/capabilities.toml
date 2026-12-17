@@ -4,10 +4,13 @@
 # Selectable skills are discovered from skills/*/ (those with a SKILL.md); cairn ships no subagents
 # and no hooks, and needs no other plugin installed beside it.
 #
-# `scripts` ships always (base): the skills resolve their helper scripts at runtime through
-# ${CLAUDE_PLUGIN_ROOT}/scripts/<name>.py, so a selection without it would point at a path that is
-# not there.
+# Two directories ship always (base), because the skills read them at runtime and a selection
+# without either would point at a path that is not there:
+#   - skills/_shared — security.md (the credential scrub and safe-value rules), read by
+#     consolidate. It has no SKILL.md, so it is never selectable.
+#   - scripts — the helper scripts the skills resolve through ${CLAUDE_PLUGIN_ROOT}/scripts/<name>.py
+#     (lessons.py for consolidate, eval_retire.py for retire-evals).
 
 [tool]
 name = "cairn"
-base = ["scripts"]
+base = ["skills/_shared", "scripts"]

@@ -1,18 +1,11 @@
 {
-  "skills/_shared/refine.md": [
-    "skills/receiving-code-review/SKILL.md"
-  ],
   "skills/_shared/security.md": [
     "skills/brainstorm/SKILL.md",
-    "skills/consolidate/SKILL.md",
     "skills/distill/SKILL.md",
     "skills/review/SKILL.md"
   ],
   "skills/brainstorm/SKILL.md": [
     "skills/_shared/security.md"
-  ],
-  "skills/consolidate/SKILL.md": [
-    "skills/_shared/refine.md"
   ],
   "skills/distill/SKILL.md": [
     "skills/_shared/security.md"

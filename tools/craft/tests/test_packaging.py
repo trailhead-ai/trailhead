@@ -61,7 +61,7 @@ def _runtime_references() -> dict[str, set[str]]:
 def test_the_shipped_prose_names_runtime_paths_to_check():
     """Non-vacuity guard: an extraction that stops matching would leave the two
     checks below iterating over nothing."""
-    assert len(_runtime_references()) >= 10, sorted(_runtime_references())
+    assert len(_runtime_references()) >= 5, sorted(_runtime_references())
 
 
 @pytest.mark.parametrize("ref", sorted(_runtime_references()), ids=lambda r: r)
@@ -90,7 +90,7 @@ def test_every_runtime_path_the_prose_opens_is_one_a_composed_install_ships(ref:
 
 
 def test_no_runtime_path_is_spelled_bare():
-    """A bare `templates/plan.md` resolves only when the reader's cwd happens to be
+    """A bare `templates/spec.md` resolves only when the reader's cwd happens to be
     the plugin root, which is never guaranteed. Every such reference must go through
     `${CLAUDE_PLUGIN_ROOT}`."""
     offenders: list[str] = []

@@ -26,10 +26,11 @@ def _install(tmp_path: Path, plugins: list[str]) -> Path:
     return composed
 
 
-def test_retire_evals_runs_from_a_cairn_only_install(tmp_path):
+def test_cairn_skills_run_from_a_cairn_only_install(tmp_path):
     composed = _install(tmp_path, ["cairn"])
     assert sorted(p.name for p in composed.iterdir()) == ["cairn"]
-    assert (composed / "cairn" / "skills" / "retire-evals" / "SKILL.md").is_file()
+    skills = sorted(p.name for p in (composed / "cairn" / "skills").iterdir())
+    assert skills == ["_shared", "consolidate", "retire-evals"]
 
     repo = tmp_path / "repo"
     evals = repo / "tools" / "x" / "plugins" / "x" / "evals"
@@ -43,3 +44,10 @@ def test_retire_evals_runs_from_a_cairn_only_install(tmp_path):
     assert [(r["plugin"], r["case"], r["why"]) for r in rows if r["kind"] == "candidate"] == [
         ("x", "orphan", "measured-prose-gone")
     ]
+
+    lessons = composed / "cairn" / "scripts" / "lessons.py"
+    done = subprocess.run([sys.executable, str(lessons), "query", "--label", "test-value", "--repo", "acme/widgets"],
+                          capture_output=True, text=True, timeout=60)
+    assert (done.returncode, done.stdout) == (
+        0, 'kind:lesson label.craft.dispatch-lesson:test-value label.craft.repo:"acme/widgets"\n'
+    )

@@ -11,13 +11,12 @@
 # skills/agents READ at runtime — omit any and a selected skill/agent points at a
 # path that is not there:
 #   - skills/_shared — council.md (the review-panel roster + dispatch contract), read
-#     by consult, review, receiving-code-review and agents/code-reviewer.md; refine.md (the
-#     standalone-task promotion procedure), read by consolidate; and security.md
+#     by consult, review, receiving-code-review and agents/code-reviewer.md; and security.md
 #     (the safe-value rules for vault-sourced values), read by brainstorm, map-stage,
-#     distill and consolidate. It has no SKILL.md, so it is never selectable.
+#     distill and review. It has no SKILL.md, so it is never selectable.
 #   - templates — the body templates, resolved at runtime through
 #     ${CLAUDE_PLUGIN_ROOT}/templates/<name>.md by brainstorm (spec.md), distill (adr.md,
-#     area.md) and the refine procedure consolidate runs (task.md and plan.md). They are runtime inputs to those
+#     area.md). They are runtime inputs to those
 #     skills, not install-time scaffolding, which is why selection cannot drop them.
 #   - scripts — the helper scripts skills and agents resolve at runtime through
 #     ${CLAUDE_PLUGIN_ROOT}/scripts/<name>.py (mutation_check.py for the build skill's

@@ -34,7 +34,7 @@ command's description counts six checks.
 lesson-growth — 34 findings, oldest first (window: 30 days): trailhead 212 lessons, 31 added (15%); default 18 lessons, 3 added (17%)
   trailhead/lesson/for-a-read-only-report-over-real-vault-data-have-the-build-run-it-against-the-live-install-and-sample-the-findings  2026-11-12  added 13 days ago
   33 more. Run `lore health --all` to see every finding, or `--limit <n>` for more.
-These are informational, not problems to fix. If lessons pile up faster than they are folded, run /craft:consolidate: it merges lessons that prevent the same failure.
+These are informational, not problems to fix. If lessons pile up faster than they are folded, run /cairn:consolidate: it merges lessons that prevent the same failure.
 ```
 
 The summary table gains one row per vault:
@@ -163,7 +163,7 @@ vault with a corpus and no growth reads differently from a vault with no corpus.
 
 The row reads `records 212`, `findings 31`; the group lists the added lessons oldest first, each
 with its date and `added N days ago`, capped at `--limit`, with the `N more` line and the
-`/craft:consolidate` action line.
+`/cairn:consolidate` action line.
 
 ## State — lesson growth: check skipped because a vault was not fully read
 
