@@ -3,9 +3,9 @@
 Behavioural eval cases for craft's own prose — spec review, brainstorm, build,
 the council lenses, and the follow-up and stage machinery.
 
-Each runner case is a directory here, run by `claude plugin eval` from a host terminal (a session's
-sandbox hides Outpost's credentials, so the eval commands stop there and ask the operator to run
-them from a terminal). The case shape, how to write and run one, and the sandbox are in
+Each runner case is a directory here, run by `claude plugin eval`. A session runs one through the
+`portage-eval` shim, which the operator's settings exclude from the sandbox; a person can also run the
+runner from a host terminal. The case shape, how to write and run one, and the sandbox are in
 `docs/eval-protocol.md` — read it before adding a case. Results, with per-case evidence and
 limitations, go in each case's `expected.md`.
 

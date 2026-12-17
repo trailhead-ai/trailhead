@@ -23,10 +23,10 @@ wins for that case alone: `false` runs one case of a paused plugin, `true` pause
 case of a running plugin. An agent that is refused records the eval as not run
 and carries on; see [The agent route](#the-agent-route).
 
-A session's sandbox hides Outpost's credentials from everything it runs, and eval
-runs scaffolds as the operator, so an eval command runs only outside the sandbox: from
-a host terminal, or from a session whose operator excluded the `portage-eval` shim from
-the sandbox in their harness settings. There are two routes to the runner. **A person at a terminal** runs the wrapped
+A session's sandbox hides the operator's Claude Code sign-in from everything it runs, and
+eval runs scaffolds as the operator, so an eval command runs only outside the sandbox: from
+a session whose operator excluded the `portage-eval` shim from the sandbox in their harness
+settings, or from a host terminal. There are two routes to the runner. **A person at a terminal** runs the wrapped
 `claude plugin eval` recipe: see
 [The terminal route](#the-terminal-route-a-person-running-the-runner-directly).
 **An agent** (a build session, a helper it dispatches, any session that is not a person
@@ -85,17 +85,18 @@ change to a decision point.
 ## The agent route
 
 An agent never runs `claude plugin eval` itself; it runs the shim. A sandboxed
-command cannot start a worker that reads Outpost's credentials, so the shim runs a case
+command cannot start a worker that is signed in to Claude Code, so the shim runs a case
 from a session only when the operator's harness settings exclude it from the sandbox
 (in Claude Code, `sandbox.excludedCommands` naming the shim's path and that path
 followed by ` *`). The exclusion matches the command's text, so the shim's absolute
-path must be the command's first word, unquoted. In Claude Code, call it from the
-plain Bash tool: with Code Mode on, a Bash call made from inside a REPL script is not
-reliably excluded, and the same command text has run outside the sandbox and then
-been refused as sandboxed seconds later. To tell whether a call gets out without
+path must be the command's first word, unquoted. In Claude Code it runs from the
+plain Bash tool and from a Code Mode REPL script, but from a REPL script the exclusion has
+not held on every call: the same command text has run outside the sandbox and been
+refused as sandboxed on another call. A `start` refused that way is run once more before
+it is reported. To tell whether a call gets out without
 starting anything, run `start` with `--case no-such-case`: a refusal that the case is
-not declared means it ran outside. Without the exclusion, a `start` from a session is not run
-(`could-not-leave-sandbox`) and prints the shim command for the operator to run from a
+not declared means it ran outside. Without the exclusion, or when the retry is refused too, a `start` from a session is not
+run (`could-not-leave-sandbox`) and prints the shim command for the operator to run from a
 terminal: report the eval as not run and ask the operator to run it there.
 
 **The shim.** `trailhead install` writes it as `portage-eval` in the `bin`

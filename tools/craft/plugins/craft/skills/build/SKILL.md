@@ -61,8 +61,9 @@ behaviour change like any other, and its eval cases are its tests: run them whil
 repo's eval procedure (its CLAUDE.md names it). A change to what an agent following the prose would
 do gets its case written first and run against the old prose to see it fail; a change that only
 rewords runs the cases that already measure the file. Report each case's result with the other tests.
-When an eval can't run in this session (the sandbox stops it), it is a manual check: give the operator
-the exact command and what result counts as a pass.
+Run the cases yourself. Only when the repo's eval command still can't run them from this session
+after the retry its procedure names (the sandbox stops it) are they a manual check: give the
+operator the exact command and what result counts as a pass.
 
 - **While building:** write each test you've decided on before its code, and run it alone (one file,
   or a name filter) to see it fail for the reason you expect, then make it pass. Run the touched
