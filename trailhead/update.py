@@ -122,7 +122,10 @@ it really was) and re-wired again against that reverted state, so a failed
 upgrade is a true no-op rather than a half-upgraded install; the provenance
 stamp is written only once that re-wire actually completes, so it never
 claims a sha that was never fully wired. After the stamp (and also on the
-already-up-to-date path) the CLI shims are rebuilt through
+already-up-to-date path) each wired plugin's user-level ruleset is rewritten
+through `trailhead.install.install_user_rulesets`, so a ruleset changed upstream
+reaches the harness, with an unwritable ruleset a stderr warning as in install
+that never fails the run; then the CLI shims are rebuilt through
 `trailhead.install.build_cli_shims`, the same helper install uses; a shim
 failure prints a named error pointing at `trailhead install`, fails the run, and
 never rolls back the upgrade. Shims are additive, as in install: a CLI that is
@@ -157,6 +160,7 @@ from pathlib import Path
 
 from trailhead import doctor, outpost_lifecycle
 from trailhead import install
+from trailhead.harness import get_harness
 from trailhead.install import resolve_config_for_env, wire_all_harnesses
 from trailhead.outpost_lifecycle import OutpostLifecycleError
 from trailhead.paths import state_dir
@@ -1073,6 +1077,7 @@ def _upgrade_install(
     # which case the re-wire below still runs.
     if status == "current" and pre_merge_head == pre_sha:
         print(f"trailhead: already up to date (installed {pre_sha[:8]})")
+        _install_rulesets(cfg, env=env)
         return _rebuild_shims(cfg, env=env)
 
     # The caller resolved *cfg* against the tree as it stood before the pull.
@@ -1123,7 +1128,19 @@ def _upgrade_install(
 
     write_stamp(checkout, env=env, runner=runner)
     print(f"trailhead: upgraded to {remote_sha[:8]}")
+    _install_rulesets(pulled_cfg, env=env)
     return _rebuild_shims(pulled_cfg, env=env)
+
+
+def _install_rulesets(cfg, *, env: dict[str, str]) -> None:
+    """Rewrite each wired plugin's user-level ruleset exactly as `trailhead
+    install` does, so a ruleset changed upstream reaches the harness. Runs
+    after the stamp; a ruleset that cannot be written is a warning on stderr
+    (as it is for install) and never fails or rolls back the upgrade."""
+    for rh in cfg.harnesses:
+        install.install_user_rulesets(
+            get_harness(rh.name), [p.name for p in rh.plugins], env=env, quiet=True
+        )
 
 
 def _rebuild_shims(cfg, *, env: dict[str, str]) -> bool:
