@@ -787,11 +787,16 @@ def _show_remote_cmux_row(
     side's words, and a success is shown through
     :meth:`camp.launch.cmux.Cmux.show_in_app` by the row id the far side
     reported — never by name, since this machine's app can hold rows of
-    the same name. Returns, leaving the caller to the ssh handoff, for
-    every other answer: a session in tmux, a far-side camp that names no
-    backend, or no readable answer at all.
+    the same name. What the far side's door printed on stderr (window and
+    reconciliation lines) is shown either way, since the ssh handoff that
+    may follow only connects. A host the call never reached ends the
+    attach in the transport's words, with no second attempt. Returns,
+    leaving the caller to the ssh handoff, for every other answer: a
+    session in tmux, a far-side camp that names no backend, or no readable
+    answer at all.
     """
     from ..host.config import HostConfigError, session_backend
+    from ..host.relay import _classify_transport_failure
     from ..host.transport import run_camp
     from ..launch.cmux import Cmux
     from ..launch.recovery import printable_path
@@ -800,6 +805,15 @@ def _show_remote_cmux_row(
     outcome = run_camp(
         host, ["attach", ref, "--group", group_name, "--json"], connect_timeout=connect_timeout
     )
+    failure = _classify_transport_failure(
+        "attach", host, host_name, outcome, connect_timeout=connect_timeout
+    )
+    if failure is not None:
+        for notice in failure.notices:
+            print(printable_path(notice), file=sys.stderr)
+        sys.exit(failure.exit_code)
+    for line in (getattr(outcome, "stderr", "") or "").splitlines():
+        print(printable_path(line), file=sys.stderr)
     try:
         answer = json.loads(getattr(outcome, "stdout", "") or "")
     except ValueError:
@@ -811,7 +825,7 @@ def _show_remote_cmux_row(
     if not answer.get("ok"):
         _die(printable_path(f"camp attach: {host_name}: {answer.get('reason')}"))
     row_id = answer.get("cmux_row_id")
-    if not isinstance(row_id, str) or not row_id:
+    if not isinstance(row_id, str) or not row_id or row_id.startswith("-"):
         _die(f"camp attach: {host_name} opened {row} but did not report its cmux row id")
     try:
         cmux_bin = session_backend(env).cmux_bin

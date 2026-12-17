@@ -486,16 +486,19 @@ def test_host_form_from_a_cmux_terminal_switches_the_app_to_the_far_sides_cmux_r
     ids=["tmux-host", "far-side-camp-names-no-backend"],
 )
 def test_host_form_from_a_cmux_terminal_hands_a_tmux_session_to_ssh_as_before(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, answer: str
 ) -> None:
     """A far side whose session is not in cmux gets today's interactive ssh
-    attach, and this Mac's cmux app is left alone."""
+    attach, with what the far side's door said on stderr shown to the
+    operator, and this Mac's cmux app is left alone."""
     record = _from_a_cmux_terminal(tmp_path, monkeypatch)
     transport = _host_transport_module()
     monkeypatch.setattr(
         transport,
         "run_camp",
-        lambda host, remote_argv, **kw: transport.Answered(stdout=answer, stderr="", exit_code=0),
+        lambda host, remote_argv, **kw: transport.Answered(
+            stdout=answer, stderr="camp: window 2 did not come back\n", exit_code=0
+        ),
     )
     handoff = _host_handoff_module()
     handed: list = []
@@ -504,9 +507,32 @@ def test_host_form_from_a_cmux_terminal_hands_a_tmux_session_to_ssh_as_before(
     code = _run(["attach", "myslug", "--host", "andromeda", "--group", "g"], monkeypatch)
 
     assert code == 0
+    assert "camp: window 2 did not come back" in capsys.readouterr().err
     assert len(handed) == 1
     assert handed[0][:2] == ["ssh", "-t"]
     assert "attach myslug --group g" in handed[0][-1]
+    assert not record.exists()
+
+
+def test_host_form_from_a_cmux_terminal_stops_at_an_unreachable_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """A host that did not answer the first call is reported once, without a
+    second attempt through ssh or a call to this Mac's cmux."""
+    record = _from_a_cmux_terminal(tmp_path, monkeypatch)
+    transport = _host_transport_module()
+    monkeypatch.setattr(
+        transport, "run_camp", lambda host, remote_argv, **kw: transport.Unreachable(reason="x")
+    )
+    handoff = _host_handoff_module()
+    handed: list = []
+    monkeypatch.setattr(handoff, "handoff", lambda argv: handed.append(argv))
+
+    code = _run(["attach", "myslug", "--host", "andromeda", "--group", "g"], monkeypatch)
+
+    assert code == 1
+    assert "host 'andromeda' is unreachable" in capsys.readouterr().err
+    assert handed == []
     assert not record.exists()
 
 
