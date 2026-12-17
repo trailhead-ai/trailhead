@@ -2405,6 +2405,11 @@ class TestEvalRunnerHook:
         unplaced = ClaudeCodeHarness().eval_runner(env=env, **self.KW)
         assert unplaced.env == {"PATH": "/bin"}
 
+    def test_the_runner_keeps_its_work_dirs_only_when_the_caller_places_and_removes_them(self):
+        placed = ClaudeCodeHarness().eval_runner(env={}, tmpdir=Path("/c/x"), **self.KW)
+        unplaced = ClaudeCodeHarness().eval_runner(env={}, **self.KW)
+        assert ("--keep-temp" in placed.argv, "--keep-temp" in unplaced.argv) == (True, False)
+
     def test_base_harness_accepts_tmpdir_and_has_no_runner(self):
         assert _BareHarness().eval_runner(env={}, tmpdir=Path("/c/x"), **self.KW) is None
 

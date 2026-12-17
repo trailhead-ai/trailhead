@@ -76,6 +76,8 @@ if POOL and not CANARY:
             os.makedirs(os.path.dirname(t))
             open(t, "w").write("trace of run %d\\n" % (off + i + 1))
             r["tracePath"] = t
+            if "--keep-temp" not in sys.argv:
+                shutil.rmtree(os.path.dirname(os.path.dirname(t)))
     open(LOG + ".off", "w").write(str(off + asked))
     payload = LOG + ".pooled"
     json.dump(doc, open(payload, "w"))
