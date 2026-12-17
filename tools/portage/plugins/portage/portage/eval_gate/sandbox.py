@@ -6,8 +6,8 @@ database (`account_home`), not under `OUTPOST_STATE_DIR`, `XDG_STATE_HOME` or `H
 can set to point the probe at folders the sandbox does not hide. When none of the probed folders exists
 the probe has nothing to read, so it fails closed and reports sandboxed.
 
-On Linux the sandbox mounts a tmpfs over each of Outpost's read-denied folders (`operator`,
-`registration`, `sessions`, `db` under Outpost's state directory), which `/proc/self/mountinfo` lists.
+On Linux the sandbox mounts a tmpfs over each of Outpost's read-denied folders (`registration`,
+`sessions`, `db` under Outpost's state directory), which `/proc/self/mountinfo` lists.
 On macOS the sandbox refuses the read, so listing an existing folder raises `PermissionError`. A host
 terminal sees neither.
 
@@ -23,7 +23,7 @@ import os
 import pwd
 from pathlib import Path
 
-FOLDERS = ("operator", "registration", "sessions", "db")
+FOLDERS = ("registration", "sessions", "db")
 MOUNTINFO = Path("/proc/self/mountinfo")
 STATE_UNDER_HOME = Path(".local") / "state" / "outpost"
 

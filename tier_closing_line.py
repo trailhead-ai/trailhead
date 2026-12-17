@@ -16,10 +16,7 @@ from host_capability_gate import write_closing_line
 
 TIERS = ("chromium", "seam_real")
 ALL_TIERS_COMMAND = '.venv/bin/python -m pytest -m "not benchmark"'
-# Not a marker: conftest.py leaves the files that start a real Outpost out of collection unless this is set.
-REAL_OUTPOST_TIER = "real-outpost"
-REAL_OUTPOST_GATE = "TRAILHEAD_REAL_OUTPOST"
-# Likewise: the real-forge ship-state test is left out unless this is set.
+# Not a marker: conftest.py leaves the real-forge ship-state test out of collection unless this is set.
 SHIP_STATE_TIER = "ship-state-real"
 SHIP_STATE_GATE = "TRAILHEAD_SHIP_STATE_REAL"
 
@@ -34,9 +31,6 @@ def pytest_unconfigure(config):
     write_closing_line(config)
     left_out = deselected_tiers(config.getoption("markexpr", default="") or "")
     notes = []
-    if os.environ.get(REAL_OUTPOST_GATE) != "1":
-        left_out.append(REAL_OUTPOST_TIER)
-        notes.append(f" ({REAL_OUTPOST_TIER}: {REAL_OUTPOST_GATE}=1, needs the sibling Outpost checkout)")
     if os.environ.get(SHIP_STATE_GATE) != "1":
         left_out.append(SHIP_STATE_TIER)
         notes.append(

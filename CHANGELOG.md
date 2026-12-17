@@ -5,6 +5,11 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- The Outpost dashboard has no login: open it at its plain URL, `http://127.0.0.1:7313/`. It
+  answers only requests addressed to this machine's loopback names and refuses a change sent from
+  another site's page. `trailhead outpost open` is gone, and nothing reads Outpost's operator
+  credential any more. Under Outpost's state folder (`~/.local/state/outpost/`), `operator/` and
+  `gateway/` are no longer read and can be deleted.
 - Sessions no longer reach Outpost. The `outpost-gateway` command and `trailhead gateway register`
   are gone, with their shims, and the Outpost plugin no longer registers a session when it starts.
   The docket skill no longer asks Outpost where workspaces run when camp cannot, and `docket` no

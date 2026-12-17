@@ -1,4 +1,4 @@
-"""Lifecycle management for the outpost daemon: ``trailhead outpost start|stop|status|restart|open``.
+"""Lifecycle management for the outpost daemon: ``trailhead outpost start|stop|status|restart``.
 
 Outpost is a long-running local Node/TS daemon (loopback only, port 7313) plus a
 web UI. There is no supervisor (no launchd/systemd) in this version — these
@@ -38,10 +38,6 @@ Contract & invariants
   this via its own ``/health`` probe.
 * **Idempotence.** A second ``start`` while already running is a no-op. ``stop`` on a
   stopped daemon is a no-op.
-* **``open`` never starts anything.** It is a read-only convenience over a daemon
-  someone else started: it confirms ``/health`` answers, then hands the loopback
-  UI URL to the platform browser. A daemon that isn't answering is a named error
-  pointing at ``trailhead outpost start`` — never a browser tab onto a dead port.
 * **Rebuild-before-restart.** ``restart`` resolves the checkout, runs the (injectable,
   default ``["npm", "run", "build"]``) full build with ``cwd=<checkout>``, THEN calls
   ``stop`` then ``start``. The build runs *before* stop: a nonzero build exit raises
@@ -117,7 +113,6 @@ import json
 import os
 import signal
 import subprocess
-import sys
 import time
 import tomllib
 import urllib.error
@@ -125,7 +120,6 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-from trailhead.gateway.private_file import Unsafe, read_private_file
 from trailhead.paths import PathResolutionError, config_dir, ensure_dir, state_dir
 
 APP = "outpost"
@@ -987,148 +981,6 @@ def status(
     contract_version = health.get("contract_version")
     print(f"outpost: running (pid {pid}); /health ok, contract_version={contract_version}.")
     return EXIT_RUNNING
-
-
-OPERATOR_DIR = "operator"
-CREDENTIAL_NAME = "credential"
-OPEN_FILE_PREFIX = "open-"
-# How long a minted code lives; an open file older than this is spent.
-OPEN_CODE_TTL = 60.0
-
-_OPEN_PAGE = """<!doctype html>
-<meta charset="utf-8">
-<title>Opening Outpost</title>
-<form method="post" action="{action}">
-<input type="hidden" name="code" value="{code}">
-<noscript><button type="submit">Open Outpost</button></noscript>
-</form>
-<script>document.forms[0].submit()</script>
-"""
-
-
-def _open_file(path: str) -> bool:
-    """Hand *path* to the platform's opener; True when it launched.
-
-    The file path is the only argument, so the one-time code inside the file is
-    never in any process's argv.
-    """
-    program = "open" if sys.platform == "darwin" else "xdg-open"
-    try:
-        return subprocess.run([program, path], check=False).returncode == 0
-    except OSError:
-        return False
-
-
-class _NoCodeRoute(Exception):
-    """The daemon has no route that mints a one-time sign-in code."""
-
-
-def _operator_uid() -> int:
-    return os.geteuid()
-
-
-def _mint_open_code(env: dict[str, str] | None, timeout: float) -> str:
-    """Read the operator credential and ask the daemon for a one-time code; :class:`_NoCodeRoute` when it has no
-    such route (a daemon older than the sign-in code, which signs the browser in on its own; it answers 404, or
-    403 ``human_action_requires_cookie`` where its cookie guard sits in front of the missing route)."""
-    credential_file = state_dir(APP, env=env) / OPERATOR_DIR / CREDENTIAL_NAME
-    try:
-        credential = read_private_file(credential_file, "operator credential", _operator_uid()).strip()
-    except Unsafe as exc:
-        raise OutpostLifecycleError(f"cannot read the operator credential ({exc})") from exc
-    except OSError as exc:
-        raise OutpostLifecycleError(
-            f"cannot read the operator credential ({exc.strerror or exc}); "
-            "run 'trailhead outpost open' from your own terminal, not from a sandbox."
-        ) from exc
-    # outpost_http imports this module, so it is imported here.
-    from trailhead.gateway import outpost_http
-
-    try:
-        reply = outpost_http.request(
-            "POST",
-            "/operator/ui-code",
-            headers={"Authorization": f"Bearer {credential}"},
-            json_body={},
-            timeout=timeout,
-            env=env,
-        )
-    except (outpost_http.OutpostUnreachable, outpost_http.SocketNotReachable) as exc:
-        raise OutpostLifecycleError(exc.message) from None
-    if reply.status == 200 and isinstance(reply.body.get("code"), str):
-        return reply.body["code"]
-    if reply.status == 404 or (reply.status == 403 and reply.body.get("error") == "human_action_requires_cookie"):
-        raise _NoCodeRoute
-    if reply.status == 401:
-        raise OutpostLifecycleError(
-            "outpost refused the operator credential (it is from an older boot); "
-            "run 'trailhead outpost restart' and try again."
-        )
-    if reply.status == 200:
-        raise OutpostLifecycleError("could not get a one-time code from outpost: the reply carried no code")
-    raise OutpostLifecycleError(f"outpost refused the open request (HTTP {reply.status}).")
-
-
-def _sweep_open_files(folder: Path) -> None:
-    """Remove open files whose code has expired (a failed open leaves one)."""
-    cutoff = time.time() - OPEN_CODE_TTL
-    for stale in folder.glob(f"{OPEN_FILE_PREFIX}*.html"):
-        try:
-            if stale.stat().st_mtime < cutoff:
-                stale.unlink()
-        except OSError:
-            pass
-
-
-def open_ui(
-    *,
-    env: dict[str, str] | None = None,
-    port: int = DAEMON_PORT,
-    health_timeout: float = 2.0,
-    opener=_open_file,
-    settle: float = 10.0,
-) -> int:
-    """Open the outpost web UI, signed in as the operator.
-
-    The daemon must be answering ``/health`` (the identity probe the other verbs
-    use). The operator credential is read from the operator folder, which only
-    the operator's own terminal can read, and swapped for a single-use code. The
-    code goes into a 0600 HTML file in that folder that POSTs it to the daemon;
-    ``opener`` is handed the file's path, never the code. After ``settle``
-    seconds for the browser to read it, the file is deleted. When no browser
-    could be launched the file is kept and its path printed, to be opened
-    within a minute. A daemon with no code route (HTTP 404, or 403 asking for the UI cookie) is older than the
-    code and signs the browser in by itself, so its bare UI address is opened instead, with one line saying so.
-    """
-    if _probe_health(port, health_timeout) is None:
-        raise OutpostLifecycleError(
-            f"outpost is not answering on {DAEMON_HOST}:{port}; "
-            "start it with 'trailhead outpost start'."
-        )
-
-    try:
-        code = _mint_open_code(env, health_timeout)
-    except _NoCodeRoute:
-        url = f"http://{DAEMON_HOST}:{port}/"
-        print("this outpost is older than the one-time sign-in code; opening its UI address directly")
-        if not opener(url):
-            print(f"could not launch a browser; open {url}")
-        return 0
-    folder = state_dir(APP, env=env) / OPERATOR_DIR
-    _sweep_open_files(folder)
-    path = folder / f"{OPEN_FILE_PREFIX}{os.urandom(8).hex()}.html"
-    page = _OPEN_PAGE.format(action=f"http://{DAEMON_HOST}:{port}/auth/open", code=code)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as handle:
-        handle.write(page)
-
-    if not opener(str(path)):
-        print(f"could not launch a browser; open this file within a minute: {path}")
-        return 0
-    print("opening outpost in your browser")
-    time.sleep(settle)
-    path.unlink(missing_ok=True)
-    return 0
 
 
 def _run_in_checkout(checkout: Path, cmd: list[str], *, what: str) -> None:

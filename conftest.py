@@ -6,12 +6,10 @@ import os
 from host_capability_gate import pytest_collection_modifyitems, pytest_testnodedown  # noqa: F401
 from tier_closing_line import pytest_unconfigure  # noqa: F401
 
-# The files that start a real Outpost need the sibling Outpost checkout (a camp workspace has one,
-# GitHub CI does not). Unless TRAILHEAD_REAL_OUTPOST=1 they are not collected, so a default run does not
-# count their tests as skips against the suite's skipped-count ceiling. The real-forge ship-state test needs a merged, deleted branch
-# on a real repository and an authenticated gh, so it has its own switch, TRAILHEAD_SHIP_STATE_REAL=1.
+# The real-forge ship-state test needs a merged, deleted branch on a real repository and an authenticated
+# gh, so it is not collected unless TRAILHEAD_SHIP_STATE_REAL=1; a default run then does not count its tests
+# as skips against the suite's skipped-count ceiling.
 _OPT_IN_FILES = {
-    "test_outpost_open_real_outpost.py": "TRAILHEAD_REAL_OUTPOST",
     "test_ship_state_real_forge.py": "TRAILHEAD_SHIP_STATE_REAL",
 }
 

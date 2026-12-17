@@ -31,7 +31,6 @@ from trailhead.install import run_install
 from trailhead.install_config import ConfigResolveError
 from trailhead.outpost_lifecycle import (
     OutpostLifecycleError,
-    open_ui,
     restart,
     start,
     status,
@@ -202,7 +201,6 @@ def _cmd_outpost(args: argparse.Namespace) -> int:
         "stop": stop,
         "status": status,
         "restart": restart,
-        "open": open_ui,
         "enable": supervisor_enable,
         "disable": supervisor_disable,
     }
@@ -396,14 +394,13 @@ def _build_parser() -> argparse.ArgumentParser:
 
     outpost_p = subparsers.add_parser(
         "outpost",
-        help="Manage the outpost daemon (start | stop | status | restart | open).",
+        help="Manage the outpost daemon (start | stop | status | restart).",
     )
     outpost_sub = outpost_p.add_subparsers(dest="outpost_command", metavar="<verb>")
     outpost_sub.add_parser("start", help="Spawn the outpost daemon detached (idempotent).")
     outpost_sub.add_parser("stop", help="Stop the outpost daemon and remove its pidfile.")
     outpost_sub.add_parser("status", help="Report daemon liveness + /health (structured exit codes).")
     outpost_sub.add_parser("restart", help="Rebuild the outpost checkout, then stop and start the daemon.")
-    outpost_sub.add_parser("open", help="Open the outpost web UI in your browser.")
     outpost_sub.add_parser("enable", help="Register the outpost daemon with the host supervisor (launchd/systemd).")
     outpost_sub.add_parser("disable", help="Deregister and remove the outpost daemon's host-supervisor entry.")
     # Carry the parser so the handler can print help when no verb is given.

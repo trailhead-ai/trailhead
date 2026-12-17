@@ -20,7 +20,7 @@ from _portage_cli import contained_tempdir  # noqa: F401  (autouse fixture)
 from portage.cli import dispatch
 from portage.eval_gate import sandbox
 
-FOLDERS = ("operator", "registration", "sessions", "db")
+FOLDERS = ("registration", "sessions", "db")
 
 
 @pytest.fixture
@@ -52,7 +52,7 @@ def test_a_tmpfs_over_any_outpost_credential_folder_reads_as_sandboxed(home, tmp
 
 
 def test_mountinfo_with_no_mask_over_outpost_reads_as_not_sandboxed(home, tmp_path, monkeypatch):
-    _mountinfo(tmp_path, monkeypatch, (str(home / "elsewhere"), "tmpfs"), (_outpost(home, "operator"), "xfs"))
+    _mountinfo(tmp_path, monkeypatch, (str(home / "elsewhere"), "tmpfs"), (_outpost(home, "registration"), "xfs"))
     assert sandbox.is_sandboxed() is False
 
 
@@ -69,7 +69,7 @@ def test_a_mask_over_a_folder_with_an_escaped_space_in_the_home_reads_as_sandbox
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a 0000 folder")
 def test_a_credential_folder_the_sandbox_refuses_to_read_reads_as_sandboxed(home, tmp_path, monkeypatch):
     _mountinfo(tmp_path, monkeypatch)
-    folder = Path(_outpost(home, "operator"))
+    folder = Path(_outpost(home, "registration"))
     folder.mkdir()
     folder.chmod(0)
     try:
@@ -80,7 +80,7 @@ def test_a_credential_folder_the_sandbox_refuses_to_read_reads_as_sandboxed(home
 
 def test_a_readable_credential_folder_reads_as_not_sandboxed(home, tmp_path, monkeypatch):
     _mountinfo(tmp_path, monkeypatch)
-    Path(_outpost(home, "operator")).mkdir()
+    Path(_outpost(home, "registration")).mkdir()
     assert sandbox.is_sandboxed() is False
 
 
