@@ -54,10 +54,7 @@ def _find_real_cmux() -> str | None:
 
 _REAL_CMUX = _find_real_cmux()
 
-pytestmark = [
-    pytest.mark.needs_unix_socket,
-    pytest.mark.skipif(_REAL_CMUX is None, reason="no cmux binary on this host"),
-]
+pytestmark = [pytest.mark.needs_unix_socket, pytest.mark.needs_cmux]
 
 _GROUP = "cmuxdoor"
 _SLUG = "camp-cli"
