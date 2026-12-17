@@ -96,7 +96,7 @@ neither is a shape:
     as it was matched, and a shorter one is not a match of this class at all.
     The rule is narrow on purpose. It applies only to a JSON stream (`scan_file`
     passes `json_stream=True`; `scan_text` defaults to plain text, where JSON
-    escapes do not exist and `followup_gather.sanitize_text` relies on that). Only
+    escapes do not exist). Only
     a control-character escape counts, since JSON requires those escaped and
     they cannot sit inside a real token; `\\u003d`, `\\u0022` and the like can be
     a token's own text. And the backslash run in front of the `u` must be odd,

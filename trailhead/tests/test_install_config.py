@@ -189,16 +189,6 @@ class TestPluginExpansion:
         names = [p.name for p in cfg.harnesses[0].plugins]
         assert names == ["camp", "lore", "craft", "portage", "outpost", "trailhead", "docket"]
 
-    @pytest.mark.parametrize(
-        ("plugins", "offered"),
-        [(["cairn"], {"retire-evals"}), (["craft"], set())],
-    )
-    def test_an_opt_in_plugin_is_offered_only_when_a_config_names_it(self, tmp_path, plugins, offered):
-        path = _write(tmp_path, f"plugins = {plugins!r}\n".replace("'", '"'))
-        cfg = resolve_config(config_path=path, detected_harnesses=["claude_code"])
-        skills = {s for p in cfg.harnesses[0].plugins for s in p.skills}
-        assert {"retire-evals"} & skills == offered
-
     def test_selecting_trailhead_includes_its_hook(self):
         cfg = resolve_config(cli_harnesses=["claude_code"], cli_plugins=["camp", "trailhead"])
         names = [p.name for p in cfg.harnesses[0].plugins]

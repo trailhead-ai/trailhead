@@ -1,7 +1,7 @@
 """One in-process lore runner for craft's tests.
 
 ``LoreRunner`` is a ``runner(argv, stdin=None) -> CompletedProcess`` — the seam
-the follow-up scripts accept (``followup_gather.lore_runner`` is the production
+the craft scripts accept (``lore_read.lore_runner`` is the production
 default). It executes the real lore CLI inside this interpreter through lore's
 own test harness (``_run_cli_in_process``, loaded by file path under a unique
 module name because a bare ``import conftest`` would collide with craft's), so a

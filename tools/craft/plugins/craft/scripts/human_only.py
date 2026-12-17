@@ -61,7 +61,7 @@ if str(_SCRIPT_DIR) not in sys.path:
 
 import covers_gate  # noqa: E402
 import criterion_gate  # noqa: E402
-import followup_gather as gather  # noqa: E402
+import lore_read  # noqa: E402
 import markdown_section  # noqa: E402
 import spec_write as sw  # noqa: E402
 import waiting  # noqa: E402
@@ -252,7 +252,7 @@ def main(argv: list[str], runner=None) -> int:
     p.add_argument("--reply", required=True)
     args = parser.parse_args(argv)
     try:
-        return (fingerprint if args.command == "fingerprint" else approve)(args, runner or gather.lore_runner)
+        return (fingerprint if args.command == "fingerprint" else approve)(args, runner or lore_read.lore_runner)
     except Refusal as r:
         return emit_refusal(PROG, r)
 

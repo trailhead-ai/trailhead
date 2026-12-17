@@ -43,7 +43,7 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 import criterion_gate  # noqa: E402
-import followup_gather as gather  # noqa: E402
+import lore_read  # noqa: E402
 import gap_task  # noqa: E402
 import spec_write as sw  # noqa: E402
 from gate_plumbing import Refusal, emit_refusal  # noqa: E402
@@ -122,7 +122,7 @@ def main(argv: list[str], runner=None) -> int:
     parser.add_argument("--stamp-file")
     args = parser.parse_args(argv)
     try:
-        _flip(args, runner or gather.lore_runner)
+        _flip(args, runner or lore_read.lore_runner)
     except Refusal as r:
         return emit_refusal(PROG, r)
     print(f"ready: spec/{args.spec}")
