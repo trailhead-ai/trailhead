@@ -229,7 +229,7 @@ format, as part of the same change.
 - [lore](tools/lore/README.md) — skills, recall mechanics, vault layout
 - [craft](tools/craft/README.md) — agents and skills
 - [camp](tools/camp/README.md) — worktree commands, group config
-- [portage](tools/portage/README.md) — push checks and the merge skill
+- [portage](tools/portage/README.md) — the eval gate and the merge skill
 
 ## License
 
