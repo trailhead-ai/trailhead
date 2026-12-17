@@ -1,4 +1,4 @@
-"""The pinned shims, `outpost-gateway` and `trailhead-gateway-register`: built beside `ranger`
+"""The pinned shims, `outpost-gateway` and `trailhead-gateway-register`: built beside the plugin CLIs
 when the Outpost tool is enabled."""
 
 from __future__ import annotations
@@ -315,7 +315,7 @@ class TestShimBuild:
         env = _env(tmp_path)
         build_cli_shims(_tools(), env=env, outpost_enabled=False)
         shim_dir = resolve_shim_dir(env=env)
-        assert (shim_dir / "ranger").exists()
+        assert (shim_dir / "camp").exists()
         assert not (shim_dir / "outpost-gateway").exists()
         assert not (shim_dir / "trailhead-gateway-register").exists()
 
@@ -724,5 +724,5 @@ class TestARefusedPinSparesTheOtherShims:
         shim_dir = resolve_shim_dir(env=env)
         assert [str(trusted_checkout) in str(r) for r in refusals] == [True]
         assert _no_gateway_shims(env)
-        assert all((shim_dir / name).exists() for name in ("camp", "lore", "portage", "trailhead", "ranger"))
+        assert all((shim_dir / name).exists() for name in ("camp", "lore", "portage", "trailhead"))
 

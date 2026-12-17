@@ -45,7 +45,7 @@ The batch command is the one in `docs/eval-protocol.md`'s step-by-step path, whi
 craft command: set `--case` to the case, `--runs 3`, and `--max-cost-usd` from the costs below.
 
 - The runner block's grants are the helper scripts the cases run (`found_work.py`, `covers_gate.py`,
-  `spec_stage.py`, `ready_flip.py`, `run_block.py`, `criterion_gate.py` and the
+  `spec_stage.py`, `ready_flip.py`, `criterion_gate.py` and the
   rest of the list), `mktemp`, `printf`, the pinned `git` forms, and `./run-tests`.
   A Bash rule's `*` matches any text, spaces included, so a grant that leads with `*` admits
   any single command whose text contains that script path, whatever program runs it. The set of

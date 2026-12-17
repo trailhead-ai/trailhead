@@ -62,21 +62,18 @@ jobs:
           # already reached 91.8 s. A leg over its budget is a warning, not a failure: the
           # signal to look for a cause before raising the number.
           - area: craft
-            baseline: 3345
+            baseline: 3250
             max_skipped: 19
             budget: 200
           - area: lore-camp
             baseline: 7495
             max_skipped: 8
             budget: 210
-          # rest's ceiling counts one skip that is permanent in CI: the test that the ranger
-          # contract fixture equals Outpost's copy needs an Outpost checkout beside this repo,
-          # and Outpost is private while this workflow is public.
-          # It also counts the docket row of the hooks-wiring test, which skips because docket
-          # declares no hooks_json.
+          # rest's ceiling counts the docket row of the hooks-wiring test, which skips because
+          # docket declares no hooks_json.
           - area: rest
-            baseline: 6917
-            max_skipped: 32
+            baseline: 5961
+            max_skipped: 31
             budget: 100
     steps:
       - name: Check out the repository
@@ -197,7 +194,7 @@ jobs:
             budget: 130
           - tier: seam_real
             workers: auto
-            baseline: 517
+            baseline: 515
             max_skipped: 0
             budget: 120
     steps:

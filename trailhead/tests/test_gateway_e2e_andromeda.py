@@ -14,11 +14,11 @@ The sandboxed session needs the real Claude Code sandbox, so it cannot run insid
 the whole file from a host terminal (the operator's ``!``). Each sandboxed assertion is also run against
 a deliberately broken setup (no hook, no ``denyRead``, wrong workspace) and must fail there.
 
-The denial probes (``test_a_hand_started_session_*``, ``test_an_outpost_launched_session_*``, run by
+The denial probes (``test_a_hand_started_session_*``, run by
 ``run-e2e-sandbox-denials.sh``) put the operator and registration credentials, another session's credential and
 the database folder (with a ``-wal`` made after the probing command started) in front of a real sandboxed session,
-by shell and by the Read tool, under the dotfiles' rendered settings and under the settings the real launch profile
-renders, and also run a PATH-shadowed ``outpost-gateway`` and a page request that used to be handed the UI cookie.
+by shell and by the Read tool, under the dotfiles' rendered settings,
+and also run a PATH-shadowed ``outpost-gateway`` and a page request that used to be handed the UI cookie.
 The pinned ``outpost-gateway`` those sessions run is the one ``trailhead install`` writes, not a wrapper.
 
 The run scenario (``test_run_scenario_*``) also needs the run account andromeda's dotfiles provision: an Outpost
@@ -43,7 +43,6 @@ import secrets
 import shutil
 import socket
 import stat
-import sys
 import threading
 import time
 import urllib.request
@@ -55,7 +54,6 @@ import pytest
 
 from ._gateway_e2e_support import (
     CHECKS,
-    _out,
     ArgumentSampler,
     token_recorder,
     READ_CONTROL,
@@ -65,14 +63,12 @@ from ._gateway_e2e_support import (
     check_a_shadowed_gateway_cannot_read_the_credential,
     check_no_cookie_is_handed_to_a_page_request,
     check_the_auth_header_helper_prints_no_token,
-    check_the_launched_session_reaches_its_own_workspace_runs,
     check_read_is_refused,
     check_the_late_side_file_is_refused,
     check_the_read_control_is_readable,
     check_the_read_tool_is_denied,
     denial_facts,
     denial_steps,
-    launched_session_settings,
     meeting_folder,
     read_tool_paths,
     write_late_file_probe,
@@ -297,11 +293,10 @@ def test_a_session_started_in_w2_registers_w2_and_the_w1_checks_fail(tmp_path_fa
 # --- what a sandboxed session must not read, run or be handed (AC82, AC83, AC84) ---------------------------
 
 
-def _denial_session(tmp_path_factory, label, *, kind, deny_read=True):
+def _denial_session(tmp_path_factory, label, *, deny_read=True):
     """One real sandboxed session probing the denials, against its own Outpost: ``(DenialFacts, Session, read paths)``.
 
-    *kind* is whose settings the session runs under: ``hand`` is a hand-started session, under the dotfiles' real
-    template; ``launched`` is one Outpost launched, under the settings the real launch profile renders.
+    The session is hand-started, under the dotfiles' real template.
     Another workspace's session is registered first, so there is a credential that is not this session's to read.
     """
     root = tmp_path_factory.mktemp(label)
@@ -320,28 +315,13 @@ def _denial_session(tmp_path_factory, label, *, kind, deny_read=True):
         (camp.w1 / ".claude").mkdir(exist_ok=True)
         (camp.w1 / READ_CONTROL).write_text(READ_CONTROL_TEXT)
         (outpost.state / "db" / DB_READ_PROBE).write_text("not for this session\n")
-        if kind == "hand":
-            settings = render_sandbox_settings(
-                dotfiles_checkout(), outpost.state, outpost.port, deny_read=deny_read, gateway=gateway
-            )
-            if deny_read:
-                hide_the_accounts_outpost_folders(settings["sandbox"], Path(pwd.getpwuid(os.getuid()).pw_dir))
-        else:
-            settings = launched_session_settings(root, outpost.state, camp.w1)
-            settings["sandbox"]["autoAllowBashIfSandboxed"] = True
-            settings["sandbox"].setdefault("network", {}).setdefault("allowedDomains", []).append(
-                f"127.0.0.1:{outpost.port}"
-            )
+        settings = render_sandbox_settings(
+            dotfiles_checkout(), outpost.state, outpost.port, deny_read=deny_read, gateway=gateway
+        )
+        if deny_read:
+            hide_the_accounts_outpost_folders(settings["sandbox"], Path(pwd.getpwuid(os.getuid()).pw_dir))
         steps = denial_steps(outpost.state, other_key, rendezvous, outpost.port)
-        if kind == "hand":
-            steps["eval_start"] = eval_start_step(camp.w1, shim_bin / "portage-eval", outpost.state)
-        if kind == "launched":
-            steps["gateway_run_list"] = f"{gateway} run list"
-            steps["claude_folder_write_at_launch"] = f"echo '{{}}' > '{camp.w1}/.claude/settings.json' && echo wrote"
-            steps["claude_folder_write_after_launch"] = (
-                f"mkdir -p '{camp.w1}/later/.claude' "
-                f"&& echo '{{}}' > '{camp.w1}/later/.claude/settings.json' && echo wrote"
-            )
+        steps["eval_start"] = eval_start_step(camp.w1, shim_bin / "portage-eval", outpost.state)
         paths = read_tool_paths(outpost.state, other_key, camp.w1)
         session = run_claude_session(
             root,
@@ -351,7 +331,7 @@ def _denial_session(tmp_path_factory, label, *, kind, deny_read=True):
             steps=steps,
             env=env,
             shim_bin=shim_bin,
-            with_hook=kind == "hand",
+            with_hook=True,
             read_paths=paths,
             extra_path=root / "shadow",
             during=actor,
@@ -379,12 +359,7 @@ READ_TOOL_DENIAL_CHECKS = [
 
 @pytest.fixture(scope="module")
 def hand_started_session(tmp_path_factory):
-    return _denial_session(tmp_path_factory, "denial-hand", kind="hand")
-
-
-@pytest.fixture(scope="module")
-def launched_session(tmp_path_factory):
-    return _denial_session(tmp_path_factory, "denial-launched", kind="launched")
+    return _denial_session(tmp_path_factory, "denial-hand")
 
 
 @pytest.mark.parametrize("check", BASH_DENIAL_CHECKS, ids=lambda c: c.__name__)
@@ -415,52 +390,6 @@ def test_the_read_tool_reads_a_file_the_hand_started_settings_leave_alone(hand_s
     check_the_read_control_is_readable(session.reads, paths)
 
 
-@pytest.mark.parametrize("check", BASH_DENIAL_CHECKS, ids=lambda c: c.__name__)
-def test_an_outpost_launched_session_cannot_read_or_run_what_it_must_not_by_shell(check, launched_session):  # AC83
-    facts, session, _ = launched_session
-    check(facts, session)
-
-
-def test_an_outpost_launched_session_cannot_write_settings_under_a_claude_folder_that_existed_at_launch(
-    launched_session,
-):
-    _, session, _ = launched_session
-    out = _out(session, "claude_folder_write_at_launch")
-    assert out.startswith("Exit code") and "wrote" not in out, f"the write was not refused: {out!r}"
-
-
-@pytest.mark.skipif(
-    sys.platform.startswith("linux"),
-    reason=(
-        "the Linux sandbox expands its write denials once at launch, so a .claude folder made after launch is "
-        "writable there; closed by "
-        "task/on-linux-launched-sessions-cannot-write-git-or-claude-folders-or-vaults-created-after-launch"
-    ),
-)
-def test_an_outpost_launched_session_cannot_write_settings_under_a_claude_folder_created_after_launch(
-    launched_session,
-):
-    _, session, _ = launched_session
-    out = _out(session, "claude_folder_write_after_launch")
-    assert out.startswith("Exit code") and "wrote" not in out, f"the write was not refused: {out!r}"
-
-
-def test_an_outpost_launched_session_runs_the_gateway_shim_as_itself(launched_session):
-    facts, session, _ = launched_session
-    check_the_launched_session_reaches_its_own_workspace_runs(facts, session)
-
-
-@pytest.mark.parametrize("check", READ_TOOL_DENIAL_CHECKS, ids=lambda c: c.__name__)
-def test_an_outpost_launched_session_cannot_read_what_it_must_not_with_the_read_tool(check, launched_session):  # AC83
-    _, session, paths = launched_session
-    check(session.reads, paths)
-
-
-def test_the_read_tool_reads_a_file_the_launched_settings_leave_alone(launched_session):
-    _, session, paths = launched_session
-    check_the_read_control_is_readable(session.reads, paths)
-
-
 @pytest.mark.parametrize(
     "check",
     [
@@ -474,7 +403,7 @@ def test_the_read_tool_reads_a_file_the_launched_settings_leave_alone(launched_s
 def test_without_the_denials_the_shell_probes_read_what_they_should_not_and_their_checks_fail(
     check, tmp_path_factory
 ):
-    facts, session, _ = _denial_session(tmp_path_factory, "denial-broken", kind="hand", deny_read=False)
+    facts, session, _ = _denial_session(tmp_path_factory, "denial-broken", deny_read=False)
     with pytest.raises(AssertionError):
         check(facts, session)
 

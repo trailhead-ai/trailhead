@@ -100,14 +100,13 @@ def test_no_trailhead_shim_is_built_when_the_roots_bin_trailhead_is_not_executab
     env = _fenced_env(tmp_path)
     camp = tmp_path / "camp-bin"
     camp.write_text("#!/bin/sh\n")
-    ranger = _fake_root(tmp_path, "root")
-    (ranger / "bin" / "trailhead").chmod(0o644)
-    (ranger / "bin" / "ranger").write_text("#!/bin/sh\n")
+    root = _fake_root(tmp_path, "root")
+    (root / "bin" / "trailhead").chmod(0o644)
 
-    shim_dir = install.build_cli_shims({"camp": camp}, env=env, root=ranger)
+    shim_dir = install.build_cli_shims({"camp": camp}, env=env, root=root)
 
     assert "trailhead" not in _shim_names(shim_dir)
-    assert {"camp", "ranger"} <= _shim_names(shim_dir)
+    assert "camp" in _shim_names(shim_dir)
 
 
 def test_no_trailhead_shim_is_built_when_the_root_has_no_bin_trailhead(tmp_path):

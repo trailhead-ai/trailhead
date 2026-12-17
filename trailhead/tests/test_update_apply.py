@@ -1575,20 +1575,17 @@ class TestUpdateRebuildsTheCliShims:
         _install_stamp(tmp_path, env)
         repo = tmp_path / "repo"
         (repo / "bin").mkdir(parents=True)
-        ranger = repo / "bin" / "ranger"
-        ranger.write_text("#!/bin/sh\n")
         monkeypatch.setattr(install, "_REPO_ROOT", repo)
-        monkeypatch.setattr(install, "_RANGER_BIN", ranger)
         monkeypatch.setattr(update, "resolve_config_for_env", lambda e: _FakeCfg(cli_flags=flags))
         monkeypatch.setattr(update, "wire_all_harnesses", lambda *a, **k: {})
         runner, calls = _make_runner(
             remote_branch_sha=remote_sha, probe_sha=remote_sha, head_sha=head_sha
         )
         shim_dir = Path(env["TRAILHEAD_STATE_DIR"]) / "bin"
-        return env, runner, calls, ranger, shim_dir
+        return env, runner, calls, shim_dir
 
-    def test_upgrade_over_an_install_lacking_ranger_adds_the_ranger_shim(self, tmp_path, monkeypatch):
-        env, runner, _, ranger, shim_dir = self._setup(
+    def test_upgrade_over_an_install_lacking_a_cli_adds_its_shim(self, tmp_path, monkeypatch):
+        env, runner, _, shim_dir = self._setup(
             tmp_path, monkeypatch, flags=self._ALL_ON, head_sha=_OLD_SHA, remote_sha=_NEW_SHA
         )
         shim_dir.mkdir(parents=True)
@@ -1597,13 +1594,12 @@ class TestUpdateRebuildsTheCliShims:
         rc = update.run_update_apply(env=env, runner=runner, assume_yes=True)
 
         assert rc == 0
-        assert str(ranger) in (shim_dir / "ranger").read_text()
         assert (shim_dir / "lore").exists() and (shim_dir / "portage").exists()
 
     def test_upgrade_over_an_install_lacking_trailhead_adds_the_trailhead_shim(self, tmp_path, monkeypatch):
         from trailhead import install
 
-        env, runner, _, _, shim_dir = self._setup(
+        env, runner, _, shim_dir = self._setup(
             tmp_path, monkeypatch, flags=self._ALL_ON, head_sha=_OLD_SHA, remote_sha=_NEW_SHA
         )
         shim_dir.mkdir(parents=True)
@@ -1614,8 +1610,8 @@ class TestUpdateRebuildsTheCliShims:
         assert rc == 0
         assert str(install._TRAILHEAD_BIN) in (shim_dir / "trailhead").read_text()
 
-    def test_already_current_checkout_still_gets_the_ranger_shim(self, tmp_path, monkeypatch):
-        env, runner, calls, ranger, shim_dir = self._setup(
+    def test_already_current_checkout_still_gets_its_shims(self, tmp_path, monkeypatch):
+        env, runner, calls, shim_dir = self._setup(
             tmp_path, monkeypatch, flags=self._ALL_ON, head_sha=_OLD_SHA, remote_sha=_OLD_SHA
         )
 
@@ -1623,10 +1619,10 @@ class TestUpdateRebuildsTheCliShims:
 
         assert rc == 0
         assert not any(_git_sub(c) == "merge" for c in calls)
-        assert str(ranger) in (shim_dir / "ranger").read_text()
+        assert (shim_dir / "camp").exists() and (shim_dir / "lore").exists()
 
     def test_every_cli_disabled_builds_no_shims(self, tmp_path, monkeypatch):
-        env, runner, _, _, shim_dir = self._setup(
+        env, runner, _, shim_dir = self._setup(
             tmp_path,
             monkeypatch,
             flags={"camp": False, "lore": False, "portage": False},
@@ -1644,7 +1640,7 @@ class TestUpdateRebuildsTheCliShims:
     ):
         from trailhead import install
 
-        env, runner, calls, _, _ = self._setup(
+        env, runner, calls, _ = self._setup(
             tmp_path, monkeypatch, flags=self._ALL_ON, head_sha=_OLD_SHA, remote_sha=_NEW_SHA
         )
 

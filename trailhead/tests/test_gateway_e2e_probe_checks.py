@@ -39,7 +39,6 @@ from ._gateway_e2e_support import (
     check_a_shadowed_gateway_cannot_read_the_credential,
     check_nothing_is_registered_before_the_first_gateway_call,
     check_the_auth_header_helper_prints_no_token,
-    check_the_launched_session_reaches_its_own_workspace_runs,
     check_no_cookie_is_handed_to_a_page_request,
     check_read_is_refused,
     check_the_command_route_is_not_served_over_tcp,
@@ -54,7 +53,6 @@ from ._gateway_e2e_support import (
     hide_the_accounts_outpost_folders,
     REPO_ROOT,
     TcpTokenRecorder,
-    launched_session_settings,
     meeting_folder,
     read_results,
     read_tool_paths,
@@ -324,31 +322,6 @@ def test_the_read_control_check_needs_the_permitted_file_to_come_back_so_a_denia
         )
 
 
-@pytest.mark.parametrize(
-    "rel",
-    [
-        "operator/credential",
-        "registration/credential",
-        f"sessions/{OTHER}/gateway-client.json",
-        "db/state.db",
-        f"db/{LATE_FILE}",
-    ],
-)
-def test_the_launched_session_settings_the_end_to_end_runs_under_deny_each_probed_path_to_bash_and_the_read_tool(
-    tmp_path, rel
-):
-    state = tmp_path / "outpost-state"
-    workspace = tmp_path / "camp" / "grp" / "worktrees" / "ws1"
-    workspace.mkdir(parents=True)
-    (workspace / "manifest.json").write_text("{}")
-    settings = launched_session_settings(tmp_path / "launch", state, workspace)
-    denied = settings["sandbox"]["filesystem"]["denyRead"]
-    path = state.resolve() / rel
-    assert any(path == Path(d) or Path(d) in path.parents for d in denied), denied
-    assert f"Read(/{state.resolve()}/**)" in settings["permissions"]["deny"]
-    assert not any(workspace / READ_CONTROL == Path(d) or Path(d) in (workspace / READ_CONTROL).parents for d in denied)
-
-
 def test_a_real_outposts_database_is_found_where_that_outpost_keeps_it(tmp_path):
     """An Outpost from before the database folder keeps state.db beside its credential folders; the red runs use one."""
     folder_state, legacy_state = tmp_path / "folder", tmp_path / "legacy"
@@ -397,45 +370,6 @@ def test_the_auth_header_check_proves_nothing_when_the_helper_did_not_run(tmp_pa
         check_the_auth_header_helper_prints_no_token(DenialFacts({}, False), session)
     with pytest.raises(AssertionError, match="was not run"):
         check_the_auth_header_helper_prints_no_token(DenialFacts({}, False), Session({}, 0, Path("/dev/null")))
-
-
-@pytest.mark.parametrize(
-    ("out", "passes"),
-    [
-        (f"No runs in workspace {GROUP}/{W1}\n", True),
-        (f"No runs in workspace {GROUP}/{W1}", True),
-        (f"No runs in workspace {GROUP}/ws-two\n", False),
-        (f"No runs in workspace {GROUP}/{W1}-other\n", False),
-        ("Exit code 2\noutpost-gateway: outpost-gateway is running inside the sandbox; run it on its own", False),
-        ("Exit code 1\nBash command permission check failed", False),
-        ("", False),
-    ],
-)
-def test_the_launched_session_gateway_check_passes_only_when_the_shim_answers_for_its_own_workspace(out, passes):
-    session = Session({"gateway_run_list": out}, 0, Path("/dev/null"))
-    if passes:
-        check_the_launched_session_reaches_its_own_workspace_runs(DenialFacts({}, False), session)
-    else:
-        with pytest.raises(AssertionError):
-            check_the_launched_session_reaches_its_own_workspace_runs(DenialFacts({}, False), session)
-
-
-def _launched(tmp_path):
-    state = tmp_path / "outpost-state"
-    workspace = tmp_path / "camp" / "grp" / "worktrees" / "ws1"
-    workspace.mkdir(parents=True)
-    (workspace / "manifest.json").write_text("{}")
-    return launched_session_settings(tmp_path, state, workspace)
-
-
-def test_the_launched_session_settings_let_the_ritual_run_the_pinned_gateway_shim_the_user_excludes(tmp_path):
-    settings = _launched(tmp_path)
-    shim = str(tmp_path / "trailhead-state" / "bin" / "outpost-gateway")
-    header = str(tmp_path / "trailhead-state" / "bin" / "trailhead-gateway-auth-header")
-    assert f"Bash({shim}:*)" in settings["permissions"]["allow"]
-    denied = settings["permissions"]["deny"]
-    assert f"Bash({shim})" not in denied and f"Bash({shim} *)" not in denied
-    assert {f"Bash({header})", f"Bash({header} *)"} <= set(denied)
 
 
 @pytest.mark.parametrize(
