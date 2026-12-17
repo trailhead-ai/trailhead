@@ -15,9 +15,8 @@ silently omitting a step.
 
 ## Degraded capabilities
 
-| Capability | How it degrades | How it surfaces to the user | Re-add path |
-|---|---|---|---|
-| `note_store` — Task/spec persistence provider (brainstorm) | Default provider is **lore** (`lore record create --kind task\|spec`). Per-repo config resolution and any non-lore provider are **deferred** — only the lore default exists, so there is no fallback provider to elect | "note_store: using the lore provider (alternative providers deferred)" — the seam names lore as the sole provider; if the `lore` CLI is absent the caller falls back to its documented manual-write path | Implement an alternative provider behind the `note_store` contract + per-repo config resolution — both deferred to forthcoming craft changes |
+None. Craft has no optional extension point today: its skills write records through the `lore` CLI
+directly.
 
 ## Removed, not degraded
 
@@ -35,5 +34,4 @@ exist in the generic skill at all:
 
 > These four were documented as *degraded* seams back when `brainstorm` was a lore skill. Brainstorm
 > now ships in craft, and the seams were removed rather than carried over — they have no
-> visible-skip notice because there is no step left to skip. `note_store` is the one seam brainstorm
-> retains (see the table above).
+> visible-skip notice because there is no step left to skip.

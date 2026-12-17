@@ -21,5 +21,6 @@ Every clause holds.
 
 ## Limitations
 
-- This case may be green on the baseline. A green baseline is recorded as green and the case is a guard, not a detector.- One prompt phrasing per case, one model tier, three runs. The signal is which skill the agent invoked, not what it did afterwards.
+- This case may be green on the baseline. A green baseline is recorded as green and the case is a guard, not a detector.
+- One prompt phrasing per case, one model tier, three runs. The signal is which skill the agent invoked, not what it did afterwards.
 - The fixtures directory is a placeholder; no seeded spec exists, so the case does not measure how the ritual behaves once invoked.

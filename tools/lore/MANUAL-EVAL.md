@@ -555,7 +555,7 @@ three other new-case batches, the two regression batches and the frozen-record o
 Sha256 of every file under `~/.local/state/lore/` and `~/.config/lore/` (excluding `.git/`) before the first
 and after the last treatment batch (10:14 to 10:36 local, 2026-10-16). `~/.config/lore/` did not change.
 Under `~/.local/state/lore/` 34 paths changed; none carries a fixture record title and none was written by
-a run's temp `HOME`. The craft executor's eval runs overlapped in time.
+a run's temp `HOME`. Other craft eval runs overlapped in time.
 
 - trailhead vault: `7656010a` (10:35) touched the parent task
   `known-corrections-are-applied-in-the-session-instead-of-parked-as-tasks` (this plan's controller);

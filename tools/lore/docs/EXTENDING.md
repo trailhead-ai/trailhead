@@ -150,8 +150,7 @@ layer and wiring it at the named step.
 truth is the DEGRADATION reference, which you should link to and follow:**
 
 - **craft `plugins/craft/docs/DEGRADATION.md`** — the formal table for craft's
-  remaining seams (e.g. `note_store`), with the exact visible-skip phrase and
-  re-add path for each.
+  seams, with the exact visible-skip phrase and re-add path for each.
 - [lore DEGRADATION.md](DEGRADATION.md) — lore's own degradations (see
   Section 3.2).
 
