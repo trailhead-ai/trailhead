@@ -1819,6 +1819,10 @@ class ClaudeCodeHarness(Harness):
         than inherited: the runner's sandbox could not write when its temp dir
         was under ``/tmp`` on the tested Linux host, so the caller supplies a
         directory elsewhere. The parent's ``TMPDIR`` is never forwarded.
+        With ``tmpdir`` set the runner also gets ``--keep-temp``, so each run's
+        work directory (its trace included) outlives the runner for the caller
+        to read; the caller removes ``tmpdir``. Without it the runner cleans up
+        after itself, since nothing would remove a kept directory.
         """
         argv = [
             "claude",
@@ -1852,6 +1856,7 @@ class ClaudeCodeHarness(Harness):
         child = {k: v for k, v in env.items() if k in _EVAL_ENV_ALLOWLIST or k.startswith(_EVAL_ENV_PREFIXES)}
         if tmpdir is not None:
             child["TMPDIR"] = str(tmpdir)
+            argv.append("--keep-temp")
         return EvalRunner(argv=argv, env=child)
 
     def session_enumerate(self, workspace: Path | None = None) -> list[str]:
