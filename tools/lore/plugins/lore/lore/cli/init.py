@@ -125,9 +125,7 @@ def _install_guardrail(settings_path: Path, vaults_root: Path) -> None:
          beats ``sandbox.filesystem.allowWrite``, so a rule over a vault's
          ``.lore.lock`` or ``session/`` tree breaks every ``lore`` write in a
          sandboxed session. The hook above guards the harness's file-edit tools
-         only; a Bash-mediated write to a vault is not mechanically blocked,
-         apart from the hub-session ``.git/config``, ``.git/hooks`` and
-         ``.git/info`` sandbox denies the Claude Code harness installs.
+         only; a Bash-mediated write to a vault is not mechanically blocked.
          Every rule an earlier install generated (the two blanket rules, one
          rule per record kind, the vault ``.git`` tree and the vault-root
          files) is removed, so a re-run repairs an existing settings file;

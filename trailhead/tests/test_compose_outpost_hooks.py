@@ -446,15 +446,16 @@ class TestToolServerEntry:
     def test_the_entry_addresses_the_tool_server_on_the_daemon_port(self, tmp_path):
         from urllib.parse import urlsplit
 
-        from trailhead.launch_profile import BROKER_MCP_PATH
         from trailhead.outpost_lifecycle import DAEMON_HOST, DAEMON_PORT
+
+        contract = json.loads((Path(__file__).parent / "fixtures" / "ranger-contract.json").read_text())
 
         dest = tmp_path / "plugins" / "outpost"
         _compose("outpost", dest)
         entry = _tool_server_entry(dest)
         url = urlsplit(entry["url"])
         assert entry["type"] == "http"
-        assert (url.hostname, url.port, url.path) == (DAEMON_HOST, DAEMON_PORT, BROKER_MCP_PATH)
+        assert (url.hostname, url.port, url.path) == (DAEMON_HOST, DAEMON_PORT, contract["broker_mcp_path"])
 
     def test_a_missing_gateway_shim_prints_an_empty_header_and_exits_0(self, tmp_path):
         dest = tmp_path / "plugins" / "outpost"

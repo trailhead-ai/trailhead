@@ -32,7 +32,7 @@ repo checkout IS the source ("install = clone the repo").
 Upgrades are additive: re-running install only adds; it never removes a plugin
 or CLI shim that a previous run installed. The shim build itself is
 ``build_cli_shims``, which ``trailhead update`` calls too so both build the same
-set (the enabled plugin CLIs plus ``bin/trailhead`` when executable and ``bin/ranger``).
+set (the enabled plugin CLIs plus ``bin/trailhead`` when executable).
 
 No harness found (and none named): warn, still build the CLI shims, exit non-zero.
 
@@ -86,7 +86,6 @@ from trailhead.wire import LockError, WireError, default_manifest_paths, wire, w
 
 _REPO_ROOT = repo_root()
 _TRAILHEAD_BIN = _REPO_ROOT / "bin" / "trailhead"
-_RANGER_BIN = _REPO_ROOT / "bin" / "ranger"
 _GATEWAY_BIN = _REPO_ROOT / "bin" / "outpost-gateway"
 _GATEWAY_SCRIPT = _REPO_ROOT / "bin" / "_outpost_gateway.py"
 _REGISTER_SCRIPT = _REPO_ROOT / "bin" / "_gateway_register.py"
@@ -121,14 +120,11 @@ def outpost_enabled(cfg) -> bool:
 
 def _with_own_binaries(cli_tools: dict[str, Path], root: Path | None) -> dict[str, Path]:
     """The shim set: the plugin CLIs plus the repo's own ``bin/trailhead`` when it is
-    executable and ``bin/ranger`` when present — of *root* when given, else of this checkout."""
+    executable — of *root* when given, else of this checkout."""
     trailhead_bin = _TRAILHEAD_BIN if root is None else root / "bin" / "trailhead"
-    ranger_bin = _RANGER_BIN if root is None else root / "bin" / "ranger"
     tools = dict(cli_tools)
     if trailhead_bin_executable(trailhead_bin.parent.parent):
         tools["trailhead"] = trailhead_bin
-    if ranger_bin.exists():
-        tools["ranger"] = ranger_bin
     return tools
 
 
@@ -153,7 +149,7 @@ def build_cli_shims(
     group_members: GroupLookup | None = None,
     on_refused_pin: Callable[[PinnedCodeRefused], None] | None = None,
 ) -> Path | None:
-    """Build the CLI shim dir for *cli_tools* plus ``bin/trailhead`` and ``bin/ranger``
+    """Build the CLI shim dir for *cli_tools* plus ``bin/trailhead``
     (plus, when *outpost_enabled*, the ``outpost-gateway``, ``trailhead-gateway-register`` and
     ``trailhead-gateway-auth-header`` shims pinned to this interpreter, because the harness runs
     all three outside its sandbox: the first as an excluded command, the others from the Outpost
@@ -636,8 +632,6 @@ def _print_human_summary(
     # actually built — a failed build, or no resolvable CLI binaries, means
     # they must not be named in the "on your PATH" promise.
     path_clis = clis if shim_dir is not None else []
-    if shim_dir is not None and _RANGER_BIN.exists():
-        path_clis = [*path_clis, "ranger"]
     if shim_dir is not None and outpost_enabled(cfg) and _GATEWAY_BIN.exists():
         path_clis = [*path_clis, "outpost-gateway"]
     commands = list(path_clis)

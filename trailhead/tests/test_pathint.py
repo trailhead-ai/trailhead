@@ -90,6 +90,20 @@ class TestCreateShims:
         with pytest.raises(ShimDenylistError):
             create_shims({"python3": Path("/x")}, "/repo", env=_env(tmp_path))
 
+    def test_a_managed_shim_whose_binary_is_gone_is_removed_and_others_are_kept(self, tmp_path):
+        present = tmp_path / "repo" / "bin" / "present"
+        present.parent.mkdir(parents=True)
+        present.write_text("#!/bin/sh\n")
+        create_shims(
+            {"gone": tmp_path / "repo" / "bin" / "gone", "unselected": present}, "/repo", env=_env(tmp_path)
+        )
+        shim_dir = resolve_shim_dir(env=_env(tmp_path))
+        (shim_dir / "own-script").write_text('#!/bin/sh\nexec "/nowhere/at/all" "$@"\n')
+
+        res = create_shims({"camp": present}, "/repo", env=_env(tmp_path))
+
+        assert sorted(p.name for p in res.shim_dir.iterdir()) == ["camp", "own-script", "unselected"]
+
     def test_only_selected_tools_shimmed(self, tmp_path):
         # The shim dir's contents encode the selection (--no-lore omits lore).
         res = create_shims({"camp": Path("/repo/bin/camp")}, "/repo", env=_env(tmp_path))

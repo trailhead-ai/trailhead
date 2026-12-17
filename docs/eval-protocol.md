@@ -185,7 +185,7 @@ retry without `--require-version`**; dropping it is how a stale command runs the
 cases without the checks this protocol relies on.
 
 **A refused call is stop and report.** When the harness denies the shim call
-outright (a permission refusal, as in a Ranger session where the eval command is
+outright (a permission refusal, as in a session where the eval command is
 denied), the case was not run. Report it to your caller as not run, with the
 harness's refusal quoted, and stop. Do not try another route to the runner; a
 ritual session's Outpost route does not exist yet.

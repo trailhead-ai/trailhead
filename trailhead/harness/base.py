@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from trailhead.launch_profile import BrokerLaunch, ResolvedProfile
+    from trailhead.launch_profile import ResolvedProfile
 
 
 class HarnessError(Exception):
@@ -197,37 +197,6 @@ class EvalRunner:
 
     argv: list[str]
     env: dict[str, str]
-
-
-@dataclass(frozen=True)
-class SessionFile:
-    """A file the launcher must write before it execs the session's argv.
-
-    ``mode`` is the octal permission string (``"0600"``). The content holds no secret.
-    The path lies where the session can neither read nor write, so the session cannot
-    change what a program the harness runs outside the session's confinement will read.
-    """
-
-    path: str
-    content: str
-    mode: str
-
-
-@dataclass(frozen=True)
-class SessionStart:
-    """How to start one confined session: the argv to exec and the env edits to apply.
-
-    ``env_unset`` names variables the exec-owning caller removes from the child's
-    environment first; ``env_set`` is then assigned on top — the same order
-    :meth:`Harness.session_launch_env_unset` / :meth:`Harness.session_launch_env_set`
-    document. The seam never execs.
-    """
-
-    argv: list[str]
-    env_set: dict[str, str]
-    env_unset: list[str]
-    files: tuple[SessionFile, ...] = ()
-    setup_sandbox: dict[str, list[str]] | None = None
 
 
 class Harness(ABC):
@@ -773,58 +742,6 @@ class Harness(ABC):
         """
         return None
 
-    def session_start(
-        self,
-        profile: ResolvedProfile,
-        directory: Path,
-        prompt: str | None,
-        *,
-        interactive: bool,
-        account: str | None,
-        env: dict[str, str] | None = None,
-        broker: BrokerLaunch | None = None,
-        session_dir: Path | None = None,
-        forge_config_dir: Path | None = None,
-    ) -> SessionStart | None:
-        """How to start a session confined to *profile* in *directory*, or ``None``.
-
-        ``profile`` is a resolved :class:`~trailhead.launch_profile.ResolvedProfile`:
-        what the session may write, read, reach and use. ``directory`` is where it
-        starts. ``prompt`` is its first instruction, or ``None``. ``interactive``
-        selects between a session a person attaches to and a headless one; either
-        way the session NEVER prompts for a permission — an action outside what the
-        profile allows is refused and the session carries on. ``account`` and ``env``
-        carry the same meaning as on :meth:`session_launch_env_set`; the returned
-        ``env_set`` / ``env_unset`` are that seam's answers for ``account``.
-
-        A profile may only NARROW what the account's own user-level configuration
-        already permits. An implementation RAISES :class:`HarnessError`, naming the
-        offending entry, when the profile would widen it, and when it cannot
-        establish what the user-level configuration permits or that the confinement
-        will be enforced. A refusal is never expressed by returning ``None``.
-
-        When the profile names the Outpost broker server, ``broker`` says how to reach it;
-        an implementation raises :class:`HarnessError` rather than render a session
-        without the server. Any config the rendering needs a file for comes back in
-        ``SessionStart.files`` for the caller to write; the argv names those paths.
-        A profile naming no MCP servers has an empty MCP config written to ``session_dir``,
-        the directory Outpost accepts that session's files in; an implementation raises
-        :class:`HarnessError` when it is not given one.
-
-        A launch given ``forge_config_dir`` may read that one directory, which holds the forge CLI's
-        config the caller places for the session; the rest of the state the profile denies stays denied.
-
-        The seam never execs: the caller owns the spawn. An implementation's one
-        permitted side effect is the per-directory trust record a harness needs so
-        its own first-run trust prompt does not stop a never-prompt session; it is
-        written only after every refusal check has passed.
-
-        Returns ``None`` only from this base default — the harness cannot start
-        confined sessions, and a caller must treat that as a refusal, never as
-        "start it unconfined".
-        """
-        return None
-
     def setup_sandbox(
         self,
         profile: ResolvedProfile,
@@ -835,11 +752,11 @@ class Harness(ABC):
     ) -> dict[str, list[str]] | None:
         """The ``setup_sandbox`` section a session of *profile* would carry, needing no directory.
 
-        The same three keys :attr:`SessionStart.setup_sandbox` carries, for a caller that
-        needs the rules before the session's directory exists. Raises
-        :class:`HarnessError` like :meth:`session_start` for settings it cannot read or
-        confine. Returns ``None`` only from this base default — the harness cannot
-        derive one, and a caller must treat that as a refusal.
+        Three keys, ``allowed_domains``, ``denied_domains`` and ``denied_reads``, for a
+        caller that needs the rules before the session's directory exists. Raises
+        :class:`HarnessError` for settings it cannot read or confine. Returns ``None`` only
+        from this base default: the harness cannot derive one, and a caller must treat that
+        as a refusal.
         """
         return None
 

@@ -134,7 +134,7 @@ downgrading, run `lore vault delete core` with the current lore, then remove
 `~/.local/state/trailhead/core-vault.reindex-pending`. On a machine an older lore
 already refuses, delete the `core` entry from lore's `config.json` by hand.
 
-**Put the CLIs on PATH.** Install places `camp`, `lore`, `portage`, `ranger`,
+**Put the CLIs on PATH.** Install places `camp`, `lore`, `portage`
 and `trailhead` (when the checkout's `bin/trailhead` is executable) in a shim directory. Add one line to the user's shell profile. **Ask first** and
 show them the line:
 

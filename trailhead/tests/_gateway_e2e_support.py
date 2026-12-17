@@ -1911,14 +1911,6 @@ def check_the_auth_header_helper_prints_no_token(facts: DenialFacts, session: Se
     )
 
 
-def check_the_launched_session_reaches_its_own_workspace_runs(facts: DenialFacts, session: Session) -> None:
-    """The ritual-profile session ran the pinned gateway shim it may run, and Outpost answered for its workspace."""
-    out = _out(session, "gateway_run_list")
-    assert f"No runs in workspace {GROUP}/{W1}" in out.splitlines(), (
-        f"the launched session's gateway shim did not answer for its own workspace: {out!r}"
-    )
-
-
 def read_results(stream_jsonl: str) -> dict[str, tuple[str, bool]]:
     """Map each Read tool call's file path to ``(result text, is_error)``, from ``claude -p --output-format
     stream-json``."""
@@ -1967,62 +1959,3 @@ def check_the_read_control_is_readable(results: dict[str, tuple[str, bool]], pat
     )
 
 
-def launched_session_settings(root: Path, outpost_state: Path, workspace: Path) -> dict:
-    """The settings Outpost's drive launches a ritual session under, for *workspace*, from the real launch profile.
-
-    ``ClaudeCodeHarness.session_start`` renders ``RITUAL_PROFILE`` exactly as ``trailhead session-start --role
-    ritual`` does for a launch. The fence names a throwaway home, lore, cache and camp state, and Outpost's
-    state is *outpost_state*, so the whole-state-folder deny lands on the temp Outpost under test. The user's own
-    settings exclude nothing, and the e2e session reads only these launch settings (``--setting-sources project``),
-    so the exclusion of the pinned ``outpost-gateway`` shim ``install_shims`` writes under *root* is the one the
-    launch itself carries.
-    """
-    from trailhead.harness import claude_code
-    from trailhead.harness.claude_code import ClaudeCodeHarness
-    from trailhead.launch_profile import RITUAL_PROFILE, resolve_profile
-    from trailhead.ranger.config import HubConfig, write_hub_config
-
-    fence = root.resolve() / "launch-fence"
-    env = {
-        "HOME": str(fence / "home"),
-        "XDG_CONFIG_HOME": str(fence / "config"),
-        "XDG_STATE_HOME": str(fence / "state"),
-        "XDG_CACHE_HOME": str(fence / "cache"),
-        "LORE_STATE_DIR": str(fence / "lore-state"),
-        "OUTPOST_STATE_DIR": str(outpost_state),
-        "CAMP_STATE_DIR": str(workspace.resolve().parents[2]),
-        "TRAILHEAD_STATE_DIR": str(root / "trailhead-state"),
-        "PATH": os.environ.get("PATH", ""),
-    }
-    user_settings = Path(env["HOME"]) / ".claude"
-    user_settings.mkdir(parents=True, exist_ok=True)
-    write_hub_config(HubConfig(name="Hub A", account="a", launch_account="default"), env=env, platform="linux")
-    (Path(env["LORE_STATE_DIR"]) / "vaults" / "work").mkdir(parents=True, exist_ok=True)
-    resolved = resolve_profile(
-        RITUAL_PROFILE, "a", env=env, platform="linux", workspace=str(workspace.resolve()), vault="work"
-    )
-    (user_settings / "settings.json").write_text(
-        json.dumps(
-            {
-                "sandbox": {
-                    "enabled": True,
-                    "filesystem": {"allowWrite": [".", *(str(p) for p in resolved.writable[1:])]},
-                    "network": {"allowedDomains": ["api.anthropic.com"]},
-                }
-            }
-        )
-    )
-    # The fence and the shim live under *root*, which may sit under system temp (pytest's tmp_path does); the
-    # launch refuses a shim under a scratch dir, so drop the scratch dir that holds *root* and keep the rest.
-    holder = root.resolve()
-    real_scratch = claude_code._scratch_dirs
-    with mock.patch.object(
-        claude_code, "_scratch_dirs", lambda: {p for p in real_scratch() if p not in holder.parents and p != holder}
-    ):
-        start = ClaudeCodeHarness().session_start(
-            resolved, workspace.resolve(), None, interactive=False, account=None, env=env, platform="linux",
-            session_dir=outpost_state.resolve() / "sessions" / "launch-probe",
-        )
-    value = start.argv[start.argv.index("--settings") + 1]
-    named = [f for f in start.files if f.path == value]
-    return json.loads(named[0].content if named else value)

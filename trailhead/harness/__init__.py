@@ -15,7 +15,6 @@ import os
 from trailhead.harness.base import (
     Harness,
     HarnessError,
-    SessionStart,
     SessionTranscript,
 )
 from trailhead.harness.claude_code import ClaudeCodeHarness, claude_config_file
@@ -24,7 +23,6 @@ from trailhead.harness.process import format_session_key, harness_cwd, harness_p
 __all__ = [
     "Harness",
     "HarnessError",
-    "SessionStart",
     "SessionTranscript",
     "ClaudeCodeHarness",
     "claude_config_file",
