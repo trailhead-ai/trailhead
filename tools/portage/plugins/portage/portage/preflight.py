@@ -51,6 +51,7 @@ SCAN_OTHER = re.compile(
     r"(?:AccountKey|SharedAccessKey)=[A-Za-z0-9+/]{20,200}|"
     r"(?i:authorization['\"]?\s*[=:]\s*['\"]?(?:basic|bearer)\s+[A-Za-z0-9._~+/=-]{16,512})"
 )
+SCAN_WHITESPACE = re.compile(r"\s{2,}")
 SCAN_HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 SIGNATURE_HEADERS = ("gpgsig ", "gpgsig-sha256 ")
 
@@ -71,9 +72,11 @@ class Result:
 
 
 def credential_shaped(text: str) -> bool:
-    """Whether a line carries a credential. The line is read in windows of SCAN_WINDOW characters that overlap by
-    SCAN_OVERLAP, longer than any pattern's longest match, so a match is whole in some window wherever it sits; every
-    pattern's repeats are bounded, so each window costs bounded time and the line costs time linear in its length."""
+    """Whether a line carries a credential. Each run of whitespace is read as one space, so the only unbounded
+    repeats (`\\s*` between a key and its value) match at most a few characters; the line is then read in windows of
+    SCAN_WINDOW characters that overlap by SCAN_OVERLAP, longer than any pattern's longest match, so a match is whole
+    in some window wherever it sits. Each window costs bounded time and the line costs time linear in its length."""
+    text = SCAN_WHITESPACE.sub(" ", text)
     step = SCAN_WINDOW - SCAN_OVERLAP
     for start in range(0, max(len(text) - SCAN_OVERLAP, 1), step):
         window = text[start:start + SCAN_WINDOW]
