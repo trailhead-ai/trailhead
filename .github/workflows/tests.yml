@@ -113,7 +113,7 @@ jobs:
         # under tools/craft does not resolve that tool's own (serial) config instead.
         # addopts in pyproject.toml deselects `benchmark`-marked tests here — a
         # wall-clock latency assertion is meaningless under xdist worker contention — and
-        # the opt-in tiers (`chromium`, `seam_real`), which run in the pytest-tiers job below.
+        # the opt-in tier (`seam_real`), which runs in the pytest-tiers job below.
         # junit.xml feeds the run-time guard below: xunit1 carries each test's source file
         # (how the guard assigns a test to an area) and duration_report=total counts fixture
         # setup and teardown in a test's time, so the per-test cap sees them.
@@ -138,8 +138,7 @@ jobs:
         # states the newly measured spread; the report says so too. Runs after pytest even
         # when pytest failed (the job is already red then); skipped only when the run is
         # cancelled. The per-test cap is checked after the run, so a hung test still costs the
-        # job timeout. Per-test cap: twice the 60 s wall-clock the Chromium harness allows one
-        # launch, so a test that sits through a harness timeout and then some is named.
+        # job timeout.
         if: ${{ !cancelled() }}
         run: >-
           python scripts/suite-time-report junit.xml --tier ${{ matrix.area }}
@@ -161,7 +160,7 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
-        tier: [chromium, seam_real]
+        tier: [seam_real]
         include:
           # The job collects only the directories holding the tier's tests, named in
           # `[tool.trailhead.test-tiers]` in pyproject.toml, because collecting the whole tree
@@ -170,18 +169,7 @@ jobs:
           # skipped, so `max_skipped` is 0. `budget` is the job's median wall time plus two sample standard deviations
           # over its CI history, rounded up to 10 s, and never above 300 s (the 5-minute target).
           # seam_real: 21 legs (7 runs x 3 Pythons), median 86.2, sd 15.0, so 116.1, budget 120.
-          # chromium: PROVISIONAL. It runs one test at a time (`workers: 0`) and has 2 runs of that
-          # shape, 6 legs: median 100.4, sd 14.1, so 128.5, budget 130. Re-derive it from at
-          # least 5 runs.
-          # `workers` is the xdist worker count. The chromium tier runs nothing but browser
-          # launches, and any second browser starting alongside the two-copy storage-event test
-          # can starve it past its cross-copy barrier timeout, so the tier runs one test at a
-          # time; it still finishes well inside its budget.
-          - tier: chromium
-            workers: 0
-            baseline: 343
-            max_skipped: 0
-            budget: 130
+          # `workers` is the xdist worker count.
           - tier: seam_real
             workers: auto
             baseline: 504
@@ -199,26 +187,6 @@ jobs:
 
       - name: Install pytest
         run: python -m pip install --upgrade pip "pytest==9.0.3" "pytest-xdist==3.8.0"
-
-      - name: Install chrome-headless-shell
-        # Pinned build, verified by checksum. The require flag turns a missing browser into a
-        # failure instead of a skip.
-        if: matrix.tier == 'chromium'
-        run: |
-          set -euo pipefail
-          chrome_version="151.0.7922.34"
-          url="https://storage.googleapis.com/chrome-for-testing-public/${chrome_version}/linux64/chrome-headless-shell-linux64.zip"
-          sha256="3cfc2bd00d1bafcf8a68dc74c9c92bb7150ddc8d26ade948a776316e1cec4f14"
-          dest="$RUNNER_TEMP/chrome-headless-shell"
-          mkdir -p "$dest"
-          curl --proto '=https' --tlsv1.2 -fsSL -o "$dest/shell.zip" "$url"
-          echo "$sha256  $dest/shell.zip" | sha256sum -c -
-          unzip -q "$dest/shell.zip" -d "$dest"
-          bin=$(find "$dest" -type f -name chrome-headless-shell | head -n 1)
-          chmod +x "$bin"
-          "$bin" --version
-          echo "OUTPOST_TEST_BROWSER=$bin" >> "$GITHUB_ENV"
-          echo "OUTPOST_REQUIRE_BROWSER=1" >> "$GITHUB_ENV"
 
       # The seam_real tier runs the ritual's rendered sandbox settings under the real sandbox
       # runtime (`srt`), which needs bubblewrap, socat and ripgrep on the host. The version

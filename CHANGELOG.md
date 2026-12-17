@@ -5,6 +5,9 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Outpost no longer ships the `/scratch-pad` skill, and its rule no longer tells a session to draw
+  a design question as a pad. Pads already built under Outpost's state folder
+  (`~/.local/state/outpost/pads/`, with `pad-locks/` beside it) are no longer read and can be deleted.
 - Craft no longer ships `/craft:polish` or the `craft:executor` agent: a batch of fix-ups is built
   in the session, with `/craft:build` for anything that needs a pull request. `/lore:correct` no
   longer takes `--unattended`: a change to a security-control value is always asked about.

@@ -14,7 +14,7 @@ import re
 
 from host_capability_gate import write_closing_line
 
-TIERS = ("chromium", "seam_real")
+TIERS = ("seam_real",)
 ALL_TIERS_COMMAND = '.venv/bin/python -m pytest -m "not benchmark"'
 # Not a marker: conftest.py leaves the real-forge ship-state test out of collection unless this is set.
 SHIP_STATE_TIER = "ship-state-real"

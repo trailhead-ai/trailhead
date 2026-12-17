@@ -61,10 +61,10 @@ def _collect_scratch(config: Path, tmp_path: Path) -> subprocess.CompletedProces
 
 @pytest.mark.parametrize("area", ["root", "craft", "lore", "camp"])
 def test_a_misspelled_marker_fails_collection_under_each_config(area, tmp_path):
-    _scratch_project(tmp_path, "import pytest\n\n@pytest.mark.chromum\ndef test_one():\n    pass\n")
+    _scratch_project(tmp_path, "import pytest\n\n@pytest.mark.seam_reel\ndef test_one():\n    pass\n")
     result = _collect_scratch(_config_of(area), tmp_path)
     assert result.returncode != 0
-    assert "chromum" in result.stdout + result.stderr
+    assert "seam_reel" in result.stdout + result.stderr
 
 
 @pytest.mark.parametrize("area", ["root", "craft", "lore", "camp"])
@@ -105,7 +105,7 @@ def test_the_all_tiers_command_still_names_the_gated_tier_until_its_gate_is_set(
     result = _pytest("--collect-only", "-q", "-m", "not benchmark", "trailhead/tests/test_paths.py")
     last = [line for line in result.stdout.splitlines() if line.strip()][-1]
     assert last.startswith(f"{CLOSING_PREFIX}{SHIP_STATE} ")
-    assert "chromium" not in last and "seam_real" not in last
+    assert "seam_real" not in last
 
 
 def test_the_all_tiers_command_with_the_gate_set_ends_without_the_closing_line():
@@ -114,16 +114,8 @@ def test_the_all_tiers_command_with_the_gate_set_ends_without_the_closing_line()
     assert CLOSING_PREFIX not in result.stdout
 
 
-def test_the_closing_line_names_only_the_tiers_still_deselected():
-    result = _pytest(
-        "--collect-only", "-q", "-m", "not benchmark and not seam_real", "trailhead/tests/test_paths.py"
-    )
-    assert f"{CLOSING_PREFIX}seam_real, {SHIP_STATE} " in result.stdout
-    assert "chromium" not in result.stdout.split(CLOSING_PREFIX)[-1]
-
-
 def test_a_tier_selection_that_matches_no_test_exits_nonzero():
-    result = _pytest("-m", "chromium", "trailhead/tests/test_paths.py")
+    result = _pytest("-m", "seam_real", "trailhead/tests/test_paths.py")
     assert result.returncode != 0
 
 

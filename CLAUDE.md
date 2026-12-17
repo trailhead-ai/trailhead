@@ -41,18 +41,6 @@ art as design input rather than adoption candidates. This declaration is scoped 
 this repository only — a vault serving several repositories does not inherit this
 posture for any sibling repository.
 
-**The one exception: files shipped inside published pages.** The scratch pad's kit
-(`tools/outpost/plugins/outpost/skills/scratch-pad/kit/`) carries the Architects
-Daughter font, `ArchitectsDaughter-Regular.ttf`, so a pad is plain files that open
-from disk with no network. It is the only third-party file the repository ships, and
-it is data in a page, never a runtime dependency of the Python code. Source:
-`https://raw.githubusercontent.com/google/fonts/main/ofl/architectsdaughter/ArchitectsDaughter-Regular.ttf`
-(SHA-256 `6159718a08898e34bc1cb7354086141a5f9a70b73e54dbec27ead0d59a697359`),
-licensed SIL Open Font License 1.1, Copyright (c) 2010 Kimberly Geswein; the licence
-text travels beside it as `OFL.txt` (SHA-256
-`0e441ae9f18ad0c294cc5b6ae3974c2db1614cab220598578b1b58c4cc334485`). Any further
-third-party file in a published page needs its own entry here.
-
 ## Commands
 
 Requires **Python 3.11+**, **zero third-party runtime deps** (stdlib only). The
@@ -73,7 +61,7 @@ scripts/bootstrap-venv            # create/converge .venv (idempotent, cheap to 
 pip install -e .                  # editable install (optional; bin/trailhead works without it)
 .venv/bin/python -m pytest        # default run: everything except the opt-in tiers below
 .venv/bin/python -m pytest -m "not benchmark"   # ALL tiers: the default run plus every tier
-.venv/bin/python -m pytest -m chromium $(.venv/bin/python scripts/test-area-args --tier chromium)   # one tier, over the paths its CI job collects (`--tier seam_real` for the other)
+.venv/bin/python -m pytest -m seam_real $(.venv/bin/python scripts/test-area-args --tier seam_real)   # one tier, over the paths its CI job collects
 .venv/bin/python -m pytest trailhead/tests/test_compose.py             # one CLI test file
 .venv/bin/python -m pytest trailhead/tests/test_paths.py::TestMacosBranch  # one class/test
 .venv/bin/python -m pytest tools/lore/tests                            # one tool's suite
@@ -107,9 +95,9 @@ of all test time, spread over 499 cheap tests (median 0.1 s, the slowest 5 s), s
 `--dist loadfile` measured 164 s against 161 s for the default distribution, so neither it nor
 `loadgroup` is used.
 
-**Opt-in test tiers.** Two kinds of test are left out of the default command because they
-launch real processes and dominate its run time: `chromium` (drives a real headless
-Chromium) and `seam_real` (its subject is a real lore or git process end to end). A default
+**Opt-in test tiers.** One kind of test is left out of the default command because it
+launches real processes and dominates its run time: `seam_real` (its subject is a real lore or
+git process end to end). A default
 run ends with `deselected tiers: ... — run them with <command>`; that line means the green
 result does not cover them, so run the all-tiers command before calling work done. The three
 tool configs (`tools/craft`, `tools/lore`, `tools/camp`) carry the same exclusion and register
@@ -141,7 +129,7 @@ one run. Every one of them runs the run-time guard
 with its own tier name, budget and passed-count baseline, so a tier job that selects nothing
 (pytest exits nonzero) or skips a test it should run (the passed count falls under its
 baseline) fails. A wall time over budget, or a test over the per-test cap, is a warning
-annotated on the run, never a failure. To undo the split, delete `and not chromium and not seam_real` from the
+annotated on the run, never a failure. To undo the split, delete `and not seam_real` from the
 `addopts` in the root `pyproject.toml` and the three tool configs: the default command then
 runs everything again.
 
