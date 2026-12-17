@@ -17,8 +17,7 @@ from pathlib import Path
 
 import pytest
 
-import _portage_cli  # prepends the plugin root onto sys.path
-from _portage_cli import contained_tempdir  # noqa: F401  (autouse fixture)
+from _portage_cli import contained_tempdir  # noqa: F401  (autouse fixture; importing it puts the plugin root on sys.path)
 
 from portage.cli import dispatch
 from portage.eval_gate import merge_check, select, unmapped_runner_cases
