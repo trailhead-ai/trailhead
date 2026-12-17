@@ -419,10 +419,6 @@ class TestCamp:
         assert entry["workspace"] is None and "running_on" not in entry["data"]
 
 
-GATEWAY = json.loads((FIXTURES / "gateway-docket-workspaces.json").read_text())
-CAMP_DOWN = completed([], 1, "", "camp: sandbox")
-
-
 class TestFetchedAt:
     def test_fetched_at_is_the_default_vaults_fetch_head_mtime(self, env):
         env.lst("proj", "a1")

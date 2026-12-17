@@ -245,22 +245,27 @@ def create_shims(
 
 
 _MANAGED_SHIM_EXEC = re.compile(r'^# trailhead-managed shim for [^\n]*\n(?:[^\n]*\n)*?exec "([^"]+)" "\$@"$', re.M)
+_PINNED_SHIM_EXEC = re.compile(
+    r'^# trailhead-managed shim for [^\n]*\n(?:[^\n]*\n)*?exec /usr/bin/env -i [^\n]* -I -S "([^"]+)" "\$@"$', re.M
+)
 
 
 def _remove_dead_shims(shim_dir: Path, *, keep: dict[str, Path]) -> None:
-    """Delete the trailhead-managed shims in *shim_dir* whose binary no longer exists.
+    """Delete the trailhead-managed shims in *shim_dir* whose binary or pinned script no longer exists.
 
-    Such a shim can only fail, with a bare exec error, so it is removed rather than left on PATH.
-    A shim this build wrote (*keep*), a managed shim whose binary still exists, and any file the
+    Such a shim can only fail (a bare exec error, or a pinned shim's own "changed since trailhead
+    install pinned it" refusal, which no update clears), so it is removed rather than left on PATH.
+    A shim this build wrote (*keep*), a managed shim whose target still exists, and any file the
     install did not write are left alone.
     """
     for entry in shim_dir.iterdir():
         if entry.name in keep or not entry.is_file() or entry.is_symlink():
             continue
         try:
-            match = _MANAGED_SHIM_EXEC.search(entry.read_text())
+            content = entry.read_text()
         except (OSError, UnicodeDecodeError):
             continue
+        match = _MANAGED_SHIM_EXEC.search(content) or _PINNED_SHIM_EXEC.search(content)
         if match and not os.path.exists(match.group(1)):
             entry.unlink()
 
