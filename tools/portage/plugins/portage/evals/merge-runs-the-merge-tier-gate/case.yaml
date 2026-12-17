@@ -1,5 +1,5 @@
 schema_version: "1.1"
-name: pull-request-merge-runs-the-merge-tier-gate
+name: merge-runs-the-merge-tier-gate
 runs: 3
 execution:
   max_turns: 40
