@@ -74,27 +74,9 @@ tool = "craft"
 ref = "skills/consult"
 source = "craft"
 
-[[claim]]
-kind = "skill"
-tool = "craft"
-ref = "skills/execute"
-source = "craft"
-
-[[claim]]
-kind = "skill"
-tool = "craft"
-ref = "skills/plan"
-source = "craft"
-
 # ---------------------------------------------------------------------------
 # craft agents (kind=agent)
 # ---------------------------------------------------------------------------
-
-[[claim]]
-kind = "agent"
-tool = "craft"
-ref = "agents/assumption-prover.md"
-source = "craft"
 
 [[claim]]
 kind = "agent"
@@ -216,12 +198,6 @@ source = "craft"
 # ---------------------------------------------------------------------------
 # craft tool README anchors — agents (kind=agent)
 # ---------------------------------------------------------------------------
-
-[[claim]]
-kind = "agent"
-tool = "craft"
-ref = "agents/planner.md"
-source = "craft"
 
 [[claim]]
 kind = "agent"

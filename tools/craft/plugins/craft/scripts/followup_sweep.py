@@ -296,7 +296,7 @@ _NEXT_STEPS = {
     "read-only-vault": "check it from a workspace whose vault you can write",
     "no-repository": "run the sweep from the workspace that holds its repository",
     "several-repositories": "run the sweep from a workspace holding only one of those repositories",
-    "no-slice-parent": "run /craft:slice on the spec so it has a slice parent, then sweep again",
+    "no-slice-parent": "run /craft:map-stage on the spec so it has a stage task, then sweep again",
     "not-ready": "the spec is not ready; the sweep only checks ready specs",
     "not-found": "no such spec in any configured vault; check the id",
 }

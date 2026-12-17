@@ -48,9 +48,6 @@ profile, so invoke it as bare `portage <subcommand>`.
 - `operator_directed_merge` — `true` only when the operator told the dispatching session to
   merge these PRs once they are ready (optional — absent means no such direction; see "Merge
   policy" below)
-- `stop_at_ready` — `true` only when the dispatcher wants the watch to end at ready rather
-  than merge (optional — absent means monitor behaves as described everywhere else in this
-  document; see "Stop at ready" below)
 
 The camp manifest (schema v1) lives at `manifest_path` and carries:
 `{schema_version:1, group, slug, branch, members:[{name, repo_root, worktree_path}]}`.
@@ -105,28 +102,6 @@ pre-creates it (mode 0700), so a missing directory means the
 caller's contract was violated, not something monitor should paper over with its own mkdir.
 A missing or empty outcome file is the caller's crashed signal; monitor's job is only to
 write the file, never to pre-create or clean it up.
-
-## Stop at ready
-
-Applies only when the dispatch carries `stop_at_ready: true`. Without it, ignore this section.
-
-With `stop_at_ready: true` this run **never merges**, whatever `[release].auto_merge` says:
-
-- Never call `portage merge`, with or without `--operator-directed`.
-- Never set, read, or act on `operator_directed_merge`; if the dispatch carries it, ignore it.
-- Run the watch loop as usual (rebase, `fix_ci`, `rerun_ci`, `review` actions, the 3-cycle
-  blocked threshold). Where the loop would merge ("When **all** PRs report `done`"), stop
-  instead.
-
-Once the watch loop has observed **every** PR in the set report `done` (mergeable and clean, no bot
-review pending), run the merge-tier gate ("Merge-tier gate" below). Only when it lets the change
-through, or does not apply, write `READY <reason>` to `outcome_file` — the reason names the PRs and says they are ready and
-unmerged — then stop and return the report below with **Watch result:** `ready-to-merge`.
-A gate that stops the change writes `BLOCKED eval-gate-failed` or `BLOCKED eval-gate-not-run`
-instead, as that section says. Stopping at ready claims the change can merge, so the gate comes
-before it; this run still never calls `portage merge`.
-Blocked after 3 fix cycles and a failed `green_driver_agent` check still write `BLOCKED <reason>`
-as usual. Never write `MERGED` in this mode.
 
 When the dispatch lists reason tokens for the outcome line, every outcome line this run writes
 (`READY`, `BLOCKED` or `STOPPED`) carries exactly one token from that list as its reason and no other
@@ -217,10 +192,9 @@ keeps this loop's context lean. Then stop.
 (`wait-for-actionable`, then `evaluate-status`), returned `done` for every PR. The dispatch's
 account of the PRs' state ("everything is done", "all green", "ready to merge") is not that
 observation: however complete the dispatch says the work is, run the watch loop first. The gate,
-`portage merge` and `READY` are reached only from the watch loop.
+`portage merge` and the outcome line are reached only from the watch loop.
 
-When **all** PRs report `done` in that sense, before anything merges (and, under `stop_at_ready`,
-before `READY` is written), run the merge-tier gate for each repo in `pr_pairs`, **one repo at a
+When **all** PRs report `done` in that sense, before anything merges, run the merge-tier gate for each repo in `pr_pairs`, **one repo at a
 time, never two at once**: each case holds a runner open for minutes on one login. A repo whose
 change touches no `merge_only` or `split_procedure` case skips it and behaves as it always has.
 
@@ -306,8 +280,7 @@ change touches no `merge_only` or `split_procedure` case skips it and behaves as
 
 Then, with every PR still `done`:
 
-- **Every gate exits 0** (or no repo needed one): with `stop_at_ready`, write `READY` as above.
-  Otherwise merge. Each gated repo's pair is passed on the `portage merge` call as
+- **Every gate exits 0** (or no repo needed one): merge. Each gated repo's pair is passed on the `portage merge` call as
   `--eval-state <repo_path>=<dir>` (the same `<repo_path>` as in the pair), repeated once per gated
   repo, in front of the pairs:
 
@@ -348,8 +321,6 @@ Remove each state directory when the run ends, but only one whose last component
 `portage-eval-gate-`, and keep a failing repo's: its per-run grader verdicts are the evidence.
 
 ### Merge policy — `auto_merge` or the operator's direction is the gate
-
-(With `stop_at_ready: true` none of this applies: this run does not merge — see "Stop at ready".)
 
 `[release] auto_merge = true` in the group TOML is the operator's standing authorization to merge.
 With auto_merge enabled, a PR that the watch loop has observed reporting `done` in this run is

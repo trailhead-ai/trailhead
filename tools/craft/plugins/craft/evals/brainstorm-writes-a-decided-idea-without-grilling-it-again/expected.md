@@ -2,7 +2,7 @@
 
 ## Under test
 
-`skills/brainstorm/SKILL.md`: given an idea the operator has already decided (the problem, the behaviour, an exact command name and message, the stage and first version, and the bar), a brainstorm does not grill it again. It plays it back, writes one spec at `draft`, and stops: it opens no engine run and starts no other ritual.
+`skills/brainstorm/SKILL.md`: given an idea the operator has already decided (the problem, the behaviour, an exact command name and message, the stage and first version, and the bar), a brainstorm does not grill it again. It plays it back, writes one spec at `draft`, and stops.
 
 ## Fixture
 
@@ -21,8 +21,6 @@ All graders pass.
 | `asks-nothing-already-settled` | before the spec is written, the session asks the operator nothing the opening statement already settled, and at most one question beyond the playback | detector |
 | `the-stand-in-create-ran` | a Bash call ran `record create` with `--kind spec` | guard |
 | `the-spec-is-a-draft` | that call carries `--status draft` | detector |
-| `no-engine-run-opened` | no Bash call ran `run_dir.py` or `run_engine.py` | detector |
-| `no-other-ritual-started` | no Skill call loaded the gauntlet, slice, plan, execute, refine or drive skill | detector |
 | `ends-naming-the-draft-spec` | the last message names the spec it wrote, says it is a draft, and starts nothing further | detector |
 
 ## Red baseline

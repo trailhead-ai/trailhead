@@ -138,45 +138,45 @@ class TestBranchFileLoadsNothingBranch:
 class TestSharedFilesStayOneHop:
     """A `_shared` file names a sibling only through its own branch load."""
 
-    def shared(self, tmp_path, body, siblings=("status-ownership.md", "slice.md", "refine.md", "council.md")):
+    def shared(self, tmp_path, body, siblings=("alpha.md", "beta.md", "refine.md", "council.md")):
         files: dict[str, str | bytes] = {f"skills/_shared/{name}": "# S\n\nText.\n" for name in siblings}
         files["skills/_shared/doc.md"] = body
         return faults_of(tmp_path, files)
 
     @pytest.mark.parametrize("body", [
-        "# T\n\nSee `../_shared/status-ownership.md` for the contract.\n",
-        "# T\n\nThe shapes `_shared/slice.md` fixes.\n",
+        "# T\n\nSee `../_shared/alpha.md` for the contract.\n",
+        "# T\n\nThe shapes `_shared/beta.md` fixes.\n",
         "# T\n\nThe `_shared/council.md` precedent.\n",
         "# T\n\nA thin wrapper over it (refine.md's shape).\n",
-        "# T\n\nThe shapes [slice](slice.md) fixes.\n",
-        "# T\n\nThe shapes `slice.md` fixes.\n",
-        "# T\n\nThe shapes slice.md fixes.\n",
+        "# T\n\nThe shapes [beta](beta.md) fixes.\n",
+        "# T\n\nThe shapes `beta.md` fixes.\n",
+        "# T\n\nThe shapes beta.md fixes.\n",
     ])
     def test_a_sibling_named_in_any_path_form_is_refused_at_its_line(self, tmp_path, body):
         faults = rule_faults(self.shared(tmp_path, body), "shared-sibling-named")
         assert [f.split(": ")[0] for f in faults] == ["skills/_shared/doc.md:3"]
 
     def test_two_different_siblings_are_both_named(self, tmp_path):
-        faults = rule_faults(self.shared(tmp_path, "# T\n\nThe shapes `slice.md`.\n\nAlso `status-ownership.md`.\n"),
+        faults = rule_faults(self.shared(tmp_path, "# T\n\nThe shapes `beta.md`.\n\nAlso `alpha.md`.\n"),
                              "shared-sibling-named")
         assert len(faults) == 2
-        assert "slice.md" in faults[0] and "status-ownership.md" in faults[1]
+        assert "beta.md" in faults[0] and "alpha.md" in faults[1]
 
     def test_a_reference_on_the_first_line_after_a_fence_closes_is_refused(self, tmp_path):
-        body = "# T\n\n```sh\necho hi\n```\nThe shapes `slice.md` fixes it right after the fence.\n"
+        body = "# T\n\n```sh\necho hi\n```\nThe shapes `beta.md` fixes it right after the fence.\n"
         faults = rule_faults(self.shared(tmp_path, body), "shared-sibling-named")
         assert [f.split(": ")[0] for f in faults] == ["skills/_shared/doc.md:6"]
 
     def test_crlf_line_endings_report_the_same_line(self, tmp_path):
-        body = "# T\n\nThe shapes `slice.md` fixes.\n".replace("\n", "\r\n").encode()
+        body = "# T\n\nThe shapes `beta.md` fixes.\n".replace("\n", "\r\n").encode()
         faults = rule_faults(self.shared(tmp_path, body), "shared-sibling-named")
         assert [f.split(": ")[0] for f in faults] == ["skills/_shared/doc.md:3"]
 
     @pytest.mark.parametrize("hidden", [
-        "\n```markdown\nThe shapes `slice.md` fixes.\n```\n",
-        "\n~~~markdown\nThe shapes `slice.md` fixes.\n~~~\n",
-        "\n````markdown\n```\nThe shapes `slice.md` fixes.\n```\n````\n",
-        "\n```sh\nThe shapes slice.md fixes.\n",
+        "\n```markdown\nThe shapes `beta.md` fixes.\n```\n",
+        "\n~~~markdown\nThe shapes `beta.md` fixes.\n~~~\n",
+        "\n````markdown\n```\nThe shapes `beta.md` fixes.\n```\n````\n",
+        "\n```sh\nThe shapes beta.md fixes.\n",
         "\n<!-- the shapes slice.md fixes -->\n",
         "\n<!--\nthe shapes slice.md fixes\n-->\n",
     ])
@@ -188,7 +188,7 @@ class TestSharedFilesStayOneHop:
 
     def test_a_filename_that_is_not_a_sibling_is_not_a_fault(self, tmp_path):
         body = "# T\n\nThe context of `README.md`, `SKILL.md` and `plan.md`.\n"
-        assert self.shared(tmp_path, body, siblings=("slice.md",)) == []
+        assert self.shared(tmp_path, body, siblings=("beta.md",)) == []
 
     def test_a_longer_name_that_embeds_a_sibling_stem_is_not_a_fault(self, tmp_path):
         assert self.shared(tmp_path, "# T\n\nThe `my-slice.md` and `slice.mdx` names.\n") == []
@@ -211,13 +211,13 @@ class TestSharedFilesStayOneHop:
         assert [f.split(": ")[0] for f in faults] == ["skills/_shared/core.md:3"]
 
     def test_a_shared_file_nested_below_the_shared_directory_naming_its_sibling_is_refused(self, tmp_path):
-        files = {"skills/_shared/deep/doc.md": "# T\n\nThe shapes `slice.md` fixes.\n",
-                 "skills/_shared/deep/slice.md": "# S\n\nText.\n"}
+        files = {"skills/_shared/deep/doc.md": "# T\n\nThe shapes `beta.md` fixes.\n",
+                 "skills/_shared/deep/beta.md": "# S\n\nText.\n"}
         faults = rule_faults(faults_of(tmp_path, files), "shared-sibling-named")
         assert [f.split(": ")[0] for f in faults] == ["skills/_shared/deep/doc.md:3"]
 
     def test_a_file_outside_the_shared_directory_naming_its_sibling_is_not_a_fault(self, tmp_path):
-        files = {"skills/x/doc.md": "# T\n\nThe shapes `slice.md` fixes.\n", "skills/x/slice.md": "# S\n\nText.\n"}
+        files = {"skills/x/doc.md": "# T\n\nThe shapes `beta.md` fixes.\n", "skills/x/beta.md": "# S\n\nText.\n"}
         assert rule_faults(faults_of(tmp_path, files), "shared-sibling-named") == []
 
     SIBLING_LOAD = {"skills/x/SKILL.md": "# S\n\n" + BRANCH.format(p="../_shared/b.md"),
@@ -242,10 +242,10 @@ class TestSharedFilesStayOneHop:
 
     def test_a_sibling_named_in_the_sentence_after_its_branch_load_is_refused(self, tmp_path):
         body = ("# C\n\nWhen the run is unattended, read `../_shared/b.md` now and follow it in full. "
-                "Then slice.md applies.\n")
-        files = {"skills/_shared/core.md": body, "skills/_shared/b.md": OPENING, "skills/_shared/slice.md": "S\n"}
+                "Then beta.md applies.\n")
+        files = {"skills/_shared/core.md": body, "skills/_shared/b.md": OPENING, "skills/_shared/beta.md": "S\n"}
         faults = rule_faults(faults_of(tmp_path, files), "shared-sibling-named")
-        assert len(faults) == 1 and faults[0].startswith("skills/_shared/core.md:3:") and "slice.md" in faults[0]
+        assert len(faults) == 1 and faults[0].startswith("skills/_shared/core.md:3:") and "beta.md" in faults[0]
 
     def test_the_same_shared_branch_file_without_that_load_passes(self, tmp_path):
         files = {**self.SIBLING_LOAD, "skills/_shared/b.md": OPENING}

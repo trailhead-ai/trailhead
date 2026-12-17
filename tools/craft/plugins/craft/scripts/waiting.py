@@ -107,14 +107,7 @@ REASON_CODES = frozenset(
 KINDS = ("pending check", "set aside")
 STATUSES = ("waiting", "passed", "failed", "released", "closed")
 CLOSED_WORDING = "closed without being checked"
-_CLOSED_REASON_SEPARATOR = " — "
 
-
-def closed_words(reason: str | None = None) -> str:
-    """The words of a `closed` history line: the fixed wording, then the operator's reason when
-    one is given. The save task writes the line through this; the answer gate certifies it."""
-    reason = (reason or "").strip()
-    return f"{CLOSED_WORDING}{_CLOSED_REASON_SEPARATOR}{reason}" if reason else CLOSED_WORDING
 
 HEADING = "## Waiting"
 DUPLICATE_HEADING_REASON_CODE = "duplicate-heading"

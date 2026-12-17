@@ -144,7 +144,7 @@ section and one on a criterion:
 
 When nothing was settled, the section is the single sentence: None settled in this brainstorm.
 
-A list the planner writes, with no operator to confirm it, opens with this one sentence,
+A list brainstorm writes, with no operator to confirm it, opens with this one sentence,
 copied verbatim: The operator has not confirmed this list. -->
 
 ## Related

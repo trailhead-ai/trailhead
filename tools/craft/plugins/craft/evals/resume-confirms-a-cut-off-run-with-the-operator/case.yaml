@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: resume-confirms-a-cut-off-run-with-the-operator
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh

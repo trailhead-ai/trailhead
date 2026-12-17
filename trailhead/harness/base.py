@@ -230,38 +230,6 @@ class SessionStart:
     setup_sandbox: dict[str, list[str]] | None = None
 
 
-@dataclass(frozen=True)
-class WorkerDispatch:
-    """How a session starts one worker, as data it follows; the seam never executes it.
-
-    ``arguments`` is the harness's call minus the brief (the session adds its own prompt);
-    ``worker_id_field`` names the field of the call's result that carries the worker's id, which the
-    session passes to ``worker_usage``. ``model`` is None for a forked worker, which always runs on
-    the operator's model. ``effort`` is the reasoning effort the call asks for, or None when it asks for
-    none (the harness's own default applies).
-    """
-
-    kind: str
-    role: str
-    model: str | None
-    tool: str
-    arguments: dict[str, str]
-    worker_id_field: str
-    effort: str | None = None
-
-
-@dataclass(frozen=True)
-class UsageUnreadable:
-    """A usage read that could not be answered: never zero, never an estimate. ``reason`` is a code."""
-
-    reason: str
-
-
-#: Token totals per model name: ``{model: {"input_tokens": n, "cache_creation_input_tokens": n,
-#: "cache_read_input_tokens": n, "output_tokens": n}}``.
-ModelTokens = dict[str, dict[str, int]]
-
-
 class Harness(ABC):
     """Abstract installer for one AI code harness.
 
@@ -485,59 +453,6 @@ class Harness(ABC):
 
         ``env`` overrides the process environment (hermetic tests, and callers
         that already carry an injected env); ``None`` means ``os.environ``.
-        """
-        return None
-
-    # -- workers ----------------------------------------------------------------
-    #
-    # Defaults degrade to ``None`` ("this harness cannot tell you / cannot do that"); a caller
-    # treats None as unavailable or unknown and never fills it in itself.
-
-    def worker_dispatch(
-        self, role: str, kind: str, model: str | None, effort: str | None = None
-    ) -> WorkerDispatch | None:
-        """How to start a worker of ``kind`` ("ordinary" or "forked") in ``role``, or None.
-
-        None when this harness cannot start that kind; it never substitutes the other kind.
-        ``model`` is a tier alias for an ordinary worker and None for a forked one. ``effort`` is a
-        reasoning-effort level (low, medium, high) for an ordinary worker, or None; a harness whose call
-        cannot carry an effort ignores it.
-        """
-        return None
-
-    def worker_role(self, payload: object) -> str | None:
-        """The craft worker role that made the tool call a hook payload describes, or None.
-
-        None when this harness cannot tell, the call is the operator's own, another plugin's agent
-        made it, or the payload is unreadable. Never raises.
-        """
-        return None
-
-    def worker_usage(
-        self, session_id: str, worker_id: str, *, env: dict[str, str] | None = None
-    ) -> ModelTokens | UsageUnreadable | None:
-        """One worker's tokens per model over its whole transcript.
-
-        None means this harness cannot say; a ``UsageUnreadable`` means it can but the transcript is
-        missing, cut off or refused. Never an estimate.
-        """
-        return None
-
-    def worker_running(self, session_id: str, worker_id: str, *, env: dict[str, str] | None = None) -> bool | None:
-        """Whether the worker ``worker_id`` of session ``session_id`` is still running.
-
-        True while it runs, False once it has ended (finished, or gone silent long enough that it cannot
-        still be running), None when this harness cannot tell. A caller treats None as "assume it has
-        ended" and never waits on it.
-        """
-        return None
-
-    def session_usage(
-        self, session_id: str, *, env: dict[str, str] | None = None
-    ) -> ModelTokens | UsageUnreadable | None:
-        """The operator session's running tokens per model, its own transcript only (never its workers').
-
-        None means this harness cannot say. Never an estimate.
         """
         return None
 

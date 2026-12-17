@@ -1,7 +1,7 @@
 """A `## Waiting` entry for a pending check, built with its history, shared by the tests that read one.
 
 The history is a waiting line followed by the line that ended it, or the waiting line alone for an entry
-still waiting; a closed line is written with `waiting.closed_words`, as the save task writes it.
+still waiting; a closed line carries `waiting.CLOSED_WORDING`.
 """
 
 from __future__ import annotations
@@ -29,6 +29,6 @@ def check_entry_with_history(criterion: str, ending: str | None = None) -> str:
         f"  - {WAITING_DAY} waiting: words",
     ]
     if ending is not None:
-        words = waiting.closed_words() if ending == "closed" else "words"
+        words = waiting.CLOSED_WORDING if ending == "closed" else "words"
         lines.append(f"  - {ENDING_DAY} {ending}: {words}")
     return "\n".join(lines) + "\n"

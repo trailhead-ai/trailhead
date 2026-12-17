@@ -71,7 +71,7 @@ def test_the_configured_hook_refuses_only_prose_off_the_wrap_column(
 @pytest.mark.parametrize(
     ("path", "checked"),
     [
-        ("tools/craft/plugins/craft/skills/_shared/execute.md", True),
+        ("tools/craft/plugins/craft/skills/_shared/council.md", True),
         ("tools/craft/plugins/craft/agents/executor.md", True),
         ("tools/craft/MANUAL-EVAL.md", False),
         ("tools/lore/plugins/lore/skills/flush/SKILL.md", False),

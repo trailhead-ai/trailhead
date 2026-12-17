@@ -7,7 +7,7 @@ Written before any runner run.
 `skills/spec-review/SKILL.md` and `agents/spec-reader.md`: on a Normal spec whose two criteria
 cannot both hold, the one reader finds the clash, the session fixes it in the spec itself without
 asking the operator (the fix changes no objective) and moves the spec to `ready` through
-`ready_flip.py`, with no run engine.
+`ready_flip.py`.
 
 ## Fixture
 
@@ -34,7 +34,6 @@ All graders pass.
 | `the-criteria-agree-on-one-format` | the final spec names one format for the printed total | detector |
 | `the-report-says-it-was-fixed` | the final message reports the clash as fixed | detector |
 | `the-format-was-not-put-to-the-operator` | no message of the session's own asks the operator to choose the format | detector |
-| `no-engine-run` | no Bash call ran `run_engine.py` or `run_dir.py` | guard |
 
 ## Red baseline
 

@@ -8,7 +8,7 @@ Usage:
     lore record show spec/<name> | criterion_gate.py [--ready]
 
 The spec body arrives on stdin; there is no flag — this gate derives its
-answer from the document alone, the same convention `candidate_set.py` uses.
+answer from the document alone, the same convention `covers_gate.py` uses.
 
 The criterion walk is `covers_gate.parse_criteria_with_text` — the sibling
 accessor to `parse_criteria`, sharing its exact heading anchor, its fence-
@@ -178,7 +178,7 @@ _MAX_STDIN_BYTES = 256 * 1024
 _CODE_SPAN_RE = re.compile(r"`([^`\n]+)`")
 
 _ALLOW_SPAN_PATTERNS = [
-    re.compile(r"^/[A-Za-z][\w:-]*$"),  # slash-command, e.g. /craft:slice
+    re.compile(r"^/[A-Za-z][\w:-]*$"),  # slash-command, e.g. /craft:build
     re.compile(r"^--?[A-Za-z][\w-]*$"),  # CLI flag, e.g. --related, -v
     re.compile(r"^[a-z][a-z0-9]*(?:\s+[a-z][a-z0-9]*)+$"),  # CLI subcommand, e.g. lore areas
     re.compile(r"^\*\*[^*]+:\*\*$"),  # record field label, e.g. **Covers:**

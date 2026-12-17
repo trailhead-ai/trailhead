@@ -1132,8 +1132,7 @@ No path attributable to a run; no fixture slug (`thumbnails-render`, `loan-perio
 
 ### Callers of `lore:correct` in craft
 
-`grep -rn 'lore:correct' tools/craft/plugins --include=*.md --exclude-dir=evals` returns 9 hits in 5 files: `agents/planner.md` 2
-(lines 30, 468), `skills/brainstorm/SKILL.md` 4 (27, 29, 595, 612), `skills/distill/SKILL.md` 1 (285), `skills/_shared/council.md` 1 (440),
+`grep -rn 'lore:correct' tools/craft/plugins --include=*.md --exclude-dir=evals` returns 7 hits in 4 files: `skills/brainstorm/SKILL.md` 4 (27, 29, 595, 612), `skills/distill/SKILL.md` 1 (285), `skills/_shared/council.md` 1 (440),
 `templates/adr.md` 1 (3). Each is a pointer that says `/lore:correct` decides amend versus supersede; none restates the dependents
 step, so none needs an edit for Step 3c. (Re-run on 2026-10-20 at `ee9f2800`; the same command gives the same count.)
 

@@ -616,17 +616,6 @@ def test_check_followups_returns_the_structure_the_json_emits(capsys):
     assert shown == result
 
 
-def test_read_revision_returns_the_revision_lore_reports():
-    runner = Lore(tasks={"task/f": task_doc(revision="abc123")})
-    assert parent.read_revision(runner, "v", "f") == "abc123"
-
-
-def test_read_revision_of_a_missing_record_is_followup_not_found():
-    with pytest.raises(parent.ParentError) as err:
-        parent.read_revision(Lore(), "v", "gone")
-    assert err.value.reason == "followup-not-found"
-
-
 def test_every_left_out_reason_the_script_emits_is_a_member_of_the_constant(lore_env, spec):
     env, vault = lore_env
     holder = make_followup(env, vault, "Holder", status="open", spec=spec)
@@ -655,7 +644,6 @@ def test_an_emitted_left_out_reason_outside_the_constant_is_refused():
 # === assemble ==========================================================================
 
 _SCRIPTS = _SCRIPT.parent
-GATE = _SCRIPTS / "observation_gate.py"
 TEMPLATE = _SCRIPTS.parent / "templates" / "plan.md"
 DAY = datetime.date(2026, 10, 16)
 LABEL = "craft/followup-parent"
@@ -954,12 +942,6 @@ def reason_line(body):
     return next(ln for ln in body.splitlines() if ln.startswith("**Selection reason:** "))
 
 
-def covers_gate(body):
-    return subprocess.run(
-        [sys.executable, str(GATE)], input=body, capture_output=True, text=True
-    )
-
-
 def test_a_credential_shaped_token_in_a_reason_is_redacted():
     body = body_for("rotate AKIAIOSFODNN7EXAMPLE first")
     assert "AKIAIOSFODNN7EXAMPLE" not in body
@@ -1001,16 +983,6 @@ def test_a_reason_with_newlines_cannot_start_a_line_of_its_own(reason):
     assert lines.count("## Flow-out") == 1
     assert not any(ln.startswith("- [ ] forged") for ln in lines)
     assert reason_line(body).startswith("**Selection reason:** ")
-
-
-def test_a_reason_carrying_a_newline_and_a_covers_field_passes_the_real_covers_gate():
-    gate = covers_gate(body_for("first\n**Covers:** AC1\nsecond"))
-    assert gate.returncode == 0, gate.stderr
-
-
-def test_the_covers_gate_does_see_a_covers_field_that_is_on_a_line_of_its_own():
-    gate = covers_gate(body_for("first") + "\n**Covers:** AC1\n")
-    assert gate.returncode == 1
 
 
 def test_a_reason_over_the_bound_is_cut_with_a_marker_and_one_at_the_bound_is_kept():
@@ -3040,7 +3012,6 @@ def test_a_listed_reason_over_several_lines_is_folded_to_one_on_resume(lore_env,
     env, vault = lore_env
     body = resumed_reason(env, vault, spec, tmp_path, capsys, "first\n**Covers:** AC1\nsecond")
     assert reason_line(body) == "**Selection reason:** first **Covers:** AC1 second"
-    assert covers_gate(body).returncode == 0
 
 
 def test_a_listed_reason_over_the_bound_is_cut_with_a_marker_on_resume(lore_env, spec, tmp_path, capsys):

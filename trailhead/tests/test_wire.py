@@ -224,9 +224,8 @@ class TestMinimalPresetGating:
 # unselected entries stay out of the composed tree.
 #
 # NOTE: the selection dicts below are HAND-BUILT, not resolve("standard"). They
-# deliberately omit the council four (advocate/builder/breaker/attacker) and
-# execute (executor/assumption-prover) to exercise the "unselected ⇒ its agents
-# absent" path. Do not treat these dicts as preset truth.
+# deliberately omit the council four (advocate/builder/breaker/attacker) to
+# exercise the "unselected ⇒ its agents absent" path. Do not treat these dicts as preset truth.
 # ---------------------------------------------------------------------------
 
 
@@ -238,8 +237,8 @@ class TestCraftSubsetWiring:
             "lore": ({"librarian": None}, dict(_LORE_CAPTURE_SESSION_SKILLS)),
             "camp": ({}, {}),
             "craft": (
-                {"planner": None, "architect": None, "code-reviewer": None},
-                {"plan": None, "review": None},
+                {"researcher": None, "architect": None, "code-reviewer": None},
+                {"consult": None, "review": None},
             ),
         }
         wire(
@@ -275,8 +274,8 @@ class TestCraftSubsetWiring:
             "lore": ({"librarian": None}, dict(_LORE_CAPTURE_SESSION_SKILLS)),
             "camp": ({}, {}),
             "craft": (
-                {"planner": None, "architect": None, "code-reviewer": None},
-                {"plan": None, "review": None},
+                {"researcher": None, "architect": None, "code-reviewer": None},
+                {"consult": None, "review": None},
             ),
         }
         wire(
@@ -293,43 +292,6 @@ class TestCraftSubsetWiring:
             rel = craft_manifest.subagents[name]
             assert not (craft_dest / rel).exists(), (
                 f"council agent {name!r} present in craft dest despite council not selected"
-            )
-
-    def test_standard_craft_unselected_council_and_execute_absent(self, tmp_path):
-        """Agents from unselected council/execute must not appear in the wired dest."""
-        from trailhead.capabilities import load_manifest
-        from trailhead.wire import wire
-
-        selection = {
-            "lore": ({"librarian": None}, dict(_LORE_CAPTURE_SESSION_SKILLS)),
-            "camp": ({}, {}),
-            "craft": (
-                {"planner": None, "code-reviewer": None},
-                {"plan": None, "review": None},
-            ),
-        }
-        wire(
-            selection,
-            harness=_harness(),
-            manifest_paths=_manifest_paths(),
-            env=_env(tmp_path),
-            runner=_noop_runner,
-        )
-        craft_manifest = load_manifest(_FORGE_MANIFEST)
-        craft_dest = _live_dest(tmp_path, "craft")
-        # council four + execute (executor, assumption-prover) all excluded.
-        excluded = (
-            "advocate",
-            "builder",
-            "breaker",
-            "attacker",
-            "executor",
-            "assumption-prover",
-        )
-        for name in excluded:
-            rel = craft_manifest.subagents[name]
-            assert not (craft_dest / rel).exists(), (
-                f"agent {name!r} present in craft dest despite not being selected"
             )
 
 
@@ -415,7 +377,7 @@ class TestConsolidatedMarketplace:
 
         selection = {
             "lore": ({"librarian": None}, {"flush": None}),
-            "craft": ({"planner": None}, {"plan": None}),
+            "craft": ({"researcher": None}, {"consult": None}),
         }
         wire(
             selection,
@@ -656,7 +618,7 @@ class TestRegistrySequencing:
 
         selection = {
             "lore": ({}, {"flush": None}),
-            "craft": ({"planner": None}, {"plan": None}),
+            "craft": ({"researcher": None}, {"consult": None}),
         }
         calls = []
 
@@ -887,7 +849,7 @@ class TestWireErrorIsolation:
                 wire(
                     {
                         "lore": ({}, {"flush": None}),
-                        "craft": ({"planner": None}, {"plan": None}),
+                        "craft": ({"researcher": None}, {"consult": None}),
                     },
                     harness=_harness(),
                     manifest_paths=_manifest_paths(),
@@ -914,7 +876,7 @@ class TestWireErrorIsolation:
 
         selection = {
             "lore": ({}, {"flush": None}),
-            "craft": ({"planner": None}, {"plan": None}),
+            "craft": ({"researcher": None}, {"consult": None}),
         }
         with patch.object(wire_mod, "compose_plan", side_effect=craft_failing_plan):
             with pytest.raises(WireError):
@@ -947,7 +909,7 @@ class TestWireErrorIsolation:
                 wire(
                     {
                         "lore": ({}, {"flush": None}),
-                        "craft": ({"planner": None}, {"plan": None}),
+                        "craft": ({"researcher": None}, {"consult": None}),
                     },
                     harness=_harness(),
                     manifest_paths=_manifest_paths(),
@@ -981,7 +943,7 @@ class TestWireErrorIsolation:
         # lore is processed before craft (ordered dict).
         selection = {
             "lore": ({}, {"flush": None}),
-            "craft": ({"planner": None}, {"plan": None}),
+            "craft": ({"researcher": None}, {"consult": None}),
         }
         with patch.object(wire_mod, "compose_plan", side_effect=craft_failing_plan):
             with pytest.raises(WireError):

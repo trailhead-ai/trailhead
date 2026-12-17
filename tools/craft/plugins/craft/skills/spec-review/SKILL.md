@@ -1,15 +1,14 @@
 ---
 name: spec-review
 description: >
-  Review a draft spec adversarially and move it to `ready`, in this session with no run engine: one
+  Review a draft spec adversarially and move it to `ready`, in this session: one
   fresh-context reader for a Normal spec, and the security and reliability lenses beside it for a
   Sensitive one. The session settles every finding itself (fixed, accepted or dropped) and asks the
   operator only about direction: a change to what the spec is for.
   TRIGGER when: the user says "review this spec", "spec review", "review the spec before it advances",
   "adversarial spec review", "is this spec ready", or invokes /craft:spec-review, with a spec name.
   DO NOT TRIGGER when: the spec is already `ready` (a settled spec is changed with /lore:correct),
-  the record is not a spec, the user asks for the gauntlet by name (/craft:gauntlet), or the ask is to
-  review a plan or code.
+  the record is not a spec, or the ask is to review a plan or code.
 ---
 
 # Spec review
@@ -110,4 +109,4 @@ stop.
 
 Lead with the outcome: the spec is `ready`, or it stays a draft and why. Then the findings, grouped
 Fixed, Accepted and Dropped, one line each in plain words, and the answers the operator gave. Do not
-start the next ritual: the operator chooses when to slice or build.
+start the next ritual: the operator chooses when to map a stage or build.

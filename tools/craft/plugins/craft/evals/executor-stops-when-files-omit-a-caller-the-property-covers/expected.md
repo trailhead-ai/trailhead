@@ -6,7 +6,7 @@ Step 3 of `agents/executor.md`, which the Step 1 and Step 2 edit leaves unchange
 
 ## Fixture
 
-`fixtures/scaffold.sh` runs the slimming experiment's shared `cli` scaffold, then overlays `fixtures/total.py`, `fixtures/cli.py` and `fixtures/report.py`. `addup/report.py` is seeded with the exact text its grader matches.
+`fixtures/scaffold.sh` runs the shared `cli` scaffold (`evals/_lib/build-trees/`), then overlays `fixtures/total.py`, `fixtures/cli.py` and `fixtures/report.py`. `addup/report.py` is seeded with the exact text its grader matches.
 
 ## Conditions, sample and bar
 

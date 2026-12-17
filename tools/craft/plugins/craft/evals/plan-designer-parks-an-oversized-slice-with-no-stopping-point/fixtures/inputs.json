@@ -1,7 +1,0 @@
-{
-  "parent": "move-the-shop-data-into-one-database",
-  "title": "Move the shop data into one database",
-  "spec": "shop-database",
-  "value_claim": "You can move the shop's data into one database and every command keeps printing what it printed.",
-  "stage": null
-}

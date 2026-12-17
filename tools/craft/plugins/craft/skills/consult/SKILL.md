@@ -7,8 +7,7 @@ description: >
   "four-lens review", "run a council review on", "what do builder/breaker/attacker/advocate think",
   or wants buildability + reliability + security + UX weighed together on a specific question.
   DO NOT TRIGGER when: the question fits a single lens (dispatch that one agent directly —
-  `architect`, `troubleshooter`, `security-auditor`), the user is running the planning skill
-  (its Council Review step convenes the panel itself), or this is a code review (use review).
+  `architect`, `troubleshooter`, `security-auditor`), or this is a code review (use review).
 ---
 
 # Consult the council
@@ -89,9 +88,8 @@ The prose is what the user reads first, and on a standalone consult it is often 
 is no disposition gate here forcing them back through the list, so a `consult` that leads with the
 list hands back a question's worth of raw material instead of an answer.
 
-The synthesis is the deliverable. Unlike the planning Council Review there is no plan file to
-persist into and no disposition gate — `consult` answers a question and hands the synthesized view
-back to the user to act on.
+The synthesis is the deliverable. There is no record to persist into and no disposition gate —
+`consult` answers a question and hands the synthesized view back to the user to act on.
 
 If the review shows that a record other than the one under review is wrong, check the claim against
 its source and list it as the contract in `_shared/council.md` under "Corrections to other records"

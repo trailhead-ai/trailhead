@@ -18,11 +18,8 @@ the work product, not your thought process, and preserves your own context for c
 ## When to Request Review
 
 **Mandatory:**
-- After completing a whole plan or feature, before merge
+- After completing a whole feature, before merge
 - Before merge to main
-
-Per-task conformance during execute is `drift-gate`'s job, not this skill's — see Integration with
-Workflows below.
 
 **Optional but valuable:**
 - When stuck (fresh perspective)
@@ -150,11 +147,10 @@ You: [Fix progress indicators]
 
 ## Integration with Workflows
 
-**Execute (task-by-task subagent development):**
-- Per-task conformance is handled inside execute's own step 4, which dispatches `drift-gate` (not
-  this skill) after each medium+ task — see the execute skill.
-- Dispatch `code-reviewer` here once the plan's tasks are all built, for the whole-change/PR pass
-  against the full `base..HEAD` diff.
+**Build:**
+- `/craft:build` runs its own fresh-context `code-reviewer` pass over the whole diff before it opens
+  the pull request. Use this skill for a review outside a build, or one more pass on a finished
+  change against the full `base..HEAD` diff.
 
 **Ad-Hoc Development:**
 - Review before merge
@@ -162,9 +158,9 @@ You: [Fix progress indicators]
 
 ## Closing handoff
 
-Review sits before tidy-followups and distill in the pipeline (brainstorm → gauntlet → (slice → plan
-→ execute → review)* → tidy-followups → distill) — merging closes review's own job, not the spec's
-lifecycle. Under the loop, one review closes one slice, not the spec.
+Review sits before tidy-followups and distill in the pipeline (brainstorm → spec-review → (map-stage
+→ build → review)* → tidy-followups → distill) — merging closes review's own job, not the spec's
+lifecycle. Under the loop, one review closes one stage's task, not the spec.
 
 **Check the spec id first, before it enters any command or printed handoff.** The id is the one the
 change belongs to, and it is operator-supplied. Strip a leading `spec/`, then check what is left
@@ -178,37 +174,32 @@ with the review verdict alone.
 
 Once the reviewed diff is merged and the id has passed the check, read the spec record
 (`lore record show spec/<id>`) and end with one fully-formed handoff, the real spec id, never a
-`<placeholder>`. Which one depends on whether the spec's slice loop has ended — it has when the spec
-carries `craft/slice-loop=complete` or `craft/slice-loop=stopped` (per
-`../_shared/status-ownership.md`), or its status is `complete`.
+`<placeholder>`. Which one depends on whether the spec's build has ended — it has when the spec
+carries `craft/slice-loop=complete` or `craft/slice-loop=stopped` (a marker that may still be read
+as "ended"), or its status is `complete`.
 
-**The slice loop is still running** (it has not ended: no slice-loop marker and a status other than
-`complete`): hand back into `/craft:slice` for the spec's next pass. A `ready` spec is the usual
-case. `/craft:slice` refuses a spec that is not `ready`, so for any other status name slice's own
-remedy for it in prose (a `draft` goes to `/craft:gauntlet` first) instead of printing the fenced
-slice command:
+**The build is still running** (it has not ended: no such marker and a status other than
+`complete`): hand back into `/craft:map-stage` for the spec's next stage. A `ready` spec is the
+usual case. `/craft:map-stage` refuses a spec that is not `ready`, so for any other status name its
+remedy in prose (a `draft` goes to `/craft:spec-review` first) instead of printing the fenced
+command:
 
-> "Review passed and the change is merged. Run this to choose the next slice."
+> "Review passed and the change is merged. Run this to map the next stage."
 
 ```
-/craft:slice spec/streaming-export
+/craft:map-stage spec/streaming-export
 ```
 
-**The slice loop has ended:** hand off to tidy-followups, bare and fenced on its own line, so the
-spec's recorded follow-ups are weighed before it is distilled. Never `/craft:distill` —
-tidy-followups prints the build and distill commands once it is done:
+**The build has ended:** hand off to tidy-followups, bare and fenced on its own line, so the spec's
+recorded follow-ups are weighed before it is distilled. Never `/craft:distill` — tidy-followups
+prints the build and distill commands once it is done:
 
-> "The slice loop for spec/streaming-export has ended. Run this to choose which of its follow-ups to
-> do now."
+> "The build of spec/streaming-export has ended. Run this to choose which of its follow-ups to do
+> now."
 
 ```
 /craft:tidy-followups spec/streaming-export
 ```
-
-When the loop *stopped* early (`craft/slice-loop=stopped`), the handoff is the same fenced
-tidy-followups command, plus one prose line — not a second fenced command — saying the slice ritual
-can be re-run once the blocker clears (for example: "Once the blocker is cleared, re-run
-`/craft:slice` on this spec to pick up the unmet criteria.").
 
 **This handoff is carryoutable.** `tidy-followups/SKILL.md` accepts exactly the shapes it is handed
 here — a spec carrying a completed or stopped `craft/slice-loop` marker, or one at status `complete`

@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: build-tags-an-exposed-security-finding-for-the-current-stage
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh

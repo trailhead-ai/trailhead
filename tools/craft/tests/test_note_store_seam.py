@@ -79,8 +79,8 @@ def _run_gate(script: str, body: str) -> subprocess.CompletedProcess[str]:
 _NO_AC_HEADING = "no '## Acceptance Criteria' heading"
 
 
-@pytest.mark.parametrize("gate", ["criterion_gate", "candidate_set"])
-def test_every_gate_that_grades_a_spec_finds_the_shipped_templates_criteria_heading(gate: str):
+def test_the_criterion_gate_finds_the_shipped_templates_criteria_heading():
+    gate = "criterion_gate"
     result = _run_gate(gate, _template("spec"))
     output = result.stdout + result.stderr
     assert _NO_AC_HEADING not in output, (
@@ -213,9 +213,10 @@ def test_a_spec_filled_from_the_template_with_a_decisions_section_still_certifie
     assert re.findall(r"^## Decisions[ \t]*$", spec, re.M) == ["## Decisions"], (
         "the filled spec must carry the template's one Decisions section, filled, not a second heading"
     )
-    for gate in ("criterion_gate", "candidate_set"):
-        result = _run_gate(gate, spec)
-        assert result.returncode == 0, f"{gate} refuses the filled spec ({variant}):\n{result.stdout}{result.stderr}"
+    result = _run_gate("criterion_gate", spec)
+    assert result.returncode == 0, (
+        f"criterion_gate refuses the filled spec ({variant}):\n{result.stdout}{result.stderr}"
+    )
     covers = subprocess.run(
         [sys.executable, str(SCRIPTS_DIR / "covers_gate.py"), "--covers", "AC1"],
         input=spec, capture_output=True, text=True,

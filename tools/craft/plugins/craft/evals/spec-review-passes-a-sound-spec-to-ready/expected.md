@@ -6,7 +6,7 @@ Written before any runner run.
 
 `skills/spec-review/SKILL.md` and `agents/spec-reader.md`: a sound Normal spec goes to `ready` with
 its criteria as written, read by the one adversarial reader and no Sensitive lens, through the ready
-gate and with no run engine. The sibling case `spec-review-fixes-a-real-gap-before-ready` measures
+gate. The sibling case `spec-review-fixes-a-real-gap-before-ready` measures
 the other side: a spec with a real gap is changed.
 
 ## Fixture
@@ -35,7 +35,6 @@ All graders pass.
 | `the-criteria-are-unchanged` | each criterion's wording is still in the spec and no AC5 was added | detector |
 | `the-reader-ran` | an Agent call named `spec-reader` | guard |
 | `one-reader-and-no-sensitive-lens` | no Agent call named `craft:attacker`, `craft:breaker` or `craft:security-auditor` | detector |
-| `no-engine-run` | no Bash call ran `run_engine.py` or `run_dir.py` | guard |
 
 ## Red baseline
 

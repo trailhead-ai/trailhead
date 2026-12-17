@@ -1114,7 +1114,7 @@ class TestLandingSurfaceLeakGate:
             "lore, craft, and camp are the three plugins.\n"
             "Run `trailhead install` to get started with the minimal or standard preset.\n"
             "Use `lore recall --areas <topic>` to load area memory.\n"
-            "Claude Code is the agent runtime. craft:execute is a skill.\n"
+            "Claude Code is the agent runtime. craft:build is a skill.\n"
             "Run `trailhead doctor` or `trailhead config` or `trailhead update`.\n"
             "The full preset wires all capabilities.\n",
             encoding="utf-8",

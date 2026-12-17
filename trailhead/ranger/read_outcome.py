@@ -1,7 +1,7 @@
 """Judge a ritual session's captured output against the record it names.
 
-The grammar is craft's (``tools/craft/plugins/craft/skills/_shared/unattended.md``, "The outcome
-line"). The output file is a model's session text, so it is read as hostile: a bounded tail of a
+The outcome-line grammar is the one the ritual sessions print. The output file is a model's session text, so
+it is read as hostile: a bounded tail of a
 regular file, decoded leniently, and nothing from it reaches the verdict except an id that matched
 the name shape exactly.
 """

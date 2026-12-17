@@ -771,7 +771,7 @@ def _retired_evidence(f: retired_mod.Finding) -> str:
 MAX_NAMED_SPECS = 3
 STALE_ACTION = (
     "Act on these: if the work already landed, mark the task done; if it still applies, "
-    "resume it with /craft:execute; if it was abandoned, drop it with a note saying why "
+    "resume it with /craft:build; if it was abandoned, drop it with a note saying why "
     "(lore record update task/<name> --status dropped --diff). "
     "The id is task/<name>, without the vault prefix."
 )

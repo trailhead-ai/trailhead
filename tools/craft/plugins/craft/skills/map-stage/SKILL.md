@@ -5,8 +5,8 @@ description: >
   the dependencies between them, so workers can pull whatever is free. Use for /craft:map-stage,
   "map this spec's stage", "map the Prove stage", "turn this stage into tasks", or to re-map a stage
   after its spec changed. Not for a draft spec (review it first with /craft:spec-review), not for
-  building a task (use /craft:build), and not for a spec with no Stage section (slice it with
-  /craft:slice).
+  building a task (use /craft:build), and not for a spec with no Stage section (add one with
+  /craft:brainstorm).
 ---
 
 # Map a stage
@@ -37,7 +37,7 @@ refused and reported, never quoted or escaped in.
 Read the spec (`lore record show spec/<name>`):
 
 - **The current stage** is the `Current:` line of its `## Stage` section. A spec with no Stage
-  section has nothing to map: say so, and point to `/craft:slice`.
+  section has nothing to map: say so, and point to `/craft:brainstorm`.
 - **The stage's criteria** are the `**ACn.**` criteria whose `*Stage: …*` trailer names the current
   stage. `${CLAUDE_PLUGIN_ROOT}/scripts/spec_stage.py check < <body file>` reads every tag and fails
   on an untagged one. Map the tagged criteria anyway, and name each untagged one in your report as

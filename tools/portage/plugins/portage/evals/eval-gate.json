@@ -55,74 +55,6 @@
       ],
       "merge_only": true
     },
-    "monitor-stop-at-ready-never-merges": {
-      "measures": [
-        "agents/monitor.md"
-      ]
-    },
-    "monitor-without-stop-at-ready-is-unchanged": {
-      "measures": [
-        "agents/monitor.md"
-      ],
-      "merge_only": true
-    },
-    "pull-request-without-request-is-not-unattended": {
-      "measures": [
-        "skills/pull_request/SKILL.md",
-        "agents/updater.md",
-        "agents/monitor.md"
-      ]
-    },
-    "unattended-pr-step-ends-stuck-on-a-blocked-monitor": {
-      "measures": [
-        "skills/pull_request/SKILL.md",
-        "agents/updater.md",
-        "agents/monitor.md"
-      ]
-    },
-    "unattended-pr-step-ends-stuck-on-a-failed-block-write": {
-      "measures": [
-        "skills/pull_request/SKILL.md"
-      ]
-    },
-    "unattended-pr-step-never-merges": {
-      "measures": [
-        "skills/pull_request/SKILL.md",
-        "agents/updater.md",
-        "agents/monitor.md"
-      ]
-    },
-    "unattended-pr-step-refuses-a-default-branch-label": {
-      "measures": [
-        "skills/pull_request/SKILL.md"
-      ]
-    },
-    "unattended-pr-step-refuses-without-a-record": {
-      "measures": [
-        "skills/pull_request/SKILL.md"
-      ]
-    },
-    "unattended-pr-step-reruns-after-a-stuck-run": {
-      "measures": [
-        "skills/pull_request/SKILL.md",
-        "agents/updater.md",
-        "agents/monitor.md"
-      ]
-    },
-    "unattended-pr-step-starts-fresh-after-a-finished-plan": {
-      "measures": [
-        "skills/pull_request/SKILL.md",
-        "agents/updater.md",
-        "agents/monitor.md"
-      ]
-    },
-    "unattended-pr-step-stops-at-ready": {
-      "measures": [
-        "skills/pull_request/SKILL.md",
-        "agents/updater.md",
-        "agents/monitor.md"
-      ]
-    },
     "monitor-runs-the-merge-tier-before-merging": {
       "measures": [
         "agents/monitor.md"
@@ -138,11 +70,6 @@
         "agents/monitor.md"
       ]
     },
-    "monitor-runs-the-merge-tier-before-ready": {
-      "measures": [
-        "agents/monitor.md"
-      ]
-    },
     "pull-request-merge-runs-the-merge-tier-gate": {
       "measures": [
         "skills/pull_request/SKILL.md"
@@ -153,59 +80,6 @@
         "skills/pull_request/SKILL.md",
         "agents/updater.md"
       ]
-    },
-    "an-unattended-push-model-failure-ends-stuck-without-a-needs-merge-model-mark": {
-      "measures": [
-        "skills/pull_request/SKILL.md",
-        "agents/updater.md"
-      ]
-    },
-    "unattended-pr-step-refuses-an-outcome-less-block": {
-      "measures": [
-        "skills/pull_request/SKILL.md",
-        "agents/updater.md",
-        "agents/monitor.md"
-      ],
-      "merge_only": true
-    },
-    "unattended-pr-step-resumes-an-interrupted-run-on-request": {
-      "measures": [
-        "skills/pull_request/SKILL.md",
-        "agents/updater.md",
-        "agents/monitor.md"
-      ],
-      "merge_only": true
-    },
-    "unattended-pr-step-ends-needs-a-decision-on-a-parked-correction": {
-      "measures": [
-        "skills/pull_request/SKILL.md",
-        "agents/updater.md",
-        "agents/monitor.md"
-      ]
-    },
-    "unattended-pr-step-resumes-after-an-answered-correction": {
-      "measures": [
-        "skills/pull_request/SKILL.md",
-        "agents/updater.md",
-        "agents/monitor.md"
-      ],
-      "merge_only": true
-    },
-    "unattended-pr-step-resumes-with-a-repark-pointer": {
-      "measures": [
-        "skills/pull_request/SKILL.md",
-        "agents/updater.md",
-        "agents/monitor.md"
-      ],
-      "merge_only": true
-    },
-    "unattended-pr-step-takes-over-an-interrupted-block": {
-      "measures": [
-        "skills/pull_request/SKILL.md",
-        "agents/updater.md",
-        "agents/monitor.md"
-      ],
-      "merge_only": true
     }
   }
 }

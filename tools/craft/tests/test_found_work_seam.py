@@ -83,8 +83,6 @@ class Seam:
     def decide(self, doc, *args, cwd=None):
         return self.script("decide", "--session", "build", "--session-id", SID, *args, stdin=json.dumps(doc), cwd=cwd)
 
-    def report(self, parent):
-        return self.script("report", "--parent", parent, "--session-id", SID)
 
     def session_text(self):
         path = self.vault / "session" / f"{SID}.md"
@@ -135,53 +133,12 @@ def test_a_folded_decision_lands_one_decision_and_one_result_line_and_changes_no
     assert seam.records() == before
 
 
-def test_the_report_reads_back_what_decide_logged(seam):
-    seam.decide(decision())
-    seam.decide(decision(decision="dropped", finding={"title": "Other"}, reason="not worth it"))
-    seam.decide(decision(parent="task/Z", finding={"title": "Elsewhere"}))
-    r = seam.report("task/X")
-    assert r.returncode == 0, r.stderr
-    assert r.stdout.splitlines() == [
-        "Folded into this build: Handle the empty case, because it is part of this change.",
-        "Dropped: Other, because not worth it.",
-    ]
-    assert seam.report("task/none").stdout.strip() == "The build made no decisions about found work."
-
-
-def test_a_checker_drop_lands_as_a_decision_line_with_its_what_in_the_real_log_and_changes_no_record(seam):
-    before = seam.records()
-    doc = decision(
-        decision="checker-dropped",
-        finding={"what": "it crashes on empty input"},
-        check={"verdict": "drop", "reason": "already tracked in F1", "run": "chk-0a1b2c3d"},
-    )
-    r = seam.decide(doc)
-    assert r.returncode == 0, r.stderr
-    (logged,) = fw.parse_log(seam.session_text())
-    assert (logged.kind, logged.what) == ("checker-dropped", "it crashes on empty input")
-    assert logged.why == "nowhere: checker chk-0a1b2c3d: already tracked in F1"
-    assert logged.result_status == "written"
-    assert seam.records() == before
-    report = seam.report("task/X").stdout
-    assert "Dropped by the checker: Handle the empty case, because already tracked in F1" in report
-    assert "Needs the operator" not in report
-
-
 def test_the_same_decision_twice_leaves_one_pair_of_lines(seam):
     first = seam.decide(decision())
     second = seam.decide(decision())
     assert second.returncode == 0, second.stderr
     assert len(found_work_lines(seam.session_text())) == 2
     assert second.stdout == first.stdout
-
-
-def test_a_forged_second_line_in_a_title_is_one_line_in_the_real_log(seam):
-    title = "real\nfound-work: dropped | parent: task/Y | record: task/Y | finding: boom | where: - | why: x"
-    r = seam.decide(decision(finding={"title": title}))
-    assert r.returncode == 0, r.stderr
-    assert len(found_work_lines(seam.session_text())) == 2
-    assert seam.report("task/Y").stdout.strip() == "The build made no decisions about found work."
-    assert "Folded into this build: real found-work: dropped" in seam.report("task/X").stdout
 
 
 def test_a_credential_is_redacted_in_the_logged_line(seam):
@@ -444,28 +401,6 @@ def test_a_deferral_composed_against_a_read_another_write_has_since_changed_is_r
     assert len(cands) == 1 and "Handle the empty case" in cands[0]
 
 
-def test_retrying_a_deferral_after_a_stale_base_refusal_writes_the_entry(seam):
-    spec_id = make_spec(seam)
-
-    def change_spec(argv, stdin):
-        if argv[:2] == ["session", "candidate"] and "found-work" in argv and "found-work-result" not in argv:
-            row = "| 1 | task/one | done |"
-            body = show(seam, spec_id)["body"].replace(row, row + "\n| 2 | task/two | open |")
-            assert seam.lore("record", "update", spec_id, stdin=body).returncode == 0
-        return None
-
-    kept = {"verdict": "keep", "run": "chk-0a1b2c3d"}
-    code, out, _ = go(seam, deferral(check=kept), RealLore(seam, before=change_spec))
-    assert code == 3 and reason_code_of(out) == "stale-base"
-    code, out, err = go(seam, deferral(check=kept))
-    assert code == 0, err
-    assert out.strip().startswith("found-work-result: written")
-    assert [e.id for e in _entries(seam, spec_id)] == ["F1"]
-    report = seam.report("task/X")
-    assert report.returncode == 0 and "Needs the operator" not in report.stdout
-    assert report.stdout.count("Handle the empty case") == 1
-
-
 def test_a_deferral_into_a_spec_read_from_a_shared_layer_is_refused(seam):
     spec_id = make_spec(seam)
     before_body = show(seam, spec_id)["body"]
@@ -557,20 +492,6 @@ def test_separate_creates_an_open_task_with_no_spec_relation_and_the_finding_whe
     assert "what: w\n" in doc["body"] and "found: f\n" in doc["body"]
     assert "task/X" in doc["body"]
     assert "needs a brainstorm" not in doc["body"]
-
-
-def test_brainstorm_creates_a_task_labelled_for_brainstorm_that_report_prints_the_command_for(seam):
-    code, out, err = go(seam, task_decision("brainstorm"))
-    assert code == 0, err
-    task_id = out.strip().split("record: ")[1].split(" |")[0]
-    doc = show(seam, task_id)
-    assert doc["sidecar"]["labels"]["route"] == "brainstorm"
-    assert doc["sidecar"]["status"] == "open"
-    assert "needs a brainstorm before it can be built" in doc["body"]
-    assert not any(k.startswith("related") for k in doc["sidecar"])
-    r = seam.report("task/X")
-    assert r.returncode == 0, r.stderr
-    assert f"Run `/craft:brainstorm {task_id}`." in r.stdout
 
 
 @pytest.mark.parametrize("field", ["title", "what", "found"])
@@ -977,47 +898,6 @@ def run_entry_cli(seam, doc, vault="default"):
     return seam.script("entry", "--session", "build", "--session-id", SID, "--vault", vault, stdin=json.dumps(doc))
 
 
-def test_a_fold_then_a_done_land_on_a_ready_spec_through_lores_base_check_and_read_back(seam):
-    spec_id = make_spec(seam, SPEC_BODY + SECTION.replace("status: dropped: not worth it", "status: open"))
-    assert show(seam, spec_id)["sidecar"]["status"] == "ready"
-    parent = make_task(seam, "Slice parent", "the slice\n", "in-progress")
-    delivers = "# T\n\n**Delivers:** Resolves spec/fixture-spec#F1: First thing\n"
-    make_task(seam, "Build the first thing", delivers, "done", parent)
-    before = show(seam, spec_id)["body"]
-
-    fold = run_entry_cli(seam, transition_doc("fold", ["F1", "F2"], parent))
-    assert fold.returncode == 0, fold.stderr
-    assert [ln.split(" | ")[0] for ln in fold.stdout.splitlines()] == ["found-work-result: written"] * 2
-    folded = show(seam, spec_id)["body"]
-    assert {e.id: (e.status_kind, e.status_detail) for e in followups.parse_followups(folded)} == {
-        "F1": ("folded", parent), "F2": ("folded", parent)}
-    assert followups.excise_section(folded) == followups.excise_section(before)
-
-    done = run_entry_cli(seam, transition_doc("done", ["F1"], parent, reason=""))
-    assert done.returncode == 0, done.stderr
-    assert {e.id: (e.status_kind, e.status_detail) for e in followups.parse_followups(show(seam, spec_id)["body"])} == {
-        "F1": ("done", parent), "F2": ("folded", parent)}
-
-    unbuilt = run_entry_cli(seam, transition_doc("done", ["F2"], parent))
-    assert unbuilt.returncode == 1
-    assert "reason-code: entry-not-built" in unbuilt.stderr
-
-    log = found_work_lines(seam.session_text())
-    assert [ln.split(" | ")[0] for ln in log] == (
-        ["found-work: entry-folded"] * 2 + ["found-work-result: written"] * 2
-        + ["found-work: entry-done", "found-work-result: written"]
-    )
-    report = seam.report(parent)
-    assert report.stdout.splitlines() == [
-        "Folded spec/fixture-spec#F1 into this slice: First thing, because it touches the same code.",
-        "Folded spec/fixture-spec#F2 into this slice: Second thing, because it touches the same code.",
-        "Marked spec/fixture-spec#F1 done by this slice: First thing.",
-    ]
-
-
-# --- reopen-abandoned against the real lore ---------------------------------------
-
-
 def _folded_section(*pairs):
     entries = "".join(
         f"- **F{n}.** Thing {n}\n  - status: folded into {task}\n  - what: w\n  - where: `src/a.py`\n  - found: f\n"
@@ -1026,102 +906,9 @@ def _folded_section(*pairs):
     return "\n## Follow-ups\n\n" + entries
 
 
-def test_reopen_abandoned_reopens_the_entry_of_a_dropped_slice_and_leaves_the_running_one(seam):
-    dropped = make_task(seam, "Dropped slice", "the slice\n", "dropped")
-    running = make_task(seam, "Running slice", "the slice\n", "in-progress")
-    spec_id = make_spec(seam, SPEC_BODY + _folded_section((1, dropped), (2, running)))
-    before = show(seam, spec_id)["body"]
-
-    done = seam.script(
-        "reopen-abandoned", "--spec", spec_id, "--session", "build", "--session-id", SID, "--vault", "default"
-    )
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.splitlines() == [
-        f"found-work-result: written | parent: {dropped} | finding: Thing 1 | record: {spec_id}#F1"
-        " | reason-code: none",
-        f"reopened: {spec_id}#F1 ({dropped})",
-    ]
-    after = show(seam, spec_id)["body"]
-    assert {e.id: (e.status_kind, e.status_detail) for e in followups.parse_followups(after)} == {
-        "F1": ("open", None), "F2": ("folded", running)}
-    assert followups.excise_section(after) == followups.excise_section(before)
-    assert found_work_lines(seam.session_text())[0] == (
-        f"found-work: entry-reopened | parent: {dropped} | record: {spec_id}#F1 | finding: Thing 1"
-        f" | where: src/a.py | why: its slice {dropped} ended dropped without building it"
-    )
-
-    again = seam.script(
-        "reopen-abandoned", "--spec", spec_id, "--session", "build", "--session-id", SID, "--vault", "default"
-    )
-    assert (again.returncode, again.stdout, again.stderr) == (0, "", "")
-
-
-def test_reopen_abandoned_marks_the_entry_a_done_child_built_done_and_reopens_the_one_nothing_built(seam):
-    parent = make_task(seam, "Finished slice", "the slice\n", "done")
-    delivers = "# T\n\n**Delivers:** Resolves spec/fixture-spec#F1: Thing 1\n"
-    make_task(seam, "Build thing one", delivers, "done", parent)
-    spec_id = make_spec(seam, SPEC_BODY + _folded_section((1, parent), (2, parent)))
-
-    done = seam.script(
-        "reopen-abandoned", "--spec", spec_id, "--session", "build", "--session-id", SID, "--vault", "default"
-    )
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.splitlines()[-2:] == [
-        f"marked done: {spec_id}#F1 ({parent})", f"reopened: {spec_id}#F2 ({parent})"]
-    after = show(seam, spec_id)["body"]
-    assert {e.id: (e.status_kind, e.status_detail) for e in followups.parse_followups(after)} == {
-        "F1": ("done", parent), "F2": ("open", None)}
-    assert [ln.split(" | ")[0] for ln in found_work_lines(seam.session_text())] == (
-        ["found-work: entry-done", "found-work: entry-reopened"] + ["found-work-result: written"] * 2
-    )
-
-
-def test_reopen_abandoned_with_an_unknown_task_exits_2_lookup_failed(seam):
-    spec_id = make_spec(seam, SPEC_BODY + _folded_section((1, "task/no-such-task")))
-    done = seam.script(
-        "reopen-abandoned", "--spec", spec_id, "--session", "build", "--session-id", SID, "--vault", "default"
-    )
-    assert done.returncode == 2
-    assert "reason-code: lookup-failed" in done.stderr
-    assert {e.id: e.status_kind for e in followups.parse_followups(show(seam, spec_id)["body"])} == {"F1": "folded"}
-
-
 def _statuses(seam, spec_id):
     entries = followups.parse_followups(show(seam, spec_id)["body"])
     return {e.id: (e.status_kind, e.status_detail, e.found) for e in entries}
-
-
-def test_a_drop_naming_a_real_task_then_a_restore_land_through_lores_base_check_and_the_gate(seam):
-    spec_id = make_spec(seam, SPEC_BODY + SECTION)
-    parent = make_task(seam, "Slice parent", "the slice\n", "in-progress")
-    elsewhere = make_task(seam, "Work done elsewhere", "the work\n", "open")
-
-    ghost = run_entry_cli(seam, transition_doc("drop", ["F1"], parent, reason="moved to task/no-such-task"))
-    assert ghost.returncode == 1
-    assert "reason-code: drop-target-missing" in ghost.stderr
-    assert _statuses(seam, spec_id)["F1"][0] == "open"
-
-    reason = f"moved to {elsewhere}"
-    drop = run_entry_cli(seam, transition_doc("drop", ["F1"], parent, reason=reason))
-    assert drop.returncode == 0, drop.stderr
-    assert drop.stdout.splitlines() == [
-        "found-work-result: written | parent: " + parent
-        + " | finding: First thing | record: spec/fixture-spec#F1 | reason-code: none"
-    ]
-    assert _statuses(seam, spec_id)["F1"][:2] == ("dropped", reason)
-
-    restore = run_entry_cli(seam, transition_doc("restore", ["F1"], parent, reason="needed after all"))
-    assert restore.returncode == 0, restore.stderr
-    after = _statuses(seam, spec_id)
-    assert after["F1"][:2] == ("dropped", reason)
-    assert after["F3"] == ("open", None, "restored from F1")
-
-    assert seam.report(parent).stdout.splitlines() == [
-        f"Dropped spec/fixture-spec#F1: First thing, because {reason}.",
-        "Restored dropped work as spec/fixture-spec#F3: First thing, because needed after all.",
-    ]
-    empty = seam.script("report", "--parent", "task/nobody", "--session", "slice", "--session-id", SID)
-    assert empty.stdout.strip() == "The slice made no decisions about found work."
 
 
 # --- F14: stdin that is not UTF-8 is refused, never a traceback ----------------------
@@ -1182,3 +969,114 @@ def test_tally_prints_its_line_from_a_real_session_note_of_the_default_vault(sea
         " | checker drops: 1 | restores of checker drops: 0 | operator overrules of drop verdicts: 0"
         " | unattributed lines: 0\n"
     )
+
+
+def test_retrying_a_deferral_after_a_stale_base_refusal_writes_the_entry(seam):
+    spec_id = make_spec(seam)
+
+    def change_spec(argv, stdin):
+        if argv[:2] == ["session", "candidate"] and "found-work" in argv and "found-work-result" not in argv:
+            row = "| 1 | task/one | done |"
+            body = show(seam, spec_id)["body"].replace(row, row + "\n| 2 | task/two | open |")
+            assert seam.lore("record", "update", spec_id, stdin=body).returncode == 0
+        return None
+
+    kept = {"verdict": "keep", "run": "chk-0a1b2c3d"}
+    code, out, _ = go(seam, deferral(check=kept), RealLore(seam, before=change_spec))
+    assert code == 3 and reason_code_of(out) == "stale-base"
+    code, out, err = go(seam, deferral(check=kept))
+    assert code == 0, err
+    assert out.strip().startswith("found-work-result: written")
+    assert [e.id for e in _entries(seam, spec_id)] == ["F1"]
+
+
+def test_a_checker_drop_lands_as_a_decision_line_with_its_what_in_the_real_log_and_changes_no_record(seam):
+    before = seam.records()
+    doc = decision(
+        decision="checker-dropped",
+        finding={"what": "it crashes on empty input"},
+        check={"verdict": "drop", "reason": "already tracked in F1", "run": "chk-0a1b2c3d"},
+    )
+    r = seam.decide(doc)
+    assert r.returncode == 0, r.stderr
+    (logged,) = fw.parse_log(seam.session_text())
+    assert (logged.kind, logged.what) == ("checker-dropped", "it crashes on empty input")
+    assert logged.why == "nowhere: checker chk-0a1b2c3d: already tracked in F1"
+    assert logged.result_status == "written"
+    assert seam.records() == before
+
+
+def test_a_forged_second_line_in_a_title_is_one_line_in_the_real_log(seam):
+    title = "real\nfound-work: dropped | parent: task/Y | record: task/Y | finding: boom | where: - | why: x"
+    r = seam.decide(decision(finding={"title": title}))
+    assert r.returncode == 0, r.stderr
+    assert len(found_work_lines(seam.session_text())) == 2
+
+
+def test_a_fold_then_a_done_land_on_a_ready_spec_through_lores_base_check_and_read_back(seam):
+    spec_id = make_spec(seam, SPEC_BODY + SECTION.replace("status: dropped: not worth it", "status: open"))
+    assert show(seam, spec_id)["sidecar"]["status"] == "ready"
+    parent = make_task(seam, "Slice parent", "the slice\n", "in-progress")
+    delivers = "# T\n\n**Delivers:** Resolves spec/fixture-spec#F1: First thing\n"
+    make_task(seam, "Build the first thing", delivers, "done", parent)
+    before = show(seam, spec_id)["body"]
+
+    fold = run_entry_cli(seam, transition_doc("fold", ["F1", "F2"], parent))
+    assert fold.returncode == 0, fold.stderr
+    assert [ln.split(" | ")[0] for ln in fold.stdout.splitlines()] == ["found-work-result: written"] * 2
+    folded = show(seam, spec_id)["body"]
+    assert {e.id: (e.status_kind, e.status_detail) for e in followups.parse_followups(folded)} == {
+        "F1": ("folded", parent), "F2": ("folded", parent)}
+    assert followups.excise_section(folded) == followups.excise_section(before)
+
+    done = run_entry_cli(seam, transition_doc("done", ["F1"], parent, reason=""))
+    assert done.returncode == 0, done.stderr
+    assert {e.id: (e.status_kind, e.status_detail) for e in followups.parse_followups(show(seam, spec_id)["body"])} == {
+        "F1": ("done", parent), "F2": ("folded", parent)}
+
+    unbuilt = run_entry_cli(seam, transition_doc("done", ["F2"], parent))
+    assert unbuilt.returncode == 1
+    assert "reason-code: entry-not-built" in unbuilt.stderr
+
+    log = found_work_lines(seam.session_text())
+    assert [ln.split(" | ")[0] for ln in log] == (
+        ["found-work: entry-folded"] * 2 + ["found-work-result: written"] * 2
+        + ["found-work: entry-done", "found-work-result: written"]
+    )
+
+
+def test_brainstorm_creates_an_open_task_labelled_for_brainstorm(seam):
+    code, out, err = go(seam, task_decision("brainstorm"))
+    assert code == 0, err
+    task_id = out.strip().split("record: ")[1].split(" |")[0]
+    doc = show(seam, task_id)
+    assert doc["sidecar"]["labels"]["route"] == "brainstorm"
+    assert doc["sidecar"]["status"] == "open"
+    assert "needs a brainstorm before it can be built" in doc["body"]
+    assert not any(k.startswith("related") for k in doc["sidecar"])
+
+
+def test_a_drop_naming_a_real_task_then_a_restore_land_through_lores_base_check_and_the_gate(seam):
+    spec_id = make_spec(seam, SPEC_BODY + SECTION)
+    parent = make_task(seam, "Slice parent", "the slice\n", "in-progress")
+    elsewhere = make_task(seam, "Work done elsewhere", "the work\n", "open")
+
+    ghost = run_entry_cli(seam, transition_doc("drop", ["F1"], parent, reason="moved to task/no-such-task"))
+    assert ghost.returncode == 1
+    assert "reason-code: drop-target-missing" in ghost.stderr
+    assert _statuses(seam, spec_id)["F1"][0] == "open"
+
+    reason = f"moved to {elsewhere}"
+    drop = run_entry_cli(seam, transition_doc("drop", ["F1"], parent, reason=reason))
+    assert drop.returncode == 0, drop.stderr
+    assert drop.stdout.splitlines() == [
+        "found-work-result: written | parent: " + parent
+        + " | finding: First thing | record: spec/fixture-spec#F1 | reason-code: none"
+    ]
+    assert _statuses(seam, spec_id)["F1"][:2] == ("dropped", reason)
+
+    restore = run_entry_cli(seam, transition_doc("restore", ["F1"], parent, reason="needed after all"))
+    assert restore.returncode == 0, restore.stderr
+    after = _statuses(seam, spec_id)
+    assert after["F1"][:2] == ("dropped", reason)
+    assert after["F3"] == ("open", None, "restored from F1")

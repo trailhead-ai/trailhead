@@ -65,8 +65,8 @@ def test_list_reports_each_mechanical_candidate_and_the_case_count_of_each_measu
         "kept-case": {"measures": ["skills/a/SKILL.md"]},
         "orphan-case": {"measures": ["skills/a/gone.md", "agents/gone.md"]},
         "half-case": {"measures": ["skills/a/SKILL.md"], "branches": ["skills/a/old.md"], "merge_only": True},
-        "slice-old-shape": {"measures": ["skills/slice/SKILL.md"]},
-        "slice-named-for-a-gone-skill": {"measures": ["skills/a/SKILL.md"]},
+        "legacy-old-shape": {"measures": ["skills/legacy/SKILL.md"]},
+        "legacy-named-for-a-gone-skill": {"measures": ["skills/a/SKILL.md"]},
     }, files=["skills/a/SKILL.md"])
     _corpus(tmp_path, "docket", {"d-case": {"measures": ["skills/gone/SKILL.md"]}})
     (_plugin(tmp_path, "camp") / "evals" / "c-case").mkdir(parents=True)
@@ -76,13 +76,13 @@ def test_list_reports_each_mechanical_candidate_and_the_case_count_of_each_measu
     assert found == {
         ("craft", "orphan-case"): ("measured-prose-gone", ["agents/gone.md", "skills/a/gone.md"], []),
         ("craft", "half-case"): ("partly-gone", ["skills/a/old.md"], []),
-        ("craft", "slice-old-shape"): ("measured-prose-gone", ["skills/slice/SKILL.md"], ["slice"]),
-        ("craft", "slice-named-for-a-gone-skill"): ("retired-skill", [], ["slice"]),
+        ("craft", "legacy-old-shape"): ("measured-prose-gone", ["skills/legacy/SKILL.md"], ["legacy"]),
+        ("craft", "legacy-named-for-a-gone-skill"): ("retired-skill", [], ["legacy"]),
         ("docket", "d-case"): ("measured-prose-gone", ["skills/gone/SKILL.md"], ["gone"]),
     }
     skill = _measured(lines)["craft", "skills/a/SKILL.md"]
     assert (skill["count"], skill["core"], skill["cases"]) == (
-        3, 2, ["half-case", "kept-case", "slice-named-for-a-gone-skill"])
+        3, 2, ["half-case", "kept-case", "legacy-named-for-a-gone-skill"])
 
 
 def test_list_refuses_a_malformed_mapping_with_a_reason_code_and_no_report(tmp_path, capsys):

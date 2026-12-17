@@ -385,8 +385,7 @@ own code (`internal-error`, a `lore` failure code); running `resume` again compl
 
 `check_followups(runner, spec, names, parent=None)` is the same check as an importable
 function, returning the structure the JSON carries without `confirm` (`check_confirmation`
-computes it; `drop_confirmation` computes `state`'s `drop-confirm`); `read_revision(runner,
-vault, name)` is the per-record revision read it uses.
+computes it; `drop_confirmation` computes `state`'s `drop-confirm`).
 """
 
 from __future__ import annotations
@@ -595,11 +594,6 @@ def _read_task(runner, vault: str, name: str) -> tuple[dict, str, str]:
 def _status(sidecar: dict) -> str:
     """The sidecar's status, sanitized and bounded for the report."""
     return gather.sanitize_text(str(sidecar["status"]), MAX_STATUS_CHARS)
-
-
-def read_revision(runner, vault: str, name: str) -> str:
-    """The revision `lore record show --json` reports for `task/<name>`."""
-    return _read_task(runner, vault, name)[2]
 
 
 def _field(body: str, label: str) -> str:

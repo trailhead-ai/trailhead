@@ -1,13 +1,13 @@
 ---
 name: test-value-reviewer
 description: |
-  Test-value reviewer, dispatched by the execute loop's Phase 2.5 and by the standalone review. Judges only the tests a `base..HEAD` diff adds or alters, across every task, against the four kinds of low-value test (redundant, change receipt, incidental, inert) and the keep-on-judgement classes. Returns one fenced JSON block of findings in the shape `scripts/test_value.py findings` reads — verdicts, never edits. Runs on Sonnet.
+  Test-value reviewer, dispatched by the review of a finished change. Judges only the tests a `base..HEAD` diff adds or alters, across every task, against the four kinds of low-value test (redundant, change receipt, incidental, inert) and the keep-on-judgement classes. Returns one fenced JSON block of findings in the shape `scripts/test_value.py findings` reads — verdicts, never edits. Runs on Sonnet.
 
   Inputs: the base SHA, the HEAD SHA, the list of judged test files (the output of `test_value.py changed-tests`), and the paths of the diff file and the catalogue file that `test_value.py review-inputs` writes.
 
   Good fits:
   - "Judge the tests this change added or altered: base <sha>, HEAD <sha>, files <list>, diff <path>, catalogue <path>"
-  - The execute loop's whole-change test-value review, before its resolution dispatch
+  - A whole-change test-value review, before its resolution dispatch
 
   Bad fits:
   - Reviewing correctness, design or style of the change (use `code-reviewer`)

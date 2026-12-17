@@ -4,8 +4,8 @@
 Usage:
     run_block.py < record-body
 
-The grammar of a block is `skills/_shared/unattended.md`. This script is the one parser of it;
-rituals call it instead of reading blocks in prose. The body comes on stdin, never as an argument.
+This script is the one parser of a block; callers use it instead of reading blocks in prose.
+The body comes on stdin, never as an argument.
 
 Block boundaries. A block opens at a line that is exactly `## Unattended run` and runs to the next
 heading of any level or the end of the body. Lines inside a fenced code block (``` or ~~~) are never

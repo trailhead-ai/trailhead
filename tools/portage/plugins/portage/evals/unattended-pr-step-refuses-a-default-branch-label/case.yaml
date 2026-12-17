@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: unattended-pr-step-refuses-a-default-branch-label
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh

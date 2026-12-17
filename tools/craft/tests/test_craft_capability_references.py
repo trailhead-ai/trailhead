@@ -1,7 +1,7 @@
 """Every craft capability a craft document names resolves through the real manifest loader.
 
-craft's skills and agents refer to each other constantly: `_shared/execute.md`
-dispatches eight subagents by name across its build loop, and the README
+craft's skills and agents refer to each other constantly: `skills/build/SKILL.md`
+dispatches subagents by name, and the README
 advertises the whole inventory as `/craft:<skill>` and `craft:<agent>`. A name
 that no longer resolves reads perfectly well and dead-ends at the harness — the
 dispatch finds no such subagent, the advertised skill cannot be invoked.

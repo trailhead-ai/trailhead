@@ -3004,7 +3004,7 @@ def test_ritual_file_tools_may_write_wherever_its_sandbox_lets_it_write(tmp_path
         assert f"Edit(/{workspace}/**)" in settings["permissions"]["allow"]
 
 
-@pytest.mark.parametrize("denied", [(), ("craft:drive",), ("craft:drive", "other:skill")])
+@pytest.mark.parametrize("denied", [(), ("some:skill",), ("some:skill", "other:skill")])
 def test_the_skills_a_profile_denies_are_denied_to_its_session(tmp_path, denied):
     env = _fence(tmp_path)
     deny = _settings_of(_start(env, profile=replace(HUB_PROFILE, denied_skills=denied)))["permissions"]["deny"]
@@ -3015,7 +3015,6 @@ def test_the_hub_drives_a_spec_through_outpost_never_the_in_session_driver(tmp_p
     start = _start(_fence(tmp_path))
     settings = _settings_of(start)
     drive_tool = f"mcp__{CONTRACT['broker_server']}__{CONTRACT['drive_tool']}"
-    assert "Skill(craft:drive)" in settings["permissions"]["deny"]
     assert drive_tool in settings["permissions"]["allow"]
     assert settings["enabledPlugins"] == {"craft@trailhead": False}
     assert drive_tool in _flag_value(start.argv, "--append-system-prompt")
@@ -3687,13 +3686,13 @@ def test_the_plugin_tree_grant_follows_the_trailhead_state_dir(tmp_path):
 def test_cli_prints_the_ritual_launch_shape(tmp_path, monkeypatch, capsys):
     env, ws = _ritual_ready(tmp_path)
     prompt = tmp_path / "prompt.txt"
-    prompt.write_text("/craft:slice spec/x --unattended")
+    prompt.write_text("/craft:build task/x")
     rc = _ritual_cli(monkeypatch, env, ws, "--headless", "--prompt-file", str(prompt))
     out = json.loads(capsys.readouterr().out)
     assert rc == 0
     assert set(out) == {"argv", "env_set", "env_unset", "directory", "files", "setup_sandbox"}
     assert out["directory"] == str(ws)
-    assert out["argv"][-1] == "/craft:slice spec/x --unattended"
+    assert out["argv"][-1] == "/craft:build task/x"
 
 
 def test_cli_starts_the_ritual_in_the_real_path_of_a_workspace_named_through_a_symlink(tmp_path, monkeypatch, capsys):
