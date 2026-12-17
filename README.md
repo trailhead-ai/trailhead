@@ -199,6 +199,7 @@ subagents and skills. The full schema and resolution rules live in
 | `craft` | Dev rituals — planning, test-first build, review, council |
 | `portage` | The eval gate before a push, and merging a group's PRs in order |
 | `docket` | The project's docket from the terminal (CLI only so far) |
+| `cairn` | Occasional maintenance passes: consolidate lessons, retire eval cases. Opt-in: add `"cairn"` to an install config's `plugins` |
 
 `camp` and `lore` also ship standalone CLIs (`camp`, `lore`) that trailhead puts
 on your PATH.

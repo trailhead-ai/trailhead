@@ -6,12 +6,12 @@ description: >
   cluster, keep any case a spec still in progress names, retire the rest with a stated reason, and
   show one summary. A script finds the candidates and does every delete and mapping write.
   TRIGGER when: the user says "retire evals", "prune the eval corpus", "the eval corpus has
-  bloated", "dedupe the eval cases", "which eval cases can go", or invokes /craft:retire-evals
+  bloated", "dedupe the eval cases", "which eval cases can go", or invokes /cairn:retire-evals
   explicitly.
   DO NOT TRIGGER when: the user wants to write or run an eval case (follow
   `docs/eval-protocol.md`), wants to move a case between the core and merge-only tiers (an edit to
   `eval-gate.json`, which retires nothing), or wants to dedupe lessons (that is
-  `/craft:consolidate`).
+  `/cairn:consolidate`).
 ---
 
 # Retire evals

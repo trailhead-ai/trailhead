@@ -1,0 +1,13 @@
+# cairn — occasional maintenance passes, opt-in.
+# Left out of config/default.toml's plugin list and out of install_config.KNOWN_PLUGIN_ORDER (the
+# default when a config names no plugins), so an install carries cairn only when its config names it.
+# Selectable skills are discovered from skills/*/ (those with a SKILL.md); cairn ships no subagents
+# and no hooks, and needs no other plugin installed beside it.
+#
+# `scripts` ships always (base): the skills resolve their helper scripts at runtime through
+# ${CLAUDE_PLUGIN_ROOT}/scripts/<name>.py, so a selection without it would point at a path that is
+# not there.
+
+[tool]
+name = "cairn"
+base = ["scripts"]

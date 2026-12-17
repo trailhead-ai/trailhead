@@ -39,6 +39,11 @@
       "name": "trailhead",
       "source": "./tools/trailhead/plugins/trailhead",
       "description": "Self-update notice: tells a session when its trailhead install is behind its source checkout, with the changelog delta."
+    },
+    {
+      "name": "cairn",
+      "source": "./tools/cairn/plugins/cairn",
+      "description": "Occasional maintenance passes over a team's lessons and eval cases: consolidate and retire-evals. Opt-in: installed only when an install config names it."
     }
   ]
 }

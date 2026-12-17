@@ -1,0 +1,5 @@
+{
+  "name": "cairn",
+  "version": "0.1.0",
+  "description": "Occasional maintenance passes over a team's lessons and eval cases: consolidate and retire-evals. Opt-in: installed only when an install config names it."
+}

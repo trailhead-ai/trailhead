@@ -27,6 +27,7 @@ testpaths = [
     "tools/portage/tests",
     "tools/docket/tests",
     "tools/outpost/tests",
+    "tools/cairn/tests",
 ]
 # -n auto: parallelize across all available cores (pytest-xdist). The suite is
 # I/O-bound on subprocess + filesystem work, not CPU-bound, so this scales

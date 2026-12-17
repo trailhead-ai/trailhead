@@ -69,7 +69,9 @@ from trailhead.compose import UnknownSkillError, UnknownSubagentError
 from trailhead.harness import canonical_name, known_harness_names
 from trailhead.wire import default_manifest_paths
 
-# Canonical display/install order for the agent-plugins.
+# Canonical display/install order for the agent-plugins, and the plugin set a config that names no
+# plugins installs. An opt-in plugin (cairn) is known to wire.default_manifest_paths but left out of
+# this list, so only a config that names it installs it.
 KNOWN_PLUGIN_ORDER = ["camp", "lore", "craft", "portage", "outpost", "trailhead", "docket"]
 
 
