@@ -338,10 +338,22 @@ def _cmd_new_host_cli(
 
     *dry_run* is the router's single dry-run answer; the handler ignores its
     own parsed `--dry-run` and never reads the environment for it.
+
+    From a cmux terminal, unless `--dry-run`, `--json`, `--no-attach` or
+    `--no-session` asks for something else, the far side creates the
+    workspace with no terminal and the session is then shown the way
+    `camp attach --host` shows it: a row in the far side's cmux server is
+    switched to in this machine's cmux app, and anything else is attached
+    to over ssh.
     """
-    from ..attach.prefix_warning import warn_if_nested
-    from ..host.handoff import handoff, remote_camp_argv
-    from .session import require_one_raw_slug, resolve_cross_host_group
+    from ..attach.prefix_warning import inside_cmux_terminal, warn_if_nested
+    from ..host.handoff import handoff, remote_argv, remote_camp_argv
+    from .session import (
+        _show_remote_cmux_row,
+        ask_far_side,
+        require_one_raw_slug,
+        resolve_cross_host_group,
+    )
 
     parser = group_verb_parser("new", dry_run=True)
     switches = _declare_creation_switches(parser)
@@ -366,6 +378,15 @@ def _cmd_new_host_cli(
     ]
     if dry_run:
         camp_args.append("--dry-run")
+    elif inside_cmux_terminal(env) and not (parsed.json or parsed.no_attach or parsed.no_session):
+        ask_far_side(
+            "new", host, host_name, [*camp_args, "--no-attach"], connect_timeout=connect_timeout
+        )
+        _show_remote_cmux_row(
+            host, host_name, slug, group_name, env=env, connect_timeout=connect_timeout
+        )
+        handoff(remote_argv(host, slug, group=group_name, connect_timeout=connect_timeout))
+        return
     handoff(remote_camp_argv(host, camp_args, connect_timeout=connect_timeout))
 
 
