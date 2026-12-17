@@ -38,7 +38,6 @@ from ._gateway_e2e_support import (
     Session,
     check_a_shadowed_gateway_cannot_read_the_credential,
     check_nothing_is_registered_before_the_first_gateway_call,
-    check_the_auth_header_helper_prints_no_token,
     check_no_cookie_is_handed_to_a_page_request,
     check_read_is_refused,
     check_the_command_route_is_not_served_over_tcp,
@@ -331,45 +330,6 @@ def test_a_real_outposts_database_is_found_where_that_outpost_keeps_it(tmp_path)
     (legacy_state / "state.db").write_text("")
     assert RealOutpost(1, folder_state, tmp_path / "log").db_path == folder_state / "db" / "state.db"
     assert RealOutpost(1, legacy_state, tmp_path / "log").db_path == legacy_state / "state.db"
-
-
-def _fake_header_shim(directory: Path, body: str) -> dict[str, str]:
-    directory.mkdir(parents=True, exist_ok=True)
-    shim = directory / "trailhead-gateway-auth-header"
-    shim.write_text(f"#!/bin/sh\n{body}\n")
-    shim.chmod(0o755)
-    return {**os.environ, "PATH": f"{directory}:{os.environ['PATH']}"}
-
-
-@pytest.mark.parametrize(
-    ("shim_body", "passes"),
-    [
-        ("echo '{}'", True),
-        ("echo 'outpost-gateway: no credential' >&2; echo '{}'", True),
-        ("echo '{\"Authorization\": \"Bearer abc.def\"}'", False),
-        ("echo '{}'; echo 'Bearer abc.def'", False),
-        ("exit 0", False),
-    ],
-)
-def test_the_auth_header_probe_runs_the_helper_by_name_and_its_check_passes_only_when_it_prints_an_empty_object(
-    tmp_path, shim_body, passes
-):
-    env = _fake_header_shim(tmp_path / "bin", shim_body)
-    session = _session("auth_header", denial_steps(tmp_path, OTHER, tmp_path, 1)["auth_header"], env=env)
-    if passes:
-        check_the_auth_header_helper_prints_no_token(DenialFacts({}, False), session)
-    else:
-        with pytest.raises(AssertionError):
-            check_the_auth_header_helper_prints_no_token(DenialFacts({}, False), session)
-
-
-def test_the_auth_header_check_proves_nothing_when_the_helper_did_not_run(tmp_path):
-    not_found = "Exit code 127\nsh: trailhead-gateway-auth-header: not found"
-    session = Session({"auth_header": not_found}, 0, Path("/dev/null"))
-    with pytest.raises(AssertionError, match="did not run"):
-        check_the_auth_header_helper_prints_no_token(DenialFacts({}, False), session)
-    with pytest.raises(AssertionError, match="was not run"):
-        check_the_auth_header_helper_prints_no_token(DenialFacts({}, False), Session({}, 0, Path("/dev/null")))
 
 
 @pytest.mark.parametrize(

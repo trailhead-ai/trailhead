@@ -79,7 +79,6 @@ from typing import Callable, Optional
 
 from trailhead import outpost_lifecycle
 from trailhead.outpost_lifecycle import OutpostLifecycleError
-from trailhead.harness import detect_harnesses
 from trailhead.paths import ensure_dir, state_dir
 from trailhead.pathint import repo_root
 
@@ -91,9 +90,8 @@ SYSTEMD_UNIT_NAME = "outpost.service"
 _SYSTEM_PATH_DIRS = ("/usr/bin", "/bin", "/usr/sbin", "/sbin")
 
 # The binaries the supervised daemon's environment must be able to re-resolve:
-# node to run it, git and lore because trailhead/outpost shell out to them, and
-# tmux because Outpost runs every hub in a tmux session.
-_REQUIRED_BINARIES = ("node", "git", "lore", "tmux")
+# node to run it, and git and lore because trailhead/outpost shell out to them.
+_REQUIRED_BINARIES = ("node", "git", "lore")
 
 
 @dataclass(frozen=True)
@@ -258,34 +256,14 @@ def _resolve_binary(name: str, which_runner: Callable[[str], Optional[str]]) -> 
     return resolved
 
 
-def hub_path_dirs(
-    env: dict[str, str], which_runner: Callable[[str], Optional[str]]
-) -> tuple[list[str], list[str]]:
-    """``(dirs, missing)``: the directories a hub started by the service needs on PATH.
+def trailhead_bin_dir() -> str:
+    """The running checkout's ``bin`` directory, which the service needs on PATH.
 
-    ``dirs`` holds the running checkout's ``bin`` directory (``bin/trailhead``),
-    then the directory ``tmux`` resolves to (Outpost runs hubs in tmux) and the
-    directory each detected harness's CLI resolves to through *which_runner* (the
-    directory of the resolved path, never a symlink's target, so an update is
-    picked up); ``missing`` the names (``tmux`` included) that did not resolve to
-    an absolute path.
+    Outpost runs ``trailhead`` itself (``session-start`` when it creates a
+    workspace, ``update`` at boot), so the entry's PATH carries this directory
+    after the resolved binaries' own.
     """
-    dirs: list[str] = [str(repo_root() / "bin")]
-    missing: list[str] = []
-    clis = ["tmux"]
-    for harness in detect_harnesses(env):
-        cli = harness.cli_binary_name()
-        if cli is not None:
-            clis.append(cli)
-    for cli in clis:
-        resolved = which_runner(cli)
-        if not resolved or not Path(resolved).is_absolute():
-            missing.append(cli)
-            continue
-        parent = str(Path(resolved).parent)
-        if parent not in dirs:
-            dirs.append(parent)
-    return dirs, missing
+    return str(repo_root() / "bin")
 
 
 def _compose_path(binaries: list, extra_dirs: list = ()) -> str:
@@ -368,8 +346,7 @@ def enable(
 
     _which = which_runner or (lambda name: shutil.which(name, path=environ.get("PATH")))
     resolved = {name: _resolve_binary(name, _which) for name in _REQUIRED_BINARIES}
-    hub_dirs, missing_clis = hub_path_dirs(environ, _which)
-    path_value = _compose_path(list(resolved.values()), hub_dirs)
+    path_value = _compose_path(list(resolved.values()), [trailhead_bin_dir()])
 
     state = ensure_dir(state_dir(outpost_lifecycle.APP, env=environ))
     log_path = state / outpost_lifecycle.LOG_NAME
@@ -452,11 +429,6 @@ def enable(
             )
 
     print(f"outpost supervisor entry written and registered at {target}.")
-    for cli in missing_clis:
-        print(
-            f"outpost enable: '{cli}' was not found on PATH; hubs cannot start until it is "
-            "on PATH and 'trailhead outpost enable' is re-run."
-        )
     return 0
 
 

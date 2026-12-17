@@ -23,7 +23,7 @@ from trailhead.harness.claude_code import ClaudeCodeHarness
 from trailhead.launch_profile import DEFAULT_ACCOUNT, RITUAL_PROFILE, RITUAL_ROLE, resolve_profile
 
 REPO = Path(__file__).resolve().parents[2]
-CONTRACT = json.loads((Path(__file__).parent / "fixtures" / "ranger-contract.json").read_text())
+CONTRACT = json.loads((Path(__file__).parent / "fixtures" / "outpost-contract.json").read_text())
 
 #: The fence a run through the CLI reads managed settings from: it takes the host's platform.
 HOST_MANAGED_FENCE = "managed-fence-darwin" if sys.platform == "darwin" else "managed-fence"
@@ -189,24 +189,6 @@ def test_the_default_account_needs_no_account_file(tmp_path, monkeypatch, capsys
     _write_user_settings(env, {"permissions": {"deny": [f"Read(//{home}/.aws/**)"]}})
 
     assert str(home / ".aws") in _section(monkeypatch, capsys, env)["denied_reads"]
-
-
-def test_a_hub_file_left_by_an_older_install_changes_nothing(tmp_path, monkeypatch, capsys):
-    from trailhead.paths import config_dir
-
-    env = _fence(tmp_path)
-    home = Path(env["HOME"]).resolve()
-    _write_user_settings(env, {"permissions": {"deny": [f"Read(//{home}/.aws/**)"]}})
-    without = _section(monkeypatch, capsys, env)
-    other = home / "acct-b"
-    (other / ".claude").mkdir(parents=True)
-    other_settings = {"sandbox": {"network": {"allowedDomains": ["b.test"]}}}
-    (other / ".claude" / "settings.json").write_text(json.dumps(other_settings))
-    hub = config_dir("ranger", env=env) / "hubs" / f"{DEFAULT_ACCOUNT}.json"
-    hub.parent.mkdir(parents=True)
-    hub.write_text(json.dumps({"launch_account": str(other / ".claude")}))
-
-    assert _section(monkeypatch, capsys, env) == without
 
 
 def test_an_account_other_than_the_default_is_refused(tmp_path, monkeypatch, capsys):

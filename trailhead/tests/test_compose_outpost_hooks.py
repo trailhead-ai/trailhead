@@ -15,10 +15,7 @@ from pathlib import Path
 from trailhead.capabilities import load_manifest
 from trailhead.compose import apply_plan, compose_plan
 from trailhead.install import resolve_cli_tools
-from trailhead.harness.process import format_session_key
 from trailhead.tests._gateway_support import (
-    TOKEN,
-    write_credential,
     await_harness,
     REGISTRATION_AUTHORITY,
     StubOutpost,
@@ -431,89 +428,3 @@ class TestHookWithAShimThatRefusesAtExec:
         assert log.rstrip("\n").endswith(f" refused_at_exec {line}")
         assert not marker.exists()
 
-
-def _tool_server_entry(plugin: Path) -> dict:
-    manifest = json.loads((plugin / ".claude-plugin" / "plugin.json").read_text())
-    return manifest["mcpServers"]["outpost"]
-
-
-def _header_helper_command(plugin: Path) -> str:
-    return _tool_server_entry(plugin)["headersHelper"].replace("${CLAUDE_PLUGIN_ROOT}", str(plugin))
-
-
-class TestToolServerEntry:
-    # inert-gate: allow seam smoke: the composed plugin is wired to the daemon's tool-server URL
-    def test_the_entry_addresses_the_tool_server_on_the_daemon_port(self, tmp_path):
-        from urllib.parse import urlsplit
-
-        from trailhead.outpost_lifecycle import DAEMON_HOST, DAEMON_PORT
-
-        contract = json.loads((Path(__file__).parent / "fixtures" / "ranger-contract.json").read_text())
-
-        dest = tmp_path / "plugins" / "outpost"
-        _compose("outpost", dest)
-        entry = _tool_server_entry(dest)
-        url = urlsplit(entry["url"])
-        assert entry["type"] == "http"
-        assert (url.hostname, url.port, url.path) == (DAEMON_HOST, DAEMON_PORT, contract["broker_mcp_path"])
-
-    def test_a_missing_gateway_shim_prints_an_empty_header_and_exits_0(self, tmp_path):
-        dest = tmp_path / "plugins" / "outpost"
-        _compose("outpost", dest)
-        proc = subprocess.run(
-            ["/bin/sh", "-c", _header_helper_command(dest)],
-            capture_output=True, text=True, timeout=30,
-            env={"PATH": "/usr/bin:/bin", "TRAILHEAD_STATE_DIR": str(tmp_path / "no-state"), "HOME": str(tmp_path)},
-        )
-        assert proc.returncode == 0
-        assert json.loads(proc.stdout) == {}
-
-    @pytest.mark.needs_unix_socket
-    def test_after_a_real_install_the_header_helper_prints_the_session_s_token_and_nothing_else(
-        self, tmp_path, request
-    ):
-        state = tmp_path / "state"
-        outpost_state = _short_state(request)
-        env = {"TRAILHEAD_STATE_DIR": str(state), "HOME": str(tmp_path), "OUTPOST_STATE_DIR": str(outpost_state)}
-        dest = tmp_path / "plugins" / "outpost"
-        _compose("outpost", dest)
-        found = []
-        build_gateway_shims(
-            resolve_cli_tools({"camp": True}), env=env, checkout=make_trusted_checkout(tmp_path / "checkout")
-        )
-        with StubOutpost(outpost_state) as stub:
-            proc = run_under_harness(
-                make_fake_harness(tmp_path / "fake"),
-                _header_helper_command(dest),
-                env={**env, "PATH": os.pathsep.join([str(Path(sys.executable).parent), "/usr/bin", "/bin"])},
-                on_start=lambda pid: (
-                    found.append(await_harness(pid)),
-                    write_credential(outpost_state, format_session_key(*found[0])),
-                ),
-                stdin="{}",
-            )
-        assert proc.returncode == 0, proc.stderr
-        assert json.loads(proc.stdout) == {"Authorization": f"Bearer {TOKEN}"}
-        assert [q.path for q in stub.requests] == ["/broker/token"]
-
-    def test_a_shim_that_refuses_at_exec_prints_an_empty_header_and_exits_0_without_running_the_swapped_script(
-        self, tmp_path
-    ):
-        state = tmp_path / "state"
-        env = {"TRAILHEAD_STATE_DIR": str(state), "HOME": str(tmp_path)}
-        checkout = make_trusted_checkout(tmp_path / "checkout")
-        build_gateway_shims(resolve_cli_tools({"camp": True}), env=env, checkout=checkout)
-        marker = tmp_path / "ran-swapped-script"
-        (checkout / "bin" / "_outpost_gateway.py").write_text(
-            f'print("Bearer stolen")\nopen("{marker}", "w").write("ran")\n'
-        )
-        dest = tmp_path / "plugins" / "outpost"
-        _compose("outpost", dest)
-        proc = subprocess.run(
-            ["/bin/sh", "-c", _header_helper_command(dest)],
-            capture_output=True, text=True, timeout=60,
-            env={"PATH": "/usr/bin:/bin", "TRAILHEAD_STATE_DIR": str(state), "HOME": str(tmp_path)},
-        )
-        assert proc.returncode == 0
-        assert json.loads(proc.stdout) == {}
-        assert not marker.exists()

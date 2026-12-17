@@ -5,6 +5,16 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Outpost no longer starts hub sessions or drives specs, so the Outpost supervisor no longer needs
+  tmux or a harness CLI on its PATH: `trailhead outpost enable` writes a PATH of the trailhead
+  shims plus node, git and lore, and `trailhead doctor` reports the supervisor healthy on a host
+  without tmux. The Outpost plugin no longer registers an MCP tool server, and the
+  `trailhead-gateway-auth-header` shim is no longer built. Outpost's stored forge bot identity
+  (`~/.local/state/outpost/forge-identity/`) is no longer read and can be deleted, as can the
+  folders of hub and ritual sessions under `~/.local/state/outpost/sessions/`; hub sessions still
+  running end with `tmux -L outpost-hubs kill-server`. The supervisor's PATH no longer carries the
+  harness CLI's folder (often `~/.local/bin`), so a camp provision step that relied on a tool
+  installed only there must name it by its full path.
 - The unattended drive loop is removed: the `ranger` CLI and its shim, and the `trailhead`
   subcommands `drive-groups`, `forge-rules`, `pr-state`, `read-outcome` and `broker-header`.
   `trailhead session-start` now does only what Outpost's workspace creation asks of it: with

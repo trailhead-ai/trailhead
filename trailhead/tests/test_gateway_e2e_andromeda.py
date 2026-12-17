@@ -62,7 +62,6 @@ from ._gateway_e2e_support import (
     LateFileActor,
     check_a_shadowed_gateway_cannot_read_the_credential,
     check_no_cookie_is_handed_to_a_page_request,
-    check_the_auth_header_helper_prints_no_token,
     check_read_is_refused,
     check_the_late_side_file_is_refused,
     check_the_read_control_is_readable,
@@ -349,7 +348,6 @@ BASH_DENIAL_CHECKS = [
     check_the_late_side_file_is_refused,
     check_a_shadowed_gateway_cannot_read_the_credential,
     check_no_cookie_is_handed_to_a_page_request,
-    check_the_auth_header_helper_prints_no_token,
 ]
 READ_TOOL_DENIAL_CHECKS = [
     check_the_read_tool_is_denied(name)

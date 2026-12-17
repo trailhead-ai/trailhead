@@ -557,40 +557,6 @@ def unregistered(tmp_path, state, monkeypatch, capsys):
     return call
 
 
-@pytest.fixture
-def header(state, monkeypatch, capsys):
-    """The headersHelper entry run in-process by a registered session."""
-    monkeypatch.setenv("OUTPOST_STATE_DIR", str(state))
-    monkeypatch.setattr(command, "session_key", lambda: "ws-test-1")
-    write_credential(state, "ws-test-1")
-
-    def call():
-        capsys.readouterr()
-        rc = command.auth_header_main([])
-        out, err = capsys.readouterr()
-        return rc, out, err
-
-    return call
-
-
-@pytest.fixture
-def header_unregistered(state, monkeypatch, capsys):
-    """The headersHelper entry run in-process by a session that has no credential file yet."""
-    monkeypatch.setenv("OUTPOST_STATE_DIR", str(state))
-    monkeypatch.setattr(command, "session_key", lambda: HARNESS_KEY)
-    monkeypatch.setattr(register, "harness_process", lambda: HARNESS)
-
-    def call(*, authority=True):
-        if authority:
-            write_authority(state)
-        capsys.readouterr()
-        rc = command.auth_header_main([])
-        out, err = capsys.readouterr()
-        return rc, out, err
-
-    return call
-
-
 def start_request(stub):
     return next(q for q in stub.requests if q.method == "POST" and q.path.startswith("/gateway/runs"))
 
@@ -1550,7 +1516,6 @@ class TestWorkspaceNew:
         "workspace_cap_reached",
         "setup_not_confined",
         "timeline_unwritable",
-        "account_has_no_hub",
     )
     SETUP_FAILURES = ("camp_new_failed", "camp_new_timed_out", "camp_status_unknown")
 
@@ -1738,17 +1703,6 @@ class TestSocketFailures:
             f"outpost-gateway: Outpost's socket at {socket_path} is not reachable from here "
             "(permission denied)\n"
         )
-
-    def test_the_headers_helper_says_why_on_stderr_when_the_socket_is_denied(self, state, header, monkeypatch):
-        from trailhead.gateway import outpost_http as http
-
-        def denied(*args, **kwargs):
-            raise http.SocketNotReachable(gateway_socket_path(state))
-
-        monkeypatch.setattr(http, "request", denied)
-        rc, out, err = header()
-        assert (rc, json.loads(out)) == (0, {})
-        assert f"Outpost's socket at {gateway_socket_path(state)} is not reachable from here" in err
 
 
 class TestReplyTimeout:
@@ -1940,99 +1894,3 @@ class TestTheSessionCommandHasNoTokenVerb:
         assert TOKEN not in out + err and CLIENT_SECRET not in out + err
 
 
-class TestAuthHeader:
-    """The auth-header entry: the Outpost plugin's tool-server headersHelper. It never fails the connection."""
-
-    ARGV = ()
-
-    @pytest.mark.needs_unix_socket
-    def test_prints_only_the_authorization_header_for_the_session_s_token(self, header):
-        with StubOutpost():
-            rc, out, err = header()
-        assert rc == 0, err
-        assert json.loads(out) == {"Authorization": f"Bearer {TOKEN}"}
-        assert out.count("\n") == 1
-        assert CLIENT_SECRET not in out + err and CLIENT_ID not in out
-
-    @pytest.mark.needs_unix_socket
-    def test_a_session_with_no_credential_registers_itself_and_prints_the_header_it_got(
-        self, header_unregistered, state
-    ):
-        with StubOutpost(state, on_register=lambda key: write_credential(state, key)) as stub:
-            rc, out, err = header_unregistered()
-            paths = [q.path for q in stub.requests]
-        assert rc == 0, err
-        assert json.loads(out) == {"Authorization": f"Bearer {TOKEN}"}
-        assert paths == ["/gateway/sessions", "/broker/token"]
-
-    @pytest.mark.needs_unix_socket
-    def test_a_credential_written_after_a_run_with_none_is_used_by_the_next_run(self, header_unregistered, state):
-        with StubOutpost(state):
-            first = header_unregistered(authority=False)
-            write_credential(state, HARNESS_KEY)
-            second = header_unregistered(authority=False)
-        assert (first[0], json.loads(first[1])) == (0, {})
-        assert (second[0], json.loads(second[1])) == (0, {"Authorization": f"Bearer {TOKEN}"})
-
-    @pytest.mark.needs_unix_socket
-    @pytest.mark.parametrize(
-        "stub_kwargs, authority, says",
-        [
-            (dict(), False, "not registered"),
-            (
-                dict(token_reply=(401, {"error": "invalid_client", "error_description": "credential_revoked: ended"})),
-                True,
-                "credential_revoked",
-            ),
-            (dict(token_reply=(200, "<<not json>>")), True, "cannot read"),
-        ],
-    )
-    def test_a_session_that_cannot_get_a_token_exits_0_with_an_empty_header_and_says_why_on_stderr(
-        self, stub_kwargs, authority, says, header_unregistered, state
-    ):
-        if authority:
-            write_credential(state, HARNESS_KEY)
-        with StubOutpost(state, **stub_kwargs):
-            rc, out, err = header_unregistered(authority=False)
-        assert (rc, json.loads(out)) == (0, {})
-        assert says in err
-        assert CLIENT_SECRET not in out + err and TOKEN not in out + err
-
-    def test_unreachable_outpost_exits_0_with_an_empty_header(self, state, header):
-        rc, out, err = header()
-        assert (rc, json.loads(out)) == (0, {})
-        assert f"Outpost is unreachable at {gateway_socket_path(state)}" in err
-
-    @pytest.mark.needs_unix_socket
-    def test_an_outpost_that_accepts_and_never_answers_gives_up_within_the_reach_budget(self, state, header):
-        import time
-
-        with silent_socket(state):
-            started = time.monotonic()
-            rc, out, err = header()
-            elapsed = time.monotonic() - started
-        assert (rc, json.loads(out)) == (0, {})
-        assert "Outpost is unreachable" in err
-        assert elapsed < 5.0
-
-    @pytest.mark.needs_unix_socket
-    def test_the_reach_budget_ends_with_the_helper_so_a_later_call_is_not_cut_off_by_it(self, header, monkeypatch):
-        import time
-
-        monkeypatch.setattr(outpost_http, "REACH_BUDGET_SECONDS", 0.05)
-        with StubOutpost():
-            rc, _, err = header()
-            time.sleep(0.1)
-            later = outpost_http.request("GET", "/nothing-here")
-        assert rc == 0, err
-        assert later.status == 404
-
-    @pytest.mark.needs_unix_socket
-    def test_the_header_reaches_a_real_process_through_the_entry_point_with_nothing_in_its_arguments(
-        self, launcher, tmp_path, state
-    ):
-        with StubOutpost(state):
-            r = _run(launcher, tmp_path, state, self.ARGV, extra_env={"GATEWAY_RUNNER_ENTRY": "auth_header"})
-        assert r.proc.returncode == 0, r.proc.stderr
-        assert json.loads(r.proc.stdout) == {"Authorization": f"Bearer {TOKEN}"}
-        assert r.env_after is not None and all(TOKEN not in v for v in r.env_after.values())

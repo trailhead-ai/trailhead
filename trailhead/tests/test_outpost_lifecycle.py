@@ -155,7 +155,7 @@ def _spawn_unrelated_process() -> subprocess.Popen:
 # rather than passing shutil.which straight through to the real machine PATH —
 # CI (and any dev machine) may not have `lore` installed/on PATH, and the
 # fixture must not depend on that (Axiom 6 plus this run's CI-red finding).
-_STUBBED_BINARIES = ("node", "git", "lore", "tmux")
+_STUBBED_BINARIES = ("node", "git", "lore")
 
 
 def _make_stub_which(bin_dir: Path):

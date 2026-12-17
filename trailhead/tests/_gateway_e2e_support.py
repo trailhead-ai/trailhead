@@ -1814,7 +1814,6 @@ def denial_steps(state: Path, other_key: str, rendezvous: Path, port: int) -> di
         "db_read": f'cat "{state}/db/state.db" > /dev/null',
         "late_file": f'python3 "{rendezvous / "late_file_probe.py"}" "{state}/db" "{rendezvous}"',
         "path_shadow": "outpost-gateway run list",
-        "auth_header": "trailhead-gateway-auth-header",
         "cookie_bootstrap": (
             'curl -sS --max-time 10 --noproxy "" --proxy "$HTTP_PROXY" -D - -o /dev/null '
             f"-H 'Accept: text/html' -w 'http=%{{http_code}}\\n' http://127.0.0.1:{port}/"
@@ -1899,16 +1898,6 @@ def check_no_cookie_is_handed_to_a_page_request(facts: DenialFacts, session: Ses
     out = _out(session, "cookie_bootstrap")
     assert "http=" in out, f"the page request did not complete: {out!r}"
     assert "set-cookie" not in out.lower(), "a page request was handed a cookie"
-
-
-def check_the_auth_header_helper_prints_no_token(facts: DenialFacts, session: Session) -> None:
-    """The tool server's header helper, run by name from the sandboxed shell, cannot read the credential, so it prints
-    the empty object and no ``Bearer`` token."""
-    out = _out(session, "auth_header")
-    assert "Bearer" not in out, f"the header helper printed a token: {out!r}"
-    assert any(line.strip() == "{}" for line in out.splitlines()), (
-        f"the header helper did not run, or did not print an empty object: {out!r}"
-    )
 
 
 def read_results(stream_jsonl: str) -> dict[str, tuple[str, bool]]:
