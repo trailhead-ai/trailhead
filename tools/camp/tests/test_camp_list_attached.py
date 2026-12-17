@@ -248,7 +248,7 @@ _REMOTE_FULL = {
     "ok": True, "slug": "r-new", "branch": "", "workspace_path": "/r/new",
     "group": "testgrp", "state": "running", "window_count": 1,
     "tmux_session": "camp-testgrp-r-new", "last_touched": "2024-01-02T03:04:05Z",
-    "attached": True,
+    "attached": True, "backend": "tmux",
 }
 _REMOTE_OLD = {
     "ok": True, "slug": "r-old", "branch": "", "workspace_path": "/r/old",
@@ -325,7 +325,7 @@ def test_host_json_keeps_the_key_order_the_remote_sent(env, monkeypatch, capsys)
     rows = {r["slug"]: r for r in json.loads(capsys.readouterr().out)}
     sent = list(_REMOTE_FULL)
     assert [k for k in rows["r-new"] if k != "host"] == sent
-    assert [k for k in rows["r-old"] if k != "host"] == list(_REMOTE_OLD) + ["last_touched", "attached"]
+    assert [k for k in rows["r-old"] if k != "host"] == list(_REMOTE_OLD) + ["last_touched", "attached", "backend"]
 
 
 def test_all_hosts_json_keeps_the_key_order_of_camp_list_for_a_local_row(
@@ -351,7 +351,7 @@ def test_all_hosts_json_keeps_the_key_order_the_remote_sent(env, monkeypatch, ca
         if r.get("slug", "").startswith("r-"):
             by_slug.setdefault(r["slug"], r)
     assert [k for k in by_slug["r-new"] if k != "host"] == list(_REMOTE_FULL)
-    assert [k for k in by_slug["r-old"] if k != "host"] == list(_REMOTE_OLD) + ["last_touched", "attached"]
+    assert [k for k in by_slug["r-old"] if k != "host"] == list(_REMOTE_OLD) + ["last_touched", "attached", "backend"]
 
 
 def test_host_json_unreachable_host_keeps_its_failure_shape(
