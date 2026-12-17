@@ -9,10 +9,8 @@ with its ``<tool>:`` namespace must be shipped by that tool; a bare name must be
 shipped by some tool. The structured ``subagent_type:`` field of an Agent() call
 is checked, namespace required, by ``trailhead/tests/test_plugin_dispatch_names.py``.
 
-Portage's docs legitimately dispatch craft's agents (green-driver hands CI
-triage to ``craft:code-reviewer`` / ``craft:log-sifter``), so the allowlist spans
-every tool's manifest, not just portage's — which is the same sibling-plugin
-lookup ``monitor.md`` tells the agent to perform before dispatching.
+Portage's docs may dispatch a sibling tool's agents, so the allowlist spans every
+tool's manifest, not just portage's.
 """
 
 from __future__ import annotations

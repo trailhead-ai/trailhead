@@ -2,7 +2,7 @@
 
 ``hold <repo> <branch>`` records a hold (idempotent); ``release <repo> <branch>``
 clears it. ``<repo>`` is the absolute path of an existing directory, the same path a ``portage merge``
-pair carries (the ``path`` field of ``portage detect-repos``); anything else is refused.
+pair carries; anything else is refused.
 ``portage merge`` refuses a held branch (see ``portage.holds``). A hold is local: it is
 keyed by the repo's real path and the branch in this machine's portage state directory, so it
 binds only `portage merge` runs that share both, never a merge made by hand or through the

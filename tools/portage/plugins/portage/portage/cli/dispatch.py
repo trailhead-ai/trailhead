@@ -1,4 +1,4 @@
-"""The `portage` CLI — the single entry point for the PR lifecycle commands.
+"""The `portage` CLI: the checks a session runs before it pushes (preflight, the eval gate), and merge.
 
 The thin ``cli/portage`` shim puts ``plugins/portage/`` on ``sys.path`` (so the
 ``portage`` package and the plugin-root-level ``_bootstrap`` module resolve) then
@@ -23,16 +23,13 @@ def build_parser() -> argparse.ArgumentParser:
     # Imported here (not at module top) so the trailhead.vcs imports these command
     # modules carry only fire after main() has run ensure_trailhead_importable() —
     # importing them earlier would touch trailhead before the bootstrap walk.
-    from . import await_outcome, ci, eval_cmd, eval_gate, hold, pr, preflight, repos
+    from . import eval_cmd, eval_gate, hold, pr, preflight
     parser = argparse.ArgumentParser(prog="portage", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    repos.add_repos_subparser(sub)
     pr.add_pr_subparsers(sub)
-    ci.add_ci_subparser(sub)
     eval_gate.add_eval_gate_subparser(sub)
     eval_cmd.add_eval_subparser(sub)
-    await_outcome.add_await_outcome_subparser(sub)
     hold.add_hold_subparsers(sub)
     preflight.add_preflight_subparser(sub)
 

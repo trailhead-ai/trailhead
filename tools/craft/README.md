@@ -122,10 +122,8 @@ PR lifecycle lives in the sibling [portage](../portage) (get it merged) plugin:
 
 | Task | Command |
 |---|---|
-| Open a PR | `/portage:pull_request create` |
-| Update a PR | `/portage:pull_request update` |
-| Merge a PR | `/portage:pull_request merge` |
-| Watch CI to green | `/portage:pull_request monitor` |
+| Check a push before it goes out | `portage preflight`, `portage eval-gate` (run by `/craft:build`) |
+| Merge a PR | `/portage:merge` |
 | Resume a shelved session | camp session-resume (`claude -r <slug>`) |
 
 ## Layout

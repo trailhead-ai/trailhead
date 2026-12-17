@@ -124,7 +124,28 @@ missing, do that work first.
 
 ## Open the pull request
 
-Commit, push and open the pull request by the repo's conventions. The body says what a user sees,
+Commit by the repo's conventions. **Before you push,** run portage's checks in each repository you push, when the `portage` command is
+available. They guard what reaches the shared remote: a leaked secret, an unsigned commit, prose that
+changed how an agent behaves without anyone measuring it. Push nothing a check refuses, and never look
+for a way past one. Without `portage`, say in the pull request that they did not run.
+
+- `portage preflight --repo <path>` reads the commits the push would send. Exit 1 names each unsigned
+  commit and each file or commit message holding credential-shaped text. Re-sign the commits; for a
+  credential, tell the operator to rotate a real one and rewrite the commits so it is in none of them.
+  Never repeat the value. Exit 2 means it could not check, which is not a pass.
+- The eval gate runs the eval cases that measure any plugin prose (skills, agents, rules) the change
+  touches: `portage eval-gate plan --repo <path> --opt-in` (keep the `state:` directory it prints),
+  then `portage eval-gate run --state <state> --case <case>` for each case it lists, one at a time in the
+  foreground with a 600000 ms timeout, then `portage eval-gate verdict --state <state>`. Verdict exit 1
+  stops the push: name the failing cases and what the verdict says to do. An exit 3 saying
+  `eval-gate: sandboxed` means the gate can't run here: give the operator those commands to run from a
+  terminal and push once they report a pass. Any other failure lets the push go ahead with the verdict's
+  section saying why (`verdict --gate-error <plan|verdict>`). Once the pull request is open, put that
+  section in its body with `portage eval-gate splice` (`--help` gives its arguments).
+
+A change that spans several repositories gets one pull request in each, each naming the others.
+
+Then push and open the pull request by the repo's conventions. The body says what a user sees,
 how it works at design level, the manual-check numbers, the test status (with any failure shown to
 fail on main), and what's left before Done when, such as a staging walkthrough. On a Sensitive task
 it also carries the two sections above. Wait for CI; fix what fails; don't merge. Add the pull

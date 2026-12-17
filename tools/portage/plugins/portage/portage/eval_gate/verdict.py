@@ -13,8 +13,8 @@ make the result unusable, i.e. ``no-result-recorded``; they are never echoed. ``
 (absent reads as false) and must be a boolean; a pass with ``cached`` true is listed as
 ``<case> — pass (cached)``.
 
-Handoffs the updater (child 7) depends on
------------------------------------------
+Handoffs a caller depends on
+----------------------------
 Markers, each on its own line, wrapping the section::
 
     <!-- portage:eval-gate:start -->
@@ -146,7 +146,7 @@ _STATUSES = ("cases-selected", "no-cases-mapped", "base-unresolved", "base-inval
              "tree-dirty", "gate-off")
 
 GATE_OFF = ("The eval gate is off for this group, so no cases were run. To run it for one PR, use "
-            "`/portage:pull_request create --eval-gate` (or `update` or `monitor` with `--eval-gate`).")
+            "`portage eval-gate plan --repo <path> --opt-in`.")
 
 BASE_INVALID = "the base must not start with '-'"
 
