@@ -132,7 +132,8 @@ without anyone measuring it. Push nothing a check refuses, and never look for a 
 for their word.
 
 - `portage preflight --repo <path>` reads the commits on the checked-out branch that the remote does
-  not hold yet, as of the last fetch: run `git fetch --prune origin` first, and push that branch
+  not hold yet, as of the last fetch: run `git fetch --prune origin` first (a fetch that fails is a check that
+  could not run: push nothing), and push that branch
   (`git push origin HEAD`), not another ref. Exit 1 names each
   unsigned commit and each file or commit message holding credential-shaped text. Re-sign the commits;
   for a credential, tell the operator to rotate a real one and rewrite the commits so it is in none of
