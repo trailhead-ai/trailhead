@@ -62,4 +62,4 @@ See `plugins/portage/docs/eval-gate.md`.
 
 portage ships inside the trailhead install layout. It sits alongside its
 sibling plugins — [lore](../lore) (knowledge management), [craft](../craft)
-(plan / execute / review), and [camp](../camp) (group worktrees) — and its push checks run from craft's build skill.
+(plan / execute / review), and [camp](../camp) (group worktrees) — and its eval gate runs from craft's build skill.
