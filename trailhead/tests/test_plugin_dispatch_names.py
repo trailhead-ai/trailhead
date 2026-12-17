@@ -21,7 +21,7 @@ from trailhead.capabilities import load_manifest
 _TOOLS_DIR = Path(__file__).resolve().parents[2] / "tools"
 
 # `subagent_type: "portage:updater"` in an Agent() block, or the inline
-# `subagent_type: executor` form prose uses.
+# `subagent_type: test-runner` form prose uses.
 _SUBAGENT_TYPE = re.compile(r'subagent_type:\s*"?([A-Za-z0-9_:-]+)"?')
 
 

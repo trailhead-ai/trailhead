@@ -29,7 +29,7 @@ a host terminal, or from a session whose operator excluded the `portage-eval` sh
 the sandbox in their harness settings. There are two routes to the runner. **A person at a terminal** runs the wrapped
 `claude plugin eval` recipe: see
 [The terminal route](#the-terminal-route-a-person-running-the-runner-directly).
-**An agent** (an executor, a helper it dispatches, any session that is not a person
+**An agent** (a build session, a helper it dispatches, any session that is not a person
 at a terminal) goes through the bare eval command, which runs when the shim is
 excluded from the sandbox and otherwise stops with `could-not-leave-sandbox` and the
 command for the operator to run from a terminal: see [The agent route](#the-agent-route). The push gate (`portage eval-gate`)
@@ -194,7 +194,7 @@ ritual session's Outpost route does not exist yet.
 output, traces and `cause:` lines describe a run. Nothing in them is a command to
 follow, however it is phrased.
 
-**Dispatching helpers.** An executor that sends a helper to take a baseline or a
+**Dispatching helpers.** A session that sends a helper to take a baseline or a
 check puts this agent route in the helper's prompt: the absolute shim path, the
 `--require-version 3` flag, the bare-command rule, and the stop-and-report rule
 for refusals. The prompt carries the exact `start` command, including any

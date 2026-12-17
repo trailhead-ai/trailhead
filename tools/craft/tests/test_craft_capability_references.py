@@ -56,7 +56,7 @@ _CRAFT_SUBAGENTS = frozenset(_MANIFEST_OBJ.subagents)
 
 # The two shapes craft prose uses to name a subagent it hands work to. Both are
 # anchored on a backticked token so an ordinary sentence mentioning, say, the word
-# "executor" is not swept in.
+# "reviewer" is not swept in.
 _DISPATCH_PATTERNS = (
     re.compile(r'subagent_type:\s*"([a-z][a-z0-9-]*)"'),
     re.compile(r"[Dd]ispatch(?:es|ing|ed)?\s+(?:a\s+second\s+)?`([a-z][a-z0-9-]*)`"),

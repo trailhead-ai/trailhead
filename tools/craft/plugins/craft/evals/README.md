@@ -1,6 +1,6 @@
 # craft eval corpus
 
-Behavioural eval cases for craft's own prose — spec review, brainstorm, build and the executor,
+Behavioural eval cases for craft's own prose — spec review, brainstorm, build,
 the council lenses, and the follow-up and stage machinery.
 
 Each runner case is a directory here, run by `claude plugin eval` from a host terminal (a session's

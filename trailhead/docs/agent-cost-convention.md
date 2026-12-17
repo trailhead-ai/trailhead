@@ -12,7 +12,7 @@ particular value) so the choice cannot quietly revert to inheritance.
 | tier | for work that is | examples |
 |---|---|---|
 | `haiku` | mechanical: retrieval, extraction, running a command and reporting | `doc-finder`, `test-runner`, `log-sifter`, `summarizer`, lore `researcher` |
-| `sonnet` | contract-driven: a defined output shape, judgment applied within it | `executor`, the council lenses, `librarian`, `updater` |
+| `sonnet` | contract-driven: a defined output shape, judgment applied within it | the council lenses, `librarian`, `updater` |
 | `opus` | open-ended: deciding what the right answer *is*, or adversarial review | `code-reviewer` |
 
 **`effort:` tracks task ambiguity.** Effort buys deliberation, so it is worth
@@ -50,9 +50,6 @@ Changed, on evidence:
 - **`craft:researcher` opus/xhigh → sonnet/high.** 65% of its dispatches already
   overrode it down to sonnet. Opus remains available as a deliberate
   per-dispatch escalation.
-- **`craft:executor` effort unset → `medium`.** The most-dispatched agent (140).
-  It builds against a spec and a test contract — well-specified work, which is
-  where effort earns least.
 
 Affirmed, with reasons:
 
