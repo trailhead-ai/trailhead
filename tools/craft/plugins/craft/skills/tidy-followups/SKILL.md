@@ -8,8 +8,7 @@ description: >
   operator has confirmed the chosen set.
   TRIGGER when: user says "tidy the follow-ups of spec X", "which follow-ups of this spec should
   we do", "what follow-ups does this spec have", or invokes /craft:tidy-followups explicitly.
-  DO NOT TRIGGER when: the ask is a batch of in-session code fix-ups to run now (that is
-  `/craft:polish`'s), or the spec's slice loop is still running (follow-ups that matter
+  DO NOT TRIGGER when: the ask is a batch of in-session code fix-ups to run now, or the spec's slice loop is still running (follow-ups that matter
   mid-loop reach the next stage through `/craft:map-stage`).
 ---
 

@@ -11,7 +11,7 @@ description: |
 
   Bad fits:
   - Reviewing correctness, design or style of the change (use `code-reviewer`)
-  - Running tests or proving a deletion (the resolving executor does that, with mutations)
+  - Running tests or proving a deletion (the resolving session does that, with mutations)
   - Judging tests the diff did not add or alter
 model: sonnet
 effort: high

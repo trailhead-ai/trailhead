@@ -1,4 +1,4 @@
-"""Tests for mutation_check.py — the helper the executor runs a mutation check through.
+"""Tests for mutation_check.py — the helper a build runs a mutation check through.
 
 Each test runs the script as a subprocess against a fixture project under tmp_path,
 the way test_leak_gate.py runs its guard. The fixture project is a one-function

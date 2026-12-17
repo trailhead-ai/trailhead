@@ -31,8 +31,6 @@ named below, by name; the default installs them all.)
 
 **Planning:** `craft:architect`
 
-**Build:** `craft:executor` (TDD implementer; `/craft:polish` dispatches it)
-
 **Review:** `craft:code-reviewer` — whole-change/PR reviewer, dispatched via `/craft:review` before
 merge against the full `base..HEAD` diff.
 
@@ -53,8 +51,6 @@ Nothing app-specific belongs in craft; per-project automation stays in that
 project's own repo.
 
 ## Skills
-
-Base skills (always available): `/craft:polish`
 
 **Build:** `/craft:build` — build one self-contained task in a plain session,
 from its goal and Done when to a pull request with CI green, not merged. How

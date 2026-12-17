@@ -36,15 +36,13 @@ class Section(NamedTuple):
 # second unmasked heading is ambiguous, so the section is not exempted at all.
 #
 # Craft consumers of this table (a section is exempted when it is present on a record; no
-# current craft skill writes ``## Slices``, ``## Driver run`` or ``## Unattended run``):
+# current craft skill writes ``## Slices`` or ``## Driver run``):
 #   - ``## Slices`` (spec): the slice ledger, read by ``covers_gate.py`` when present.
 #   - ``## Follow-ups`` (spec): the follow-up ledger, parsed by craft's
 #     ``followups.py``; every write is certified by ``followups_gate.py``.
 #   - ``## Waiting`` (spec): the operator-check ledger, parsed by craft's
 #     ``waiting.py``; every write is certified by ``waiting_gate.py``.
 #   - ``## Driver run`` (task): a checkpoint block, read when present on an existing record.
-#   - ``## Unattended run`` (task): a run record, one block per session, read when present on an
-#     existing record.
 PIPELINE_SECTIONS: dict[str, tuple[Section, ...]] = {
     "spec": (
         Section("## Slices", repeatable=False),
@@ -53,7 +51,6 @@ PIPELINE_SECTIONS: dict[str, tuple[Section, ...]] = {
     ),
     "task": (
         Section("## Driver run", repeatable=True),
-        Section("## Unattended run", repeatable=True),
     ),
 }
 

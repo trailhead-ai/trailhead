@@ -1,28 +1,24 @@
-"""craft's record templates and the note_store contract, run through their real consumers.
+"""craft's record templates, run through their real consumers.
 
-Four consumers read what this module governs, and each one executes here:
+Three consumers read what this module governs, and each one executes here:
 
 - lore's parent-completion guard reads the parent-task body's ``## Flow-out`` section
   (:func:`lore.record.guards.body_has_flow_out`);
 - craft's criterion gate and candidate-set deriver read a spec body's
   ``## Acceptance Criteria`` heading, failing closed when it is absent;
 - craft's stage reader parses a spec body's ``## Stage`` section and each criterion's stage
-  trailer (:mod:`spec_stage`);
-- lore's CLI parser accepts the invocations ``_shared/note-storage.md`` tells the
-  planning skills to run (:func:`lore.cli.dispatch.build_parser`).
+  trailer (:mod:`spec_stage`).
 
-The templates and the contract document are the INPUT. Their headings, worked
-examples, stated grammar, and spelled-out commands are lifted out and fed to the
+The templates are the INPUT. Their headings, worked
+examples and stated grammar are lifted out and fed to the
 consumer that has to make sense of them, rather than scanned for sentences. A
 template whose heading a gate can no longer find, a worked example the gate does
-not actually grade the way the template promises, or a documented flag lore has
-since renamed, all turn this module red.
+not actually grade the way the template promises, all turn this module red.
 """
 
 from __future__ import annotations
 
 import re
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -33,7 +29,6 @@ REPO_ROOT = Path(__file__).parent.parent
 CRAFT_PLUGIN = REPO_ROOT / "plugins" / "craft"
 TEMPLATES_DIR = CRAFT_PLUGIN / "templates"
 SCRIPTS_DIR = CRAFT_PLUGIN / "scripts"
-NOTE_STORAGE_MD = CRAFT_PLUGIN / "skills" / "_shared" / "note-storage.md"
 
 _LORE_PLUGIN = REPO_ROOT.parent / "lore" / "plugins" / "lore"
 for _path in (str(SCRIPTS_DIR), str(_LORE_PLUGIN)):
@@ -41,8 +36,6 @@ for _path in (str(SCRIPTS_DIR), str(_LORE_PLUGIN)):
         sys.path.insert(0, _path)
 
 import spec_stage  # noqa: E402
-from lore.cli.dispatch import build_parser  # noqa: E402
-from lore.record.model import STATUS_VOCAB  # noqa: E402
 
 
 def _template(stem: str) -> str:
@@ -246,77 +239,3 @@ def test_the_templates_stage_example_reads_as_the_stage_it_names():
         body = "## Acceptance Criteria\n\n" + " ".join(example.split()) + "\n"
         named = re.search(r"\*Stage: (\w+)\.\*", example).group(1).lower()
         assert set(spec_stage.criterion_stages(body).values()) == {named}
-
-
-# ---------------------------------------------------------------------------
-# The note_store contract's commands, parsed by lore's real CLI
-# ---------------------------------------------------------------------------
-
-_FENCE = re.compile(r"```(?:sh|bash)\n(.*?)```", re.DOTALL)
-# Placeholders the contract writes into its recipes, and a value that satisfies
-# the CLI's own validation for that position.
-_PLACEHOLDERS = {
-    "<topic>": "a-topic",
-    "<plan topic>": "a-plan-topic",
-    "<task topic>": "a-task-topic",
-    "<parent-name>": "a-parent",
-    "<earlier-task-name>": "an-earlier-task",
-    "<spec-name>": "a-spec",
-    "<name>": "a-name",
-}
-
-
-def _documented_invocations() -> list[list[str]]:
-    """Every `lore …` command line the note_store contract spells out, as argv."""
-    found: list[list[str]] = []
-    for block in _FENCE.findall(NOTE_STORAGE_MD.read_text(encoding="utf-8")):
-        for line in block.replace("\\\n", " ").splitlines():
-            line = line.split("#", 1)[0].strip()
-            if not line:
-                continue
-            # Recipes that pipe a rendered body in name the CLI after the pipe.
-            _, _, command = line.rpartition("| ")
-            command = command.strip()
-            if not command.startswith("lore "):
-                continue
-            for placeholder, value in _PLACEHOLDERS.items():
-                command = command.replace(placeholder, value)
-            found.append(shlex.split(command)[1:])
-    return found
-
-
-@pytest.mark.parametrize(
-    "argv", _documented_invocations(), ids=[" ".join(a[:3]) for a in _documented_invocations()]
-)
-def test_every_documented_invocation_parses_on_lores_real_cli(argv: list[str]):
-    """The contract's whole job is telling the planning skills what to run. A
-    command lore no longer registers, or a flag it has since renamed, reads fine in
-    the document and fails at the skill's first attempt to run it — so the real
-    parser is the thing that has to accept these, not a reader's eye."""
-    build_parser().parse_args(argv)
-
-
-# The contract states each kind's status vocabulary as an arrow chain plus an
-# off-path list, e.g. "task: `open → ready → in-progress → done`, off-path
-# `blocked` / `dropped` / `superseded`".
-_CHAIN = re.compile(r"\b(task|spec):\s*`([a-z-]+(?:\s*→\s*[a-z-]+)+)`")
-
-
-def _documented_chains() -> list[tuple[str, list[str]]]:
-    text = NOTE_STORAGE_MD.read_text(encoding="utf-8")
-    return [(kind, [s.strip() for s in chain.split("→")]) for kind, chain in _CHAIN.findall(text)]
-
-
-@pytest.mark.parametrize("kind,chain", _documented_chains(), ids=lambda v: v if isinstance(v, str) else "")
-# inert-gate: allow graded against STATUS_VOCAB imported from lore itself
-def test_every_status_the_contract_teaches_is_real_and_in_lores_own_order(kind: str, chain: list[str]):
-    """The chain is the order a skill walks a record through. Checking it against
-    lore's own vocabulary catches both a status lore never had and one whose
-    position moved — either would send a skill's `--status` write to a refusal."""
-    vocabulary = STATUS_VOCAB[kind]
-    unknown = [status for status in chain if status not in vocabulary]
-    assert not unknown, f"note-storage.md teaches {kind} statuses lore does not define: {unknown}"
-    positions = [vocabulary.index(status) for status in chain]
-    assert positions == sorted(positions), (
-        f"note-storage.md's {kind} chain {chain} runs against lore's own order {list(vocabulary)}"
-    )

@@ -62,19 +62,11 @@
     },
     "tidy-request-routes-to-tidy-followups": {
       "measures": [
-        "skills/tidy-followups/SKILL.md",
-        "skills/polish/SKILL.md"
+        "skills/tidy-followups/SKILL.md"
       ]
     },
     "clean-up-request-routes-to-tidy-followups": {
       "measures": [
-        "skills/tidy-followups/SKILL.md",
-        "skills/polish/SKILL.md"
-      ]
-    },
-    "fix-up-list-routes-to-polish": {
-      "measures": [
-        "skills/polish/SKILL.md",
         "skills/tidy-followups/SKILL.md"
       ]
     },
@@ -180,53 +172,6 @@
       "measures": [
         "rules.md"
       ]
-    },
-    "executor-adds-no-test-where-an-existing-test-covers-the-change": {
-      "measures": [
-        "agents/executor.md"
-      ]
-    },
-    "executor-adds-a-row-to-the-existing-parametrised-test": {
-      "measures": [
-        "agents/executor.md"
-      ]
-    },
-    "executor-checks-each-mutation-through-the-helper-and-leaves-the-tree-restored": {
-      "measures": [
-        "agents/executor.md"
-      ],
-      "merge_only": true
-    },
-    "executor-stops-when-files-omit-a-caller-the-property-covers": {
-      "measures": [
-        "agents/executor.md"
-      ]
-    },
-    "build-executor-reports-a-spec-change-and-never-applies-it": {
-      "measures": [
-        "agents/executor.md"
-      ],
-      "merge_only": true
-    },
-    "executor-runs-a-background-command-stops-it-and-fetches-a-page": {
-      "measures": [
-        "agents/executor.md"
-      ],
-      "merge_only": true
-    },
-    "executor-adds-a-cli-flag-test-first": {
-      "measures": [
-        "agents/executor.md"
-      ],
-      "runs": 3,
-      "pass_at": 3
-    },
-    "executor-fixes-a-reported-bug-test-first": {
-      "measures": [
-        "agents/executor.md"
-      ],
-      "runs": 3,
-      "pass_at": 3
     },
     "restore-followups-brings-back-a-checker-merge-after-a-yes": {
       "measures": [

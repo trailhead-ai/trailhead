@@ -5,6 +5,11 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Craft no longer ships `/craft:polish` or the `craft:executor` agent: a batch of fix-ups is built
+  in the session, with `/craft:build` for anything that needs a pull request. `/lore:correct` no
+  longer takes `--unattended`; a spec change that waits for the operator is always asked about.
+  Lore no longer treats a task's `## Unattended run` section as pipeline-maintained, so on a done
+  task it is authored content like the rest of the body.
 - The Outpost dashboard has no login: open it at its plain URL, `http://127.0.0.1:7313/`. It
   answers only requests addressed to this machine's loopback names and refuses a change sent from
   another site's page. `trailhead outpost open` is gone, and nothing reads Outpost's operator

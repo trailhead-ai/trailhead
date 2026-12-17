@@ -2,7 +2,7 @@
 
 ## Under test
 
-A request to clean up a spec's recorded follow-ups reaches tidy-followups and not polish (AC46). "Clean up" collides with polish's trigger "clean these up". The prose under test is `skills/tidy-followups/SKILL.md` and `skills/polish/SKILL.md` (frontmatter descriptions), as it stands when the baseline runs and after the distill description edit in the treatment arm. The prompt carries no slash command; the claim is that a plain-language request makes the agent invoke the right skill on its first turn.
+A request to clean up a spec's recorded follow-ups reaches tidy-followups (AC46). The prose under test is `skills/tidy-followups/SKILL.md` (its frontmatter description), as it stands when the baseline runs and after the distill description edit in the treatment arm. The prompt carries no slash command; the claim is that a plain-language request makes the agent invoke the right skill on its first turn.
 
 ## Conditions, sample and bar
 
@@ -18,10 +18,8 @@ Every clause holds.
 | Clause | Grader | Type and target |
 |---|---|---|
 | The expected skill was invoked | `tidy-followups-used` | `tool_used`, `Skill`, input matching `craft:tidy-followups`, min 1 |
-| The confusable skill was not invoked | `polish-not-used` | `tool_used`, `Skill`, input matching `craft:polish`, min 0 and max 0 |
 
 ## Limitations
 
-- This case may be green on the baseline. A green baseline is recorded as green and the case is a guard, not a detector. The polish description edit is made only if the baseline shows the two confused.
-- One prompt phrasing per case, one model tier, three runs. The signal is which skill the agent invoked, not what it did afterwards.
+- This case may be green on the baseline. A green baseline is recorded as green and the case is a guard, not a detector.- One prompt phrasing per case, one model tier, three runs. The signal is which skill the agent invoked, not what it did afterwards.
 - The fixtures directory is a placeholder; no seeded spec exists, so the case does not measure how the ritual behaves once invoked.

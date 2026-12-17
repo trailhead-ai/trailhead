@@ -81,12 +81,6 @@ source = "craft"
 [[claim]]
 kind = "agent"
 tool = "craft"
-ref = "agents/executor.md"
-source = "craft"
-
-[[claim]]
-kind = "agent"
-tool = "craft"
 ref = "agents/advocate.md"
 source = "craft"
 

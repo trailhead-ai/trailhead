@@ -82,7 +82,7 @@ text with `security finding — assumption withheld`, so give none of its detail
 not make a trigger routine: a call a trigger above covers is asked, not assumed.
 
 A decision that is not about found work keeps asking exactly as each ritual says; nothing in this
-section changes it. That covers an executor's `BLOCKED` or `NEEDS_CONTEXT`.
+section changes it.
 
 ### The same step failed twice
 
