@@ -179,6 +179,36 @@ exactly the evidence that a client exists, and camp's sessions and the operator'
 the same default socket. It is named here because a future path that sets `TMUX` artificially
 would hit it.
 
+## On a host using cmux
+
+A host names its session backend in its own `hosts.toml` (`session_backend =
+"cmux"`, with `cmux_bin` naming the cmux command line; tmux when it names
+none). On a host using tmux, everything above holds unchanged.
+
+On a host switched to cmux the door first asks tmux: a session still running
+there from before the switch is connected to in tmux, exactly as above, until
+it ends. Otherwise the session is one cmux workspace — one sidebar row — in
+this host's own cmux server, named `<group>/<slug>@<host>` (the host's
+`self_name`, else its short hostname):
+
+- **Present** means a row with exactly that name. A row the operator renamed
+  is no longer the session; one they closed is simply absent.
+- **Absent** creates the row with one terminal in the workspace folder,
+  started through `env` with the same scrub and account binding a tmux
+  session carries, behind the same credential-store gate. cmux's own
+  `CMUX_TUI_*` variables reach the terminal untouched. The window record is
+  never read: windows recorded under tmux are not rebuilt, and the record is
+  left as it is. The binding is on that first terminal only: tabs the
+  operator adds later are theirs, started however cmux starts a tab.
+- **cmux not answering** (nothing at its socket, a timeout) is the same
+  refusal as tmux not answering, in cmux's own words.
+- camp never moves a row: it creates rows where cmux puts new ones and never
+  places, groups, pins or reorders one.
+
+Handing over: from a cmux terminal, the door switches the app to the row and
+never opens the session inside the current terminal. From any other terminal
+it says the session is open in cmux and exits 0.
+
 ## What the door reports
 
 One line on stdout on the human path, naming the outcome after the fact:

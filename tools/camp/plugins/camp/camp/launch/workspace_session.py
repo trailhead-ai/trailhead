@@ -74,6 +74,7 @@ sites.
 
 from __future__ import annotations
 
+import os
 import subprocess
 from dataclasses import dataclass
 from enum import Enum
@@ -85,6 +86,7 @@ from .eligibility import assert_not_a_credential_store
 from .naming import workspace_session_name
 from .session import LaunchError, SessionEnvironment, resolve_session_environment
 from .tmux import DUPLICATE_SESSION_MARKER as _DUPLICATE_SESSION_MARKER
+from .cmux import Cmux, terminal_argv
 from .tmux import Tmux, target
 from .window_reconcile import ReconcileOutcome, reconcile_workspace_record
 
@@ -491,3 +493,59 @@ def create_or_connect_workspace_session(
     if tmux.has_session(name):
         return connected()
     return _create_failed_probe(name, result.error)
+
+
+def create_or_connect_cmux_session(
+    group_name: str,
+    slug: str,
+    workspace_dir: Path,
+    *,
+    row: str,
+    env: Mapping[str, str] | None = None,
+    cmux: Cmux,
+    harness=None,
+    group: dict | None,
+) -> DoorProbe:
+    """The door's step on a host whose sessions live in cmux: probe for the
+    row named exactly *row* and create it when there is none.
+
+    Present is :data:`DoorState.CONNECTED`; cmux not answering is
+    :data:`DoorState.TMUX_UNANSWERED` with cmux's own words. Absent creates
+    one cmux workspace holding one terminal in *workspace_dir*, started with
+    the same :class:`~camp.launch.session.SessionEnvironment` a tmux session
+    for this workspace carries (see :func:`~camp.launch.cmux.terminal_argv`),
+    behind the same credential-store gate. The workspace's window record is
+    never read: a cmux session opens with one terminal even when camp
+    recorded windows for it under tmux, and that record is left as it is.
+
+    A create cmux refuses re-probes before giving up, so a row another camp
+    created in the meantime is connected to, as the tmux door does.
+    """
+    present, why = cmux.has_session_with_reason(row)
+    if present is None:
+        return DoorProbe(
+            DoorState.TMUX_UNANSWERED,
+            row,
+            reason=f"cmux did not answer — {why} — run `camp list` to see what camp can still tell",
+        )
+    if present:
+        return DoorProbe(DoorState.CONNECTED, row)
+
+    resolved_env = dict(env) if env is not None else dict(os.environ)
+    try:
+        session_env = resolve_session_environment(harness, group, resolved_env)
+        assert_not_a_credential_store(Path(workspace_dir), env=env)
+    except LaunchError as exc:
+        return _create_refused_probe(row, exc)
+
+    try:
+        done = cmux.new_session(
+            row, cwd=workspace_dir, argv=terminal_argv(session_env, resolved_env)
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return _create_failed_probe(row, exc)
+    if done.returncode == 0:
+        return DoorProbe(DoorState.CREATED, row)
+    if cmux.has_session(row):
+        return DoorProbe(DoorState.CONNECTED, row)
+    return _create_failed_probe(row, Cmux.failure_text(done))

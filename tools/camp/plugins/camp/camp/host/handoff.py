@@ -52,7 +52,8 @@ import os
 import sys
 from typing import Callable, Mapping, NoReturn, Sequence
 
-from ..attach.prefix_warning import inside_multiplexer
+from ..attach.prefix_warning import inside_cmux_terminal, inside_multiplexer
+from ..launch.cmux import Cmux
 from ..launch.recovery import printable_path
 from ..launch.tmux import Tmux, server_start_dir, target
 from .config import Host
@@ -218,4 +219,30 @@ def hand_over_to_session(
     finally:
         if previous is not None:
             os.chdir(previous)
+    sys.exit(0)
+
+
+def hand_over_to_cmux_row(cmux: Cmux, row: str, *, env: Mapping[str, str]) -> NoReturn:
+    """Show the cmux session *row* to the operator and end the invocation —
+    the door's handover for a session that lives in cmux.
+
+    From a cmux terminal (:func:`camp.attach.prefix_warning.inside_cmux_terminal`)
+    it switches the app to the row and never opens the session inside the
+    current terminal; it exits on that switch's result, printing cmux's own
+    words when it refused. From any other terminal there is nothing camp can
+    show the session in yet, so it says where the session is and exits 0:
+    the session itself was opened.
+    """
+    if inside_cmux_terminal(dict(env)):
+        done, why = cmux.focus(row)
+        if done is None:
+            print(printable_path(f"camp: could not switch cmux to {row} — {why}"), file=sys.stderr)
+            sys.exit(1)
+        if done.returncode != 0:
+            print(printable_path(f"camp: {Cmux.failure_text(done)}"), file=sys.stderr)
+        sys.exit(done.returncode)
+    print(
+        printable_path(f"camp: {row} is a cmux session — open it from the cmux app"),
+        file=sys.stderr,
+    )
     sys.exit(0)

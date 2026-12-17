@@ -472,12 +472,15 @@ def _open_workspace_door(
     """Create, connect, or resurrect the workspace `target` resolved to,
     then hand the terminal over — `camp attach`'s door.
 
-    The tmux boundary is
+    The session boundary is `launch.backend.open_workspace_session`, which
+    picks this host's backend (cmux sessions are created by
+    `launch.workspace_session.create_or_connect_cmux_session`); on tmux it is
     `launch.workspace_session.create_or_connect_workspace_session` (the
     probe, the create, the race re-probe, and — once the workspace has a
     window record with entries — the resurrection dispatch, shared with
     `camp new`'s door at `cli/group.py:_door_dispatch_for_new`); the
-    handover is `host.handoff.hand_over_to_session` (the exec and
+    handover is `launch.backend.hand_over` — for cmux, switching the app to
+    the row; for tmux, `host.handoff.hand_over_to_session` (the exec and
     `switch-client` arms). What is `camp attach`'s alone, and stays here, is
     that every failure state is a refusal — the session is all this verb
     has, so an unanswered tmux, a failed create, a create refused by
@@ -500,7 +503,7 @@ def _open_workspace_door(
     status (2, via `exit_status`) applies only on the non-interactive path —
     an interactive attach still hands the terminal over regardless.
     """
-    from ..host.handoff import hand_over_to_session
+    from ..launch.backend import hand_over, open_workspace_session
     from ..launch.door import (
         RefusedCreateFailed,
         RefusedCreateRefused,
@@ -510,12 +513,13 @@ def _open_workspace_door(
         render_human,
         render_json,
     )
-    from ..launch.workspace_session import DoorState, create_or_connect_workspace_session
+    from ..launch.workspace_session import DoorState
 
-    probe = create_or_connect_workspace_session(
+    opened = open_workspace_session(
         target.group, target.slug, target.path, env=resolved_env, tmux=tmux, harness=harness,
         group=group,
     )
+    probe = opened.probe
 
     if probe.state is DoorState.TMUX_UNANSWERED:
         _refuse_door(RefusedTmuxUnanswered(), probe.reason, as_json=as_json)
@@ -546,7 +550,7 @@ def _open_workspace_door(
     if not interactive:
         sys.exit(exit_status(outcome))
 
-    hand_over_to_session(tmux, probe.session_name, env=resolved_env)
+    hand_over(opened, tmux=tmux, env=resolved_env)
 
 
 # ---------------------------------------------------------------------------

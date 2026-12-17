@@ -561,3 +561,28 @@ def test_a_declared_accounts_resurrected_pane_has_the_binding_in_its_environment
     )
     output = _wait_for_output(server.sock, window_id, marker)
     assert f"{marker}-{account_dir}" in output.replace("\n", ""), output
+
+
+@pytest.mark.needs_tmux
+@pytest.mark.skipif(_REAL_TMUX is None, reason="no tmux binary on PATH (captured at import time)")
+def test_a_running_session_is_still_reached_when_hosts_toml_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, make_server
+) -> None:
+    from camp.launch.naming import workspace_session_name
+
+    server = make_server()
+    (Path(server.env["CAMP_CONFIG_DIR"]) / "hosts.toml").write_text(
+        'session_backend = "cmux\n', encoding="utf-8"
+    )
+    slug = "camp-cli"
+    ws_dir = server.workspace_dir(slug)
+    ws_dir.mkdir(parents=True)
+    _wire_group_listing(monkeypatch, ws_dir=ws_dir, slug=slug)
+    session = workspace_session_name(server.group_name, slug)
+    _sock_run(server.sock, "new-session", "-d", "-s", session, "-c", str(ws_dir))
+
+    code = _run(["attach", slug, "--group", server.group_name], monkeypatch)
+    captured = capsys.readouterr()
+
+    assert code == 0, captured.err
+    assert f"connected {session}" in captured.out
