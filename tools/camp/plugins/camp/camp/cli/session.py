@@ -789,15 +789,16 @@ def _show_remote_cmux_row(
     reported — never by name, since this machine's app can hold rows of
     the same name. What the far side's door printed on stderr (window and
     reconciliation lines) is shown either way, since the ssh handoff that
-    may follow only connects. A host the call never reached ends the
-    attach in the transport's words, with no second attempt. Returns,
+    may follow only connects. A host the call never reached, or a far-side
+    camp that refused, ends the attach there, with no second attempt
+    through ssh to repeat it. Returns,
     leaving the caller to the ssh handoff, for every other answer: a
     session in tmux, a far-side camp that names no backend, or no readable
     answer at all.
     """
     from ..host.config import HostConfigError, session_backend
     from ..host.relay import _classify_transport_failure
-    from ..host.transport import run_camp
+    from ..host.transport import RemoteRefusal, run_camp
     from ..launch.cmux import Cmux
     from ..launch.recovery import printable_path
     from ..spine import _die
@@ -814,6 +815,8 @@ def _show_remote_cmux_row(
         sys.exit(failure.exit_code)
     for line in (getattr(outcome, "stderr", "") or "").splitlines():
         print(printable_path(line), file=sys.stderr)
+    if isinstance(outcome, RemoteRefusal):
+        sys.exit(outcome.exit_code)
     try:
         answer = json.loads(getattr(outcome, "stdout", "") or "")
     except ValueError:

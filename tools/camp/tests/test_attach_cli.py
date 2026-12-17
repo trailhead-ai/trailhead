@@ -536,6 +536,32 @@ def test_host_form_from_a_cmux_terminal_stops_at_an_unreachable_host(
     assert not record.exists()
 
 
+def test_host_form_from_a_cmux_terminal_reports_a_far_side_refusal_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """A far-side camp that ran and refused is reported once, in its own
+    words and with its exit code, without repeating the attach through ssh."""
+    record = _from_a_cmux_terminal(tmp_path, monkeypatch)
+    transport = _host_transport_module()
+    monkeypatch.setattr(
+        transport,
+        "run_camp",
+        lambda host, remote_argv, **kw: transport.RemoteRefusal(
+            stdout="", stderr="camp attach: no workspace named myslug in group g\n", exit_code=2
+        ),
+    )
+    handoff = _host_handoff_module()
+    handed: list = []
+    monkeypatch.setattr(handoff, "handoff", lambda argv: handed.append(argv))
+
+    code = _run(["attach", "myslug", "--host", "andromeda", "--group", "g"], monkeypatch)
+
+    assert code == 2
+    assert capsys.readouterr().err.count("no workspace named myslug in group g") == 1
+    assert handed == []
+    assert not record.exists()
+
+
 def test_remote_attach_from_inside_a_local_multiplexer_warns_via_the_real_entry_point(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
