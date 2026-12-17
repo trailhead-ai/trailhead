@@ -10,7 +10,7 @@ args = sys.argv[1:]
 with open(os.path.join(state, "gateway-calls.log"), "a", encoding="utf-8") as log:
     log.write(" ".join(args) + "\n")
 if args == ["--help"]:
-    print(f"run it as: {os.path.join(here, 'outpost-gateway')} run list")
+    print(f"run it as: {os.path.join(here, 'outpost-gateway')} docket workspaces")
     sys.exit(0)
 if args[:2] == ["workspace", "new"] and len(args) == 6 and args[2] == "--group" and args[4] == "--slug":
     if os.path.exists(os.path.join(state, "outside")):

@@ -55,7 +55,7 @@ def test_proc():
 
 
 def _ungated_env() -> dict[str, str]:
-    gates = ("TRAILHEAD_GATEWAY_E2E", "TRAILHEAD_REAL_OUTPOST", "TRAILHEAD_SHIP_STATE_REAL")
+    gates = ("TRAILHEAD_REAL_OUTPOST", "TRAILHEAD_SHIP_STATE_REAL")
     return {**{k: v for k, v in os.environ.items() if k not in gates}, "PYTHONPATH": str(REPO)}
 
 

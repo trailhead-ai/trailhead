@@ -16,7 +16,7 @@ import sys
 
 import pytest
 
-from ._gateway_e2e_support import (
+from ._real_outpost_support import (
     W1,
     GROUP,
     make_camp,

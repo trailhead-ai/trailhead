@@ -16,7 +16,7 @@ import pytest
 
 from trailhead import outpost_lifecycle
 
-from ._gateway_e2e_support import make_camp, outpost_checkout, real_outpost
+from ._real_outpost_support import make_camp, outpost_checkout, real_outpost
 
 pytestmark = pytest.mark.seam_real
 
@@ -45,7 +45,7 @@ def old_outpost(tmp_path_factory):
     try:
         (checkout / "node_modules").symlink_to(current / "node_modules")
         mp = pytest.MonkeyPatch()
-        mp.setenv("TRAILHEAD_GATEWAY_E2E_OUTPOST", str(checkout))
+        mp.setenv("TRAILHEAD_REAL_OUTPOST_CHECKOUT", str(checkout))
         try:
             with real_outpost(root, make_camp(root)) as outpost:
                 yield outpost

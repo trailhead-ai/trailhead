@@ -5,6 +5,11 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- `outpost-gateway` no longer starts, follows, lists or cancels CI runs: its `run` verbs are gone,
+  and Outpost no longer runs workflow jobs on the host. Outpost ignores a `[runs]` table left in its
+  `config.toml`. The runner state folders `/var/lib/outpost-runner-engine` and `/var/lib/outpost-runs`
+  are no longer read and can be deleted, as can the `outpost-runner` account, the `outpost-run` group
+  and `/usr/local/lib/outpost-runner` where a host was provisioned with them.
 - Outpost no longer starts hub sessions or drives specs, so the Outpost supervisor no longer needs
   tmux or a harness CLI on its PATH: `trailhead outpost enable` writes a PATH of the trailhead
   shims plus node, git and lore, and `trailhead doctor` reports the supervisor healthy on a host

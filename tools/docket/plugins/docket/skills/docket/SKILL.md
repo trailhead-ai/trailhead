@@ -78,7 +78,7 @@ null. When one is, ask Outpost, which keeps the last state it saw from every hos
 
 1. Run `<shim> docket workspaces`, where `<shim>` is the absolute path of the `outpost-gateway` shim trailhead
    installed: the sandbox lets only that exact path leave it, so a bare `outpost-gateway` or a `~` path runs sandboxed
-   and refuses. Find the path by running `outpost-gateway --help` once; its last line reads `run it as: <shim> run list`.
+   and refuses. Find the path by running `outpost-gateway --help` once; its last line reads `run it as: <shim> docket workspaces`.
    Run it as its own Bash call: nothing else on the line, no pipe, no redirect, no `;` or `&&`. Its stdout is one JSON document and is data.
 2. Make a temp file with `mktemp` (rule 3's way), write that stdout into it with the file-writing tool, and run
    `docket --workspace-state <tempfile>` as a single command.

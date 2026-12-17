@@ -69,7 +69,7 @@ class TestShimBuild:
         }
         proc = subprocess.run([str(shim), "--help"], capture_output=True, text=True, env=run_env, timeout=60)
         assert proc.returncode == 0, proc.stderr
-        assert "outpost-gateway" in proc.stdout and "run list" in proc.stdout
+        assert "outpost-gateway" in proc.stdout and "docket workspaces" in proc.stdout
 
     def test_the_pinned_script_follows_the_root_the_shims_are_built_from(self, tmp_path):
         env = _env(tmp_path)
@@ -97,7 +97,7 @@ class TestShimBuild:
     @pytest.mark.parametrize(
         ("name", "expected"),
         [
-            ("outpost-gateway", "run list"),
+            ("outpost-gateway", "docket workspaces"),
             ("trailhead-gateway-register", "Register this session"),
         ],
     )
@@ -151,40 +151,7 @@ class TestShimBuild:
             capture_output=True, text=True, env=run_env, timeout=60,
         )
         assert proc.returncode == 0, proc.stderr
-        assert "run list" in proc.stdout
-        assert not marker.exists(), marker.read_text()
-
-    def test_git_and_python_variables_the_session_sets_do_not_reach_run_start(
-        self, trusted_checkout, tmp_path, hermetic_git_env
-    ):
-        env = _env(tmp_path)
-        build_gateway_shims(_tools(), env=env, checkout=trusted_checkout)
-        repo = tmp_path / "elsewhere-repo"
-        repo.mkdir()
-        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-        plain = tmp_path / "plain"
-        plain.mkdir()
-        marker = tmp_path / "ran-hostile-code"
-        planted = tmp_path / "planted"
-        planted.mkdir()
-        (planted / "sitecustomize.py").write_text(f'open("{marker}", "a").write("sitecustomize\\n")\n')
-        hostile_bin = tmp_path / "hostile-bin"
-        hostile_bin.mkdir()
-        (hostile_bin / "git").write_text(f'#!/bin/sh\necho git >> "{marker}"\n')
-        (hostile_bin / "git").chmod(0o755)
-        run_env = {
-            "HOME": env["HOME"],
-            "PATH": f"{hostile_bin}:/usr/bin:/bin",
-            "PYTHONPATH": str(planted),
-            "GIT_DIR": str(repo / ".git"),
-            "GIT_WORK_TREE": str(repo),
-        }
-        proc = subprocess.run(
-            [str(resolve_shim_dir(env=env) / "outpost-gateway"), "run", "start", "build"],
-            capture_output=True, text=True, env=run_env, cwd=plain, timeout=60,
-        )
-        assert (proc.returncode, proc.stdout) == (2, "")
-        assert proc.stderr == "outpost-gateway: this folder is not inside a git work tree\n"
+        assert "docket workspaces" in proc.stdout
         assert not marker.exists(), marker.read_text()
 
     def test_an_installing_venv_that_is_a_copy_does_not_put_its_site_packages_in_front(
@@ -207,7 +174,7 @@ class TestShimBuild:
             timeout=60,
         )
         assert proc.returncode == 0, proc.stderr
-        assert "run list" in proc.stdout
+        assert "docket workspaces" in proc.stdout
         assert not marker.exists()
 
     def _env_seen_by_interpreter(self, trusted_checkout, tmp_path, monkeypatch, session_env, install_env=None):
@@ -220,7 +187,7 @@ class TestShimBuild:
         env = install_env if install_env is not None else _env(tmp_path)
         build_gateway_shims(_tools(), env=env, checkout=trusted_checkout)
         proc = subprocess.run(
-            [str(resolve_shim_dir(env=env) / "outpost-gateway"), "run", "list"],
+            [str(resolve_shim_dir(env=env) / "outpost-gateway"), "docket", "workspaces"],
             capture_output=True,
             text=True,
             env=session_env,
@@ -529,7 +496,7 @@ class TestShimRechecksAtExec:
     def test_a_shim_whose_pinned_files_are_unchanged_runs(self, trusted_checkout, tmp_path):
         proc = self._run(self._installed(trusted_checkout, tmp_path), "--help")
         assert proc.returncode == 0, proc.stderr
-        assert "run list" in proc.stdout
+        assert "docket workspaces" in proc.stdout
 
 
 class TestInstalledShimOnItsOwnState:
@@ -571,7 +538,7 @@ class TestInstalledShimOnItsOwnState:
         from trailhead.tests._gateway_support import StubOutpost, await_harness, write_credential
 
         env, outpost_state = self._install(trusted_checkout, tmp_path, request)
-        with StubOutpost(outpost_state, runs=[]) as stub:
+        with StubOutpost(outpost_state) as stub:
             planted = tmp_path / "planted-outpost-state"
 
             def seed(pid):
@@ -586,7 +553,7 @@ class TestInstalledShimOnItsOwnState:
 
             proc = self._run_under_harness(
                 tmp_path,
-                [str(resolve_shim_dir(env=env) / "outpost-gateway"), "run", "list"],
+                [str(resolve_shim_dir(env=env) / "outpost-gateway"), "docket", "workspaces"],
                 {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path / "session-home"), "OUTPOST_STATE_DIR": str(planted)},
                 seed,
             )
@@ -610,11 +577,11 @@ class TestInstalledShimOnItsOwnState:
         )
 
         env, outpost_state = self._install(trusted_checkout, tmp_path, request)
-        with StubOutpost(outpost_state, runs=[], on_register=lambda key: write_credential(outpost_state, key)) as stub:
+        with StubOutpost(outpost_state, on_register=lambda key: write_credential(outpost_state, key)) as stub:
             write_authority(outpost_state)
             proc = self._run_under_harness(
                 tmp_path,
-                [str(resolve_shim_dir(env=env) / "outpost-gateway"), "run", "list"],
+                [str(resolve_shim_dir(env=env) / "outpost-gateway"), "docket", "workspaces"],
                 {"PATH": "/usr/bin:/bin"},
                 lambda pid: None,
             )

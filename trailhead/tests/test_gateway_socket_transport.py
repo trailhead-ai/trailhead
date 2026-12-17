@@ -49,11 +49,11 @@ def test_the_socket_is_found_from_the_state_folder_the_environment_names(monkeyp
     first, second = short_state_dir(), short_state_dir()
     monkeypatch.setenv("OUTPOST_STATE_DIR", str(first))
     with StubOutpost(first) as stub:
-        assert outpost_http.request("GET", "/gateway/runs").status == 401
+        assert outpost_http.request("GET", "/gateway/docket/workspaces").status == 401
         assert len(stub.requests) == 1
         monkeypatch.setenv("OUTPOST_STATE_DIR", str(second))
         with pytest.raises(outpost_http.OutpostUnreachable):
-            outpost_http.request("GET", "/gateway/runs")
+            outpost_http.request("GET", "/gateway/docket/workspaces")
         assert len(stub.requests) == 1
 
 
@@ -75,7 +75,7 @@ def test_a_tcp_listener_on_the_cockpit_port_with_no_socket_is_sent_nothing_and_o
 def test_a_socket_nothing_listens_on_is_outpost_not_running_naming_the_socket(state):
     path = stale_socket(state)
     with pytest.raises(outpost_http.OutpostUnreachable) as raised:
-        outpost_http.request("GET", "/gateway/runs")
+        outpost_http.request("GET", "/gateway/docket/workspaces")
     assert raised.value.path == path
     assert not isinstance(raised.value, outpost_http.SocketNotReachable)
 
@@ -84,7 +84,7 @@ def test_a_socket_nothing_listens_on_is_outpost_not_running_naming_the_socket(st
 def test_a_socket_the_operating_system_denies_us_is_not_reachable_naming_the_socket(state):
     with denied_socket_folder(state) as socket_path:
         with pytest.raises(outpost_http.SocketNotReachable) as raised:
-            outpost_http.request("GET", "/gateway/runs")
+            outpost_http.request("GET", "/gateway/docket/workspaces")
     assert raised.value.path == socket_path
     assert not isinstance(raised.value, outpost_http.OutpostUnreachable)
 
@@ -195,7 +195,7 @@ def test_host_only_a_real_socket_in_a_folder_open_to_others_is_refused_and_sent_
     with StubOutpost() as stub:
         gateway_socket_path(state).parent.chmod(0o755)
         with pytest.raises(outpost_http.UnsafeSocket):
-            outpost_http.request("GET", "/gateway/runs")
+            outpost_http.request("GET", "/gateway/docket/workspaces")
         assert stub.requests == []
 
 

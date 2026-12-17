@@ -186,10 +186,6 @@ def run_under_harness(
     return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
 
 
-class Cut:
-    """A ``log_steps`` entry for a chunked log: announce a chunk, send part of it, and close the socket."""
-
-
 @dataclass
 class Seen:
     method: str
@@ -230,22 +226,13 @@ def unix_http_server(state: Path, handler: type[BaseHTTPRequestHandler]) -> Iter
 
 @dataclass
 class StubOutpost:
-    """Loopback Outpost: issues TOKEN for the right client, serves ``runs`` for TOKEN.
+    """Loopback Outpost: issues TOKEN for the right client and answers the gateway routes for TOKEN.
 
-    ``token_reply`` / ``runs_reply`` / ``start_reply`` / ``view_reply`` — ``(status, body)`` —
-    override the answers wholesale; ``body`` may be a dict (sent as JSON) or a str (sent verbatim).
-    ``POST /gateway/runs`` answers 202 (or ``start_reply``) and keeps the uploaded tar in
-    ``requests``; ``GET /gateway/runs/<id>`` serves ``view``; ``GET /gateway/runs/<id>/log``
-    writes ``log_steps`` in order, a ``str`` as it is, a ``threading.Event`` as a wait until it
-    is set, then closes the connection (an early close is a dropped stream). ``log_connections``,
-    when set, gives each successive log request its own steps (the last repeats); ``view_sequence``
-    likewise gives each successive view request its own body; ``log_chunked`` sends the log chunked,
-    and a ``Cut`` step ends it mid-chunk. ``log_reply`` answers the log route wholesale (a refusal).
+    ``token_reply`` — ``(status, body)`` — overrides the token answer wholesale; ``body`` may be a dict (sent as JSON)
+    or a str (sent verbatim). ``token_redirect`` / ``docket_redirect`` answer that route with a redirect instead.
     ``GET /gateway/docket/workspaces`` answers ``docket_workspaces`` (or ``docket_reply``), after
     ``docket_delay`` seconds. ``POST /gateway/workspaces`` answers ``workspace_reply`` to an authorised caller, after
     ``workspace_delay`` seconds, and is a route Outpost does not have (404) when no reply is set.
-    ``POST /gateway/runs/<id>/cancel`` answers 202 ``completed``/``cancelled`` (or ``cancel_reply``),
-    after ``cancel_delay`` seconds.
     ``on_register`` is called with the session key a successful registration answers for (a real Outpost
     writes the session's credential file there); ``register_delay`` and ``token_delay`` hold those two
     answers back that many seconds. With ``token_uses`` set, each exchange issues a fresh token that is
@@ -258,31 +245,19 @@ class StubOutpost:
 
     state: Path | None = None
     workspace: str = "trailhead/outpost-gateway"
-    runs: list[dict] = field(default_factory=list)
     client_id: str = CLIENT_ID
     client_secret: str = CLIENT_SECRET
     token: str = TOKEN
     token_reply: tuple[int, object] | None = None
-    runs_reply: tuple[int, object] | None = None
     token_redirect: str | None = None
-    runs_redirect: str | None = None
+    docket_redirect: str | None = None
     authority: str = REGISTRATION_AUTHORITY
     register_reply: tuple[int, object] | None = None
-    start_reply: tuple[int, object] | None = None
-    view: dict | None = None
-    view_reply: tuple[int, object] | None = None
-    cancel_reply: tuple[int, object] | None = None
-    cancel_delay: float = 0.0
     on_register: Callable[[str], None] | None = None
     register_delay: float = 0.0
     token_delay: float = 0.0
     token_uses: int | None = None
     expiry_reason: str = "credential_expired"
-    log_reply: tuple[int, object] | None = None
-    log_steps: list = field(default_factory=list)
-    log_connections: list[list] | None = None
-    view_sequence: list[dict] | None = None
-    log_chunked: bool = False
     docket_workspaces: object = field(
         default_factory=lambda: {"available": False, "rows": [], "unanswered": [], "fetchedAt": None}
     )
@@ -293,7 +268,6 @@ class StubOutpost:
     requests: list[Seen] = field(default_factory=list)
     issued: list[str] = field(default_factory=list)
     uses: dict[str, int] = field(default_factory=dict)
-    views_served: int = 0
     release: threading.Event = field(default_factory=threading.Event)
 
     def __post_init__(self) -> None:
@@ -336,34 +310,6 @@ class StubOutpost:
                 self._send(401, {"reason": "credential_unrecognised", "message": "The bearer token is not recognised."})
                 return False
 
-            def _stream_log(self) -> None:
-                logs = sum(1 for q in stub.requests if urlsplit(q.path).path.endswith("/log"))
-                steps = stub.log_steps
-                if stub.log_connections is not None:
-                    steps = stub.log_connections[min(logs - 1, len(stub.log_connections) - 1)]
-                self.send_response(200)
-                self.send_header("Content-Type", "text/plain")
-                if stub.log_chunked:
-                    self.send_header("Transfer-Encoding", "chunked")
-                self.end_headers()
-                for step in steps:
-                    if isinstance(step, threading.Event):
-                        while not (step.is_set() or stub.release.is_set()):
-                            step.wait(0.05)
-                        continue
-                    if isinstance(step, Cut):
-                        self.wfile.write(b"ff\r\npartial")
-                        self.wfile.flush()
-                        self.close_connection = True
-                        return
-                    data = step.encode()
-                    if stub.log_chunked:
-                        data = f"{len(data):x}\r\n".encode() + data + b"\r\n"
-                    self.wfile.write(data)
-                    self.wfile.flush()
-                if stub.log_chunked:
-                    self.wfile.write(b"0\r\n\r\n")
-
             def _redirect(self, location: str) -> None:
                 self.send_response(302)
                 self.send_header("Location", location)
@@ -379,21 +325,6 @@ class StubOutpost:
                     if self._authorised():
                         stub.release.wait(stub.workspace_delay)
                         self._send(*stub.workspace_reply)
-                    return
-                if urlsplit(self.path).path == "/gateway/runs":
-                    if stub.start_reply is not None:
-                        return self._send(*stub.start_reply)
-                    if self._authorised():
-                        self._send(202, {"id": 7, "state": "queued", "matrix": None, "not_run": 0})
-                    return
-                parts = urlsplit(self.path).path.split("/")
-                if (parts[:3] == ["", "gateway", "runs"] and len(parts) == 5
-                        and parts[3].isdigit() and parts[4] == "cancel"):
-                    stub.release.wait(stub.cancel_delay)
-                    if stub.cancel_reply is not None:
-                        return self._send(*stub.cancel_reply)
-                    if self._authorised():
-                        self._send(202, {"id": int(parts[3]), "state": "completed", "result": "cancelled"})
                     return
                 if self.path == "/gateway/sessions":
                     if stub.register_reply is not None:
@@ -428,42 +359,16 @@ class StubOutpost:
 
             def do_GET(self):
                 self._record(b"")
-                parts = urlsplit(self.path).path.split("/")
-                if len(parts) in (4, 5) and parts[:3] == ["", "gateway", "runs"] and parts[3].isdigit():
-                    if len(parts) == 5 and parts[4] == "log":
-                        if stub.log_reply is not None:
-                            return self._send(*stub.log_reply)
-                        if stub.view_reply is not None and stub.view_reply[0] == 404:
-                            return self._send(*stub.view_reply)
-                        if self._authorised():
-                            self._stream_log()
-                        return
-                    if len(parts) == 4:
-                        if stub.view_reply is not None:
-                            return self._send(*stub.view_reply)
-                        if self._authorised():
-                            if stub.view_sequence is not None:
-                                stub.views_served += 1
-                                return self._send(
-                                    200, stub.view_sequence[min(stub.views_served - 1, len(stub.view_sequence) - 1)]
-                                )
-                            self._send(200, stub.view)
-                        return
                 if urlsplit(self.path).path == "/gateway/docket/workspaces":
+                    if stub.docket_redirect is not None:
+                        return self._redirect(stub.docket_redirect)
                     if stub.docket_reply is not None:
                         return self._send(*stub.docket_reply)
                     if self._authorised():
                         stub.release.wait(stub.docket_delay)
                         self._send(200, stub.docket_workspaces)
                     return
-                if stub.runs_redirect is not None and self.path == "/gateway/runs":
-                    return self._redirect(stub.runs_redirect)
-                if self.path != "/gateway/runs":
-                    return self._send(404, {"error": "not_found"})
-                if stub.runs_reply is not None:
-                    return self._send(*stub.runs_reply)
-                if self._authorised():
-                    self._send(200, {"workspace": stub.workspace, "runs": stub.runs})
+                self._send(404, {"error": "not_found"})
 
         if self.state is None:
             self.state = Path(os.environ["OUTPOST_STATE_DIR"])
