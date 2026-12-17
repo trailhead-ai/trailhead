@@ -171,7 +171,7 @@ name = "codex"
     [[harness.plugins]]
     name = "craft"
     subagents = ["advocate", "breaker"]
-    skills = ["execute"]
+    skills = ["build"]
 
     # Override form: point a subagent/skill at your own file or directory.
     [[harness.plugins]]
@@ -196,7 +196,7 @@ subagents and skills. The full schema and resolution rules live in
 |---|---|
 | `lore` | Agent-native project memory — capture, recall, sessions |
 | `camp` | Worktree + group orchestration across repos |
-| `craft` | Dev rituals — planning, TDD execute, review, council |
+| `craft` | Dev rituals — planning, test-first build, review, council |
 | `portage` | Push checks (preflight, eval gate) and merging a group's PRs in order |
 | `docket` | The project's docket from the terminal (CLI only so far) |
 

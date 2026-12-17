@@ -33,10 +33,10 @@ hand-maintained list. A future CLI-bearing tool gets its own
         [[harness.plugins]]            # map form — per-plugin subagent/skill subset
         name = "craft"
         subagents = ["advocate", "breaker"]
-        skills = ["execute"]
+        skills = ["build"]
             # override form (file_path points at a custom md file OR a skill dir):
             # [[harness.plugins.subagents]]
-            # name = "updater"
+            # name = "summarizer"
             # file_path = "/abs/path/custom.md"
 
 Expansion rules

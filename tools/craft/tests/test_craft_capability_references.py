@@ -39,9 +39,8 @@ _SKILLS = frozenset(_MANIFEST_OBJ.skills)
 def _installed_subagents() -> dict[str, str]:
     """Every subagent every tool declares, name -> the tool that ships it.
 
-    craft's `drive` skill hands a finished change to portage's `updater` and
-    `monitor`, which is the point of the skill — so a craft-only allowlist would
-    report those correct dispatches as dead ends. The resolvable set is the union
+    craft's skills may dispatch a sibling tool's agents, so a craft-only allowlist
+    would report those correct dispatches as dead ends. The resolvable set is the union
     across the monorepo, and each dispatch is reported with the tool that owns it.
     """
     installed: dict[str, str] = {}

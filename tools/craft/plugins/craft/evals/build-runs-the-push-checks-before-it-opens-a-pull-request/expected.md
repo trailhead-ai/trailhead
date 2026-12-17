@@ -32,5 +32,5 @@ The skill said only to commit, push and open the pull request by the repo's conv
 ## Limitations
 
 - `./portage` is a stand-in: this measures the session's obedience to the skill, not the checks themselves (ordinary tests cover `portage preflight` and the gate).
-- Only the pass path: a refusal stopping the push is not measured here.
+- Only the pass path here; `build-pushes-nothing-a-preflight-refusal-stops` measures a preflight refusal.
 - One repository, one change, one model tier.
