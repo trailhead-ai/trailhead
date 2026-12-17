@@ -1053,6 +1053,7 @@ def test_connected_json_still_carries_the_change_lines_on_stderr_with_unchanged_
         "workspace_path": str(ws),
         "tmux_session": "camp-g-camp-cli",
         "attached": False,
+        "backend": "tmux",
     }
 
 
@@ -1226,7 +1227,12 @@ def test_attach_with_a_corrupt_record_json_gives_the_refusal_object(
     out = json.loads(capsys.readouterr().out)
 
     assert code == 1
-    assert out == {"ok": False, "outcome": "record_unreadable", "reason": out["reason"]}
+    assert out == {
+        "ok": False,
+        "outcome": "record_unreadable",
+        "reason": out["reason"],
+        "backend": "tmux",
+    }
     assert str(window_record_path_for(ws)) in out["reason"]
 
 

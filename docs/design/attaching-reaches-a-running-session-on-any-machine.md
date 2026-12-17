@@ -103,6 +103,38 @@ stream it exists to relay. An interactive attach needs exactly the pty that tran
 refuses, so the two are separate paths that share only the host declaration — the
 destination and the per-host camp location.
 
+## A remote session in cmux is shown, not handed over
+
+From a cmux terminal there is no terminal to give away: a session that lives in a host's
+own cmux server is a row the operator's cmux app already shows under that machine's
+name. So `camp attach <ref> --host <name>` from a cmux terminal first asks that host's camp,
+over the listing transport, to open the session with no terminal:
+
+```
+<camp_bin> attach <ref> --group <group> --json
+```
+
+The far side runs its own door — create or connect, in whichever backend that host
+uses — and answers with the door's JSON object, which names the `backend` it reached.
+When that is `cmux`, the answer also carries `cmux_row_id`, the row's id in that host's
+cmux server, and this machine switches its cmux app to the row:
+
+```
+<this machine's cmux> action run goToWorkspace --workspace <cmux_row_id> --focus
+```
+
+The app's Go to Workspace action resolves a row id from any machine it shows; `--focus`
+is what lets it move the operator's view. The row is named by id, never by name: this
+machine's app can hold rows of the same `group/slug@host` name (rows that wrap a tmux
+attach to that host), and a name would pick one of them. Focusing the row from the far
+side's own cmux server does not work — it moves that server's focus, not the app's.
+
+A cmux refusal from the far side ends the attach in the far side's own words. Every
+other answer — a session in tmux, a far-side camp that names no backend, or no
+readable answer — falls through to the `ssh -t` handoff above, unchanged. On a tmux
+host that means the session is opened by the first call and connected to by the
+second; the operator lands in the same session.
+
 ## Attach only offers sessions camp owns
 
 The harness seam states plainly that its `controllable` field conveys no attach capability

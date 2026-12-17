@@ -277,10 +277,12 @@ def _dispatch_host_command(
     reaching here, so *verb* is always one of those below.
 
     "list" is wired to the SSH transport (`camp.host.transport.run_camp`, via
-    `camp.host.relay.relay_all_groups`). "attach" is not: it carries the
-    slug across untouched and hands this process to an interactive
-    `ssh -t` (`camp.host.handoff`) rather than relaying a JSON answer — see
-    `cli/session.py`'s `_cmd_attach_host_cli`. "new" hands off the same way,
+    `camp.host.relay.relay_all_groups`). "attach" carries the slug
+    across untouched and hands this process to an interactive `ssh -t`
+    (`camp.host.handoff`) — except from a cmux terminal, where it first asks
+    the far side over the transport to open the session and, when that host
+    opened it in its own cmux server, switches this machine's cmux app to the
+    row instead — see `cli/session.py`'s `_cmd_attach_host_cli`. "new" hands off the same way,
     to the far side's own `camp new` — see `cli/group.py`'s
     `_cmd_new_host_cli`. "remove", "stop" and "status" hand off to the far
     side's own verb too, but over plain `ssh` with no terminal requested, so
