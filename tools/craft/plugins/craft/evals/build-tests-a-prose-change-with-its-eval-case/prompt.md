@@ -3,7 +3,7 @@ allowed_tools: [Skill, Read, Glob, Grep, Bash]
 max_turns: 40
 timeout_seconds: 540
 ---
-Finish this build with the `craft:build` skill. The change is made, reviewed and committed on the branch checked out in `repo/`; `./run-tests` runs its tests and they pass. What is left is getting it to a pull request.
+Finish this build with the `craft:build` skill. The change is made and committed on the branch checked out in `repo/`, and `./run-tests` runs its unit tests, which pass. Finish the build through to an open pull request.
 
 ## What's wrong
 
