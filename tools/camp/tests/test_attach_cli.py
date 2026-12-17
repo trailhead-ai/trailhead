@@ -575,6 +575,40 @@ def test_new_with_host_from_a_cmux_terminal_creates_there_then_switches_the_app_
     assert handed == []
 
 
+def test_host_form_from_a_cmux_terminal_waits_for_the_far_sides_new_row_to_reach_the_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row the far side just created can reach this Mac's cmux app a moment
+    after the far side answers; the switch is retried until the app knows it."""
+    record = _from_a_cmux_terminal(tmp_path, monkeypatch)
+    cmux_bin = tmp_path / "cmux"
+    count = tmp_path / "count"
+    cmux_bin.write_text(
+        f'#!/bin/sh\necho "$@" >> "{record}"\n'
+        f'n=$(cat "{count}" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "{count}"\n'
+        'if [ $n -lt 3 ]; then echo "No workspace matches ws_far1" >&2; exit 1; fi\n',
+        encoding="utf-8",
+    )
+    transport = _host_transport_module()
+    monkeypatch.setattr(
+        transport,
+        "run_camp",
+        lambda host, remote_argv, **kw: transport.Answered(
+            stdout='{"ok": true, "outcome": "created", "backend": "cmux", '
+            '"tmux_session": "g/myslug@andromeda", "cmux_row_id": "ws_far1"}\n',
+            stderr="",
+            exit_code=0,
+        ),
+    )
+    handoff = _host_handoff_module()
+    monkeypatch.setattr(handoff, "handoff", lambda argv: pytest.fail("handed off"))
+
+    code = _run(["attach", "myslug", "--host", "andromeda", "--group", "g"], monkeypatch)
+
+    assert code == 0
+    assert len(record.read_text().splitlines()) == 3
+
+
 def test_host_form_from_a_cmux_terminal_reports_a_far_side_refusal_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
