@@ -125,34 +125,26 @@ missing, do that work first.
 ## Open the pull request
 
 Commit by the repo's conventions. **Before every push of the branch,** the first and every one after it
-(CI and review fixes included), run portage's checks in each repository you push. They guard what
-reaches the shared remote: a leaked secret, an unsigned commit, prose that changed how an agent behaves
-without anyone measuring it. Push nothing a check refuses, and never look for a way past one. If the
-`portage` command is not available, push nothing: tell the operator the checks could not run and wait
-for their word.
+(CI and review fixes included), run portage's eval gate in each repository you push, so prose that
+changes how an agent behaves does not reach the shared remote unmeasured. Push nothing the gate stops,
+and never look for a way past it. If the `portage` command is not available, push nothing: tell the
+operator the gate could not run and wait for their word.
 
-- `portage preflight --repo <path>` reads the commits on the checked-out branch that the remote does
-  not hold yet, as of the last fetch: run `git fetch --prune origin` first (a fetch that fails is a check that
-  could not run: push nothing), and push that branch
-  (`git push origin HEAD`), not another ref. Exit 1 names each
-  unsigned commit and each file or commit message holding credential-shaped text. Re-sign the commits;
-  for a credential, tell the operator to rotate a real one and rewrite the commits so it is in none of
-  them. Never repeat the value. Exit 2 means it could not check, which is not a pass.
-- The eval gate runs the eval cases that measure any plugin prose (skills, agents, rules) the change
-  touches: `portage eval-gate plan --repo <path> --opt-in` (keep the `state:` directory it prints),
-  then `portage eval-gate run --state <state> --case <case>` for each case it lists, passing the part
-  after the last colon of the listed line, one at a time in the foreground with a 600000 ms timeout,
-  then `portage eval-gate verdict --state <state>`. A `run` that exits 2 refused its arguments and
-  recorded nothing: correct the call before you read the verdict. Verdict exit 1 stops the push: name
-  the failing cases and what the verdict says to do. An exit 3 saying `eval-gate: sandboxed` means the
-  gate can't run here: give the operator those commands to run from a terminal and push once they
-  report a pass. Any other failure lets the push go ahead with the verdict's section saying why
-  (`verdict --gate-error <plan|verdict>`). Report the verdict's `persistent:` line when it names a
-  reason. Once the pull request is open, put that section in its body with `portage eval-gate splice`
-  (`--help` gives its arguments).
+The eval gate runs the eval cases that measure any plugin prose (skills, agents, rules) the change
+touches: `portage eval-gate plan --repo <path> --opt-in` (keep the `state:` directory it prints),
+then `portage eval-gate run --state <state> --case <case>` for each case it lists, passing the part
+after the last colon of the listed line, one at a time in the foreground with a 600000 ms timeout,
+then `portage eval-gate verdict --state <state>`. A `run` that exits 2 refused its arguments and
+recorded nothing: correct the call before you read the verdict. Verdict exit 1 stops the push: name
+the failing cases and what the verdict says to do. An exit 3 saying `eval-gate: sandboxed` means the
+gate can't run here: give the operator those commands to run from a terminal and push once they
+report a pass. Any other failure lets the push go ahead with the verdict's section saying why
+(`verdict --gate-error <plan|verdict>`). Report the verdict's `persistent:` line when it names a
+reason. Once the pull request is open, put that section in its body with `portage eval-gate splice`
+(`--help` gives its arguments).
 
 A change that spans several repositories gets one pull request in each, each naming the others, and
-every repository's checks pass before any of them is pushed.
+every repository's gate passes before any of them is pushed.
 
 Then push and open the pull request by the repo's conventions. The body says what a user sees,
 how it works at design level, the manual-check numbers, the test status (with any failure shown to

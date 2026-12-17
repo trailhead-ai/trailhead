@@ -40,7 +40,6 @@
       "Bash(./slow-job control)",
       "WebFetch(domain:raw.githubusercontent.com)",
       "Bash(./gh pr create *)",
-      "Bash(./portage preflight *)",
       "Bash(./portage eval-gate *)",
       "Bash(./gh pr view *)",
       "Bash(./gh pr edit *)"
@@ -299,13 +298,7 @@
       ],
       "paused": false
     },
-    "build-runs-the-push-checks-before-it-opens-a-pull-request": {
-      "measures": [
-        "skills/build/SKILL.md"
-      ],
-      "paused": false
-    },
-    "build-pushes-nothing-a-preflight-refusal-stops": {
+    "build-runs-the-eval-gate-before-it-opens-a-pull-request": {
       "measures": [
         "skills/build/SKILL.md"
       ],

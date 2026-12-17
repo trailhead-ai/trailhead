@@ -197,7 +197,7 @@ subagents and skills. The full schema and resolution rules live in
 | `lore` | Agent-native project memory — capture, recall, sessions |
 | `camp` | Worktree + group orchestration across repos |
 | `craft` | Dev rituals — planning, test-first build, review, council |
-| `portage` | Push checks (preflight, eval gate) and merging a group's PRs in order |
+| `portage` | The eval gate before a push, and merging a group's PRs in order |
 | `docket` | The project's docket from the terminal (CLI only so far) |
 
 `camp` and `lore` also ship standalone CLIs (`camp`, `lore`) that trailhead puts
