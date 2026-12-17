@@ -163,14 +163,14 @@ fallback, no GNU `readlink -f`, macOS-safe).
   code-vs-document consistency check** — a document must name a token, reason-code, or
   constant the code actually emits, with the expected set derived from the module rather
   than retyped. That is wiring, not behavior, and an eval is the wrong instrument for it.
-- **Eval runs outside the sandbox.** A session's sandbox hides Outpost's credentials, so
-  `claude plugin eval` and `portage eval-gate` run from a host terminal. The
-  `portage-eval` shim runs from a session when the operator's settings exclude it from the
-  sandbox: put its absolute path, unquoted, first in the command, and call it from the plain
-  Bash tool, never from a Code Mode REPL script, whose calls are not reliably excluded (see
-  `docs/eval-protocol.md`, the agent route). A sandboxed `start` stops with
-  `could-not-leave-sandbox` and names the command to run from a terminal: report that case
-  as not run and ask the operator to run it.
+- **An agent runs evals itself, through the `portage-eval` shim.** A session's sandbox hides
+  the operator's Claude Code sign-in, so `claude plugin eval` cannot run inside it; the shim
+  runs outside it because the operator's settings exclude it. Put its absolute path, unquoted,
+  first in the command, with nothing chained to it, and read the verdict from `wait` (see
+  `docs/eval-protocol.md`, the agent route). This works from the plain Bash tool and from a
+  Code Mode REPL script, where the exclusion has not held on every call: when `start` stops
+  with `could-not-leave-sandbox`, run the same command once more. Only when it stops again,
+  report the case as not run and give the operator the command it printed.
 - **A test needs an input it can vary.** Running the subject is the floor; the bar is
   showing its answer changes with what it was given. An assertion whose subject has one
   possible output — a default value, a shipped inventory, a byte-for-byte snapshot, a

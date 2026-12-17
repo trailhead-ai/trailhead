@@ -22,7 +22,7 @@ and `PORTAGE_EVAL_SHIM` (its own path), and never passes `XDG_CACHE_HOME`.
 
 ### Backend choice
 
-Eval runs from a host terminal. With no `--backend`, `start` asks the sandbox detector
+Eval runs outside the sandbox: through the shim, which the operator's settings exclude from it, or from a host terminal. With no `--backend`, `start` asks the sandbox detector
 (`portage.eval_gate.sandbox.is_sandboxed`), which reads what the sandbox does to Outpost's credential folders and
 never an environment variable or argument. When it sees a sandbox, nothing starts: the case is not run `could-not-leave-sandbox`, `start` exits 3, and after the not-run
 block it prints one of:
