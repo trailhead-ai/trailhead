@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
@@ -207,12 +208,30 @@ class Cmux:
         """Switch the app to the row *name*."""
         return self._on_row(name, ["focus"])
 
-    def show_in_app(self, row_id: str) -> tuple[subprocess.CompletedProcess | None, str | None]:
+    def show_in_app(
+        self, row_id: str, *, wait_seconds: float = 15.0, poll_seconds: float = 0.25
+    ) -> tuple[subprocess.CompletedProcess | None, str | None]:
         """Switch the cmux app to the row *row_id*, wherever it lives — a row
         in another machine's cmux server included, by the id that server
         reports. Runs the app's own Go to Workspace action; ``--focus`` is
-        what lets it move the operator's view."""
-        return self._ask(["action", "run", "goToWorkspace", "--workspace", row_id, "--focus"])
+        what lets it move the operator's view.
+
+        A row another machine has just created reaches the app a moment after
+        that machine reports it, so while the app answers that no workspace
+        matches, the switch is asked again, for up to *wait_seconds*."""
+        deadline = time.monotonic() + wait_seconds
+        while True:
+            done, why = self._ask(
+                ["action", "run", "goToWorkspace", "--workspace", row_id, "--focus"]
+            )
+            if (
+                done is None
+                or done.returncode == 0
+                or "No workspace matches" not in self.failure_text(done)
+                or time.monotonic() >= deadline
+            ):
+                return done, why
+            time.sleep(poll_seconds)
 
     def _terminals(self, row_id: str) -> list[str]:
         """The terminal ids in the row *row_id*'s tabs (empty when unreadable)."""
