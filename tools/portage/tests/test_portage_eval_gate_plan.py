@@ -2579,38 +2579,6 @@ class TestSplitProcedureMergeOnlyRefusal:
         assert _names(plan) == ["one"]
 
 
-class TestLiveCorpusMergeOnlyCases:
-    def _live_repo(self, repo: Path) -> dict:
-        live = json.loads((_portage_cli.PLUGIN_ROOT / "evals" / "eval-gate.json").read_text())
-        shutil.copytree(_portage_cli.PLUGIN_ROOT / "evals", repo / "p" / "evals")
-        measured = sorted({m for c in live["cases"].values() for m in c["measures"]})
-        for rel in measured:
-            _write(repo, f"p/{rel}", (_portage_cli.PLUGIN_ROOT / rel).read_text())
-        _commit(repo)
-        _branch(repo)
-        for rel in measured:
-            _write(repo, f"p/{rel}", "changed\n")
-        _commit(repo)
-        return live["cases"]
-
-    def test_the_live_merge_only_cases_plan_as_merge_only_at_merge_and_are_left_out_at_push(
-        self, repo, capsys
-    ):
-        cases = self._live_repo(repo)
-        merge_only = sorted(n for n, c in cases.items() if c.get("merge_only"))
-        assert len(merge_only) >= 1
-        _, push, _ = _plan(repo, capsys, "--base", "base", "--tier", "push")
-        _, merge, _ = _plan(repo, capsys, "--base", "base", "--tier", "merge")
-        assert push["status"] == "cases-selected" and merge["status"] == "cases-selected"
-        assert push["mapping_invalid"] is None and merge["mapping_invalid"] is None
-        assert _names(push) == sorted(set(cases) - set(merge_only))
-        assert push["merge_only_pending"] == len(merge_only)
-        assert _names(merge) == sorted(cases)
-        assert merge["merge_only_pending"] == 0
-        assert sorted(c["case"] for c in merge["cases"] if c["merge_only"]) == merge_only
-        assert not any(c["merge_only"] for c in push["cases"])
-
-
 FIXED_ENTRY = ("# Entry\n\nRead `../rules/core.md` now and follow it in full.\n\n"
                "When the user asks for A, read `b-declared.md` now and follow it in full.\n\n"
                "When the user asks for B, read `b-undeclared.md` now and follow it in full.\n")

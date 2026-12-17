@@ -242,15 +242,15 @@ class TestPluginExpansion:
             tmp_path,
             '[[harness]]\nname="claude_code"\n'
             '  [[harness.plugins]]\n  name="portage"\n'
-            '    [[harness.plugins.subagents]]\n    name="updater"\n'
-            '    file_path="/custom/updater.md"\n'
-            '    [[harness.plugins.skills]]\n    name="pull_request"\n'
+            '    [[harness.plugins.subagents]]\n    name="summarizer"\n'
+            '    file_path="/custom/summarizer.md"\n'
+            '    [[harness.plugins.skills]]\n    name="merge"\n'
             '    file_path="/custom/SKILL.md"\n',
         )
         cfg = resolve_config(config_path=path, detected_harnesses=[])
         portage = cfg.harnesses[0].plugins[0]
-        assert portage.subagents["updater"] == "/custom/updater.md"
-        assert portage.skills["pull_request"] == "/custom/SKILL.md"
+        assert portage.subagents["summarizer"] == "/custom/summarizer.md"
+        assert portage.skills["merge"] == "/custom/SKILL.md"
 
 
 # ---------------------------------------------------------------------------

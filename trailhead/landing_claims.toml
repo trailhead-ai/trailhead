@@ -248,24 +248,12 @@ source = "craft"
 [[claim]]
 kind = "skill"
 tool = "portage"
-ref = "skills/pull_request"
+ref = "skills/merge"
 source = "portage"
 
 # ---------------------------------------------------------------------------
 # portage tool README anchors — agents (kind=agent)
 # ---------------------------------------------------------------------------
-
-[[claim]]
-kind = "agent"
-tool = "portage"
-ref = "agents/updater.md"
-source = "portage"
-
-[[claim]]
-kind = "agent"
-tool = "portage"
-ref = "agents/monitor.md"
-source = "portage"
 
 [[claim]]
 kind = "agent"

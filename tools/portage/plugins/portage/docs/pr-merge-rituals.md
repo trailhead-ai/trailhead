@@ -34,24 +34,6 @@ Shape (schema v1):
 takes the manifest path as an explicit input — it does not call
 `manifest_path_for` or `load_group` (stdlib json only).
 
-## prs.json sidecar
-
-PR associations are stored in a **sidecar** alongside the camp manifest, at
-`<manifest_dir>/prs.json`:
-
-```json
-{
-  "schema_version": 1,
-  "prs": [
-    {"repo": "<name>", "pr_number": "42", "url": "https://...", "branch": "worktree-feat"}
-  ],
-  "external_tracker": null
-}
-```
-
-`external_tracker` is a reserved, null-defaulting field — no connector is built.
-The sidecar is written atomically (temp + os.replace, mode 0o600).
-
 ## Merge order
 
 The merge order resolves from:
@@ -79,13 +61,11 @@ Optional keys in `[release]` of the group TOML:
 [release]
 merge_order = ["alpha", "beta"]          # PR merge order
 merge_method = "squash"                  # merge / squash / rebase / automatic — default: automatic
-review_bot_login = "my-review-bot"       # optional review bot
-# external_tracker = { kind = "..." }    # reserved; no connector
 ```
 
 All keys are optional, but omitting `merge_method` is not a no-op: it selects `automatic`
 selection, announced on stderr via the notice `portage merge` prints, rather than leaving
-merging unconfigured. Omitting `review_bot_login` → CI-only PR evaluation (no bot review path).
+merging unconfigured.
 
 ## Automatic merge-strategy selection
 
@@ -111,15 +91,14 @@ count (additions + deletions) does not exceed 50. A marked or duplicated commit 
 threshold is treated as real work and excluded from the count.
 
 `portage merge` prints the resolved strategy and the reason for it to stderr before each merge —
-see "Strategy disclosure" in `monitor.md` for the exact line shape and how the watch agent
-surfaces it.
+`/portage:merge` relays that line to the operator.
 
 ## Merge-only eval cases
 
 A repo whose change touches an eval case mapped `merge_only` merges only with a current merge-tier eval-gate
 state: `portage merge ... --eval-state <repo_path>=<state_dir>` (repeatable). The state comes from
 `portage eval-gate plan --repo <repo> --tier merge`, one `portage eval-gate run` per planned case, and a
-passing `portage eval-gate verdict`, all run from a host terminal (a sandboxed session's `plan` or `run` exits 3 with `eval-gate: sandboxed` and the monitor stops without merging); its head must be the PR's current head. Without it `portage merge`
+passing `portage eval-gate verdict`, all run from a host terminal (a sandboxed session's `plan` or `run` exits 3 with `eval-gate: sandboxed` and the merge stops); its head must be the PR's current head. Without it `portage merge`
 exits 2 before any merge, with `portage merge: eval-gate check failed for <repo>: <check> — <detail>` and
 the commands to run, whatever `--operator-directed` says. The merge is then pinned to the verified head, so
 a push after the check makes `gh pr merge` refuse. A repo whose change touches no `merge_only` case merges as
@@ -127,11 +106,9 @@ before. See `eval-gate.md`, "Before merge".
 
 ## Error convention split
 
-The PR-evaluator surface (evaluate-status, check-status, wait-for-actionable)
-returns **JSON on stdout including errors** (callers parse structured output).
-The orchestration surface (repo detection, merge) uses **exit-code + stderr**
-for errors (exit 2 on config/manifest failure or a refused merge gate, exit 1 on partial-merge). The
-two conventions are not mixed within a single operation.
+`portage summarize` returns **JSON on stdout including errors** (callers parse structured output).
+`portage merge` uses **exit-code + stderr** for errors (exit 2 on config/manifest failure or a refused
+merge gate, exit 1 on partial-merge). The two conventions are not mixed within a single operation.
 
 ## Injectable runner
 
@@ -145,11 +122,6 @@ result = run(["gh", "pr", "view", pr_number, "--json", "state"], cwd=repo_path)
 The runner is always `shell=False` (arg-list, not a shell string). A
 `pr_number` containing `;` or `$(...)` is passed as a literal string arg to
 the called binary — no subshell spawns.
-
-## Missing worktree path
-
-Repo detection skips members whose `worktree_path` does not exist (e.g. after
-`camp break`). The group does not fail because one sibling is gone.
 
 ## No merge lock (known residual)
 

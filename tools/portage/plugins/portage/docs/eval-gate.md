@@ -1,22 +1,21 @@
 # The eval gate
 
-When it is on, `updater` runs the eval cases that measure the prose the branch changed before it pushes. A case
-that scores below its bar stops the push. A gate that cannot run lets the push through and says so in the
-pull request. The decisions live in code (`portage eval-gate`); `agents/updater.md` only calls it and obeys
+When it is on, a build session runs the eval cases that measure the prose the branch changed before it pushes. A
+case that scores below its bar stops the push. A gate that cannot run lets the push through and says so in the
+pull request. The decisions live in code (`portage eval-gate`); craft's build skill only calls it and obeys
 the verdict.
 
 ## Turning it on
 
 The gate is off by default. It runs for a group when the camp group TOML sets `[release].eval_gate = true`
 (any other value, an absent key, or a missing or invalid file reads as off), and for a single run when the
-caller opts in: `/portage:pull_request create`, `update`, `monitor` or `merge` with the token `--eval-gate`
-passes `eval_gate: on` to `updater` and `monitor`, which add `--opt-in` to their `plan` calls. Both agents
-also pass `--group-toml <group_toml_path>` on every `plan` call.
+caller passes `--opt-in` to `plan`. Craft's build skill always opts in before it pushes, and `/portage:merge
+--eval-gate` opts in for the merge tier; `--group-toml <group_toml_path>` on a `plan` call reads the group setting.
 
 When the gate is off, `portage eval-gate plan --repo <path> [--group-toml <toml>] [--opt-in]` writes a plan
 with status `gate-off` and no cases, and `verdict` on it exits 0 with first line `eval-gate: off` and
 `persistent: none`. Its PR section says the gate is off for the group, that no cases were run, and how to run it
-for one PR. The merge-tier gate follows the same rule: `monitor` skips it for a repo whose plan says `gate-off`,
+for one PR. The merge-tier gate follows the same rule: `/portage:merge` skips it for a repo whose plan says `gate-off`,
 and `portage merge` applies its backstop (see "Before merge") only when the group setting is true or
 `--eval-state` is given for the repo.
 
@@ -58,7 +57,7 @@ corpus scaffolds and the runner block, and `run` refuses a plan whose repo is no
 `portage eval-gate plan --repo <path> [--base <ref>] [--tier push|merge]` diffs the branch against its base
 (default: the target of `origin/HEAD`) and selects every case that either measures a changed file or lives in
 a changed case directory. It writes the selection to a fresh state directory and prints it. The tier decides
-which of those cases run: `push` (the default, and what the updater calls) leaves out cases marked
+which of those cases run: `push` (the default, and what a build session calls) leaves out cases marked
 `merge_only`; `merge` selects every touched case. `plan.json` records the `tier`, the `head` commit at plan
 time, and how many touched `merge_only` cases a push left out (`merge_only_pending`); `total_max_cost_usd`
 counts only the cases the tier runs.
@@ -100,8 +99,9 @@ Each corpus (`tools/<tool>/plugins/<tool>/evals/`) carries an `eval-gate.json`:
   base, the base's runner block is used, so a branch cannot widen its own grants. A corpus new on the branch
   runs under its own block and the section flags it.
 
-portage's own corpus maps its two updater cases to `agents/updater.md`, so a change to the updater runs the
-cases that check the updater obeys the gate.
+Craft's corpus maps a build-skill case to `skills/build/SKILL.md`, so a change to the build skill runs the case
+that checks a build session runs these checks before its pull request opens; portage's corpus maps a merge case
+to `skills/merge/SKILL.md`.
 
 ## Tiers
 
@@ -232,11 +232,10 @@ operator whether to add a mark.
 - Exit 0 on a `gate-off` plan: `eval-gate: off`, nothing was run, and the push goes ahead.
 - Exit 0 with a not-run case: the push goes ahead and the section lists each case with its reason.
 - `persistent:` names the reasons nothing about the branch will change (the same machine will skip on every
-  push), and `base-unresolved` when the base ref cannot be resolved. `updater` marks them on the `**Eval gate:**` line that leads its report, and `/portage:pull_request`
-  relays that line first.
+  push), and `base-unresolved` when the base ref cannot be resolved. The build session reports that line with its push.
 
 `portage eval-gate verdict --gate-error <step>` renders the section for a gate command that crashed;
-`updater` then pushes anyway. `portage eval-gate splice --body-file <f> (--state <dir> | --section-file <f>)
+The build session then pushes anyway. `portage eval-gate splice --body-file <f> (--state <dir> | --section-file <f>)
 [--out <path>]` puts the section into an existing PR body, replacing an earlier one.
 
 ## Before merge

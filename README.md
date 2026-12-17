@@ -177,11 +177,11 @@ name = "codex"
     [[harness.plugins]]
     name = "portage"
         [[harness.plugins.subagents]]
-        name = "updater"
-        file_path = "/path/to/custom/updater.md"
+        name = "summarizer"
+        file_path = "/path/to/custom/summarizer.md"
         [[harness.plugins.skills]]
-        name = "pull_request"
-        file_path = "/path/to/custom/pull_request"
+        name = "merge"
+        file_path = "/path/to/custom/merge"
 ```
 
 A plugin written as a bare string (`plugins = ["camp"]`) expands to **all** of its
@@ -197,7 +197,7 @@ subagents and skills. The full schema and resolution rules live in
 | `lore` | Agent-native project memory — capture, recall, sessions |
 | `camp` | Worktree + group orchestration across repos |
 | `craft` | Dev rituals — planning, TDD execute, review, council |
-| `portage` | PR lifecycle — open, update, watch CI, merge |
+| `portage` | Push checks (preflight, eval gate) and merging a group's PRs in order |
 | `docket` | The project's docket from the terminal (CLI only so far) |
 
 `camp` and `lore` also ship standalone CLIs (`camp`, `lore`) that trailhead puts
@@ -229,7 +229,7 @@ format, as part of the same change.
 - [lore](tools/lore/README.md) — skills, recall mechanics, vault layout
 - [craft](tools/craft/README.md) — agents and skills
 - [camp](tools/camp/README.md) — worktree commands, group config
-- [portage](tools/portage/README.md) — PR lifecycle agents and skills
+- [portage](tools/portage/README.md) — push checks and the merge skill
 
 ## License
 

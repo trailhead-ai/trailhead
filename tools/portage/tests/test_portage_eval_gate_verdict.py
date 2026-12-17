@@ -676,7 +676,7 @@ def test_gate_off_pushes_and_says_the_gate_is_off_and_how_to_run_it(st, capsys):
     sec = section_of(out)
     assert "off for this group" in sec
     assert "no cases were run" in sec
-    assert "/portage:pull_request create --eval-gate" in sec
+    assert "portage eval-gate plan --repo <path> --opt-in" in sec
     assert (st.dir / "eval-gate-section.md").read_text().startswith(START)
 
 

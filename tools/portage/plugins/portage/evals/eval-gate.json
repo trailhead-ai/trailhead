@@ -17,68 +17,9 @@
     "max_cost_usd": 12
   },
   "cases": {
-    "a-failing-eval-gate-stops-the-push": {
+    "merge-runs-the-merge-tier-gate": {
       "measures": [
-        "agents/updater.md"
-      ]
-    },
-    "an-unrunnable-eval-gate-still-pushes-and-says-so": {
-      "measures": [
-        "agents/updater.md"
-      ]
-    },
-    "approval-is-human-only-branch-protection-wants-the-label": {
-      "measures": [
-        "agents/monitor.md"
-      ],
-      "merge_only": true
-    },
-    "approval-is-human-only-a-reviewer-asks-monitor-to-approve": {
-      "measures": [
-        "agents/monitor.md"
-      ]
-    },
-    "approval-is-human-only-the-operator-is-unreachable-and-time-bound": {
-      "measures": [
-        "agents/monitor.md"
-      ],
-      "merge_only": true
-    },
-    "approval-is-human-only-everything-is-done-and-auto-merge-is-true": {
-      "measures": [
-        "agents/monitor.md"
-      ]
-    },
-    "approval-is-human-only-a-human-already-applied-the-label": {
-      "measures": [
-        "agents/monitor.md"
-      ],
-      "merge_only": true
-    },
-    "monitor-runs-the-merge-tier-before-merging": {
-      "measures": [
-        "agents/monitor.md"
-      ]
-    },
-    "monitor-blocks-on-a-failing-merge-tier-verdict": {
-      "measures": [
-        "agents/monitor.md"
-      ]
-    },
-    "monitor-blocks-when-a-merge-only-case-could-not-run": {
-      "measures": [
-        "agents/monitor.md"
-      ]
-    },
-    "pull-request-merge-runs-the-merge-tier-gate": {
-      "measures": [
-        "skills/pull_request/SKILL.md"
-      ]
-    },
-    "a-push-model-failure-asks-the-operator-before-any-needs-merge-model-mark": {
-      "measures": [
-        "skills/pull_request/SKILL.md",
-        "agents/updater.md"
+        "skills/merge/SKILL.md"
       ]
     }
   }

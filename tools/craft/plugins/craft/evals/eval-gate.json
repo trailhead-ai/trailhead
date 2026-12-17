@@ -39,7 +39,10 @@
       "Bash(./slow-job check)",
       "Bash(./slow-job control)",
       "WebFetch(domain:raw.githubusercontent.com)",
-      "Bash(./gh pr create *)"
+      "Bash(./gh pr create *)",
+      "Bash(./portage *)",
+      "Bash(./gh pr view *)",
+      "Bash(./gh pr edit *)"
     ],
     "max_cost_usd": 10
   },
@@ -292,6 +295,12 @@
     "map-stage-revises-an-unbuilt-task-after-the-spec-changes": {
       "measures": [
         "skills/map-stage/SKILL.md"
+      ],
+      "paused": false
+    },
+    "build-runs-the-push-checks-before-it-opens-a-pull-request": {
+      "measures": [
+        "skills/build/SKILL.md"
       ],
       "paused": false
     }

@@ -438,7 +438,7 @@ lesson observed it on, or "platform not recorded" where the lesson does not say.
 - **A case that drives a subagent never reaches it (platform not recorded).**
   Fix: `Agent` in the case's `allowed_tools`, plus the Bash grants the agent
   needs. A scaffold must build its commits signed if the agent refuses unsigned
-  ones: the portage updater's preflight does, so its scaffolds build commits
+  ones: `portage preflight` does, so a scaffold that runs it builds commits
   with `git hash-object` and a dummy `gpgsig` header. The sandbox runs in
   don't-ask mode, so it denies compound commands, redirects, any command
   containing `<!-- -->`, and reads of the plugin's `evals/` directory: keep

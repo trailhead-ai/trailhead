@@ -351,7 +351,7 @@ class TestSharedFilesInTheKey:
         src = Path(__file__).resolve().parents[1] / "plugins" / "portage"
         plugin = tmp_path / "portage"
         shutil.copytree(src / "evals", plugin / "evals", symlinks=True)
-        entry = {"plugin_root": "plugins/portage", "case": "monitor-runs-the-merge-tier-before-merging",
+        entry = {"plugin_root": "plugins/portage", "case": "merge-runs-the-merge-tier-gate",
                  "runs": 3, "pass_at": 2, "runner": RUNNER}
 
         def moves(rel):
@@ -360,8 +360,7 @@ class TestSharedFilesInTheKey:
             p.write_text(p.read_text() + "changed\n")
             return cache.fingerprint(plugin, entry) != before
 
-        assert moves("evals/monitor-merge-tier-fixture-env.sh")
-        assert not moves("evals/approval-fixture-env.sh")
+        assert moves("evals/merge-tier-fixture-env.sh")
         assert not moves("evals/README.md")
 
 

@@ -46,7 +46,7 @@ def validate_repo(repo: str) -> None:
     if not os.path.isabs(repo) or not os.path.isdir(repo):
         raise HoldError(
             f"invalid repo {repo!r}: must be an absolute path to an existing directory "
-            "(the `path` of `portage detect-repos`)"
+            "(the repo path of a `portage merge` pair)"
         )
 
 
