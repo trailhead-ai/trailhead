@@ -52,6 +52,8 @@ the whole cap spent; the remainder is that call's ``--max-cost-usd``), and the w
 (the timeout minus the time since the start, canary included) is at least the first call's elapsed
 time. The first call's result is at ``<output_dir>/<case>.json`` and its artifacts in
 ``<output_dir>/<case>/``; later calls write ``<output_dir>/<case>/batch-<runs asked before it>.json``.
+The trace of each run that did not pass is copied to ``<output_dir>/<case>/traces/run-<n>.jsonl``
+before the temp directory goes.
 """
 
 from __future__ import annotations
@@ -131,6 +133,29 @@ def _call_tmpdir(env: dict[str, str], strict_tmp: bool = False):
         yield path
     finally:
         shutil.rmtree(path, ignore_errors=True)
+
+
+def _keep_traces(segment: list[dict], call_tmp: Path, dest: Path, first: int) -> None:
+    """Copy the trace of each run in ``segment`` that did not pass to ``dest/run-<n>.jsonl``.
+
+    The runner writes a run's trace inside its temp directory, which is removed when the call
+    ends, so without this copy a failed run cannot be read afterwards. ``first`` is the number
+    of runs before this segment. Only a regular file inside ``call_tmp`` is copied: the path comes
+    from the runner's JSON, so a path outside it, or a symlink, is skipped. A copy that fails is
+    skipped too; keeping a trace never changes a verdict."""
+    root = os.path.realpath(call_tmp)
+    for i, run in enumerate(segment):
+        path = run.get("tracePath")
+        if _passes(run) or not isinstance(path, str):
+            continue
+        real = os.path.realpath(path)
+        if not real.startswith(root + os.sep) or os.path.islink(path) or not os.path.isfile(real):
+            continue
+        try:
+            dest.mkdir(mode=0o700, parents=True, exist_ok=True)
+            shutil.copyfile(real, dest / f"run-{first + i + 1}.jsonl")
+        except OSError:
+            continue
 
 
 def runs_of(doc: object) -> list[dict] | None:
@@ -406,6 +431,7 @@ def _run_planned(plugin_dir, case, n, pass_at, runner_cfg, runs_dir, json_path, 
         runs = runs_of(doc)
         segment = (runs or [])[:batch]
         segment += [{"error": "missing"}] * (batch - len(segment))
+        _keep_traces(segment, case_tmp, runs_dir / case / "traces", asked)
         merged += segment
         view = {**(doc if isinstance(doc, dict) else {}), "cases": [{"arms": {"with": merged}}]}
         decided = _decide(view, n, pass_at, code, killed, asked=asked + batch, killed_from=asked)
