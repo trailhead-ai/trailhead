@@ -1677,3 +1677,43 @@ class TestHostGitConfigStaysOutOfFakeRunnerTests:
             env[f"GIT_CONFIG_VALUE_{i}"] for i in range(count) if env[f"GIT_CONFIG_KEY_{i}"] == "credential.helper"
         ]
         assert helpers == [""]
+
+
+class TestUpdateReinstallsUserRulesets:
+    """`trailhead update` rewrites each wired plugin's user-level ruleset, as
+    `trailhead install` does, so a ruleset changed upstream reaches the
+    harness without a reinstall."""
+
+    @pytest.mark.parametrize(
+        "remote_sha", [_NEW_SHA, _OLD_SHA], ids=["upgrade", "already-current"]
+    )
+    def test_a_stale_ruleset_is_replaced_by_the_checkout_s_copy(
+        self, tmp_path, monkeypatch, remote_sha
+    ):
+        from types import SimpleNamespace
+
+        from trailhead.capabilities import ruleset_bearing_manifests
+        from trailhead.wire import default_manifest_paths
+
+        env = _env(tmp_path)
+        claude_dir = tmp_path / "claude"
+        env["TRAILHEAD_CLAUDE_DIR"] = str(claude_dir)
+        _install_stamp(tmp_path, env)
+        harness = SimpleNamespace(
+            name="claude_code", plugins=[SimpleNamespace(name="outpost")]
+        )
+        cfg = _FakeCfg(harnesses=[harness], cli_flags={"camp": False, "lore": False, "portage": False})
+        monkeypatch.setattr(update, "resolve_config_for_env", lambda e: cfg)
+        monkeypatch.setattr(update, "wire_all_harnesses", lambda *a, **k: {})
+        runner, _ = _make_runner(
+            remote_branch_sha=remote_sha, probe_sha=remote_sha, head_sha=_OLD_SHA
+        )
+        rule = claude_dir / "rules" / "trailhead-outpost.md"
+        rule.parent.mkdir(parents=True)
+        rule.write_text("stale rules\n")
+
+        rc = update.run_update_apply(env=env, runner=runner, assume_yes=True)
+
+        shipped = ruleset_bearing_manifests(default_manifest_paths())["outpost"].ruleset_path()
+        assert rc == 0
+        assert rule.read_text(encoding="utf-8") == shipped.read_text(encoding="utf-8")

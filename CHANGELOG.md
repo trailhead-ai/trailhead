@@ -5,6 +5,9 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- `trailhead update` now rewrites each plugin's always-loaded rules file (such as
+  `~/.claude/rules/trailhead-outpost.md`), as `trailhead install` does, so a rule changed upstream
+  reaches a host on the next update instead of waiting for a reinstall.
 - Outpost no longer ships the `/scratch-pad` skill, and its rule no longer tells a session to draw
   a design question as a pad. Pads already built under Outpost's state folder
   (`~/.local/state/outpost/pads/`, with `pad-locks/` beside it) are no longer read and can be deleted.
