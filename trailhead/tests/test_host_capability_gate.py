@@ -268,6 +268,15 @@ def test_the_socket_probe_reports_denial_and_leaves_no_directory_behind(tmp_path
     assert list(tmp_path.iterdir()) == []
 
 
+def _refused_socket(*args, **kwargs):
+    raise PermissionError(1, "Operation not permitted")
+
+
+def test_a_host_that_refuses_to_create_the_socket_reports_denial(tmp_path):
+    assert gate.probe_unix_socket(tmp_root=tmp_path, socket_factory=_refused_socket) is False
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.mark.needs_unix_socket
 def test_the_socket_probe_binds_a_real_socket_when_nothing_denies_it_and_cleans_up():
     bound = []
