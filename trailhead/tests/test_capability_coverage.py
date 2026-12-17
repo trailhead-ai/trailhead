@@ -25,6 +25,7 @@ import pytest
 
 from trailhead.capabilities import load_manifest
 from trailhead.compose import apply_plan, compose_plan
+from trailhead.wire import default_manifest_paths
 
 # Matches a ${CLAUDE_PLUGIN_ROOT}/<path> reference inside a hooks.json command
 # string — a sibling hooks/ script or the plugin's own CLI wrapper (the path
@@ -32,7 +33,7 @@ from trailhead.compose import apply_plan, compose_plan
 _HOOK_SCRIPT_RE = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}/([^\"\s\\]+)")
 
 _REPO_ROOT = Path(__file__).parent.parent.parent
-_TOOLS = ["lore", "camp", "craft", "portage", "outpost", "trailhead", "docket"]
+_TOOLS = list(default_manifest_paths())
 
 
 def _manifest_path(tool: str) -> Path:

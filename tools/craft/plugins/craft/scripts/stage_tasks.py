@@ -76,7 +76,7 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
-import followup_gather as gather  # noqa: E402
+import lore_read  # noqa: E402
 import spec_stage  # noqa: E402
 import spec_write as sw  # noqa: E402
 from gate_plumbing import Refusal, emit_refusal  # noqa: E402
@@ -217,8 +217,8 @@ class Tasks:
     def vaults(self) -> list[str]:
         if self._vaults is None:
             try:
-                self._vaults = gather.list_vaults(self.runner)
-            except gather.GatherError as err:
+                self._vaults = lore_read.list_vaults(self.runner)
+            except lore_read.LoreReadError as err:
                 raise sw.refusal_from(err)
         return self._vaults
 
@@ -228,8 +228,8 @@ class Tasks:
             found = []
             for vault in self.vaults():
                 try:
-                    sidecar = gather._show(self.runner, vault, f"task/{name}")
-                except gather.GatherError as err:
+                    sidecar = lore_read._show(self.runner, vault, f"task/{name}")
+                except lore_read.LoreReadError as err:
                     raise sw.refusal_from(err)
                 if sidecar is not None and sidecar.get("kind") == "task":
                     found.append(vault)
@@ -283,12 +283,12 @@ class Tasks:
             return DONE
         if pulls == "open":
             return IN_REVIEW
-        claim = gather._labels(sidecar).get(CLAIM_LABEL)
+        claim = lore_read._labels(sidecar).get(CLAIM_LABEL)
         if isinstance(claim, str) and claim:
             return workspaces.state(claim, now, parked_after)
         deps = sidecar.get("depends-on")
         for dep in deps if isinstance(deps, list) else []:
-            read = self.read(dep) if isinstance(dep, str) and gather._shape_ok(dep) else None
+            read = self.read(dep) if isinstance(dep, str) and lore_read._shape_ok(dep) else None
             if read is None:
                 return WAITING
             if read[1].get("status") == "dropped":
@@ -317,7 +317,7 @@ def claim_task(runner, task: str, workspace: str, *, camp=run_camp, gh=run_gh, n
     label = workspaces.label_for(workspace)
     state = tasks.state(sidecar, workspaces, now(), parked_after_minutes * 60)
     if state not in CLAIMABLE:
-        held = gather._labels(sidecar).get(CLAIM_LABEL)
+        held = lore_read._labels(sidecar).get(CLAIM_LABEL)
         code = "already-claimed" if state in (RUNNING, PARKED) else "not-free"
         raise _ClaimRefused(f"task/{task} is {state}", code, state, held if isinstance(held, str) else None)
     argv = [*sw.update_argv(f"task/{task}", vault, revision), "--label", f"{CLAIM_LABEL}={label}"]
@@ -352,7 +352,7 @@ def stage_states(runner, spec: str, stage: str | None = None, *, camp=run_camp, 
         if read is None or read[1].get("status") == "dropped":
             continue
         sidecar = read[1]
-        claim = gather._labels(sidecar).get(CLAIM_LABEL)
+        claim = lore_read._labels(sidecar).get(CLAIM_LABEL)
         rows.append({
             "task": name,
             "title": sidecar.get("title"),
@@ -378,8 +378,8 @@ class _Lazy:
 
 def _current_stage(runner, spec: str) -> str:
     try:
-        vault, _sidecar = gather.resolve_spec(runner, spec)
-    except gather.GatherError as err:
+        vault, _sidecar = lore_read.resolve_spec(runner, spec)
+    except lore_read.LoreReadError as err:
         raise sw.refusal_from(err)
     body = sw.read_record(runner, vault, f"spec/{spec}", "spec-not-found", personal_only=False)[1]
     try:
@@ -398,15 +398,15 @@ def _stage_task_names(runner, spec: str, stage: str) -> set[str]:
     while True:
         argv = ["search", "--json", "--limit", str(SEARCH_PAGE), "--offset", str(offset), query]
         try:
-            doc = gather._call_json(runner, argv)
-        except gather.GatherError as err:
+            doc = lore_read._call_json(runner, argv)
+        except lore_read.LoreReadError as err:
             raise sw.refusal_from(err)
         hits = doc.get("hits") if isinstance(doc, dict) else None
         if not isinstance(hits, list):
             raise Refusal("lore search answered in a shape that cannot be read", "lore-failed", 2)
         for hit in hits:
             name = Path(str(hit.get("id", ""))).name if isinstance(hit, dict) else ""
-            if hit.get("kind") == "task" and gather._shape_ok(name):
+            if hit.get("kind") == "task" and lore_read._shape_ok(name):
                 names.add(name)
         offset += len(hits)
         if not hits or offset >= int(doc.get("total") or 0):
@@ -440,7 +440,7 @@ def _parse(argv: list[str]):
 
 
 def main(argv: list[str], runner=None, *, camp=None, gh=None, now=None) -> int:
-    runner = runner or gather.lore_runner
+    runner = runner or lore_read.lore_runner
     seams = {"camp": camp or run_camp, "gh": gh or run_gh, "now": now or time.time}
     try:
         args = _parse(argv)

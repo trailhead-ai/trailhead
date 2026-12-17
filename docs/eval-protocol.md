@@ -551,8 +551,8 @@ because ignoring it produced a wrong read at least once.
 ## Retiring cases
 
 A case whose measured prose is gone, or that guards the same decision point of the same prose as
-another case, is retired by the `/craft:retire-evals` skill. Its script,
-`tools/craft/plugins/craft/scripts/eval_retire.py`, lists the mechanical candidates and the case
+another case, is retired by the `/cairn:retire-evals` skill. Its script,
+`tools/cairn/plugins/cairn/scripts/eval_retire.py`, lists the mechanical candidates and the case
 count per measured file, and deletes a case with its mapping entry, refusing a removal that would
 leave a measured file with no core case. Each case is retired with a stated reason, carried in the
 commit message, and comes back from git history if it is needed again.

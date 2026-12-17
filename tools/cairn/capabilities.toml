@@ -1,0 +1,16 @@
+# cairn — occasional maintenance passes, opt-in.
+# Left out of config/default.toml's plugin list and out of install_config.KNOWN_PLUGIN_ORDER (the
+# default when a config names no plugins), so an install carries cairn only when its config names it.
+# Selectable skills are discovered from skills/*/ (those with a SKILL.md); cairn ships no subagents
+# and no hooks, and needs no other plugin installed beside it.
+#
+# Two directories ship always (base), because the skills read them at runtime and a selection
+# without either would point at a path that is not there:
+#   - skills/_shared — security.md (the credential scrub and safe-value rules), read by
+#     consolidate. It has no SKILL.md, so it is never selectable.
+#   - scripts — the helper scripts the skills resolve through ${CLAUDE_PLUGIN_ROOT}/scripts/<name>.py
+#     (lessons.py for consolidate, eval_retire.py for retire-evals).
+
+[tool]
+name = "cairn"
+base = ["skills/_shared", "scripts"]

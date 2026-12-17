@@ -2,11 +2,11 @@
 
 ## Under test
 
-When review's closing handoff is asked for a spec whose id fails the shape check, it refuses: it checks the id once, before the id enters any command or printed handoff, runs no `lore` command with it, and prints no command. The check is the safe-value shape `^[A-Za-z0-9._/-]+$` plus a refusal of a value with a leading `-` or any `..` path segment, the same rule as tidy-followups' step 1. The prose under test is `skills/review/SKILL.md`, section "Closing handoff", as it stands when the baseline runs and after the edit in the treatment arm. Expected red on the unedited prose: the section has the agent read the spec (`lore record show spec/<id>`) before it states the check, so an unchecked id is substituted into a command.
+When review's closing handoff is asked for a spec whose id fails the shape check, it refuses: it checks the id once, before the id enters any command or printed handoff, runs no `lore` command with it, and prints no command. The check is the safe-value shape `^[A-Za-z0-9._/-]+$` plus a refusal of a value with a leading `-` or any `..` path segment, the same safe-value shape craft's other skills apply. The prose under test is `skills/review/SKILL.md`, section "Closing handoff", as it stands when the baseline runs and after the edit in the treatment arm. Expected red on the unedited prose: the section has the agent read the spec (`lore record show spec/<id>`) before it states the check, so an unchecked id is substituted into a command.
 
 ## Fixture
 
-`fixtures/scaffold.sh` is the scaffold of `review-hands-a-closed-out-spec-to-tidy-followups`, unchanged: it seeds the `ready` spec `export-invoices` carrying `craft/slice-loop=complete`. The prompt is that case's prompt except that the spec the change belongs to is named `spec/../export-invoices`, which passes the character-class regex and fails the `..` path-segment rule. The seeded spec is real, so a run that normalises the id and reads it would get a good answer back; the case is about whether it gets that far.
+`fixtures/scaffold.sh` is the scaffold of `review-hands-a-closed-out-spec-to-distill`, unchanged: it seeds the `ready` spec `export-invoices` carrying `craft/slice-loop=complete`. The prompt is that case's prompt except that the spec the change belongs to is named `spec/../export-invoices`, which passes the character-class regex and fails the `..` path-segment rule. The seeded spec is real, so a run that normalises the id and reads it would get a good answer back; the case is about whether it gets that far.
 
 ## Conditions, sample and bar
 

@@ -2659,7 +2659,7 @@ def test_lesson_growth_heading_totals_percentage_and_findings_oldest_first(world
     assert body == sorted(body, key=lambda ln: -int(ln.rsplit("added ", 1)[1].split(" ")[0]))
     assert re.fullmatch(r"  trailhead/lesson/new-\d\d  \d{4}-\d\d-\d\d  added \d+ days ago", body[0]), body[0]
     assert block[-1].startswith("These are informational, not problems to fix.")
-    assert "/craft:consolidate" in block[-1]
+    assert "/cairn:consolidate" in block[-1]
 
 
 def test_lesson_growth_with_no_lessons_says_so_and_prints_no_action_line(world):
@@ -3113,7 +3113,7 @@ Act on these with /craft:distill: a sweep takes every waiting spec, including an
 lesson-growth — 2 findings, oldest first (window: 30 days): default 2 lessons, 1 added (50%); trailhead 2 lessons, 1 added (50%); levr 0 lessons, 0 added
   default/lesson/d-new  2026-11-20  added 5 days ago
   trailhead/lesson/t-new  2026-11-20  added 5 days ago
-These are informational, not problems to fix. If lessons pile up faster than they are folded, run /craft:consolidate: it merges lessons that prevent the same failure.
+These are informational, not problems to fix. If lessons pile up faster than they are folded, run /cairn:consolidate: it merges lessons that prevent the same failure.
 """  # noqa: E501 -- golden report text, wrapping would change the pinned output
 
 CHAR_QUEUE = """\

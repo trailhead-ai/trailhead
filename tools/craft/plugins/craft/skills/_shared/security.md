@@ -78,9 +78,10 @@ the consuming site states — this document fixes the shape every site validates
 site's own path-resolution rule.
 
 **Known inlined copies of the safe-value regex.** `brainstorm/SKILL.md`, `distill/SKILL.md`,
-`plan/SKILL.md`, `slice/SKILL.md` (which applies it to the spec argument before the run opens),
-`drive/SKILL.md`, `consolidate/SKILL.md`, `tidy-followups/SKILL.md`, and `review/SKILL.md` apply
-this shape unprompted at their own substitution sites, so each keeps its own literal copy of
-`^[A-Za-z0-9._/-]+$` rather than dispatching here to read it — that is exactly what keeps the check
-inline at the point it fires. A later change to the canonical shape above must walk these eight
-sites too, or they drift silently out of sync with the rule this document states.
+`map-stage/SKILL.md` and `review/SKILL.md` apply this shape unprompted at
+their own substitution sites, so each keeps its own literal copy of `^[A-Za-z0-9._/-]+$` rather than
+dispatching here to read it — that is exactly what keeps the check inline at the point it fires. A
+later change to the canonical shape above must walk these four sites too, or they drift silently out
+of sync with the rule this document states. The cairn plugin ships its own copy of this document
+for its consolidate skill (`tools/cairn/plugins/cairn/skills/_shared/security.md`); a change here
+is made there too.

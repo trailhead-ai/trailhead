@@ -122,7 +122,7 @@ def test_a_tier_selection_that_matches_no_test_exits_nonzero():
 @pytest.mark.parametrize(
     "path",
     [
-        "tools/craft/tests/test_found_work.py",
+        "tools/craft/tests/test_criterion_gate.py",
         "tools/lore/tests/test_lore_cli.py",
         "tools/camp/tests/test_activation.py",
     ],

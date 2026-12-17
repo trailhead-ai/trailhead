@@ -12,7 +12,7 @@ particular value) so the choice cannot quietly revert to inheritance.
 | tier | for work that is | examples |
 |---|---|---|
 | `haiku` | mechanical: retrieval, extraction, running a command and reporting | `doc-finder`, `test-runner`, `log-sifter`, `summarizer`, lore `researcher` |
-| `sonnet` | contract-driven: a defined output shape, judgment applied within it | the council lenses, `librarian`, `followup-checker` |
+| `sonnet` | contract-driven: a defined output shape, judgment applied within it | the council lenses, `librarian`, `test-value-reviewer` |
 | `opus` | open-ended: deciding what the right answer *is*, or adversarial review | `code-reviewer` |
 
 **`effort:` tracks task ambiguity.** Effort buys deliberation, so it is worth

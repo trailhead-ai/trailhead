@@ -34,10 +34,11 @@ from pathlib import Path
 import pytest
 
 from trailhead.capabilities import load_manifest
+from trailhead.wire import default_manifest_paths
 from trailhead.compose import apply_plan, compose_plan
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_TOOLS = ["lore", "camp", "craft", "portage", "outpost", "trailhead", "docket"]
+_TOOLS = list(default_manifest_paths())
 
 
 def _declared_name(md: Path) -> str | None:
@@ -110,7 +111,7 @@ def test_the_inventory_is_not_empty():
     agents = [c for c in _CASES if c[1] == "agent"]
     skills = [c for c in _CASES if c[1] == "skill"]
     assert len(agents) >= 15, f"expected the full agent inventory, found {len(agents)}"
-    assert len(skills) >= 20, f"expected the full skill inventory, found {len(skills)}"
+    assert len(skills) >= 15, f"expected the full skill inventory, found {len(skills)}"
 
 
 @pytest.mark.parametrize(

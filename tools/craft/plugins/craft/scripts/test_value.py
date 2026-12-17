@@ -11,7 +11,6 @@ Usage:
     test_value.py findings --changed <file> [--repo <dir>] < reviewer-reply
     test_value.py matrix < commit-body
     test_value.py lessons load [--repo <dir>] [--agent-instruction-file <path>]
-    test_value.py lessons query --label <dispatch-lesson label> [--repo <owner>/<name>]
     test_value.py review-inputs --base <rev> --head <rev> --changed <file> --out <dir> [--repo <dir>]
     test_value.py advisory (--findings <file> [--candidate] | --did-not-run <code> | --no-tests-changed)
 
@@ -123,12 +122,6 @@ text can close or forge the fence), then "lessons-loaded: <n>" after the fence c
 and escaped: forward it verbatim and never wrap it again. n is the sum of the "<n> results" count line each render
 carries (the line right after its banner). A failed search, or a render without that line, prints
 "lessons-loaded: 0" with reason-code lore-failed.
-
-lessons query --label <value> [--repo <owner>/<name>] prints the "lore search" query for the corpus of dispatch
-lessons labelled craft/dispatch-lesson=<value>, so a consolidation pass never builds one in prose. The label must
-match ^[a-z0-9-]+$ (else unsafe-label, exit 2). "executor" prints "kind:lesson label.craft.dispatch-lesson:executor".
-"test-value" needs --repo, checked by checked_repo (unsafe-repo), and without one is refused as repo-required, so
-a merge across repos cannot be issued; it prints the same query "lessons load" runs, without the tier term.
 
 Every reason-code is printed as a "reason-code: <code>" line on stderr.
 """
@@ -540,31 +533,20 @@ def _render_count(render: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-_LABEL_RE = re.compile(r"\A[a-z0-9-]+\Z")
+def lesson_query(repo: str, tier: str | None = None) -> str:
+    """The lore query for this repo's test-value lessons, optionally one tier of them.
 
-
-def lesson_query(label: str, repo: str | None = None, tier: str | None = None) -> str:
-    """The lore query for the dispatch lessons labelled `label`: the one builder "lessons load" and
-    "lessons query" share, so the corpus a consolidation pass walks is the one a load reads.
-
-    The label is shape-checked and the repo goes through checked_repo before either reaches the
-    string, where the repo is always double-quoted and never escaped. test-value lessons are
-    scoped to one repo, so that label without one is refused (repo-required).
+    The repo goes through checked_repo before it reaches the string, where it is always
+    double-quoted and never escaped.
     """
-    if not _LABEL_RE.match(label):
-        raise _Refusal("unsafe-label", "the label must match ^[a-z0-9-]+$")
-    if label == "test-value" and repo is None:
-        raise _Refusal("repo-required", "test-value lessons are walked one repo at a time: pass --repo <owner>/<name>")
-    query = f"kind:lesson label.craft.dispatch-lesson:{label}"
-    if repo is not None:
-        query += f' label.craft.repo:"{checked_repo(repo)}"'
+    query = f'kind:lesson label.craft.dispatch-lesson:test-value label.craft.repo:"{checked_repo(repo)}"'
     if tier is not None:
         query += f" label.craft.test-value-lesson:{tier}"
     return query
 
 
 def _search_tier(lore, repo: str, tier: str, limit: int) -> tuple[str, int] | None:
-    query = lesson_query("test-value", repo, tier)
+    query = lesson_query(repo, tier)
     try:
         done = lore(["search", query, "--limit", str(limit)], None)
     except (OSError, subprocess.TimeoutExpired):
@@ -594,89 +576,6 @@ def cmd_lessons_load(args, stdin, runner) -> int:
     if total:
         _print_fenced([render for render, count in tiers if count])
     return _lessons_loaded(total)
-
-
-def cmd_lessons_query(args, stdin, runner) -> int:
-    print(lesson_query(args.label, args.repo))
-    return 0
-
-
-REPOS_PAGE_SIZE = 50
-_HIT_ID_RE = re.compile(r"(?:\A|/)([a-z0-9-]+/[A-Za-z0-9._-]+)\Z")
-
-
-def _lore_json(lore, argv: list[str]) -> dict:
-    try:
-        done = lore(argv, None)
-        data = json.loads(done.stdout) if done.returncode == 0 else None
-    except (OSError, subprocess.TimeoutExpired, ValueError, RecursionError):
-        data = None
-    if not isinstance(data, dict):
-        raise _Refusal("lore-failed", "lore did not answer")
-    return data
-
-
-def _vault_names_by_path(lore) -> dict[str, str]:
-    try:
-        done = lore(["vault", "ls"], None)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise _Refusal("lore-failed", "lore did not answer") from e
-    if done.returncode != 0:
-        raise _Refusal("lore-failed", "lore did not answer")
-    names = {}
-    for line in done.stdout.splitlines():
-        cells = line.split("\t")
-        if len(cells) >= 3 and LESSON_VAULT_RE.match(cells[0]):
-            names[cells[2]] = cells[0]
-    return names
-
-
-def _lesson_repo_label(lore, hit, vaults: dict[str, str]) -> str | None:
-    """The checked craft/repo label of one search hit, or None when it cannot be read or is unsafe."""
-    if not isinstance(hit, dict):
-        return None
-    ident, vault = hit.get("id"), vaults.get(hit.get("vault"))
-    m = _HIT_ID_RE.search(ident) if isinstance(ident, str) else None
-    if m is None or vault is None:
-        return None
-    try:
-        done = lore(["record", "show", m.group(1), "--vault", vault, "--json"], None)
-        value = json.loads(done.stdout)["sidecar"]["labels"]["craft/repo"] if done.returncode == 0 else None
-        return checked_repo(value) if isinstance(value, str) else None
-    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError, RecursionError, _Refusal):
-        return None
-
-
-def cmd_lessons_repos(args, stdin, runner) -> int:
-    """Print each repo holding test-value lessons with its lesson count, then how many lessons were skipped.
-
-    The craft/repo label is teammate-writable, so the walk reads it here, checks it with
-    checked_repo, and prints only values that pass; a refused value is counted, never echoed.
-    """
-    query = "kind:lesson label.craft.dispatch-lesson:test-value"
-    vaults = _vault_names_by_path(args.lore)
-    counts: dict[str, int] = {}
-    skipped = seen = offset = 0
-    while True:
-        query_args = ["search", query, "--json", "--limit", str(REPOS_PAGE_SIZE), "--offset", str(offset)]
-        page = _lore_json(args.lore, query_args)
-        hits, total = page.get("hits"), page.get("total")
-        if not isinstance(hits, list) or not isinstance(total, int) or isinstance(total, bool):
-            raise _Refusal("lore-failed", "lore did not answer")
-        for hit in hits:
-            repo = _lesson_repo_label(args.lore, hit, vaults)
-            if repo is None:
-                skipped += 1
-            else:
-                counts[repo] = counts.get(repo, 0) + 1
-        seen += len(hits)
-        offset += REPOS_PAGE_SIZE
-        if not hits or seen >= total:
-            break
-    for repo in sorted(counts):
-        print(f"repo: {repo} {counts[repo]}")
-    print(f"skipped: {skipped}")
-    return 0
 
 
 _MATRIX_HEADING_RE = re.compile(r"^##\s+Test-by-mutation matrix\s*$", re.IGNORECASE)
@@ -1089,7 +988,6 @@ def _load_findings_file(path: str) -> list[dict]:
     return items
 
 
-LESSON_VAULT_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -1109,11 +1007,6 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--repo", default=".")
     p.add_argument("--agent-instruction-file")
     p.set_defaults(fn=cmd_lessons_load)
-    p = lessons.add_parser("query")
-    p.add_argument("--label", required=True)
-    p.add_argument("--repo")
-    p.set_defaults(fn=cmd_lessons_query)
-    lessons.add_parser("repos").set_defaults(fn=cmd_lessons_repos)
     p = sub.add_parser("review-inputs")
     for flag in ("--base", "--head", "--changed", "--out"):
         p.add_argument(flag, required=True)

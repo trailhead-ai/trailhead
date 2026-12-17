@@ -929,7 +929,7 @@ CHECKS: tuple[Check, ...] = (
         skip_reason=LESSONS_SKIP_TAIL,
         kinds=(lessons_mod.KIND,),
         action="These are informational, not problems to fix. If lessons pile up faster than they "
-               "are folded, run /craft:consolidate: it merges lessons that prevent the same failure.",
+               "are folded, run /cairn:consolidate: it merges lessons that prevent the same failure.",
         heading_note=_lesson_note,
     ),
 )

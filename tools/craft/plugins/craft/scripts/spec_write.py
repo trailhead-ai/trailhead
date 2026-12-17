@@ -33,7 +33,7 @@ _SCRIPT_DIR = Path(__file__).resolve().parent
 if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
-import followup_gather as gather  # noqa: E402
+import lore_read  # noqa: E402
 import markdown_section  # noqa: E402
 from gate_plumbing import Refusal  # noqa: E402
 
@@ -42,7 +42,7 @@ _BASE_REJECTED_RE = re.compile(r"unrecogni[sz]ed arguments?:.*--base")
 
 def check_names(*names: str | None) -> None:
     for name in names:
-        if name is not None and not gather._shape_ok(name):
+        if name is not None and not lore_read._shape_ok(name):
             raise Refusal(
                 "a spec, parent or vault name has a shape that cannot be used",
                 "invalid-name",
@@ -50,20 +50,20 @@ def check_names(*names: str | None) -> None:
             )
 
 
-def refusal_from(err: gather.GatherError, exit_code: int = 2) -> Refusal:
+def refusal_from(err: lore_read.LoreReadError, exit_code: int = 2) -> Refusal:
     return Refusal(f"lore could not be read: {err.reason}", err.reason, exit_code)
 
 
 def read_record(runner, vault: str, record_id: str, missing_code: str, *, personal_only: bool = True):
     """(sidecar, body, revision, layer) of `record_id`."""
     try:
-        done = gather._call(runner, ["record", "show", "--json", "--vault", vault, record_id])
+        done = lore_read._call(runner, ["record", "show", "--json", "--vault", vault, record_id])
         if done.returncode != 0:
             if "record not found" in done.stderr:
                 raise Refusal(f"{record_id} was not found in the vault", missing_code, 1)
             raise Refusal(f"lore could not show {record_id}", "lore-failed", 2)
-        sidecar = gather._parse_sidecar(done.stdout)
-    except gather.GatherError as err:
+        sidecar = lore_read._parse_sidecar(done.stdout)
+    except lore_read.LoreReadError as err:
         raise refusal_from(err)
     doc = json.loads(done.stdout)
     body, revision, layer = doc.get("body"), doc.get("revision"), doc.get("layer")

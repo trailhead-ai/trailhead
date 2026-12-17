@@ -30,7 +30,7 @@ Entry grammar:
       - category: authentication | authorization | injection | secrets
                   | data exposure | integrity | availability | other  (optional, once)
       - stage: prove | use | harden   (optional, once: the stage of the feature the
-                                   entry matters at; see found_work's expire-stale)
+                                   entry matters at)
       - since: YYYY-MM-DD         (optional, once: a real calendar date, the day
                                    the entry's staleness clock started; any
                                    other value is `malformed-since`)
