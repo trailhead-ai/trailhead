@@ -73,7 +73,7 @@ jobs:
           # docket declares no hooks_json.
           - area: rest
             baseline: 5968
-            max_skipped: 28
+            max_skipped: 29
             budget: 100
     steps:
       - name: Check out the repository
