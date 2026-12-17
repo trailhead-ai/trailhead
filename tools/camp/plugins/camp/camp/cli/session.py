@@ -767,6 +767,32 @@ def _cmd_attach_host_cli(
     handoff(remote_argv(host, ref, group=group_name, connect_timeout=connect_timeout))
 
 
+def ask_far_side(
+    verb: str, host: "Host", host_name: str, camp_args: list[str], *, connect_timeout: float
+):
+    """Run *camp_args* on *host*'s camp with no terminal and return its
+    answer, showing what it printed on stderr. A host the call never
+    reached, or a far-side camp that refused, ends this invocation there in
+    the transport's or the far side's own words."""
+    from ..host.relay import _classify_transport_failure
+    from ..host.transport import RemoteRefusal, run_camp
+    from ..launch.recovery import printable_path
+
+    outcome = run_camp(host, camp_args, connect_timeout=connect_timeout)
+    failure = _classify_transport_failure(
+        verb, host, host_name, outcome, connect_timeout=connect_timeout
+    )
+    if failure is not None:
+        for notice in failure.notices:
+            print(printable_path(notice), file=sys.stderr)
+        sys.exit(failure.exit_code)
+    for line in (getattr(outcome, "stderr", "") or "").splitlines():
+        print(printable_path(line), file=sys.stderr)
+    if isinstance(outcome, RemoteRefusal):
+        sys.exit(outcome.exit_code)
+    return outcome
+
+
 def _show_remote_cmux_row(
     host: "Host",
     host_name: str,
@@ -797,26 +823,17 @@ def _show_remote_cmux_row(
     answer at all.
     """
     from ..host.config import HostConfigError, session_backend
-    from ..host.relay import _classify_transport_failure
-    from ..host.transport import RemoteRefusal, run_camp
     from ..launch.cmux import Cmux
     from ..launch.recovery import printable_path
     from ..spine import _die
 
-    outcome = run_camp(
-        host, ["attach", ref, "--group", group_name, "--json"], connect_timeout=connect_timeout
+    outcome = ask_far_side(
+        "attach",
+        host,
+        host_name,
+        ["attach", ref, "--group", group_name, "--json"],
+        connect_timeout=connect_timeout,
     )
-    failure = _classify_transport_failure(
-        "attach", host, host_name, outcome, connect_timeout=connect_timeout
-    )
-    if failure is not None:
-        for notice in failure.notices:
-            print(printable_path(notice), file=sys.stderr)
-        sys.exit(failure.exit_code)
-    for line in (getattr(outcome, "stderr", "") or "").splitlines():
-        print(printable_path(line), file=sys.stderr)
-    if isinstance(outcome, RemoteRefusal):
-        sys.exit(outcome.exit_code)
     try:
         answer = json.loads(getattr(outcome, "stdout", "") or "")
     except ValueError:

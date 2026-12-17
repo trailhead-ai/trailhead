@@ -133,6 +133,9 @@ What the far side's door prints on stderr — windows that did not come back, a
 reconciled record — is shown to the operator whichever way the attach goes on. A host
 the call never reached ends the attach in the transport's own words, with no second
 attempt. A cmux refusal from the far side ends the attach in the far side's own words.
+`camp new --host` from a cmux terminal goes the same way: the far side's `camp new
+--no-attach` creates the workspace with no terminal, and the session is then shown as
+above.
 Every other answer — a session in tmux, a far-side camp that names no backend, or no
 readable answer — falls through to the `ssh -t` handoff above, unchanged. On a tmux
 host that means the session is opened by the first call and connected to by the

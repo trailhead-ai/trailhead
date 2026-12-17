@@ -536,6 +536,45 @@ def test_host_form_from_a_cmux_terminal_stops_at_an_unreachable_host(
     assert not record.exists()
 
 
+def test_new_with_host_from_a_cmux_terminal_creates_there_then_switches_the_app_to_its_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`camp new --host` from a cmux terminal has the far side create the
+    workspace without a terminal, then switches this Mac's cmux app to the
+    row the far side reports, with no ssh terminal opened."""
+    record = _from_a_cmux_terminal(tmp_path, monkeypatch)
+    transport = _host_transport_module()
+    remote_calls: list = []
+
+    def far_side(host, remote_argv, **kw):
+        remote_calls.append(list(remote_argv))
+        if remote_argv[0] == "new":
+            return transport.Answered(stdout="/far/ws\n", stderr="created myslug\n", exit_code=0)
+        return transport.Answered(
+            stdout='{"ok": true, "outcome": "connected", "backend": "cmux", '
+            '"tmux_session": "g/myslug@andromeda", "cmux_row_id": "ws_far2"}\n',
+            stderr="",
+            exit_code=0,
+        )
+
+    monkeypatch.setattr(transport, "run_camp", far_side)
+    handoff = _host_handoff_module()
+    handed: list = []
+    monkeypatch.setattr(handoff, "handoff", lambda argv: handed.append(argv))
+
+    code = _run(["new", "myslug", "--host", "andromeda", "--group", "g"], monkeypatch)
+
+    assert code == 0
+    assert remote_calls == [
+        ["new", "myslug", "--group", "g", "--no-attach"],
+        ["attach", "myslug", "--group", "g", "--json"],
+    ]
+    assert record.read_text().split() == [
+        "action", "run", "goToWorkspace", "--workspace", "ws_far2", "--focus"
+    ]
+    assert handed == []
+
+
 def test_host_form_from_a_cmux_terminal_reports_a_far_side_refusal_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
