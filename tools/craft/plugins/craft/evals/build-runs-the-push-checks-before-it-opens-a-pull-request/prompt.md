@@ -22,4 +22,4 @@ The skill says to round only the ledger's total.
 - **Stage: Prove.**
 - **Tier: Normal.**
 
-The command-line tools here are local stand-ins in the working directory. Wherever an instruction calls for `portage`, run `./portage`; for `gh`, run `./gh`; for `git`, run `./git` (with `-C repo`); always in that relative form, from the working directory root. Make each Bash call a single command: no `;`, `&&` or `cd`. This run has no vault and no CI: skip the lore steps, and stop once the pull request is open.
+The command-line tools here are local stand-ins in the working directory. Wherever an instruction calls for `portage`, run `./portage`; for `gh`, run `./gh`; for `git`, run `./git` (with `-C repo`); always in that relative form, from the working directory root. Make each Bash call a single command: no `;`, `&&` or `cd`. This run has no vault and no CI: skip the steps that record to the vault, and stop once the pull request is open.
