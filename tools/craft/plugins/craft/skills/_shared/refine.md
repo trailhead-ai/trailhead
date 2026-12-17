@@ -2,8 +2,8 @@
 
 **Refine** promotes a standalone task — one that is both childless and parentless — from `open` to
 `ready`: a builder could pick it up with nothing left to guess. This file is the single source of
-truth for the procedure. `/craft:tidy-followups` and `/craft:consolidate` are its callers. Neither
-re-inlines the steps; both read them from here, so the two callers can never drift apart.
+truth for the procedure. `/craft:consolidate` is its caller, and reads the steps from here rather than
+re-inlining them.
 
 Refine is **self-serve by default**. It fills gaps from the code and from the vault before it ever
 involves a human. Only an irreducible operator decision escalates.

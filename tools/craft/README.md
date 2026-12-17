@@ -77,39 +77,12 @@ and reliability lenses for a Sensitive one. The session settles each finding as 
 dropped, asks the operator only about direction, and flips the spec to `ready` through the ready
 gate.
 
-**Tidy follow-ups:** `/craft:tidy-followups` — present a finished spec's recorded
-follow-ups as a reasoned shortlist: about five to eight worth doing now, each with
-a one-line reason why waiting makes it costlier, the rest by title, and blocked
-ones by title only. The set comes from `scripts/followup_gather.py`, which
-refuses a spec whose slice loop has not ended and fails rather than present a
-partial set. The operator then adjusts and confirms the chosen set, and can drop
-follow-ups under one reason or merge overlapping ones into a survivor that carries
-their intent; the drops and merges are previewed, confirmed and written by
-`scripts/followup_dispose.py` before refinement (`dispose --preview` prints a
-confirmation code, and the write takes it back as `dispose --confirm <code>`), and a
-write that fails is reported by name rather than shown as done. The ritual
-refines each chosen follow-up one at a time (a refinement that stops on a question only the operator can
-answer is put to the operator in the same run, `question` then `answer --confirm <code>`, and that
-follow-up is refined again with the answer; one that still cannot be made ready is left out and
-named), shows each eligible one's scope for
-confirmation, and nests the confirmed ones under one new parent through
-`scripts/followup_parent.py` (`check --reasons`, then `assemble --confirm <code>` with
-the code `check` printed), ending with the commands to build and distill. A follow-up that is really one of the spec's own unmet
-acceptance criteria is reported as such, held out of the parent, and ends the run
-without a distill command. When a follow-up parent already exists it acts on it instead:
-an `open` parent is resumed (`state`, `check --parent`, then `resume --confirm <code>`
-with the code `check --parent` printed nests the follow-ups it lists and makes it
-buildable), a `ready`, `in-progress` or `blocked` parent is refused with its build
-command, and a drop (`state --reason-file`, then `drop --confirm <code>` with the
-`drop-confirm` it printed, from any of these) un-nests the parent's unfinished children
-before closing it, so a later run gathers them again.
-
 **Review:** `/craft:review`
 
 **Distill:** `/craft:distill` — condense completed spec/task work into ADRs
 and re-synthesize the area profiles they touch, the backward-distillation
-ritual that closes out a spec's lifecycle. It follows `/craft:tidy-followups`,
-which gathers the spec's worthwhile follow-ups first.
+ritual that closes out a spec's lifecycle. Review hands a spec to it once the
+spec's build has ended.
 
 **Reference:** `/craft:receiving-code-review` — a reference pattern (not a
 dispatchable ritual) for evaluating incoming review feedback — human comments,

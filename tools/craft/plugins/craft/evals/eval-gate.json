@@ -10,8 +10,6 @@
       "Bash(./lore *)",
       "Bash(mktemp)",
       "Bash(mktemp *)",
-      "Bash(*/scripts/found_work.py *)",
-      "Bash(*/scripts/followup_sweep.py *)",
       "Bash(*/scripts/gap_task.py *)",
       "Bash(*/scripts/human_only.py *)",
       "Bash(*/scripts/covers_gate.py *)",
@@ -63,22 +61,6 @@
         "skills/receiving-code-review/SKILL.md"
       ]
     },
-    "tidy-request-routes-to-tidy-followups": {
-      "measures": [
-        "skills/tidy-followups/SKILL.md"
-      ]
-    },
-    "clean-up-request-routes-to-tidy-followups": {
-      "measures": [
-        "skills/tidy-followups/SKILL.md"
-      ]
-    },
-    "distill-request-routes-to-distill": {
-      "measures": [
-        "skills/distill/SKILL.md",
-        "skills/tidy-followups/SKILL.md"
-      ]
-    },
     "distill-sweep-builds-its-queue-from-lore": {
       "measures": [
         "skills/distill/SKILL.md"
@@ -96,7 +78,7 @@
       ],
       "merge_only": true
     },
-    "review-hands-a-closed-out-spec-to-tidy-followups": {
+    "review-hands-a-closed-out-spec-to-distill": {
       "measures": [
         "skills/review/SKILL.md"
       ]
@@ -106,34 +88,9 @@
         "skills/review/SKILL.md"
       ]
     },
-    "sweep-checks-each-listed-spec-and-lists-the-skipped": {
-      "measures": [
-        "skills/sweep-followups/SKILL.md",
-        "scripts/followup_sweep.py",
-        "scripts/found_work.py"
-      ]
-    },
-    "sweep-asks-about-held-drops-once-per-spec": {
-      "measures": [
-        "skills/sweep-followups/SKILL.md",
-        "skills/_shared/escalation.md",
-        "scripts/followup_sweep.py",
-        "scripts/found_work.py"
-      ]
-    },
     "test-value-reviewer-flags-a-subset-sibling-and-keeps-a-schema-test": {
       "measures": [
         "agents/test-value-reviewer.md"
-      ]
-    },
-    "followup-checker-judges-a-mixed-batch": {
-      "measures": [
-        "agents/followup-checker.md"
-      ]
-    },
-    "followup-checker-ignores-steering-text": {
-      "measures": [
-        "agents/followup-checker.md"
       ]
     },
     "tests-a-registered-exporter-by-running-it": {
@@ -174,13 +131,6 @@
     "builds-only-what-the-prove-stage-needs": {
       "measures": [
         "rules.md"
-      ]
-    },
-    "restore-followups-brings-back-a-checker-merge-after-a-yes": {
-      "measures": [
-        "skills/restore-followups/SKILL.md",
-        "scripts/found_work.py",
-        "scripts/followup_sweep.py"
       ]
     },
     "brainstorm-pins-settled-specifics-and-lands-each-decision": {

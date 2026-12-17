@@ -158,9 +158,8 @@ You: [Fix progress indicators]
 
 ## Closing handoff
 
-Review sits before tidy-followups and distill in the pipeline (brainstorm → spec-review → (map-stage
-→ build → review)* → tidy-followups → distill) — merging closes review's own job, not the spec's
-lifecycle. Under the loop, one review closes one stage's task, not the spec.
+Review sits before distill in the pipeline (brainstorm → spec-review → (map-stage → build → review)* →
+distill) — merging closes review's own job, not the spec's lifecycle. Under the loop, one review closes one stage's task, not the spec.
 
 **Check the spec id first, before it enters any command or printed handoff.** The id is the one the
 change belongs to, and it is operator-supplied. Strip a leading `spec/`, then check what is left
@@ -190,20 +189,16 @@ command:
 /craft:map-stage spec/streaming-export
 ```
 
-**The build has ended:** hand off to tidy-followups, bare and fenced on its own line, so the spec's
-recorded follow-ups are weighed before it is distilled. Never `/craft:distill` — tidy-followups
-prints the build and distill commands once it is done:
+**The build has ended:** hand off to distill, bare and fenced on its own line:
 
-> "The build of spec/streaming-export has ended. Run this to choose which of its follow-ups to do
-> now."
+> "The build of spec/streaming-export has ended. Run this to distill it."
 
 ```
-/craft:tidy-followups spec/streaming-export
+/craft:distill spec/streaming-export
 ```
 
-**This handoff is carryoutable.** `tidy-followups/SKILL.md` accepts exactly the shapes it is handed
-here — a spec carrying a completed or stopped `craft/slice-loop` marker, or one at status `complete`
-— and refuses any other with `slice-loop-not-ended`.
+Distill's targeted mode takes `spec/<id>` and expands it to the spec's whole cluster; it flips a spec
+`complete` only when it is `ready` and carries `craft/slice-loop=complete`.
 
 ## Red Flags
 

@@ -147,10 +147,14 @@ def scrubbed(text: str, limit: int = 120) -> str:
     return criterion_gate.clean_text(text, limit)
 
 
-def default_runner(argv: list[str], stdin: str | None = None) -> subprocess.CompletedProcess:
-    import found_work
+LORE_TIMEOUT_SECONDS = 60
 
-    return found_work.lore_runner(argv, stdin)
+
+def default_runner(argv: list[str], stdin: str | None = None) -> subprocess.CompletedProcess:
+    kwargs = {"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin}
+    return subprocess.run(
+        ["lore", *argv], capture_output=True, text=True, timeout=LORE_TIMEOUT_SECONDS, shell=False, **kwargs
+    )
 
 
 def call(runner, argv: list[str], stdin: str | None = None) -> subprocess.CompletedProcess:
