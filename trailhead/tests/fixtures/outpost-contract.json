@@ -1,7 +1,3 @@
 {
-  "credential_path": "operator/credential",
-  "ritual_role": "ritual",
-  "task_wrapper_env": "CAMP_TASK_WRAPPER",
-  "task_wrapper_placeholders": ["{worktree}", "{member}"],
-  "setup_sandbox_keys": ["allowed_domains", "denied_domains", "denied_reads"]
+  "credential_path": "operator/credential"
 }

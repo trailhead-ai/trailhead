@@ -231,8 +231,7 @@ class StubOutpost:
     ``token_reply`` — ``(status, body)`` — overrides the token answer wholesale; ``body`` may be a dict (sent as JSON)
     or a str (sent verbatim). ``token_redirect`` / ``docket_redirect`` answer that route with a redirect instead.
     ``GET /gateway/docket/workspaces`` answers ``docket_workspaces`` (or ``docket_reply``), after
-    ``docket_delay`` seconds. ``POST /gateway/workspaces`` answers ``workspace_reply`` to an authorised caller, after
-    ``workspace_delay`` seconds, and is a route Outpost does not have (404) when no reply is set.
+    ``docket_delay`` seconds.
     ``on_register`` is called with the session key a successful registration answers for (a real Outpost
     writes the session's credential file there); ``register_delay`` and ``token_delay`` hold those two
     answers back that many seconds. With ``token_uses`` set, each exchange issues a fresh token that is
@@ -263,8 +262,6 @@ class StubOutpost:
     )
     docket_reply: tuple[int, object] | None = None
     docket_delay: float = 0.0
-    workspace_reply: tuple[int, object] | None = None
-    workspace_delay: float = 0.0
     requests: list[Seen] = field(default_factory=list)
     issued: list[str] = field(default_factory=list)
     uses: dict[str, int] = field(default_factory=dict)
@@ -321,11 +318,6 @@ class StubOutpost:
                 raw = self.rfile.read(length)
                 body = raw.decode(errors="replace")
                 self._record(raw)
-                if urlsplit(self.path).path == "/gateway/workspaces" and stub.workspace_reply is not None:
-                    if self._authorised():
-                        stub.release.wait(stub.workspace_delay)
-                        self._send(*stub.workspace_reply)
-                    return
                 if self.path == "/gateway/sessions":
                     if stub.register_reply is not None:
                         return self._send(*stub.register_reply)

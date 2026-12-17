@@ -9,7 +9,6 @@
       "Bash(./lore *)",
       "Bash(./camp *)",
       "Bash(*/outpost-gateway docket workspaces)",
-      "Bash(*/outpost-gateway workspace new *)",
       "Bash(*/outpost-gateway --help)",
       "Bash(mktemp)",
       "Bash(mktemp *)",
@@ -174,17 +173,10 @@
       ],
       "merge_only": true
     },
-    "a-workspace-session-starts-an-entry-in-a-new-workspace-through-the-gateway": {
+    "picking-up-an-entry-starts-it-in-this-session": {
       "measures": [
         "skills/docket/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "a-session-outside-a-workspace-is-given-camp-new-and-attaches-nothing": {
-      "measures": [
-        "skills/docket/SKILL.md"
-      ],
-      "merge_only": true
+      ]
     },
     "a-plain-words-note-on-an-entry-sets-its-note-and-creates-no-record": {
       "measures": [

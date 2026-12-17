@@ -56,15 +56,16 @@ def gateway(root, name, cwd, outpost, argv, *, env=None):
 
 def test_a_session_in_a_workspace_with_no_credential_registers_itself_and_the_call_succeeds(world):
     root, camp, outpost = world
-    rc, out = gateway(root, "register-on-demand", camp.w1, outpost, ["run", "list"])
-    assert (rc, out) == (0, f"No runs in workspace {WORKSPACE}")
+    rc, out = gateway(root, "register-on-demand", camp.w1, outpost, ["docket", "workspaces"])
+    assert rc == 0
+    assert isinstance(json.loads(out)["available"], bool)
     assert outpost.registry_workspaces()[-1][1] == WORKSPACE
     assert len(outpost.credential_files()) >= 1
 
 
 def test_a_session_outside_any_camp_workspace_is_told_such_sessions_have_no_gateway(world):
     root, camp, outpost = world
-    rc, out = gateway(root, "outside", camp.elsewhere, outpost, ["run", "list"])
+    rc, out = gateway(root, "outside", camp.elsewhere, outpost, ["docket", "workspaces"])
     assert rc == 2
     assert out == (
         "outpost-gateway: this session is not in a camp workspace; sessions outside any camp workspace have no gateway"
@@ -77,7 +78,7 @@ def test_a_registration_outpost_refuses_prints_outposts_reason_and_next_step(wor
     real = authority.read_text()
     write_authority(outpost.state, "not-the-registration-authority")
     try:
-        rc, out = gateway(root, "wrong-authority", camp.w1, outpost, ["run", "list"])
+        rc, out = gateway(root, "wrong-authority", camp.w1, outpost, ["docket", "workspaces"])
     finally:
         write_authority(outpost.state, real.strip())
     assert rc == 2
@@ -93,7 +94,7 @@ def test_a_credential_outpost_does_not_know_is_refused_with_the_fixtures_credent
     root, camp, outpost = world
     result = run_gateway_runner(
         make_fake_harness(root / "unknown-credential"),
-        ["run", "list"],
+        ["docket", "workspaces"],
         state_dir=outpost.state,
         seed=lambda key: write_credential(outpost.state, key, client_id="not-a-client", client_secret="not-a-secret"),
         scratch=tmp_path,
@@ -109,7 +110,7 @@ def test_a_token_refused_as_expired_is_exchanged_again_once_then_refused_with_th
     root = tmp_path_factory.mktemp("short-lived-tokens")
     camp = make_camp(root)
     with real_outpost(root, camp, extra_env={"BROKER_TOKEN_TTL_MS": "1"}) as outpost:
-        rc, out = gateway(root, "expired", camp.w1, outpost, ["run", "list"])
+        rc, out = gateway(root, "expired", camp.w1, outpost, ["docket", "workspaces"])
     assert rc == 2
     assert out == f"outpost-gateway: credential_expired: {refusal_messages()['credential_expired']}"
 
@@ -121,7 +122,7 @@ def test_a_credential_whose_session_ended_is_refused_with_the_fixtures_credentia
         "d.execute(\\\"UPDATE broker_clients SET revoked_at = 1 WHERE principal_kind = 'workspace-session'\\\"); "
         "d.commit()\""
     )
-    list_cmd = gateway_runner_cmd(root / "revoked-env.json", ["run", "list"])
+    list_cmd = gateway_runner_cmd(root / "revoked-env.json", ["docket", "workspaces"])
     sections = run_fake_harness(
         root,
         "revoked",

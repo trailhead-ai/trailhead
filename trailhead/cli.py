@@ -12,7 +12,6 @@ Output hygiene:
 """
 
 import argparse
-import json
 import os
 import sys
 
@@ -27,16 +26,9 @@ from trailhead.compose import (
 )
 from trailhead.core_vault import core_show, resolve_lore_bin
 from trailhead.doctor import run_doctor
-from trailhead.harness import HarnessError, detect_harnesses, get_harness
+from trailhead.harness import HarnessError
 from trailhead.install import run_install
 from trailhead.install_config import ConfigResolveError
-from trailhead.launch_profile import (
-    DEFAULT_ACCOUNT,
-    RITUAL_PROFILE,
-    RITUAL_ROLE,
-    LaunchProfileError,
-    resolve_profile,
-)
 from trailhead.outpost_lifecycle import (
     OutpostLifecycleError,
     open_ui,
@@ -75,7 +67,6 @@ _TRAILHEAD_ERRORS = (
     PathIntegrationError,
     PathResolutionError,
     OutpostLifecycleError,
-    LaunchProfileError,
 )
 
 _CURATED_HELP = """\
@@ -237,44 +228,6 @@ def _cmd_gateway(args: argparse.Namespace) -> int:
     from trailhead.gateway.register import run as register_run
 
     return register_run(["--hook"] if args.hook else [])
-
-
-def _cmd_session_start(args: argparse.Namespace) -> int:
-    """Print the setup sandbox a workspace's setup step runs in, for the default account.
-
-    Outpost's gateway calls this before it creates a workspace for a sandboxed session. The
-    section is the user's network lists and read denials plus the ritual profile's own read
-    denials. Only the default account has a launch account, the harness's own configuration,
-    so any other account is refused.
-    """
-    if not args.json:
-        print("trailhead: session-start prints JSON; pass --json", file=sys.stderr)
-        return 1
-    if not args.setup_sandbox_only:
-        print("trailhead: session-start prints only the setup sandbox; pass --setup-sandbox-only", file=sys.stderr)
-        return 1
-    if args.account != DEFAULT_ACCOUNT:
-        print(
-            f"trailhead: account {args.account!r} has no launch account; only the "
-            f"{DEFAULT_ACCOUNT!r} account has one",
-            file=sys.stderr,
-        )
-        return 1
-    env = dict(os.environ)
-    profile = resolve_profile(RITUAL_PROFILE, args.account, env=env, without_workspace=True)
-    harnesses = [get_harness(args.harness)] if args.harness else detect_harnesses(env)
-    if not harnesses:
-        print("trailhead: no harness detected; pass --harness", file=sys.stderr)
-        return 1
-    section = harnesses[0].setup_sandbox(profile, account=None, env=env)
-    if section is None:
-        print(
-            f"trailhead: harness {harnesses[0].name!r} cannot derive a setup sandbox; refusing",
-            file=sys.stderr,
-        )
-        return 1
-    print(json.dumps({"setup_sandbox": section}))
-    return 0
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -484,25 +437,6 @@ def _build_parser() -> argparse.ArgumentParser:
     core_show_p.add_argument("record_id", metavar="<kind>/<name>", help="The record to read from core.")
     core_p.set_defaults(core_parser=core_p)
 
-    session_p = subparsers.add_parser(
-        "session-start",
-        help="Print the setup sandbox a new workspace's setup step runs in (JSON).",
-    )
-    session_p.add_argument(
-        "--role", required=True, choices=[RITUAL_ROLE], help="The role whose profile confines setup."
-    )
-    session_p.add_argument(
-        "--account", required=True, help=f"Account short name; only {DEFAULT_ACCOUNT!r} is accepted."
-    )
-    session_p.add_argument("--harness", metavar="NAME", default=None, help="Default: first detected.")
-    session_p.add_argument(
-        "--setup-sandbox-only",
-        action="store_true",
-        default=False,
-        help="Print only the setup_sandbox section (required).",
-    )
-    session_p.add_argument("--json", action="store_true", default=False, help="Print JSON (required).")
-
     return parser
 
 
@@ -527,7 +461,6 @@ def main() -> int:
         "shellenv": _cmd_shellenv,
         "outpost": _cmd_outpost,
         "core": _cmd_core,
-        "session-start": _cmd_session_start,
         "gateway": _cmd_gateway,
     }
     handler = dispatch.get(args.command)

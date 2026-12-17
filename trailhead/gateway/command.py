@@ -11,8 +11,7 @@ turns to Outpost, not before it has built what it will send; text from Outpost i
 characters before it reaches the terminal.
 
 ``docket workspaces`` prints, as JSON,
-where docket's workspaces run on every host, as Outpost last saw them; ``workspace new --group <group> --slug <slug>``
-asks Outpost to create that camp workspace (or finds it already there) and prints ``{path, created}`` as JSON.
+where docket's workspaces run on every host, as Outpost last saw them.
 Exit codes: 0 done, 2 anything that went wrong, including every refusal from Outpost, an
 unreachable or silent Outpost, a dropped stream and a usage error.
 
@@ -39,20 +38,6 @@ from trailhead.paths import state_dir
 
 STALE_TOKEN_REASONS = ("credential_expired", "token_replaced")
 CANNOT_READ = "Outpost answered with a reply this command cannot read"
-# Outpost gives the whole create (`camp new` and its setup) one 480-second deadline; the shim waits longer so
-# Outpost's own answer, not a cut connection, ends the wait.
-WORKSPACE_NEW_TIMEOUT_SECONDS = 540.0
-# Outpost's rules for what it passes to `camp new`; a name outside them is refused here before any request.
-GROUP_SHAPE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?")
-SLUG_SHAPE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
-GROUP_RULE = (
-    "group must be a camp group name: lowercase letters, digits and '-', "
-    "not starting or ending with '-', and at most 64 characters."
-)
-SLUG_RULE = (
-    "slug must be lowercase letters, digits and '-', "
-    "not starting or ending with '-', and at most 63 characters."
-)
 SANDBOXED = "outpost-gateway is running inside the sandbox; run it on its own, not piped or chained"
 
 
@@ -80,10 +65,6 @@ def _one_line(text: str) -> str:
 
 class _NoCredential(Exception):
     """The session has no usable credential file."""
-
-
-class _OutsideWorkspace(CommandError):
-    """The session is not in a camp workspace, so Outpost gave it no gateway."""
 
 
 def _operator_uid() -> int:
@@ -123,7 +104,7 @@ def _register() -> str:
         if refusal.reason == register.SOCKET_NOT_REACHABLE:
             raise outpost_http.SocketNotReachable(outpost_http.socket_path()) from None
         if refusal.reason == "not_in_workspace":
-            raise _OutsideWorkspace(f"outpost-gateway: {register.NO_GATEWAY_OUTSIDE_WORKSPACE}") from None
+            raise CommandError(f"outpost-gateway: {register.NO_GATEWAY_OUTSIDE_WORKSPACE}") from None
         next_step = refusal.message or register.NEXT_STEPS.get(refusal.reason)
         suffix = f": {_clean(next_step)}" if next_step else ""
         raise _fail(f"this session is not registered: {_clean(refusal.reason)}{suffix}") from None
@@ -221,43 +202,6 @@ def _docket_workspaces() -> int:
     return 0
 
 
-def _workspace_new(group: str, slug: str) -> int:
-    if not GROUP_SHAPE.fullmatch(group):
-        raise _fail(GROUP_RULE)
-    if not SLUG_SHAPE.fullmatch(slug):
-        raise _fail(SLUG_RULE)
-    camp_new = f"! camp new {slug} --group {group}"
-    try:
-        gateway = _Gateway()
-    except _OutsideWorkspace:
-        raise _fail("workspace new runs only inside a camp workspace; this session is not in one") from None
-    try:
-        reply = gateway.request(
-            "POST",
-            "/gateway/workspaces",
-            json_body={"group": group, "slug": slug},
-            timeout=WORKSPACE_NEW_TIMEOUT_SECONDS,
-        )
-    except outpost_http.ReplyTimedOut:
-        raise _fail(
-            "Outpost did not answer in time; the workspace may still be being created, "
-            f"so check with `docket` before running `{camp_new}`"
-        ) from None
-    if reply.status == 404:
-        raise _fail(f"this Outpost is too old to create workspaces; update it, or run `{camp_new}`")
-    if reply.status != 200:
-        refusal = _refusal(reply)
-        path = reply.body.get("path")
-        if reply.body.get("workspace_exists") is True and isinstance(path, str) and path:
-            raise CommandError(f"{refusal} path: {_clean(path)}")
-        raise refusal
-    path, created = reply.body.get("path"), reply.body.get("created")
-    if not isinstance(path, str) or not path or not isinstance(created, bool):
-        raise _fail(CANNOT_READ)
-    print(_clean(json.dumps({"path": path, "created": created})))
-    return 0
-
-
 def _parser() -> argparse.ArgumentParser:
     shim = state_dir("trailhead") / "bin" / "outpost-gateway"
     parser = argparse.ArgumentParser(
@@ -265,9 +209,7 @@ def _parser() -> argparse.ArgumentParser:
         description="Reach Outpost's gateway from inside a sandboxed session. Run it on its own, not piped or chained.",
         epilog="commands:\n"
         "  docket workspaces                     print where docket's workspaces run, as Outpost last saw them "
-        "(JSON)\n"
-        "  workspace new --group <group> --slug <slug>   create the workspace, or find it already there; prints "
-        "{path, created} (JSON)\n\n"
+        "(JSON)\n\n"
         f"run it as: {shim} docket workspaces",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -276,20 +218,12 @@ def _parser() -> argparse.ArgumentParser:
         dest="action", required=True
     )
     docket.add_parser("workspaces", help="print Outpost's cached workspace state as JSON")
-    workspace = sub.add_parser("workspace", help="camp workspaces of this session's account").add_subparsers(
-        dest="action", required=True
-    )
-    new = workspace.add_parser("new", help="create the workspace <slug> in <group>, or find it already there")
-    new.add_argument("--group", dest="group_name", required=True)
-    new.add_argument("--slug", required=True)
     return parser
 
 
 def _dispatch(args: argparse.Namespace) -> int:
     if args.group == "docket":
         return _docket_workspaces()
-    if args.group == "workspace":
-        return _workspace_new(args.group_name, args.slug)
     raise AssertionError(args.group)
 
 
