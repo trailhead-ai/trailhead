@@ -279,10 +279,32 @@ def create_shims(
             shim_path.write_text(_pinned_shim_content(name, script, trailhead_root, pinned_options.get(name)))
             shim_path.chmod(0o700)
             shims[name] = shim_path
+        _remove_dead_shims(shim_dir, keep=shims)
     except OSError as exc:
         raise PathIntegrationError(f"could not create shim dir at {shim_dir}: {exc}") from exc
 
     return ShimDirResult(shim_dir=shim_dir, shims=shims)
+
+
+_MANAGED_SHIM_EXEC = re.compile(r'^# trailhead-managed shim for [^\n]*\n(?:[^\n]*\n)*?exec "([^"]+)" "\$@"$', re.M)
+
+
+def _remove_dead_shims(shim_dir: Path, *, keep: dict[str, Path]) -> None:
+    """Delete the trailhead-managed shims in *shim_dir* whose binary no longer exists.
+
+    Such a shim can only fail, with a bare exec error, so it is removed rather than left on PATH.
+    A shim this build wrote (*keep*), a managed shim whose binary still exists, and any file the
+    install did not write are left alone.
+    """
+    for entry in shim_dir.iterdir():
+        if entry.name in keep or not entry.is_file() or entry.is_symlink():
+            continue
+        try:
+            match = _MANAGED_SHIM_EXEC.search(entry.read_text())
+        except (OSError, UnicodeDecodeError):
+            continue
+        if match and not os.path.exists(match.group(1)):
+            entry.unlink()
 
 
 def _remove_refused_pinned_shims(

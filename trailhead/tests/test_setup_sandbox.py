@@ -191,6 +191,24 @@ def test_the_default_account_needs_no_account_file(tmp_path, monkeypatch, capsys
     assert str(home / ".aws") in _section(monkeypatch, capsys, env)["denied_reads"]
 
 
+def test_a_hub_file_left_by_an_older_install_changes_nothing(tmp_path, monkeypatch, capsys):
+    from trailhead.paths import config_dir
+
+    env = _fence(tmp_path)
+    home = Path(env["HOME"]).resolve()
+    _write_user_settings(env, {"permissions": {"deny": [f"Read(//{home}/.aws/**)"]}})
+    without = _section(monkeypatch, capsys, env)
+    other = home / "acct-b"
+    (other / ".claude").mkdir(parents=True)
+    other_settings = {"sandbox": {"network": {"allowedDomains": ["b.test"]}}}
+    (other / ".claude" / "settings.json").write_text(json.dumps(other_settings))
+    hub = config_dir("ranger", env=env) / "hubs" / f"{DEFAULT_ACCOUNT}.json"
+    hub.parent.mkdir(parents=True)
+    hub.write_text(json.dumps({"launch_account": str(other / ".claude")}))
+
+    assert _section(monkeypatch, capsys, env) == without
+
+
 def test_an_account_other_than_the_default_is_refused(tmp_path, monkeypatch, capsys):
     env = _fence(tmp_path)
 

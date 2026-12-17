@@ -5,6 +5,14 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- The unattended drive loop is removed: the `ranger` CLI and its shim, and the `trailhead`
+  subcommands `drive-groups`, `forge-rules`, `pr-state`, `read-outcome` and `broker-header`.
+  `trailhead session-start` now does only what Outpost's workspace creation asks of it: with
+  `--setup-sandbox-only --json` it prints the setup sandbox for the default account, and it refuses
+  any other account. `trailhead install` and `trailhead update` remove a trailhead-managed shim
+  whose binary no longer exists, so the `ranger` shim goes on the next update. The ranger config,
+  state and cache folders (`~/.config/ranger`, `~/.local/state/ranger`, `~/.cache/ranger`) are no
+  longer read by trailhead and can be deleted.
 - `lore distill-queue` lists the specs waiting to be condensed into ADRs, oldest first, and the
   deferred specs no task links to, which are distilled by target. `lore health` gains a fifth
   check, `distill-queue`, that reports the same waiting specs from the same rule, and skips when

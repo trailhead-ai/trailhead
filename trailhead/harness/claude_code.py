@@ -88,7 +88,6 @@ subprocess or reports installed state refuses instead of guessing
 from __future__ import annotations
 
 import errno
-import fnmatch
 import hashlib
 import json
 import os
@@ -97,8 +96,7 @@ import stat
 import subprocess
 import sys
 import tempfile
-import unicodedata
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
@@ -986,27 +984,9 @@ def _resolve_settings_path(entry: str, home: Path, launch_dir: Path) -> Path:
     return Path(os.path.realpath(path))
 
 
-def _allow_read_anchor(entry: str, home: Path, launch_dir: Path) -> Path:
-    """The directory an ``allowRead`` entry re-allows at most: the entry resolved, or for a glob entry the
-    literal segments before its first glob, since the glob may match anything beneath them."""
-    parts = entry.split("/")
-    literal = next((i for i, part in enumerate(parts) if _GLOB_RE.search(part)), len(parts))
-    prefix = "/".join(parts[:literal]) or ("/" if entry.startswith("/") else ".")
-    return _resolve_settings_path(prefix, home, launch_dir)
-
-
-def _folded(path: Path) -> Path:
-    return Path(*(_fold(part) for part in path.parts))
-
-
-def _covers(parent: Path, child: Path) -> bool:
-    """True when *child* is *parent* or lies beneath it (whole path segments)."""
-    return child == parent or parent in child.parents
-
-
 _Source = tuple[Path, str]  # (settings file, "user-level" | "managed" | "project")
 
-#: Managed-only switches that make Claude Code ignore what the launch's own ``--settings`` carries,
+#: Managed-only switches that make Claude Code ignore lists set at lower scopes,
 #: as (label, section of the settings file, key).
 _MANAGED_LOCKS = (
     ("allowManagedPermissionRulesOnly", "", "allowManagedPermissionRulesOnly"),
@@ -1014,9 +994,8 @@ _MANAGED_LOCKS = (
     ("sandbox.network.allowManagedDomainsOnly", "network", "allowManagedDomainsOnly"),
 )
 
-#: Boolean sandbox settings a launch must pin, with the value that widens the session. A
-#: managed value outranks the session's ``--settings`` and cannot be overridden, so it refuses
-#: the launch; a user-level one is overridden by rendering the safe value.
+#: Boolean sandbox settings, with the value that lets a command leave the sandbox. A managed
+#: value outranks every other scope and cannot be overridden, so it refuses the setup sandbox.
 #: (https://code.claude.com/docs/en/settings.md#settings-precedence)
 _SANDBOX_FLAGS = {
     "sandbox.enabled": False,
@@ -1025,52 +1004,6 @@ _SANDBOX_FLAGS = {
     "sandbox.network.allowLocalBinding": True,
     "sandbox.network.allowAllUnixSockets": True,
 }
-#: Tools that write files under ``Edit(path)`` permission rules, which are the only thing
-#: the file tools obey: the Bash sandbox does not apply to them.
-_FILE_WRITE_TOOLS = ("Edit", "Write", "NotebookEdit", "MultiEdit")
-
-
-def _fold(text: str) -> str:
-    """Case- and normalization-insensitive form of a path segment (macOS volumes are both)."""
-    return unicodedata.normalize("NFC", text).casefold()
-
-
-class _ReadRule:
-    """A ``Read()`` deny path, as a pattern over path segments that can say whether it covers a root.
-
-    Segments are ``("lit", name)`` (compared exactly) or ``("glob", pattern)`` (``*``, ``?``,
-    ``**`` for any number of segments). A rule covers a root when it matches the root or any
-    ancestor of it, since a denial of a directory denies everything under it.
-    """
-
-    def __init__(self, segments: list[tuple[str, str]], *, fold: bool = False) -> None:
-        self.segments = segments
-        self.fold = fold
-
-    def covers(self, root: Path) -> bool:
-        parts = tuple(_fold(p) for p in root.parts) if self.fold else root.parts
-        return any(self._match(self._segments(), parts[:k]) for k in range(1, len(parts) + 1))
-
-    def _segments(self) -> list[tuple[str, str]]:
-        return [(k, _fold(t)) for k, t in self.segments] if self.fold else self.segments
-
-    def display(self) -> str:
-        """The rule as an absolute path, globs left in place, for a consumer that applies it."""
-        return str(Path("/", *(text for _, text in self.segments)))
-
-    @classmethod
-    def _match(cls, pattern: list[tuple[str, str]], parts: tuple[str, ...]) -> bool:
-        if not pattern:
-            return not parts
-        (kind, text), rest = pattern[0], pattern[1:]
-        if kind == "glob" and text == "**":
-            return any(cls._match(rest, parts[i:]) for i in range(len(parts) + 1))
-        if not parts:
-            return False
-        same = parts[0] == text if kind == "lit" else fnmatch.fnmatchcase(parts[0], text)
-        return same and cls._match(rest, parts[1:])
-
-
 def _read_rule_pattern(
     rule: str,
     spec: str,
@@ -1078,9 +1011,7 @@ def _read_rule_pattern(
     anchor: Path | None,
     home: Path,
     launch_dir: Path,
-    *,
-    fold: bool = False,
-) -> _ReadRule:
+) -> str:
     """Resolve a ``Read(<spec>)`` deny rule the way Claude Code does, or raise.
 
     Claude Code (permissions docs, "How path patterns match"): ``//path`` is an absolute
@@ -1089,11 +1020,7 @@ def _read_rule_pattern(
     directory; a bare pattern matches at any depth under the working directory. Syntax is
     gitignore's. A source with no documented anchor (managed settings) cannot be resolved for
     a single-slash rule, and a glob this check cannot evaluate cannot be proven not to cover
-    a profile root: both refuse the launch.
-
-    With *fold* (macOS, whose volumes are case-insensitive) segments are compared
-    case-insensitively, so a rule spelled in another case still covers the root it names;
-    elsewhere they are compared exactly.
+    a profile root: both refuse the setup sandbox. Returns the rule as an absolute path, globs left in place.
     """
     path, kind = source
     if _UNSUPPORTED_GLOB_RE.search(spec):
@@ -1101,7 +1028,7 @@ def _read_rule_pattern(
             f"{path}: the {kind} read rule {rule!r} uses a glob this check cannot evaluate "
             "(only '*', '**' and '?' are understood), so it cannot be proven not to cover a "
             "path the profile allows; rewrite it as Read(//absolute/path/**) or remove it; "
-            "refusing the launch"
+            "refusing the setup sandbox"
         )
     for tail in ("/**", "/*"):
         if spec.endswith(tail):
@@ -1119,7 +1046,7 @@ def _read_rule_pattern(
                 f"{path}: the {kind} read rule {rule!r} is a single-slash path, which is "
                 "relative to the settings source, and that source's anchor is not documented, "
                 "so it cannot be resolved; rewrite it as Read(//absolute/path/**); "
-                "refusing the launch"
+                "refusing the setup sandbox"
             )
         base, rest = anchor, spec[1:]
     elif spec.startswith("./"):
@@ -1128,23 +1055,16 @@ def _read_rule_pattern(
         base, rest, floating = launch_dir, spec, True
     names = [n for n in rest.split("/") if n]
     if floating:
-        return _ReadRule(
-            [("lit", part) for part in launch_dir.parts]
-            + [("glob", "**")]
-            + [("glob", n) for n in names],
-            fold=fold,
-        )
+        return str(Path(launch_dir, "**", *names))
     literal: list[str] = []
     while names and not _GLOB_RE.search(names[0]):
         literal.append(names.pop(0))
     anchor_dir = Path(os.path.realpath(base.joinpath(*literal)))
-    segments = [("lit", part) for part in anchor_dir.parts]
-    segments += [("glob", n) for n in names]
-    return _ReadRule(segments, fold=fold)
+    return str(Path(anchor_dir, *names))
 
 
 class _UserSettings:
-    """The parts of an account's settings a launch must not widen.
+    """The parts of an account's settings the setup sandbox is derived from.
 
     Built from the user-level file; :meth:`absorb` folds in the managed files, whose lists
     merge with it the way Claude Code merges them. Every entry remembers the file it came
@@ -1162,12 +1082,11 @@ class _UserSettings:
     ) -> None:
         self.path = path
         self.kind = kind
-        fold = (platform if platform is not None else sys.platform) == "darwin"
         data = self._load(path, kind)
         source: _Source = (path, kind)
         sandbox = data.get("sandbox", {})
         if not isinstance(sandbox, dict):
-            raise HarnessError(f"{path}: 'sandbox' must be an object; refusing the launch")
+            raise HarnessError(f"{path}: 'sandbox' must be an object; refusing the setup sandbox")
         fs = self._section(path, sandbox, "filesystem")
         net = self._section(path, sandbox, "network")
         permissions = self._section(path, data, "permissions")
@@ -1179,7 +1098,7 @@ class _UserSettings:
                 if not isinstance(holder[key], bool):
                     raise HarnessError(
                         f"{path}: {label!r} must be true or false; the sandbox cannot be "
-                        "confirmed, refusing the launch"
+                        "confirmed, refusing the setup sandbox"
                     )
                 self.sandbox_flags[label] = (holder[key], source)
         self.managed_flags: dict[str, tuple[bool, _Source]] = (
@@ -1190,25 +1109,6 @@ class _UserSettings:
             for e in self._strings(path, net, "allowUnixSockets", "sandbox.network.allowUnixSockets")
             or []
         ]
-        self.file_grants: list[tuple[str, _Source]] = [
-            (r, source)
-            for r in self._strings(path, permissions, "allow", "permissions.allow") or []
-            if r.split("(", 1)[0] in _FILE_WRITE_TOOLS
-        ] + [
-            (d, source)
-            for d in self._strings(
-                path, permissions, "additionalDirectories", "permissions.additionalDirectories"
-            )
-            or []
-        ]
-        allow_write = self._strings(path, fs, "allowWrite", "sandbox.filesystem.allowWrite")
-        self.allow_write: list[tuple[str, _Source]] | None = (
-            None if allow_write is None else [(e, source) for e in allow_write]
-        )
-        self.deny_write: list[tuple[str, _Source]] = [
-            (e, source)
-            for e in self._strings(path, fs, "denyWrite", "sandbox.filesystem.denyWrite") or []
-        ]
         self._allowed_domains = self._strings(
             path, net, "allowedDomains", "sandbox.network.allowedDomains"
         )
@@ -1218,63 +1118,38 @@ class _UserSettings:
             for label, holder, key in _MANAGED_LOCKS:
                 value = {"": data, "filesystem": fs, "network": net}[holder].get(key, False)
                 if not isinstance(value, bool):
-                    raise HarnessError(f"{path}: {label!r} must be true or false; refusing the launch")
+                    raise HarnessError(f"{path}: {label!r} must be true or false; refusing the setup sandbox")
                 if value:
                     self.locks[label] = source
         self.denied_domains = (
             self._strings(path, net, "deniedDomains", "sandbox.network.deniedDomains") or []
         )
-        self.excluded_commands = (
-            self._strings(path, sandbox, "excludedCommands", "sandbox.excludedCommands") or []
-        )
-        self.allow_read: list[tuple[str, Path, _Source]] = [
-            (e, _allow_read_anchor(e, home, launch_dir), source)
-            for e in self._strings(path, fs, "allowRead", "sandbox.filesystem.allowRead") or []
-        ]
-        self.fold = fold
         deny_read = self._strings(path, fs, "denyRead", "sandbox.filesystem.denyRead") or []
         rules = self._strings(path, permissions, "deny", "permissions.deny") or []
-        self.deny_read: list[tuple[str, Callable[[Path], bool], _Source]] = []
-        self.read_denial_paths: list[str] = []
-        for entry in deny_read:
-            denied = _resolve_settings_path(entry, home, launch_dir)
-            self.read_denial_paths.append(str(denied))
-            if fold:
-                self.deny_read.append(
-                    (entry, lambda root, d=denied: _covers(_folded(d), _folded(root)), source)
-                )
-            else:
-                self.deny_read.append((entry, lambda root, d=denied: _covers(d, root), source))
+        #: Each read denial as (the entry as written, the path it renders to, its source).
+        self.deny_read: list[tuple[str, str, _Source]] = [
+            (entry, str(_resolve_settings_path(entry, home, launch_dir)), source) for entry in deny_read
+        ]
         for rule in rules:
             if rule == "Read":
-                self.read_denial_paths.append("/**")
-                self.deny_read.append((rule, lambda root: True, source))
+                self.deny_read.append((rule, "/**", source))
                 continue
             match = _READ_RULE_RE.match(rule)
             if match:
                 pattern = _read_rule_pattern(
                     rule, match.group("spec"), source,
                     path.parent if kind == "user-level" else None, home, launch_dir,
-                    fold=fold,
                 )
-                self.read_denial_paths.append(pattern.display())
-                self.deny_read.append((rule, pattern.covers, source))
+                self.deny_read.append((rule, pattern, source))
         self.home, self.launch_dir = home, launch_dir
 
     def absorb(self, other: _UserSettings) -> None:
         """Merge *other*'s lists into this one: allowances and denials union."""
-        if other.allow_write is not None:
-            self.allow_write = [*(self.allow_write or []), *other.allow_write]
-        self.deny_write += other.deny_write
         self.managed_flags.update(other.managed_flags)
         if other.kind != "managed":
             self.sandbox_flags.update(other.sandbox_flags)
         self.unix_sockets += other.unix_sockets
-        self.file_grants += other.file_grants
         self.deny_read += other.deny_read
-        self.allow_read += other.allow_read
-        self.read_denial_paths += other.read_denial_paths
-        self.excluded_commands += [c for c in other.excluded_commands if c not in self.excluded_commands]
         if other.kind == "managed":
             if other._allowed_domains is not None:
                 self._managed_allowed_domains = [*(self._managed_allowed_domains or []), *other._allowed_domains]
@@ -1300,20 +1175,20 @@ class _UserSettings:
         except FileNotFoundError:
             return {}
         except OSError as exc:
-            raise HarnessError(f"{path}: cannot read {kind} settings ({exc}); refusing the launch") from exc
+            raise HarnessError(f"{path}: cannot read {kind} settings ({exc}); refusing the setup sandbox") from exc
         try:
             data = json.loads(text)
         except json.JSONDecodeError as exc:
-            raise HarnessError(f"{path}: malformed {kind} settings ({exc}); refusing the launch") from exc
+            raise HarnessError(f"{path}: malformed {kind} settings ({exc}); refusing the setup sandbox") from exc
         if not isinstance(data, dict):
-            raise HarnessError(f"{path}: {kind} settings must be a JSON object; refusing the launch")
+            raise HarnessError(f"{path}: {kind} settings must be a JSON object; refusing the setup sandbox")
         return data
 
     @staticmethod
     def _section(path: Path, parent: dict, key: str) -> dict:
         value = parent.get(key, {})
         if not isinstance(value, dict):
-            raise HarnessError(f"{path}: {key!r} must be an object; refusing the launch")
+            raise HarnessError(f"{path}: {key!r} must be an object; refusing the setup sandbox")
         return value
 
     @staticmethod
@@ -1322,7 +1197,7 @@ class _UserSettings:
             return None
         value = parent[key]
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-            raise HarnessError(f"{path}: {label!r} must be a list of strings; refusing the launch")
+            raise HarnessError(f"{path}: {label!r} must be a list of strings; refusing the setup sandbox")
         return value
 
 
@@ -1330,7 +1205,7 @@ def _managed_settings(home: Path, launch_dir: Path, platform: str | None = None)
     """The managed settings files in the order Claude Code merges them; none when absent.
 
     A file or drop-in directory that exists but cannot be read, or a file that is not a JSON
-    object, refuses the launch: what policy applies cannot be established.
+    object, refuses the setup sandbox: what policy applies cannot be established.
     """
     plat = platform if platform is not None else sys.platform
     base = _MANAGED_SETTINGS_DIRS["darwin" if plat == "darwin" else "linux"]
@@ -1342,44 +1217,43 @@ def _managed_settings(home: Path, launch_dir: Path, platform: str | None = None)
     except OSError as exc:
         raise HarnessError(
             f"{base / _MANAGED_DROP_IN_DIR}: cannot read the managed settings directory ({exc}); "
-            "refusing the launch"
+            "refusing the setup sandbox"
         ) from exc
     paths += [base / _MANAGED_DROP_IN_DIR / n for n in names if n.endswith(".json") and not n.startswith(".")]
     return [_UserSettings(p, home, launch_dir, kind="managed", platform=plat) for p in paths]
 
 
 def _refuse_unconfinable_sandbox(user: _UserSettings) -> None:
-    """Refuse settings the hub's own ``--settings`` cannot override.
+    """Refuse settings that would let a sandboxed command run outside the sandbox.
 
     Managed settings outrank ``--settings``, so a managed ``sandbox.enabled: false``,
     ``allowUnsandboxedCommands: true``, ``filesystem.disabled: true``, ``allowLocalBinding`` or
     ``allowAllUnixSockets`` leaves the session able to run commands outside the sandbox, with
-    the helper's code and Outpost's state in reach. Unix-socket allow-lists merge across scopes,
+    Outpost's state in reach. Unix-socket allow-lists merge across scopes,
     so a non-empty one at any scope cannot be narrowed. A managed value that a later managed
     file reverses is not in force and does not refuse.
     """
     for label, (value, (path, kind)) in user.managed_flags.items():
         if value is _SANDBOX_FLAGS[label]:
             raise HarnessError(
-                f"{path}: the {kind} setting {label} is {str(value).lower()}, which the hub's own "
-                "settings cannot override (managed settings outrank them) and which lets the "
-                "session run outside the sandbox that keeps it from the headers helper's code. "
-                f"Remove {label} from {path}; refusing the launch"
+                f"{path}: the {kind} setting {label} is {str(value).lower()}, which no session "
+                "settings can override (managed settings outrank them) and which lets a "
+                "command run outside the sandbox. "
+                f"Remove {label} from {path}; refusing the setup sandbox"
             )
     for entry, (path, kind) in user.unix_sockets:
         raise HarnessError(
             f"{path}: the {kind} setting sandbox.network.allowUnixSockets lists {entry!r}; lists "
-            "merge across settings scopes, so the hub's own settings cannot narrow it, and a "
+            "merge across settings scopes, so no session settings can narrow it, and a "
             "socket it names can lead out of the sandbox. "
-            f"Remove sandbox.network.allowUnixSockets from {path}; refusing the launch"
+            f"Remove sandbox.network.allowUnixSockets from {path}; refusing the setup sandbox"
         )
 
 
 def _effective_user_settings(
-    config_dir: str | None, home: Path, launch_dir: Path, platform: str | None, *, with_project: bool = False
+    config_dir: str | None, home: Path, launch_dir: Path, platform: str | None
 ) -> _UserSettings:
-    """The account's user-level settings merged with the platform's managed ones and, *with_project*,
-    the launch directory's project and local ones, checked confinable."""
+    """The account's user-level settings merged with the platform's managed ones, checked confinable."""
     user = _UserSettings(
         (Path(config_dir) if config_dir else home / ".claude") / _SETTINGS_FILENAME,
         home,
@@ -1388,22 +1262,8 @@ def _effective_user_settings(
     )
     for managed in _managed_settings(home, launch_dir, platform):
         user.absorb(managed)
-    if with_project:
-        for project in _project_settings(user, launch_dir, platform):
-            user.absorb(project)
     _refuse_unconfinable_sandbox(user)
     return user
-
-
-def _project_settings(user: _UserSettings, launch_dir: Path, platform: str | None) -> list[_UserSettings]:
-    """The project and local settings files in the launch directory, which Claude Code applies
-    beneath managed and above user settings; lists in them merge with every other scope's."""
-    found = []
-    for name in ("settings.json", "settings.local.json"):
-        path = launch_dir / ".claude" / name
-        if os.path.lexists(path) and Path(os.path.realpath(path)) != Path(os.path.realpath(user.path)):
-            found.append(_UserSettings(path, user.home, launch_dir, kind="project", platform=platform))
-    return found
 
 
 def _profile_denied_reads(profile: ResolvedProfile, config_dir: str | None, home: Path) -> list[Path]:
@@ -1423,7 +1283,9 @@ def _setup_sandbox_section(user: _UserSettings, denied_reads: list[Path]) -> dic
     return {
         "allowed_domains": [d for d in (user.allowed_domains or []) if d not in user.denied_domains],
         "denied_domains": list(user.denied_domains),
-        "denied_reads": list(dict.fromkeys([*user.read_denial_paths, *(str(p) for p in denied_reads)])),
+        "denied_reads": list(
+            dict.fromkeys([*(rendered for _, rendered, _ in user.deny_read), *(str(p) for p in denied_reads)])
+        ),
     }
 
 
@@ -2244,7 +2106,7 @@ class ClaudeCodeHarness(Harness):
         config_dir = env_set.get("CLAUDE_CONFIG_DIR")
         home = _account_home(source)
         user = _effective_user_settings(config_dir, home, Path(os.path.realpath(home)), platform)
-        for (entry, _, (settings_path, kind)), rendered in zip(user.deny_read, user.read_denial_paths):
+        for entry, rendered, (settings_path, kind) in user.deny_read:
             if _GLOB_RE.search(rendered):
                 raise HarnessError(
                     f"{settings_path}: the {kind} read denial {entry!r} renders to {rendered}, "
