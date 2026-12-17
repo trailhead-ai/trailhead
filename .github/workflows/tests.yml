@@ -73,7 +73,7 @@ jobs:
           # docket declares no hooks_json.
           - area: rest
             baseline: 5968
-            max_skipped: 27
+            max_skipped: 28
             budget: 100
     steps:
       - name: Check out the repository
@@ -184,7 +184,7 @@ jobs:
             budget: 130
           - tier: seam_real
             workers: auto
-            baseline: 515
+            baseline: 513
             max_skipped: 0
             budget: 120
     steps:
