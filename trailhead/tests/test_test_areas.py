@@ -76,7 +76,7 @@ def test_a_tier_names_the_paths_its_job_collects(tmp_path):
 def test_an_unknown_tier_exits_nonzero_naming_the_known_ones(tmp_path):
     config = _tier_project(tmp_path)
     result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--tier", "chromium", "--config", str(config)], capture_output=True, text=True
+        [sys.executable, str(SCRIPT), "--tier", "no_such_tier", "--config", str(config)], capture_output=True, text=True
     )
     assert result.returncode == 2
     assert "seam_real" in result.stderr

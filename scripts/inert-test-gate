@@ -42,7 +42,7 @@ process; the code under test needs a `runner=` seam. Existing sites carry `# ine
 which a class accepts on its `class` line as a test accepts it on its `def` line.
 
 A fourth rule is repo-level, and runs when the gate scans the whole project: no opt-in tier may
-run in no CI job. A test file carrying a tier mark (`<x>.mark.seam_real`, `<x>.mark.chromium`,
+run in no CI job. A test file carrying a tier mark (`<x>.mark.seam_real`,
 bare or called, on a test, a class or a module `pytestmark`) must sit under that tier's paths in
 `[tool.trailhead.test-tiers]`, because the tier's job collects only those paths. And the tiers
 named by the `addopts` marker exclusion, by that table and by the `pytest-tiers` matrix in
@@ -127,7 +127,7 @@ _INPUT_FIXTURES = frozenset({"tmp_path", "tmp_path_factory", "capsys", "monkeypa
 _PROBE_CALLS = frozenset({"search", "match", "findall", "fullmatch", "finditer"})
 
 #: Markers that move a test out of the default run into an opt-in tier.
-_TIER_MARKS = ("seam_real", "chromium")
+_TIER_MARKS = ("seam_real",)
 
 #: Calls that start a process when handed an argv list.
 _SPAWN_CALLS = frozenset({"run", "Popen", "check_output", "check_call", "call"})
@@ -204,7 +204,7 @@ def _is_craft_test_path(path: Path) -> bool:
 
 
 def _is_tier_marked(node: ast.AST) -> bool:
-    """True if `node` contains a real `<x>.mark.seam_real` / `<x>.mark.chromium` attribute,
+    """True if `node` contains a real `<x>.mark.seam_real` attribute,
     bare or called. A string that merely names a tier, such as a skip reason, is not a mark."""
     return any(
         isinstance(n, ast.Attribute)

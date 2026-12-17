@@ -18,11 +18,6 @@ multi-page doc set — publish it as an Outpost site unless the user says
 otherwise. Prefer it over dropping a bare `.html` file in the repo or a temp
 directory (nobody finds those) and over a Claude Artifact (that leaves the
 team's own vault). Say where you published it and hand back the URL.
-The one exception is a scratch pad (below): it goes where the scratch-pad skill
-puts it — the enclosing workspace, or a folder on disk outside one — never the
-vault, except a reference page the user asks for: only that skill's reference command
-("Name a reference"), run after the user confirms. Never hand-publish pad files or
-drawings to a vault.
 
 **Choose the target by how long the page should live**, not by how polished it
 is. If the team needs it after this work is done, or there is no workspace to
@@ -81,18 +76,6 @@ Sites are content, not credentials: never publish secrets, tokens, or customer
 PII. That holds for a workspace too. It syncs nowhere, but every site on the
 listener shares one browser origin, so any other site served there can read it
 once opened in a tab.
-
-## Scratch pads
-
-When a design question's options differ in how a screen, page or component looks
-or is arranged, or in how a process or system runs (the steps it takes and what
-hands off to what), draw them as a pad with the `/scratch-pad` skill in that same
-turn, without asking first. How files, folders or settings are laid out is neither.
-If the user asked for words only, draw nothing.
-Whatever happens to the pad, ask the same question in words in that turn too. A
-typed answer settles it as fully as a pasted pad reply. Report what became of the
-pad as the skill's **Report it** says, and never hand back a link its script did
-not print.
 
 ## Record links
 

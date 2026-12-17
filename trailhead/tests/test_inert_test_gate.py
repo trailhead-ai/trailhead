@@ -467,7 +467,7 @@ def test_an_allow_marker_exempts_a_lore_spawn_and_is_listed(tmp_path):
     "mark",
     [
         '@pytest.mark.skipif(True, reason="runs in the seam_real tier")',
-        '@pytest.mark.skip(reason="chromium")',
+        '@pytest.mark.skip(reason="seam_real")',
         '@some.decorator("seam_real")',
         "@tiers.seam_real",
     ],
@@ -494,8 +494,8 @@ def test_a_module_mark_that_only_mentions_a_tier_does_not_exempt_a_lore_spawn(tm
 
 @pytest.mark.parametrize(
     "mark",
-    ["@pytest.mark.seam_real", "@pytest.mark.seam_real()", "@pytest.mark.chromium"],
-    ids=["attribute", "call", "chromium"],
+    ["@pytest.mark.seam_real", "@pytest.mark.seam_real()"],
+    ids=["attribute", "call"],
 )
 def test_a_real_tier_mark_in_any_spelling_exempts_a_lore_spawn(tmp_path, mark):
     body = f'''
@@ -689,8 +689,8 @@ def test_an_allow_marker_exempts_a_subprocess_patch_and_is_listed(tmp_path):
 # paths named in `[tool.trailhead.test-tiers]`. A marked test outside them, or a tier that the
 # `addopts` exclusion, the tier table and the `pytest-tiers` matrix do not all name, runs nowhere.
 
-_TIER_ADDOPTS = 'addopts = "-n auto -m \\"not benchmark and not chromium and not seam_real\\""'
-_TIER_TABLE = 'chromium = ["web/tests"]\nseam_real = ["core/tests"]\n'
+_TIER_ADDOPTS = 'addopts = "-n auto -m \\"not benchmark and not browser and not seam_real\\""'
+_TIER_TABLE = 'browser = ["web/tests"]\nseam_real = ["core/tests"]\n'
 _TIER_WORKFLOW = """
 jobs:
   pytest:
@@ -700,7 +700,7 @@ jobs:
     strategy:
       matrix:
         python-version: ["3.11"]
-        tier: [chromium, seam_real]
+        tier: [browser, seam_real]
 """
 _MARKED = "import os\nimport pytest\n\n@pytest.mark.seam_real\ndef test_one():\n    assert os.getpid()\n"
 
@@ -730,16 +730,16 @@ def test_a_tier_marked_test_inside_its_paths_and_agreeing_tier_sources_pass(tmp_
         ({"tests": {"elsewhere/test_one.py": _MARKED}}, "elsewhere/test_one.py: seam_real"),
         ({"tests": {"core/tests_extra/test_one.py": _MARKED}}, "core/tests_extra/test_one.py: seam_real"),
         (
-            {"tests": {"core/tests/test_one.py": "import os\nimport pytest\npytestmark = [pytest.mark.chromium]\n"
+            {"tests": {"web/tests/test_one.py": "import os\nimport pytest\npytestmark = [pytest.mark.seam_real]\n"
                                                   "def test_one():\n    assert os.getpid()\n"}},
-            "core/tests/test_one.py: chromium",
+            "web/tests/test_one.py: seam_real",
         ),
         (
             {"addopts": _TIER_ADDOPTS.replace("seam_real", "seam_real and not slow")},
             "tier slow is missing from [tool.trailhead.test-tiers]",
         ),
         (
-            {"workflow": _TIER_WORKFLOW.replace("[chromium, seam_real]", "[chromium]")},
+            {"workflow": _TIER_WORKFLOW.replace("[browser, seam_real]", "[browser]")},
             "tier seam_real is missing from the pytest-tiers matrix",
         ),
         (
@@ -754,7 +754,7 @@ def test_a_tier_marked_test_inside_its_paths_and_agreeing_tier_sources_pass(tmp_
     ids=[
         "marked-outside-its-paths",
         "path-sharing-only-a-prefix",
-        "module-mark-for-another-tier",
+        "module-mark-in-another-tier-s-paths",
         "excluded-tier-not-in-the-table",
         "table-tier-not-in-the-matrix",
         "table-tier-not-excluded",

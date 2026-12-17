@@ -18,11 +18,10 @@ strict_markers = true
 # tier_closing_line.py and host_capability_gate.py, at the repository root, print the closing lines naming
 # the tiers and the host-capability tests left out.
 pythonpath = ["../.."]
-addopts = "-p tier_closing_line -p host_capability_gate -m \"not chromium and not seam_real\""
+addopts = "-p tier_closing_line -p host_capability_gate -m \"not seam_real\""
 markers = [
     "real_home: the test genuinely means the developer's real home; opts out of the Path.home() guard",
     "benchmark: a timing/latency assertion that requires uncontended CPU — excluded from the parallel run, run serially instead",
-    "chromium: drives a real headless Chromium — an opt-in tier excluded from the default run, run as its own CI job (`-m chromium`)",
     "seam_real: its subject is a real lore or git process, driven end to end — an opt-in tier excluded from the default run, run as its own CI job (`-m seam_real`)",
     "needs_unix_socket: binds or listens on a Unix-domain socket; left out of a run on a host that denies it (the Claude Code sandbox), see host_capability_gate.py",
     "needs_process_table: reads processes the test did not start; left out of a run on a host that denies it (the Claude Code sandbox), see host_capability_gate.py",
