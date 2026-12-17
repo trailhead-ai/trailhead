@@ -318,3 +318,12 @@ def test_a_credential_past_the_first_window_of_an_overlong_line_is_found(tmp_pat
     code, out = preflight(repo, capsys)
 
     assert code == 1 and "credential: big.txt" in out
+
+
+def test_a_key_and_value_padded_apart_across_the_window_overlap_are_still_found(tmp_path, capsys):
+    line = "x" * 12000 + " password" + " " * 5000 + '= "' + LITERAL + '"\n'
+    repo = make_repo(tmp_path, {"padded.txt": line})
+
+    code, out = preflight(repo, capsys)
+
+    assert code == 1 and "credential: padded.txt" in out
