@@ -223,9 +223,8 @@ def test_add_scaffolds_the_lock_gitignore_in_an_existing_dir(tmp_path):
 
 
 def test_add_scaffolds_a_gitignore_that_hides_outpost_from_git_status(tmp_path):
-    """`outpost/` is the daemon's own free-write carve-out — never committed by
-    `lore sync` — but the scaffolded `.gitignore` never covered it, so a freshly
-    added vault's `outpost/` directory showed up as untracked forever. Runs the
+    """A top-level `outpost/` is never committed by `lore sync`, so a freshly
+    added vault's scaffolded `.gitignore` hides it from git status. Runs the
     real consumer (`git status`) rather than inspecting the `.gitignore` text:
     the behavior that matters is what git actually reports, not which pattern
     is on disk.

@@ -74,9 +74,9 @@ every run.
   exact version of a file matters, cite its content fingerprint (`git hash-object <path>`). Commit
   messages and run bookkeeping that is read only while the run is in progress are exempt.
 - **Vault records only through `lore`.** Write a vault record only with the `lore` CLI: never with
-  an edit tool, a redirect, `tee`, `sed -i`, `cp` or `mv`. The top-level `sites/` and `outpost/`
-  directories of a vault hold content, not records, and are written with plain file operations, and
-  content there never carries secrets, tokens or customer PII. A correction to a record is reported,
+  an edit tool, a redirect, `tee`, `sed -i`, `cp` or `mv`. The top-level `sites/` directory of a
+  vault holds content, not records, and is written with plain file operations, and content there
+  never carries secrets, tokens or customer PII. A correction to a record is reported,
   not applied.
 - **Never make a suite green by weakening a test.** Never weaken, skip or delete a test to make a
   suite pass. Fix the code, or report the failing test and leave it as it is.
