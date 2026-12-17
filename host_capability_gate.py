@@ -66,7 +66,10 @@ def probe_unix_socket(
 ) -> bool:
     """True when a Unix-domain socket can be bound and listened on in a fresh temp directory."""
     with tempfile.TemporaryDirectory(prefix="hcg-", dir=tmp_root) as scratch:
-        sock = socket_factory(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock = socket_factory(socket.AF_UNIX, socket.SOCK_STREAM)
+        except PermissionError:
+            return False
         try:
             sock.bind(str(Path(scratch) / "s"))
             sock.listen(1)
