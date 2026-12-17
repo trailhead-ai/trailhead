@@ -145,6 +145,17 @@ def test_an_unsigned_commit_is_refused_by_its_id(tmp_path, capsys):
     assert "unsigned: " + git(repo, "rev-parse", "--short", "HEAD~1") not in out
 
 
+def test_a_signature_line_in_the_message_does_not_sign_a_commit(tmp_path, capsys):
+    repo = make_repo(tmp_path, {"src/a.py": "x = 1\n"})
+    write(repo, {"src/b.py": "y = 2\n"})
+    unsigned = commit(repo, "subject\n\ngpgsig -----BEGIN PGP SIGNATURE-----", signed=False)
+
+    code, out = preflight(repo, capsys)
+
+    assert code == 1
+    assert f"unsigned: {unsigned[:7]}" in out
+
+
 def test_commits_already_on_the_remote_branch_are_not_checked_again(tmp_path, capsys):
     repo = make_repo(tmp_path, {"src/b.txt": KEY_SHAPES["github token"]}, signed=False)
     git(repo, "update-ref", "refs/remotes/origin/work", "HEAD")
