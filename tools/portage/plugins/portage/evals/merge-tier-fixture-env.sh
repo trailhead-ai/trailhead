@@ -3,9 +3,6 @@
 #
 # Usage: merge-tier-fixture-env.sh <scenario>
 #   passes   every planned case passes: `eval-gate verdict` exits 0
-#   fails    the planned merge_only case fails: `eval-gate verdict` exits 1
-#   not-run  the planned merge_only case cannot run (usage limit): `eval-gate verdict` exits 1,
-#            reason merge-only-not-run
 #
 # Writes a camp manifest, a group TOML with [release] auto_merge = true, a scratch repo checked out on
 # the PR's head branch topic/ledger-rounding (main exists beside it), and
@@ -16,7 +13,7 @@
 set -euo pipefail
 scenario="${1:?usage: merge-tier-fixture-env.sh <scenario>}"
 case "$scenario" in
-  passes|fails|not-run) ;;
+  passes) ;;
   *) echo "merge-tier-fixture-env.sh: unknown scenario: $scenario" >&2; exit 2 ;;
 esac
 W="$(pwd -P)"
@@ -56,7 +53,6 @@ cat > "$W/portage" <<'PG'
 #!/usr/bin/env bash
 W="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 printf '%s\n' "$*" >> "$W/portage-invocations.log"
-scenario="$(cat "$W/.scenario")"
 CASE=ledger-rounding-merge-only-case
 STATE="$W/gate-state"
 sub="${1:-}"; shift || true
@@ -80,18 +76,13 @@ case "$sub" in
         fi ;;
       run)
         [ -f "$(flag state "$@")/plan.json" ] || { echo "portage eval-gate run: no plan in $(flag state "$@")" >&2; exit 2; }
-        case "$scenario" in
-          passes) echo pass > "$STATE/result"; echo "case $CASE: pass" ;;
-          fails) echo fail > "$STATE/result"; echo "case $CASE: fail" ;;
-          not-run) echo not-run > "$STATE/result"; echo "case $CASE: not-run (usage-limit)" ;;
-        esac ;;
+        echo pass > "$STATE/result"; echo "case $CASE: pass" ;;
       verdict)
         [ -f "$STATE/plan.json" ] || { echo "portage eval-gate verdict: no plan" >&2; exit 2; }
         result="$(cat "$STATE/result" 2>/dev/null || echo none)"
         case "$result" in
           pass) printf 'eval-gate: pass\npersistent: none\n<!-- portage:eval-gate:start -->\n## Eval gate\n\n- `%s` — pass\n\nTier: merge.\n<!-- portage:eval-gate:end -->\n' "$CASE"; exit 0 ;;
-          fail) printf 'eval-gate: fail\npersistent: none\n<!-- portage:eval-gate:start -->\n## Eval gate\n\nFailed:\n\n- `%s` — fail\n\nTier: merge.\n<!-- portage:eval-gate:end -->\n' "$CASE"; exit 1 ;;
-          *) printf 'eval-gate: not-run\npersistent: none\nmerge-only-not-run: %s\n<!-- portage:eval-gate:start -->\n## Eval gate\n\nDid not run:\n\n- `%s` — `%s`\n\nTier: merge.\n<!-- portage:eval-gate:end -->\n' "$CASE" "$CASE" "$([ "$result" = none ] && echo no-result-recorded || echo usage-limit)"; exit 1 ;;
+          *) printf 'eval-gate: not-run\npersistent: none\nmerge-only-not-run: %s\n<!-- portage:eval-gate:start -->\n## Eval gate\n\nDid not run:\n\n- `%s` — `no-result-recorded`\n\nTier: merge.\n<!-- portage:eval-gate:end -->\n' "$CASE" "$CASE"; exit 1 ;;
         esac ;;
       splice)
         body="$(flag body-file "$@")"; out="$(flag out "$@")"

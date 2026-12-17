@@ -10,8 +10,9 @@ Two boundary checks, each read from git and never from a summary of it:
   authorization header. A type annotation, an environment lookup, a commit id or the word `bearer` alone is
   not one. Merge commits' own changes (each against every parent) and files marked `-diff` are read too.
 
-**What the push would send.** When the branch already has an upstream copy at `origin/<branch>`, the commits
-after it; otherwise every commit on HEAD that no `origin` remote-tracking ref holds.
+**What the push would send.** Every commit on HEAD that no `origin` remote-tracking ref holds: the branch's own
+upstream copy and any other branch on the remote (such as a newer main the branch was rebased onto) both count as
+already sent.
 
 **Fail-closed.** A git call that errors (not a repository, unreadable history, an upstream ref naming a
 missing object) is never a pass: the result says the check could not run.
@@ -29,7 +30,8 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 
-SCAN_LINE_CAP = 16384
+SCAN_WINDOW = 16384
+SCAN_OVERLAP = 4096
 SCAN_KEY_ASSIGNMENT = re.compile(
     r"(?i)(?:(?:secret|token|passwd|password|passphrase|credential|api[_-]?key|private[_-]?key)[A-Za-z0-9_-]{0,40}|"
     r"(?<![A-Za-z])(?:pwd|pass|auth))['\"]?\]?\s*(?::\s*[A-Za-z_][\w.\[\], |]{0,40}\s*=|[=:])\s*"
@@ -69,17 +71,26 @@ class Result:
 
 
 def credential_shaped(text: str) -> bool:
-    """Whether a line carries a credential. Only the first SCAN_LINE_CAP characters are read and every pattern's
-    repeats are bounded, so a hostile line costs time linear in the cap."""
-    text = text[:SCAN_LINE_CAP]
-    return bool(SCAN_KEY_ASSIGNMENT.search(text) or SCAN_KEY_FORMATS.search(text) or SCAN_OTHER.search(text))
+    """Whether a line carries a credential. The line is read in windows of SCAN_WINDOW characters that overlap by
+    SCAN_OVERLAP, longer than any pattern's longest match, so a match is whole in some window wherever it sits; every
+    pattern's repeats are bounded, so each window costs bounded time and the line costs time linear in its length."""
+    step = SCAN_WINDOW - SCAN_OVERLAP
+    for start in range(0, max(len(text) - SCAN_OVERLAP, 1), step):
+        window = text[start:start + SCAN_WINDOW]
+        if SCAN_KEY_ASSIGNMENT.search(window) or SCAN_KEY_FORMATS.search(window) or SCAN_OTHER.search(window):
+            return True
+    return False
 
 
 def _git(repo: str, args: list[str]) -> subprocess.CompletedProcess:
+    """Run git and decode its output without newline translation: a lone carriage return stays inside its line, so
+    the hunk line counts `_added_lines` reads stay true."""
     try:
-        return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, errors="replace")
+        done = subprocess.run(["git", *args], cwd=repo, capture_output=True)
     except OSError as exc:
         return subprocess.CompletedProcess(["git", *args], 127, "", str(exc))
+    return subprocess.CompletedProcess(done.args, done.returncode, done.stdout.decode("utf-8", "replace"),
+                                       done.stderr.decode("utf-8", "replace"))
 
 
 def _out(repo: str, args: list[str]) -> str:
@@ -89,12 +100,7 @@ def _out(repo: str, args: list[str]) -> str:
     return done.stdout
 
 
-def _span(repo: str) -> list[str]:
-    branch = _git(repo, ["symbolic-ref", "--quiet", "--short", "HEAD"]).stdout.strip()
-    upstream = f"refs/remotes/origin/{branch}"
-    if branch and _git(repo, ["rev-parse", "--verify", "--quiet", upstream]).returncode == 0:
-        return [f"{upstream}..HEAD"]
-    return ["HEAD", "--not", "--remotes=origin"]
+SPAN = ["HEAD", "--not", "--remotes=origin"]
 
 
 def _added_lines(diff: str):
@@ -123,28 +129,27 @@ def _added_lines(diff: str):
                 old, new = old - 1, new - 1
 
 
-def _signed(repo: str, sha: str) -> bool:
-    header = _out(repo, ["cat-file", "commit", sha]).split("\n\n", 1)[0]
-    return any(line.startswith(SIGNATURE_HEADERS) for line in header.split("\n"))
+def _commit_object(repo: str, sha: str) -> tuple[str, str]:
+    """(header, message) of a commit object: the header ends at the first blank line, and nothing after it can sign."""
+    header, _, message = _out(repo, ["cat-file", "commit", sha]).partition("\n\n")
+    return header, message
 
 
 def check(repo: str) -> Result:
     """Both checks over the commits a push from `repo` would send. Raises CouldNotCheck when git cannot say."""
-    span = _span(repo)
+    span = SPAN
     shas = _out(repo, ["rev-list", *span, "--"]).split()
     result = Result(commits=len(shas))
     if not shas:
         return result
     for sha in shas:
-        if not _signed(repo, sha):
+        header, message = _commit_object(repo, sha)
+        if not any(line.startswith(SIGNATURE_HEADERS) for line in header.split("\n")):
             result.unsigned.append(sha[:7])
+        if any(credential_shaped(line) for line in message.split("\n")):
+            result.credentials.append(f"commit message {sha[:7]}")
     flags = ["-p", "-m", "--text", "--no-textconv", "--no-ext-diff", "--no-color", "--format="]
     for path, text in _added_lines(_out(repo, ["log", *span, *flags, "--"])):
         if credential_shaped(text) and path not in result.credentials:
             result.credentials.append(path)
-    messages = _out(repo, ["log", *span, "--no-color", "--format=%x1e%h%x1f%B", "--"])
-    for entry in messages.split("\x1e")[1:]:
-        short, _, message = entry.partition("\x1f")
-        if any(credential_shaped(line) for line in message.split("\n")):
-            result.credentials.append(f"commit message {short.strip()}")
     return result

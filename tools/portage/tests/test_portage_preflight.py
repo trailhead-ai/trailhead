@@ -168,6 +168,23 @@ def test_commits_already_on_the_remote_branch_are_not_checked_again(tmp_path, ca
     assert "1 commit" in out
 
 
+def test_a_branch_rebased_onto_newer_remote_work_checks_only_its_own_commits(tmp_path, capsys):
+    repo = make_repo(tmp_path, {"src/a.py": "x = 1\n"})
+    root = git(repo, "rev-parse", "HEAD")
+    git(repo, "update-ref", "refs/remotes/origin/work", "HEAD")
+    write(repo, {"src/b.txt": KEY_SHAPES["github token"]})
+    merged = commit(repo, "someone else's merged work", signed=False)
+    git(repo, "update-ref", "refs/remotes/origin/main", merged)
+    write(repo, {"src/c.py": "z = 3\n"})
+    own = commit(repo, "own work", parents=[merged])
+    assert root != own
+
+    code, out = preflight(repo, capsys)
+
+    assert code == 0, out
+    assert "1 commit" in out
+
+
 def test_a_branch_not_yet_on_the_remote_is_checked_against_every_remote_branch(tmp_path, capsys):
     repo = make_repo(tmp_path, {"src/b.txt": KEY_SHAPES["github token"]})
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
@@ -265,3 +282,39 @@ def test_a_directory_that_is_not_a_repository_is_never_a_pass(tmp_path, capsys):
     code, _ = preflight(tmp_path, capsys)
 
     assert code == 2
+
+
+def test_a_credential_after_a_lone_carriage_return_is_refused(tmp_path, capsys):
+    token = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    repo = make_repo(tmp_path, {})
+    (repo / "crlf.txt").write_bytes(b"x = 1\rTOKEN = " + token.encode() + b"\r\n")
+    commit(repo, "cr")
+
+    code, out = preflight(repo, capsys)
+
+    assert code == 1 and "credential: crlf.txt" in out
+
+
+@pytest.mark.parametrize("separator", ["\x1e", "\x1e\x1f"])
+def test_a_credential_after_a_control_character_in_a_commit_message_is_refused_by_commit_id(
+    tmp_path, capsys, separator
+):
+    token = "AKIA" + "ABCDEFGHIJKLMNOP"
+    repo = make_repo(tmp_path, {})
+    write(repo, {"src/b.py": "y = 2\n"})
+    sha = commit(repo, f"subject{separator}{token}")
+
+    code, out = preflight(repo, capsys)
+
+    assert code == 1
+    assert f"credential: commit message {sha[:7]}" in out
+    assert token not in out
+
+
+@pytest.mark.parametrize("shape", ["aws access key id", "private key block"])
+def test_a_credential_past_the_first_window_of_an_overlong_line_is_found(tmp_path, capsys, shape):
+    repo = make_repo(tmp_path, {"big.txt": "x" * 40000 + " " + KEY_SHAPES[shape]})
+
+    code, out = preflight(repo, capsys)
+
+    assert code == 1 and "credential: big.txt" in out
