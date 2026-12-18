@@ -20,8 +20,7 @@ declaration is ``entry``, the skill or agent the case starts from, plus ``branch
 descend into; a pure declaration has an empty ``measures``. A case with neither ``measures`` nor ``entry`` is a
 fault, as is ``branches`` without ``entry``. ``entry`` and every branch are plugin-relative skill or agent
 files (``skills/<...>.md`` or ``agents/<name>.md``) with no ``..`` segment, present under the plugin root when it
-is given. A mapping that declares ``entry`` is read only by a
-gate that understands it, so land the gate before any mapping that uses the key.
+is given.
 ``pass_at`` defaults to 2 when ``runs`` is 3; any other ``runs`` must declare its
 own ``pass_at``, which must lie in ``1..runs``. ``case.yaml`` is checked for
 presence only. ``runs`` lies in 1..10; ``runner.model`` is a conservative model id, each
@@ -32,17 +31,18 @@ brackets and tracks them with a flag, not a depth, so a bracket inside an argume
 entry; control characters, line terminators and all other non-ASCII are refused too), and
 ``runner.max_cost_usd`` a finite number in (0, 25].
 ``paused`` is a boolean; true means the operator has paused every eval of the corpus (``portage eval start``
-refuses its cases and the gate does not run them), false or absent means not paused. Any other value is a fault.
+refuses its cases), false or absent means not paused. Any other value is a fault.
 A case may carry its own ``paused`` boolean, which wins over the corpus's for that case alone: ``false`` lets one case
 run in a paused corpus, ``true`` pauses one case in a running corpus, and an absent key inherits the corpus's value.
 ``Mapping.case_paused`` is the one place that combines the two; any other value is a fault.
-``merge_only`` marks a case the push tier leaves out; it must be a boolean.
-``runner.push_model`` is the model the push tier runs every case on (same shape as ``runner.model``,
-which the merge tier uses); it is carried in the runner dict only when configured.
+``merge_only`` marks a case that is not core: ``/cairn:retire-evals`` keeps at least one core case for every
+measured file. It must be a boolean.
+``runner.push_model`` is the cheaper model ``portage eval start`` runs a case on by default when
+``build_session_runs`` is set (same shape as ``runner.model``, the merge model); it is carried in the runner dict
+only when configured.
 ``runner.build_session_runs`` is how many times ``portage eval start`` runs a build session on the push model, an
-integer in 1..10 (a boolean is not one); it needs ``push_model`` and is carried in the runner dict only when set. The
-eval gate never reads it: the plan's runner block and the pass-cache key are the same with or without it.
-``needs_merge_model`` marks a case the push tier cannot trust to the cheaper model and states why: a
+integer in 1..10 (a boolean is not one); it needs ``push_model`` and is carried in the runner dict only when set.
+``needs_merge_model`` marks a case that cannot be trusted to the cheaper model and states why: a
 reason of 1-200 characters, one line, starting with a letter or digit and otherwise letters, digits,
 space and ``.,;'()_-``, and never containing ``www.`` in any case. A GitHub autolink needs a scheme (``:``),
 a path (``/``), an address (``@``) or a ``www.`` prefix, and the charset or the ``www.`` rule excludes each, so a reason
@@ -50,8 +50,8 @@ can never form such a link in a PR body. It does not stop GitHub's same-repo ref
 commit SHA still links.
 A fault names a case by its key and echoes any other mapping value only when ``echo`` finds it safe (it matches
 ``ECHO_SAFE``); otherwise it names the value by its position (``#2``), so mapping text never reaches a report.
-``MAX_MAPPING_FILES``, ``MAX_CASES_PER_MAPPING``, ``MAX_PROCEDURE_FILES`` and ``MAX_BLOB_BYTES`` (the most bytes
-one procedure file may hold) are the bounds later stages enforce. A case's ``measures`` and ``branches`` each hold at
+``MAX_CASES_PER_MAPPING`` bounds a mapping's cases; ``MAX_PROCEDURE_FILES`` and ``MAX_BLOB_BYTES`` (the most bytes
+one procedure file may hold) are the bounds ``loads`` enforces. A case's ``measures`` and ``branches`` each hold at
 most ``MAX_CASE_LIST`` paths and no path twice.
 Every fault raises ``MappingError`` carrying the mapping file and a one-line fault, never a traceback.
 """
@@ -75,7 +75,6 @@ NEEDS_MERGE_MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 .,;'()_-]{0,199}\Z")
 _AUTOLINK = "www."
 MAX_COST_USD = 25
 MAX_RUNS = 10
-MAX_MAPPING_FILES = 32
 MAX_CASES_PER_MAPPING = 256
 MAX_PROCEDURE_FILES = 2000
 MAX_BLOB_BYTES = 1 << 20
@@ -364,10 +363,10 @@ def load_mapping(
 
 
 def resolve_runner(runner: dict, tier: str, needs_merge_model: str | None) -> dict:
-    """The runner block a case runs under at ``tier``: ``runner`` is the base mapping's block and
-    ``needs_merge_model`` the base's mark for the case. The merge tier runs ``model``; the push tier
-    runs ``push_model`` unless the case is marked or the block has none, then ``model``. The result
-    never carries ``push_model``."""
+    """The runner block a case runs under: ``runner`` is the mapping's block, ``tier`` names the model asked
+    for (``"merge"`` or ``"push"``) and ``needs_merge_model`` the mapping's mark for the case. ``"merge"`` runs
+    ``model``; ``"push"`` runs ``push_model`` unless the case is marked or the block has none, then ``model``.
+    The result never carries ``push_model``."""
     model = runner["model"]
     if tier == "push" and needs_merge_model is None:
         model = runner.get("push_model") or model

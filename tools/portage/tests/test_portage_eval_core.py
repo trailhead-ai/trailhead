@@ -28,7 +28,7 @@ HALF = dict(FAIL, score=0.5)
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     e = Env(tmp_path, monkeypatch)
-    e.plan()
+    e.commit()
     yield e
     shutil.rmtree(e.root, ignore_errors=True)
 

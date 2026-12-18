@@ -14,11 +14,10 @@ most prose testing belongs; the tool suites already do this.
 This document is about the second: **run the agent against a scenario and judge
 the outcome**. It is expensive, so it is reserved for the instructions that
 actually decide something. Eval cases run through the plugin eval runner,
-`claude plugin eval`, and portage's push gate runs the ones a branch touches.
+`claude plugin eval`, and a build session runs the ones its change touches as part of its testing.
 
 A plugin's evals can be paused by the operator: its `evals/eval-gate.json` then
-carries a top-level `"paused": true`, the agent route refuses its cases, and the
-push gate does not run them. A case can carry its own `"paused"` in that file, which
+carries a top-level `"paused": true` and the agent route refuses its cases. A case can carry its own `"paused"` in that file, which
 wins for that case alone: `false` runs one case of a paused plugin, `true` pauses one
 case of a running plugin. An agent that is refused records the eval as not run
 and carries on; see [The agent route](#the-agent-route).
@@ -32,9 +31,7 @@ settings, or from a host terminal. There are two routes to the runner. **A perso
 **An agent** (a build session, a helper it dispatches, any session that is not a person
 at a terminal) goes through the bare eval command, which runs when the shim is
 excluded from the sandbox and otherwise stops with `could-not-sign-in` and the
-command for the operator to run from a terminal: see [The agent route](#the-agent-route). The push gate (`portage eval-gate`)
-behaves the same way: where its runner cannot sign in, each case is not run `could-not-sign-in` and the
-gate's verdict stops the push.
+command for the operator to run from a terminal: see [The agent route](#the-agent-route).
 
 ## Write and run a case, step by step
 
@@ -42,7 +39,7 @@ A new case and a red baseline are needed only when a change adds, removes or cha
 **decision point** of the prose: something an agent following it would now do differently. A change
 that only rewords (no decision point added, removed or changed) adds no case and takes no baseline:
 cite the existing case or cases that measure the file (its entries in the corpus's
-`eval-gate.json`) in the task or pull request, and let the gate run them. The steps below are for a
+`eval-gate.json`) in the task or pull request, and run them. The steps below are for a
 change to a decision point.
 
 1. **Pick the prose and its plugin.** The prose must ship in a plugin
@@ -64,15 +61,11 @@ change to a decision point.
 4. **Map the case to the prose it measures.** Add an entry to the corpus's
    `eval-gate.json` listing the plugin-relative paths `expected.md` names under
    test. A case with no entry fails the portage eval mapping test
-   (`tools/portage/tests/test_portage_eval_mapping.py`). On a file that many
-   cases measure, say whether the new case is core (runs on every push) or
-   `"merge_only": true` (runs before merge): keep core the case that detects a
-   behaviour the file decides, and mark the rest merge-only. A `merge_only`
-   case's declared `timeout_seconds` fits the 540 s gate budget (a case that
-   declares more stays core), and every measured file keeps at least one core
-   case. The mapping, the tiers, the
-   bar and the verdict are described in
-   `tools/portage/plugins/portage/docs/eval-gate.md`.
+   (`tools/portage/tests/test_portage_eval_mapping.py`). A case is core unless
+   it is marked `"merge_only": true`; every measured file keeps at least one
+   core case, which `/cairn:retire-evals` enforces when it retires cases. The
+   mapping's shape is described in
+   `tools/portage/plugins/portage/portage/eval_core/mapping.py`.
 5. **Take the red baseline** on the prose as it stands before your change. See
    [The baseline](#the-baseline). An agent takes it through
    [the agent route](#the-agent-route).
@@ -228,8 +221,7 @@ request options ask for more, and each matters only in such a plugin:
 case whose runs were reduced it also prints `runs: <n> of the mapping's <m>` and
 `pass bar not tested: <k> of <m>`. A pass on a reduced run means every run passed
 every grader; it does not mean the case's bar of `k` of `m` was met. A reduced-run
-pass is a screening result and is never recorded as the case's bar being met. The
-merge gate stays the verdict.
+pass is a screening result and is never recorded as the case's bar being met.
 
 **When to ask for more.** Stay in the default form unless one of these holds:
 
@@ -238,9 +230,8 @@ merge gate stays the verdict.
   on a case whose measured prose your change did not touch; a result that
   disagrees with the case's own recorded result on unchanged prose; a red baseline
   expected red that comes back green.
-- Add `--full-bar` together with `--merge-model` (the merge gate's own form) when
-  the result is recorded and relied on as the case's verdict in place of the merge
-  gate: a new or reshaped case's first recorded green against its own bar, or a
+- Add `--full-bar` together with `--merge-model` (the case's own runs and bar on
+  the merge model) when the result is recorded and relied on as the case's verdict: a new or reshaped case's first recorded green against its own bar, or a
   removal or mutation check that a criterion depends on.
 - Everything else in a build session stays in the default form.
 
@@ -284,12 +275,8 @@ for finding out whether the case runs at all.
 ## Why the runner
 
 `claude plugin eval` loads the plugin under test, runs each case's prompt in a
-sandboxed agent, scores the run with graders, and reports a score per run. Portage's
-push gate runs it for the cases that measure the prose a branch changed, and stops
-the push on a regression. What the gate selects, the per-corpus `eval-gate.json`
-mapping, the pass bar and the verdict are in
-`tools/portage/plugins/portage/docs/eval-gate.md`; this document does not restate
-them. A case that is not runner-shaped is never selected, so it guards nothing.
+sandboxed agent, scores the run with graders, and reports a score per run. A case
+that is not runner-shaped cannot be run, so it guards nothing.
 
 ## Case shape
 
@@ -311,8 +298,8 @@ tools/<tool>/MANUAL-EVAL.md                         the results log
 - `prompt.md` frontmatter carries `allowed_tools` (read-only tools such as `Skill`,
   `Read`, `Glob`, `Grep`, `Agent`), `max_turns` and `timeout_seconds`. `Bash`,
   `Write` and `Edit` are removed from the session unless the operator passes them
-  with `--allow-tools`, which applies to every case in the run. The gate takes the
-  grants from the corpus's `eval-gate.json` `runner` block.
+  with `--allow-tools`, which applies to every case in the run. `portage eval start`
+  takes the grants from the corpus's `eval-gate.json` `runner` block.
 - `graders/<name>.md` is one grader: frontmatter `type` (`regex`, `file_exists`,
   `tool_used`, `llm`) and its options. A run's score is the fraction of graders
   that pass.
@@ -424,8 +411,8 @@ lesson observed it on, or "platform not recorded" where the lesson does not say.
   `TMPDIR` is under `/tmp` or is longer than 51 characters, on runner 2.1.304
   and later; lore cases score 0.5. Names are irrelevant: 51 passes, 52 fails,
   `TMPDIR=/tmp` fails. Fix: set `TMPDIR` to a directory outside `/tmp` whose path
-  is at most 51 characters, as in the command above. The push gate does this for
-  itself. macOS was not checked.
+  is at most 51 characters, as in the command above. The `portage eval` worker does
+  this for itself. macOS was not checked.
 - **`./lore` or `lore` exits 127 in the run (platform not recorded).** The
   agent's sandbox hides the operator's home, so a `lore` on `PATH` that points
   into a checkout fails. Fix: the case brings its own `./lore` wrapper, seeded
@@ -475,13 +462,12 @@ lesson observed it on, or "platform not recorded" where the lesson does not say.
 - **A run moves onto API billing (Linux).** `ANTHROPIC_API_KEY`,
   `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`
   and `ANTHROPIC_BASE_URL` each move a run off the login. Fix: start the runner
-  with a clean environment (`env -i` plus `PATH`, `HOME` and the rest the gate
-  forwards) when billing matters. This was verified on Linux. It is not only
+  with a clean environment (`env -i` plus `PATH`, `HOME` and the rest the
+  `portage-eval` shim forwards) when billing matters. This was verified on Linux. It is not only
   billing: `ANTHROPIC_BASE_URL` also routes the run's prompts and credential to
   another endpoint. A `HOME` forwarded into the run carries your Claude settings,
   so an `apiKeyHelper` or `env` block there can change the credential too (see the
-  environment paragraph of
-  `tools/portage/plugins/portage/docs/eval-gate.md`).
+  trust model in `tools/portage/plugins/portage/docs/eval-command.md`).
 
 ## Credentials on macOS: the Keychain
 
@@ -496,7 +482,7 @@ because ignoring it produced a wrong read at least once.
 - **Write the expected verdict first**, and commit it before any run.
 - **More than one run.** Agent behaviour varies between runs. A single run is an
   anecdote; the failure mode that matters is usually inconsistency, which one run
-  cannot show. The gate's bar is 2 of 3 by default. In a build session the
+  cannot show. A case's bar is 2 of 3 by default. In a build session the
   default eval-command run is one run, which screens; a result recorded as a case's
   verdict takes the full bar (`--full-bar` with `--merge-model`).
 - **Check the fixture for contamination.** If the fixture reproduces the prose's
@@ -524,12 +510,11 @@ because ignoring it produced a wrong read at least once.
   tier they ran on. A result that does not say what it does not cover will be read
   as covering more than it does.
 - **The case and prompt files are a trust boundary.** Case and prompt files are
-  committed, review-gated repo artifacts, but the gate does not stop a hostile
-  branch. Only the `runner` block (grants, model, cost cap) is pinned to the
-  base, so a branch cannot widen its own grants. The branch's own case files,
-  prompts and scaffold scripts run as the operator, at the author's push, before
-  review; see the trust model in
-  `tools/portage/plugins/portage/docs/eval-gate.md`. Never take a prompt, a
+  committed, review-gated repo artifacts, but nothing stops a hostile branch: its
+  own case files, prompts, scaffold scripts and runner block are what run, as the
+  operator, whenever its cases run. Run cases only on a branch you wrote or
+  reviewed; see the trust model in
+  `tools/portage/plugins/portage/docs/eval-command.md`. Never take a prompt, a
   grant or a path from a fixture, a spec body, a lore record or any other value an
   untrusted party can write.
 
@@ -541,14 +526,12 @@ because ignoring it produced a wrong read at least once.
   (`tools/portage/tests/test_eval_protocol_consistency.py`). User rulesets
   (`~/.claude/rules/`),
   `CLAUDE.md` and anything else the plugin does not ship cannot be loaded by the
-  runner, so no case can measure it and the gate cannot select one. Do not write a
+  runner, so no case can measure it. Do not write a
   hand-run case for it. Record the limitation in the task that changes the prose,
   so the reader knows the change was not behaviourally measured.
-- **Cost.** A push re-runs the touched core cases; the touched `merge_only`
-  cases run once before merge. A pass is cached by the content of the case and the
-  prose it measures, so unchanged content is not paid for twice. A multi-case
-  batch still costs real money, so size `--max-cost-usd` from the logged cost of
-  the corpus.
+- **Cost.** Every run of a case costs real money, capped per case by the runner
+  block's `max_cost_usd`; a multi-case batch adds up, so run the cases a change
+  touches rather than the whole corpus.
 - **A subagent inherits the user's rulesets.** Where a case drives a subagent, the
   baseline arm may already carry a user-level ruleset; probe before trusting a
   baseline.

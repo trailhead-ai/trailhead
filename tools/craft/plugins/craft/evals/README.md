@@ -69,18 +69,16 @@ craft command: set `--case` to the case, `--runs 3`, and `--max-cost-usd` from t
   grader with `focus: trace`, which sees the first and last 12 messages of the session, including
   the final message.
 
-### The gate mapping
+### The case mapping
 
-`eval-gate.json` here maps each runner case to the plugin prose it measures, so
-`portage eval-gate plan` can select the cases a branch touches. Each case lists `measures`: paths
+`eval-gate.json` here maps each runner case to the plugin prose it measures, so a session can find the
+cases a change touches and `portage eval start` can run them. Each case lists `measures`: paths
 relative to the plugin root (the directory holding `evals/`), taken from the prose its `expected.md`
 names under "Under test". A case with no entry is a failure: add its entry when you add the case.
 
-A case marked `"merge_only": true` runs before merge, not on every push. On a heavily shared file the
-core cases are the detectors, one per behaviour the file decides, and the other cases are
-`merge_only`. A case that also measures a file with no `merge_only` case, or that runs past the 540 s
-gate budget, stays core, and every measured file keeps at least one core case. Say which tier a new
-case is in when you add it.
+On a heavily shared file the core cases are the detectors, one per behaviour the file decides, and the
+other cases are marked `"merge_only": true`. Every measured file keeps at least one core case, which
+`/cairn:retire-evals` enforces.
 
 The `runner` block holds the grants of that batch command, the model `claude-opus-5-5`, and
 `max_cost_usd` 3.5 per case, sized from the logged cost of the dearest batch with about 40 percent

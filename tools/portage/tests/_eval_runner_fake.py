@@ -1,4 +1,4 @@
-"""A fake ``claude`` eval runner and the workspace it runs in, shared by the eval core's and the gate's tests.
+"""A fake ``claude`` eval runner and the workspace it runs in, for the eval core's tests.
 
 ``Env.fake`` installs an executable that logs every invocation (``Env.calls``; the canary is the call whose argv
 carries ``--eval-dir``), writes a result JSON composed from real runner output (``fixtures/eval_runner``) and
@@ -135,15 +135,6 @@ class Env:
         self.git("commit", "-q", "--allow-empty", "-m", "c")
         return self.git("rev-parse", "HEAD")
 
-    def plan(self, **over) -> None:
-        """Write plan.json for the repo as committed now (committing any pending change first)."""
-        dirty = not (self.repo / ".git").exists() or self.git("status", "--porcelain")
-        head = self.commit() if dirty else self.git("rev-parse", "HEAD")
-        doc = {"schema_version": 1, "status": "cases-selected", "repo": str(self.repo),
-               "head": head, "cases": self.cases}
-        doc.update(over)
-        (self.state / "plan.json").write_text(json.dumps(doc))
-
     def _payload(self, doc: dict | str | None, name: str) -> str:
         if isinstance(doc, dict):
             f = self.tmp / name
@@ -200,12 +191,6 @@ class Env:
         kw.update(over)
         return decide_case(**kw)
 
-    def run(self, case="c1", *extra) -> int:
-        from portage.cli import dispatch
-
-        return dispatch.main(["eval-gate", "run", "--state", str(self.state), "--case", case,
-                              *extra])
-
     @property
     def started(self) -> bool:
         return os.path.exists(self.log + ".started")
@@ -213,9 +198,6 @@ class Env:
     @property
     def seen(self) -> dict:
         return json.loads(Path(self.log + ".seen").read_text())
-
-    def result(self, case="c1") -> dict:
-        return json.loads((self.state / "results" / f"{case}.json").read_text())
 
 
 PASSED_CANARY = {"case": "sandbox-write", "verdict": "pass", "passed": 1, "failed": 0, "errored": 0,
