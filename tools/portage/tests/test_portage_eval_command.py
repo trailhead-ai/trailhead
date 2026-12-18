@@ -1,7 +1,6 @@
 """`portage eval start | wait` on the local backend.
 
-Every test drives the real ``dispatch.main(["eval", ...])`` with ``--backend local`` (so it holds
-when run from inside the sandbox), a stub runner pinned through ``PORTAGE_EVAL_RUNNER``, and the
+Every test drives the real ``dispatch.main(["eval", ...])`` with ``--backend local``, a stub runner pinned through ``PORTAGE_EVAL_RUNNER``, and the
 real detached worker. The stub blocks on files in a control directory the test releases, so the
 tests can observe a request mid-run. A started worker lives as long as the pytest process does.
 """
@@ -32,7 +31,6 @@ from _portage_cli import contained_tempdir  # noqa: F401  (autouse fixture)
 from portage.cli import dispatch
 from portage.eval_core import execute
 from portage.eval_command import local, request
-from portage.eval_gate import sandbox as gate_sandbox
 
 FIXTURES = Path(__file__).parent / "fixtures" / "eval_runner"
 ID = re.compile(r"^local-[a-z0-9]{12}$")
@@ -60,6 +58,12 @@ def flag(name):
 open(os.path.join(CTL, "canary-started" if canary else "case-started-" + case), "a").write(
     str(os.getpid()) + "\\n")
 mode = flag("canary-mode" if canary else "mode-" + case) or "pass"
+if mode == "auth":
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    json.dump(json.load(open(os.path.join(FIX, "partial_auth_failed.json"))), open(out, "w"))
+    sys.exit(2)
+while canary and flag("hold-canary") is not None and not os.path.exists(os.path.join(CTL, "release")):
+    time.sleep(0.02)
 if not canary and flag("hold") is not None:
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", CTL])
     open(os.path.join(CTL, "child.pid"), "w").write(str(child.pid))
@@ -153,6 +157,13 @@ class Ws:
         rc, out, err = self.start(*cases, extra=extra)
         assert rc == 0, (out, err)
         return re.search(r"^request: (\S+)$", out, re.M).group(1)
+
+    def submitted(self, *cases):
+        """Start a request whose start may report it not run, and return its identifier."""
+        before = set(self.eval_root.iterdir()) if self.eval_root.exists() else set()
+        self.start(*cases)
+        (path,) = set(self.eval_root.iterdir()) - before
+        return path.name
 
     def wait(self, request_id, seconds=60):
         return self.main("eval", "wait", request_id, "--timeout-seconds", str(seconds))
@@ -332,9 +343,6 @@ def _workspace(tmp_path, monkeypatch, capsys):
             monkeypatch.delenv(var, raising=False)
         monkeypatch.setenv("HOME", str(home))
         w = Ws(tmp_path, home, capsys)
-        w.acct = tmp_path / "acct"
-        (w.acct / ".local" / "state" / "outpost" / "db").mkdir(parents=True)
-        monkeypatch.setattr(gate_sandbox, "account_home", lambda: w.acct)
         monkeypatch.setenv("PORTAGE_EVAL_RUNNER", str(w.stub))
         try:
             yield w
@@ -864,7 +872,7 @@ class TestStartBuildSessionRuns:
         ((), ()), (("--merge-model",), ("--merge-model",)), (("--full-bar",), ("--full-bar",)),
         (("--merge-model", "--full-bar"), ("--merge-model", "--full-bar"))])
     def test_the_host_terminal_command_carries_the_flags_it_was_given(self, ws, monkeypatch, extra, words):
-        _in_sandbox(ws, monkeypatch)
+        _cannot_sign_in(ws)
         monkeypatch.setenv("PORTAGE_EVAL_SHIM", "/opt/my shim/portage-eval")
         rc, out, _ = ws.main("eval", "start", "--repo", str(ws.repo), "--plugin", "plugins/p", "--case", "c1",
                              *extra)
@@ -938,7 +946,7 @@ class TestPausedCorpus:
 class TestWorker:
     def test_a_failing_canary_reports_every_case_not_run_runner_broken_and_never_starts_a_case(self, ws):
         ws.set("canary-mode", "fail")
-        request_id = ws.started("c1", "c2")
+        request_id = ws.submitted("c1", "c2")
         rc, out, _ = ws.wait(request_id)
         assert rc == 3
         for case in ("c1", "c2"):
@@ -951,9 +959,9 @@ class TestWorker:
 
     def test_a_second_request_after_a_failed_canary_runs_the_canary_again(self, ws):
         ws.set("canary-mode", "fail")
-        ws.wait(ws.started("c1"))
+        ws.wait(ws.submitted("c1"))
         assert ws.count("canary-started") == 1
-        ws.wait(ws.started("c1"))
+        ws.wait(ws.submitted("c1"))
         assert ws.count("canary-started") == 2
 
     def test_the_canary_runs_once_per_request_not_once_per_case(self, ws):
@@ -970,8 +978,8 @@ class TestWorker:
         (odd / ".claude").mkdir(parents=True)
         try:
             monkeypatch.setenv("HOME", str(odd))
-            request_id = ws.started("c1")
             ws.home = odd
+            request_id = ws.submitted("c1")
             rc, out, _ = ws.wait(request_id)
             assert rc == 3 and "not run: runner-broken" in out
             assert ws.count("canary-started") == 0 and ws.count("case-started-c1") == 0
@@ -1353,88 +1361,66 @@ class TestRequestInterface:
 SHIM = "/home/someone/.local/state/trailhead/bin/portage-eval"
 
 
-def _mountinfo(ws, monkeypatch, *masked):
-    outpost = ws.acct / ".local" / "state" / "outpost"
-    lines = [f"{i} 1 0:{i} / {outpost / name} rw,nosuid - tmpfs tmpfs rw" for i, name in enumerate(masked, 40)]
-    path = ws.acct / "mountinfo"
-    path.write_text("\n".join(["1 0 8:1 / / rw - xfs /dev/sda1 rw", *lines]) + "\n")
-    monkeypatch.setattr(gate_sandbox, "MOUNTINFO", path)
+def _cannot_sign_in(ws):
+    ws.set("canary-mode", "auth")
 
 
-def _in_sandbox(ws, monkeypatch):
-    _mountinfo(ws, monkeypatch, "registration", "sessions", "db")
+def _only_request(ws):
+    (path,) = list(ws.eval_root.iterdir())
+    return path.name
 
 
-def _outside_sandbox(ws, monkeypatch):
-    _mountinfo(ws, monkeypatch)
-
-
-class TestBackendChoice:
-    def test_a_sandbox_the_detector_sees_stops_start_and_tells_the_operator_to_use_a_host_terminal(
-            self, ws, monkeypatch):
-        _in_sandbox(ws, monkeypatch)
-        monkeypatch.setenv("PORTAGE_EVAL_SHIM", SHIM)
-        rc, out, _ = ws.main(*self._argv(ws))
-        assert rc == 3
-        assert "not run: could-not-leave-sandbox" in out.splitlines()
-        assert "host terminal" in out
-        assert f"{SHIM} start --plugin plugins/p --case c1 --case c2 --repo {ws.repo}" in out
-        assert "chezmoi apply" not in out and "outside the sandbox" not in out
-        assert ws.count("canary-started") == 0
-
-    def test_the_sandbox_marker_variable_alone_does_not_stop_start(self, ws, monkeypatch):
-        _outside_sandbox(ws, monkeypatch)
-        monkeypatch.setenv("SANDBOX_RUNTIME", "1")
-        rc, out, err = ws.main(*self._argv(ws))
-        assert rc == 0, (out, err)
-        assert "request:" in out
-
-    def test_without_the_marker_a_sandbox_the_detector_sees_still_stops_start(self, ws, monkeypatch):
-        _in_sandbox(ws, monkeypatch)
-        monkeypatch.delenv("SANDBOX_RUNTIME", raising=False)
-        rc, out, _ = ws.main(*self._argv(ws))
-        assert rc == 3
-        assert "not run: could-not-leave-sandbox" in out.splitlines()
-
+class TestSignIn:
     def _argv(self, ws, *extra):
         return ["eval", "start", "--repo", str(ws.repo), "--plugin", "plugins/p", "--case", "c1",
                 "--case", "c2", *extra]
 
-    def test_the_sandbox_marker_with_no_backend_is_not_run_could_not_leave_sandbox_and_starts_nothing(
-            self, ws, monkeypatch):
-        _in_sandbox(ws, monkeypatch)
-        rc, out, err = ws.main(*self._argv(ws))
-        assert rc == 3, (out, err)
-        assert "not run: could-not-leave-sandbox" in out.splitlines()
-        assert "request:" not in out
-        assert not ws.eval_root.exists() or list(ws.eval_root.iterdir()) == []
-        assert ws.count("canary-started") == 0
-
-    def test_without_the_marker_and_with_no_backend_the_request_runs_on_the_local_backend(self, ws):
-        rc, out, err = ws.main(*self._argv(ws))
-        assert rc == 0, (out, err)
-        request_id = re.search(r"^request: (\S+)$", out, re.M).group(1)
-        assert json.loads((ws.req(request_id) / "request.json").read_text())["backend"] == "local"
-        rc, out, _ = ws.wait(request_id)
-        assert rc == 0 and "case c1: pass" in out
-
-    def test_an_explicit_local_backend_runs_even_with_the_sandbox_marker(self, ws, monkeypatch):
-        _in_sandbox(ws, monkeypatch)
-        request_id = ws.started("c1")
-        rc, out, _ = ws.wait(request_id)
-        assert rc == 0 and "case c1: pass" in out
-
-    def test_through_the_shim_the_message_names_the_cause_and_the_expanded_shim_command(self, ws, monkeypatch):
-        _in_sandbox(ws, monkeypatch)
+    def test_a_worker_that_cannot_sign_in_is_not_run_could_not_sign_in_by_start_and_by_wait(self, ws, monkeypatch):
+        _cannot_sign_in(ws)
         monkeypatch.setenv("PORTAGE_EVAL_SHIM", SHIM)
         rc, out, _ = ws.main(*self._argv(ws))
         assert rc == 3
-        assert "next step: stop and report" in out.splitlines()
-        assert f"{SHIM} start --plugin plugins/p --case c1 --case c2 --repo {ws.repo}" in out
+        lines = out.splitlines()
+        assert lines[:2] == ["not run: could-not-sign-in", "next step: stop and report"]
+        assert "host terminal" in out and "Outpost" not in out
+        assert f"run from a host terminal: {SHIM} start --plugin plugins/p --case c1 --case c2 --repo {ws.repo}" in lines
+        assert "request:" not in out
+        assert ws.count("case-started-c1") == 0 and ws.count("case-started-c2") == 0
+        rc, out, _ = ws.wait(_only_request(ws))
+        assert rc == 3
+        assert out.count("not run: could-not-sign-in") == 2 and "fail" not in out
+
+    def test_a_worker_that_signs_in_returns_the_request_once_its_check_has_passed(self, ws):
+        ws.set("hold")
+        rc, out, err = ws.main(*self._argv(ws))
+        assert rc == 0, (out, err)
+        request_id = re.search(r"^request: (\S+)$", out, re.M).group(1)
+        assert json.loads((ws.req(request_id) / "canary.json").read_text())["verdict"] == "pass"
+        ws.release()
+        rc, out, _ = ws.wait(request_id)
+        assert rc == 0 and "case c1: pass" in out
+
+    def test_a_sign_in_check_still_undecided_at_the_bound_returns_the_request_to_wait_on(self, ws, monkeypatch):
+        monkeypatch.setattr(local, "SIGN_IN_WAIT_SECONDS", 0.5)
+        ws.set("hold-canary")
+        rc, out, err = ws.main(*self._argv(ws))
+        assert rc == 0, (out, err)
+        request_id = re.search(r"^request: (\S+)$", out, re.M).group(1)
+        ws.release()
+        rc, out, _ = ws.wait(request_id)
+        assert rc == 0 and "case c2: pass" in out
+
+    def test_a_case_runner_that_cannot_sign_in_is_not_run_could_not_sign_in_never_failed(self, ws):
+        ws.set("mode-c1", "auth")
+        request_id = ws.started("c1")
+        rc, out, _ = ws.wait(request_id)
+        assert rc == 3
+        assert "  not run: could-not-sign-in" in out.splitlines()
+        assert ws.case_result(request_id, "c1")["verdict"] == "not-run"
 
     def test_not_through_the_shim_with_the_default_shim_installed_prints_the_paste_ready_command(
             self, ws, monkeypatch):
-        _in_sandbox(ws, monkeypatch)
+        _cannot_sign_in(ws)
         monkeypatch.delenv("PORTAGE_EVAL_SHIM", raising=False)
         default = ws.home / ".local" / "state" / "trailhead" / "bin" / "portage-eval"
         default.parent.mkdir(parents=True)
@@ -1448,13 +1434,13 @@ class TestBackendChoice:
 
     def test_not_through_the_shim_with_no_default_shim_says_it_is_not_installed_and_names_no_command(
             self, ws, monkeypatch):
-        _in_sandbox(ws, monkeypatch)
+        _cannot_sign_in(ws)
         monkeypatch.delenv("PORTAGE_EVAL_SHIM", raising=False)
         missing = ws.home / ".local" / "state" / "trailhead" / "bin" / "portage-eval"
         assert not missing.exists()
         rc, out, _ = ws.main(*self._argv(ws))
         assert rc == 3
-        assert "not run: could-not-leave-sandbox" in out.splitlines()
+        assert "not run: could-not-sign-in" in out.splitlines()
         assert "next step: stop and report" in out.splitlines()
         assert "not installed" in out and "trailhead update" in out
         assert "claude" in out and "host terminal" in out
@@ -1463,7 +1449,7 @@ class TestBackendChoice:
 
     def test_a_default_shim_that_is_not_an_executable_file_is_treated_as_not_installed(
             self, ws, monkeypatch):
-        _in_sandbox(ws, monkeypatch)
+        _cannot_sign_in(ws)
         monkeypatch.delenv("PORTAGE_EVAL_SHIM", raising=False)
         default = ws.home / ".local" / "state" / "trailhead" / "bin" / "portage-eval"
         default.parent.mkdir(parents=True)
@@ -1473,7 +1459,7 @@ class TestBackendChoice:
         assert "not installed" in out and "run from a host terminal:" not in out
 
     def test_a_shim_path_with_a_space_is_quoted_in_the_command_to_paste(self, ws, monkeypatch):
-        _in_sandbox(ws, monkeypatch)
+        _cannot_sign_in(ws)
         monkeypatch.setenv("PORTAGE_EVAL_SHIM", "/home/a b/bin/portage-eval")
         _, out, _ = ws.main(*self._argv(ws))
         assert "'/home/a b/bin/portage-eval' start --plugin plugins/p" in out
@@ -1481,7 +1467,7 @@ class TestBackendChoice:
     @pytest.mark.parametrize("bad", ["portage-eval", "relative/portage-eval", "/x/y\nz", ""])
     def test_a_shim_path_that_is_not_absolute_or_has_a_control_character_is_not_named(
             self, ws, monkeypatch, bad):
-        _in_sandbox(ws, monkeypatch)
+        _cannot_sign_in(ws)
         monkeypatch.setenv("PORTAGE_EVAL_SHIM", bad)
         rc, out, _ = ws.main(*self._argv(ws))
         assert rc == 3
@@ -1503,7 +1489,10 @@ class TestBackendChoice:
     def test_a_runner_that_has_moved_since_the_shim_was_built_is_runner_broken_stop_and_report_with_the_update_cause(
             self, ws, monkeypatch, tmp_path):
         monkeypatch.setenv("PORTAGE_EVAL_RUNNER", str(tmp_path / "gone" / "claude"))
-        request_id = ws.started("c1")
+        rc, out, _ = ws.start("c1")
+        assert rc == 3
+        assert any(line.startswith("cause:") and "trailhead update" in line for line in out.splitlines())
+        request_id = _only_request(ws)
         rc, out, _ = ws.wait(request_id)
         assert rc == 3
         lines = out.splitlines()
@@ -1514,11 +1503,12 @@ class TestBackendChoice:
         recorded = json.loads((ws.req(request_id) / "results" / "c1.json").read_text())
         assert recorded["next_step"] == "stop and report"
 
-    def test_a_failing_canary_still_says_stop_and_report(self, ws):
+    def test_a_failing_canary_is_reported_by_start_runner_broken_stop_and_report(self, ws):
         ws.set("canary-mode", "fail")
-        request_id = ws.started("c1")
-        rc, out, _ = ws.wait(request_id)
-        assert rc == 3 and "next step: stop and report" in out
+        rc, out, _ = ws.start("c1")
+        assert rc == 3
+        assert out.splitlines()[:2] == ["not run: runner-broken", "next step: stop and report"]
+        assert "request:" not in out and "host terminal" not in out
 
 
 class TestRequireVersion:
@@ -1560,32 +1550,25 @@ class TestRequireVersion:
         assert repr(value) in err and "request:" not in out
         self._nothing_created(ws)
 
-    def test_with_the_sandbox_marker_a_too_high_version_is_too_old_not_could_not_leave_sandbox(
-            self, ws, monkeypatch):
-        _in_sandbox(ws, monkeypatch)
+    def test_a_too_high_version_is_too_old_before_any_sign_in_check_runs(self, ws):
+        _cannot_sign_in(ws)
         rc, out, err = ws.main(*self._argv(ws, str(request.EVAL_COMMAND_VERSION + 1)))
         assert rc == 3, (out, err)
         assert "not run: eval-command-too-old" in out.splitlines()
-        assert "could-not-leave-sandbox" not in out
+        assert "could-not-sign-in" not in out
         self._nothing_created(ws)
 
-    def test_with_the_sandbox_marker_a_satisfied_version_is_still_could_not_leave_sandbox(self, ws, monkeypatch):
-        _in_sandbox(ws, monkeypatch)
-        rc, out, _ = ws.main(*self._argv(ws, str(request.EVAL_COMMAND_VERSION)))
-        assert rc == 3
-        assert "not run: could-not-leave-sandbox" in out.splitlines()
-
     @pytest.mark.parametrize("version", ["1", "2", "001"])
-    def test_the_printed_outside_the_sandbox_command_carries_the_required_version(self, ws, monkeypatch, version):
-        _in_sandbox(ws, monkeypatch)
+    def test_the_printed_host_terminal_command_carries_the_required_version(self, ws, monkeypatch, version):
+        _cannot_sign_in(ws)
         monkeypatch.setenv("PORTAGE_EVAL_SHIM", SHIM)
         rc, out, _ = ws.main(*self._argv(ws, version, "--case", "c2"))
         assert rc == 3
         assert (f"run from a host terminal: {SHIM} start --require-version {int(version)} --plugin plugins/p "
                 f"--case c1 --case c2 --repo {ws.repo}") in out.splitlines()
 
-    def test_the_printed_outside_the_sandbox_command_has_no_version_flag_when_none_was_given(self, ws, monkeypatch):
-        _in_sandbox(ws, monkeypatch)
+    def test_the_printed_host_terminal_command_has_no_version_flag_when_none_was_given(self, ws, monkeypatch):
+        _cannot_sign_in(ws)
         monkeypatch.setenv("PORTAGE_EVAL_SHIM", SHIM)
         rc, out, _ = ws.main("eval", "start", "--repo", str(ws.repo), "--plugin", "plugins/p", "--case", "c1")
         assert rc == 3
@@ -1630,10 +1613,8 @@ class TestPinnedShimEndToEnd:
         build_cli_shims(resolve_cli_tools({"portage": True}), env=env)
         return resolve_shim_dir(env=env) / "portage-eval"
 
-    def _run(self, shim, ws, *argv, marker=False):
+    def _run(self, shim, ws, *argv):
         env = {"HOME": str(ws.home), "PATH": "/usr/bin:/bin"}
-        if marker:
-            env["SANDBOX_RUNTIME"] = "1"
         return subprocess.run([str(shim), *argv], capture_output=True, text=True, env=env, timeout=120)
 
     def test_the_shim_starts_a_request_and_waits_for_its_verdict_with_the_stub_runner(self, ws, tmp_path):
@@ -1660,22 +1641,15 @@ class TestPinnedShimEndToEnd:
         assert waited.returncode == 0, (waited.stdout, waited.stderr)
         assert _recorded(ws, "c1")["files"]["skills/x.md"] == "edited after the commit"
 
-    @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a mode-000 folder")
-    def test_a_credential_folder_the_sandbox_refuses_and_no_backend_tells_the_session_to_stop(
-            self, ws, monkeypatch):
-        monkeypatch.setenv("PORTAGE_EVAL_SHIM", SHIM)
-        denied = ws.acct / ".local" / "state" / "outpost" / "sessions"
-        denied.mkdir(parents=True)
-        denied.chmod(0)
-        try:
-            rc, out, _ = ws.main("eval", "start", "--repo", str(ws.repo), "--plugin", "plugins/p", "--case", "c1")
-        finally:
-            denied.chmod(0o700)
-        assert rc == 3, out
-        assert "not run: could-not-leave-sandbox" in out.splitlines()
-        assert f"{SHIM} start --plugin plugins/p --case c1 --repo {ws.repo}" in out
-        assert "host terminal" in out
-        assert not ws.eval_root.exists() or list(ws.eval_root.iterdir()) == []
+    def test_through_the_shim_a_runner_that_cannot_sign_in_is_not_run_with_the_shim_command_to_run(
+            self, ws, tmp_path):
+        shim = self._shim(ws, tmp_path)
+        _cannot_sign_in(ws)
+        proc = self._run(shim, ws, "start", "--repo", str(ws.repo), "--plugin", "plugins/p", "--case", "c1")
+        assert proc.returncode == 3, (proc.stdout, proc.stderr)
+        lines = proc.stdout.splitlines()
+        assert "not run: could-not-sign-in" in lines
+        assert f"run from a host terminal: {shim} start --plugin plugins/p --case c1 --repo {ws.repo}" in lines
 
     def test_the_shim_with_a_too_high_required_version_reports_too_old(self, ws, tmp_path):
         shim = self._shim(ws, tmp_path)
@@ -1698,12 +1672,10 @@ class TestPinnedShimEndToEnd:
         ws.stub.rename(moved)
         started = self._run(shim, ws, "start", "--repo", str(ws.repo), "--plugin", "plugins/p",
                             "--case", "c1", "--backend", "local")
-        request_id = re.search(r"^request: (\S+)$", started.stdout, re.M).group(1)
-        waited = self._run(shim, ws, "wait", request_id, "--timeout-seconds", "100")
-        assert waited.returncode == 3, (waited.stdout, waited.stderr)
-        assert "not run: runner-broken" in waited.stdout
-        assert "next step: stop and report" in waited.stdout
-        assert "cause:" in waited.stdout and "trailhead update" in waited.stdout
+        assert started.returncode == 3, (started.stdout, started.stderr)
+        assert "not run: runner-broken" in started.stdout
+        assert "next step: stop and report" in started.stdout
+        assert "cause:" in started.stdout and "trailhead update" in started.stdout
 
 
 class TestTimedOutCase:
@@ -1745,44 +1717,11 @@ class TestWorkerFinishingDuringWait:
         assert "not run: runs-errored" in out and "interrupted" not in out
 
 
-class TestLocalBackendFromInsideTheSandbox:
-    def _killed(self, ws):
-        ws.set("hold")
-        request_id = ws.started("c1", "c2")
-        until(lambda: ws.count("case-started-c1"))
-        os.kill(ws.worker_pid(request_id), signal.SIGKILL)
-        return request_id
-
-    def test_a_request_started_where_the_detector_sees_a_sandbox_whose_worker_is_gone_is_could_not_leave_sandbox(
-            self, ws, monkeypatch):
-        _in_sandbox(ws, monkeypatch)
-        monkeypatch.delenv("SANDBOX_RUNTIME", raising=False)
-        request_id = self._killed(ws)
-        rc, out, _ = ws.wait(request_id, seconds=30)
-        assert rc == 3
-        assert out.count("not run: could-not-leave-sandbox") == 2
-        assert out.count("next step: stop and report") == 2
-        assert "interrupted" not in out and "resubmit" not in out
-
-    def test_a_request_started_where_the_detector_sees_no_sandbox_whose_worker_is_gone_is_interrupted_even_with_the_marker(  # noqa: E501
-        self, ws, monkeypatch
-    ):
-        _outside_sandbox(ws, monkeypatch)
-        monkeypatch.setenv("SANDBOX_RUNTIME", "1")
-        request_id = self._killed(ws)
-        rc, out, _ = ws.wait(request_id, seconds=30)
-        assert rc == 3
-        assert out.count("not run: interrupted") == 2 and "could-not-leave-sandbox" not in out
-
-
 class TestTerminatedWorker:
-    @pytest.mark.parametrize("in_sandbox, reason, next_step", [
-        (True, "could-not-leave-sandbox", "stop and report"),
-        (False, "interrupted", "resubmit")])
-    def test_a_terminated_worker_marks_its_unfinished_cases_by_where_the_request_was_started(
-            self, ws, in_sandbox, reason, next_step):
+    def test_a_terminated_worker_marks_its_unfinished_cases_interrupted_to_resubmit(self, ws):
+        reason, next_step = "interrupted", "resubmit"
         _, path = request.create_request({
-            "repo": str(ws.repo), "plugin_root": "plugins/p", "started_in_sandbox": in_sandbox,
+            "repo": str(ws.repo), "plugin_root": "plugins/p",
             "cases": [{"case": c, "runs": 1, "pass_at": 1, "runner": MAPPING["runner"]}
                       for c in ("c1", "c2")]})
 

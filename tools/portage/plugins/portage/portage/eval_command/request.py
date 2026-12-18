@@ -10,7 +10,6 @@ Every file is written to a temporary name and renamed into place, so a reader se
 none::
 
     request.json          {"schema_version": 1, "id", "backend", "repo", "plugin_root",
-                           "started_in_sandbox": bool (the sandbox marker was set when it started),
                            "cases": [{"case", "runs", "pass_at",
                                       "mapping_runs", "mapping_pass_at" (both only when the mapping's
                                       build_session_runs lowered runs; the mapping's own values),
@@ -18,6 +17,8 @@ none::
                                                  "push_model" (only when the mapping sets it and does not
                                                  set build_session_runs: an opted-in request carries the
                                                  resolved runner, which never has it)}}, ...]}
+    canary.json           the worker's sign-in check, written only when it passed: the eval core's canary
+                          result (verdict "pass"); ``start`` waits for it or for result.json
     results/<case>.json   one case's result, written when that case is decided (below)
     result.json           {"schema_version": 1, "cases": [<case result>, ...]}, in request order,
                           written last and always: the request is finished exactly when it exists
@@ -43,9 +44,9 @@ is gone also carries a ``cause`` naming the update that restores it, printed as 
 above ``EVAL_COMMAND_VERSION`` (no request is created); it is followed by ``stop and report`` and every
 reason in ``STOP_AND_REPORT_REASONS``, the tuple that enumerates the known stop-and-report reasons, is;
 ``next_step_for`` resubmits only the reasons in ``RESUBMIT_REASONS``, so any reason not in that set, one
-the module has never heard of included, is ``stop and report``. ``could-not-leave-sandbox`` is printed
-by ``start`` alone (no request exists), or by ``wait`` for a request started from inside the sandbox
-whose worker is gone.
+the module has never heard of included, is ``stop and report``. ``could-not-sign-in`` (the eval core's
+reason for a runner that could not authenticate) marks every case of a request whose sign-in check failed;
+``start`` prints it too, since it waits for that check.
 """
 
 from __future__ import annotations
@@ -59,8 +60,8 @@ import string
 import sys
 from pathlib import Path
 
-from portage.eval_core.run import (COST_CAP, NO_RUNNER, RUNNER_ERROR, RUNNER_MISSING, RUNS_ERRORED,
-                                    SANDBOX_UNWRITABLE, TIMEOUT, not_run)
+from portage.eval_core.run import (COST_CAP, NO_RUNNER, NOT_SIGNED_IN, RUNNER_ERROR, RUNNER_MISSING,
+                                    RUNS_ERRORED, SANDBOX_UNWRITABLE, TIMEOUT, not_run)
 from portage.eval_gate.cache import ensure_private_dir
 from portage.eval_gate.run import atomic_write
 from trailhead.paths import PathResolutionError, state_dir
@@ -73,13 +74,12 @@ _ID_ALPHABET = string.ascii_lowercase + string.digits
 
 RUNNER_BROKEN = "runner-broken"
 INTERRUPTED = "interrupted"
-COULD_NOT_LEAVE_SANDBOX = "could-not-leave-sandbox"
 EVAL_COMMAND_TOO_OLD = "eval-command-too-old"
 STOP_AND_REPORT = "stop and report"
 RESUBMIT = "resubmit"
 RUNNER_MISSING_CAUSE = ("the pinned runner binary is gone; put `claude` on PATH, then run "
                         "`trailhead update`")
-STOP_AND_REPORT_REASONS = (RUNNER_BROKEN, COULD_NOT_LEAVE_SANDBOX, EVAL_COMMAND_TOO_OLD, NO_RUNNER,
+STOP_AND_REPORT_REASONS = (RUNNER_BROKEN, NOT_SIGNED_IN, EVAL_COMMAND_TOO_OLD, NO_RUNNER,
                            RUNNER_MISSING, COST_CAP, RUNNER_ERROR, RUNS_ERRORED, SANDBOX_UNWRITABLE)
 RESUBMIT_REASONS = (INTERRUPTED, TIMEOUT)
 NEXT_STEPS = (STOP_AND_REPORT, RESUBMIT)

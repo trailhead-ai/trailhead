@@ -293,11 +293,10 @@ _PINNED_SHIM_PATH = "/usr/bin:/bin"
 
 _ENV_NAME = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 
-# What the ``portage-eval`` shim adds: the sandbox marker the command reads to tell a sandboxed
-# caller from an excluded one, and the identity and locale the runner needs. XDG_CACHE_HOME is
+# What the ``portage-eval`` shim adds: the identity and locale the runner needs. XDG_CACHE_HOME is
 # deliberately absent. The standard LC_* categories are listed because the shim cannot pass a glob.
 EVAL_SHIM_EXTRA_ENV = (
-    "SANDBOX_RUNTIME", "USER", "LANG", "TERM", "LC_ALL", "LC_COLLATE", "LC_CTYPE", "LC_MESSAGES",
+    "USER", "LANG", "TERM", "LC_ALL", "LC_COLLATE", "LC_CTYPE", "LC_MESSAGES",
     "LC_MONETARY", "LC_NUMERIC", "LC_TIME", "LC_PAPER", "LC_NAME", "LC_ADDRESS", "LC_TELEPHONE",
     "LC_MEASUREMENT", "LC_IDENTIFICATION",
 )

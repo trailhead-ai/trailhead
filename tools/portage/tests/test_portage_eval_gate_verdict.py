@@ -141,6 +141,21 @@ def test_not_run_without_fail_exits_0_naming_case_and_reason(st, capsys):
     assert "`slow`" in sec and "`cost-cap`" in sec
 
 
+@pytest.mark.parametrize("tier", [None, "push", "merge"])
+def test_a_case_whose_runner_could_not_sign_in_stops_the_change_and_says_where_to_run_the_gate(
+        st, capsys, tier):
+    st.plan([_entry("ran"), {**_entry("unsigned"), "merge_only": True}], tier=tier)
+    st.result("ran")
+    st.result("unsigned", verdict="not-run", passed=0, failed=0, errored=3, reason="could-not-sign-in")
+    code, out, _ = verdict(capsys, st)
+    assert code == 1
+    report = out.split("<!--", 1)[0].splitlines()
+    assert report[0] == "eval-gate: not-run"
+    assert "could-not-sign-in: unsigned" in report
+    assert not any(line.startswith("merge-only-not-run") for line in report)
+    assert "terminal" in section_of(out) and "`unsigned`" in section_of(out)
+
+
 def test_planned_case_without_result_is_not_run_never_pass(st, capsys):
     st.plan([_entry("silent"), _entry("done")])
     st.result("done")
@@ -301,7 +316,8 @@ def test_sandbox_unwritable_names_case_reason_and_override(st, capsys):
 @pytest.mark.parametrize("reason,persistent", [
     ("runner-missing", True), ("harness-has-no-eval-runner", True),
     ("runner-sandbox-unwritable", True), ("timeout", False), ("cost-cap", False),
-    ("runner-error", False), ("runs-errored", False), ("no-result-recorded", False)])
+    ("runner-error", False), ("runs-errored", False), ("no-result-recorded", False),
+    ("could-not-sign-in", False)])
 def test_persistent_line_classifies_each_reason(st, capsys, reason, persistent):
     st.plan([_entry("c")])
     st.result("c", verdict="not-run", passed=0, failed=0, errored=3, reason=reason)

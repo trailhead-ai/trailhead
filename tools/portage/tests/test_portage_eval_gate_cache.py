@@ -535,7 +535,7 @@ def _request_passes(env, bar):
     if bar == "unmapped":
         del case["mapping_runs"], case["mapping_pass_at"]
     _, path = request.create_request({"repo": str(env.repo), "plugin_root": entry["plugin_root"],
-                                      "cases": [case], "started_in_sandbox": False})
+                                      "cases": [case]})
     local.run_worker(path)
     result = json.loads((path / "result.json").read_text())["cases"][0]
     assert result["verdict"] == "pass"

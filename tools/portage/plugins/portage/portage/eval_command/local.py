@@ -15,18 +15,23 @@ before the worker's first instruction until the kernel releases it when the work
 exits. ``wait`` asks for the lock without blocking: granted means the worker is gone, refused means it
 is running. A recycled pid cannot hold it.
 
-The worker runs the sandbox-write canary through the eval core once for the request, never cached;
-when it does not pass every case is not run ``runner-broken`` and no case runner starts. Otherwise it
-runs each case through the core with ``strict_tmp``, the runner temp base derived from ``HOME`` (never
+The worker runs the sandbox-write canary through the eval core once for the request, never cached. It is the
+worker's sign-in check: a runner that cannot authenticate fails it before any case runs. When it does not
+pass every case is not run, ``could-not-sign-in`` when the runner could not authenticate and
+``runner-broken`` otherwise, and no case runner starts. When it passes the worker writes ``canary.json``
+and runs each case through the core with ``strict_tmp``, the runner temp base derived from ``HOME`` (never
 ``XDG_CACHE_HOME``), and writes ``results/<case>.json`` as each is decided. Whatever happens it ends by
 writing ``result.json``: a crash leaves the unfinished cases not run ``runner-broken``, SIGTERM (which
-also takes down the runner's process group, as the core's executor does on any exit) ``interrupted``, or
-``could-not-leave-sandbox`` for a request started from inside the sandbox.
+also takes down the runner's process group, as the core's executor does on any exit) ``interrupted``.
+
+``sign_in_check`` is what ``start`` waits on: it polls until the worker has passed its sign-in check
+(``canary.json``), finished without passing it (``result.json``, whose first case it returns), exited, or
+``SIGN_IN_WAIT_SECONDS`` passed. Waiting there is what lets a call that cannot sign in (one from inside an
+agent session's sandbox, which hides the operator's sign-in and kills a detached worker when the call returns)
+report ``could-not-sign-in`` itself, before it returns.
 
 ``wait`` polls until ``result.json`` is a whole, valid file or the bound passes. A worker that is gone
-with no valid ``result.json`` leaves its unfinished cases ``interrupted`` (exit 3, never 4), or
-``could-not-leave-sandbox`` when ``request.json`` records that the sandbox detector saw a sandbox
-when the request was started: the sandbox kills a worker started from inside it when the call returns. The
+with no valid ``result.json`` leaves its unfinished cases ``interrupted`` (exit 3, never 4). The
 runner binary is validated by the gate's own ``PORTAGE_EVAL_RUNNER`` rules.
 """
 
@@ -43,9 +48,8 @@ from pathlib import Path
 
 import trailhead
 
-from portage.eval_core.run import RUNNER_MISSING, read_json
+from portage.eval_core.run import NOT_SIGNED_IN, RUNNER_MISSING, read_json
 from portage.eval_core import TmpBaseRefused, TmpPathTooLong, decide_case, execute, run_canary
-from portage.eval_gate import sandbox as gate_sandbox
 from portage.eval_gate.run import _pin, _runner_override
 
 from . import request as req
@@ -53,6 +57,8 @@ from . import request as req
 LOCK_NAME = "worker.lock"
 CASE_TIMEOUT_SECONDS = 540
 DEFAULT_WAIT_SECONDS = 110
+SIGN_IN_WAIT_SECONDS = 60
+CANARY_NAME = "canary.json"
 MAX_WAIT_SECONDS = 540
 POLL_SECONDS = 0.25
 CLOCK = time.monotonic
@@ -94,8 +100,7 @@ def start_request(*, repo: str, plugin_root: str, cases: list[dict]) -> str:
     """Create a request and spawn its detached worker; return the identifier."""
     try:
         request_id, path = req.create_request(
-            {"repo": repo, "plugin_root": plugin_root, "cases": cases,
-             "started_in_sandbox": gate_sandbox.is_sandboxed()})
+            {"repo": repo, "plugin_root": plugin_root, "cases": cases})
         log = open(path / "worker.log", "ab")
         lock = _take_lock(path)
         try:
@@ -114,11 +119,6 @@ def start_request(*, repo: str, plugin_root: str, cases: list[dict]) -> str:
     except OSError as e:
         print(f"eval start: could not record the worker pid: {e}", file=sys.stderr)
     return request_id
-
-
-def _lost_reason(doc: dict) -> str:
-    """The reason for a case whose worker was lost: the sandbox kills a worker started from inside it."""
-    return req.COULD_NOT_LEAVE_SANDBOX if doc.get("started_in_sandbox") is True else req.INTERRUPTED
 
 
 def _write_case(results: Path, result: dict) -> dict:
@@ -141,7 +141,7 @@ def run_worker(request_path: Path, *, env: dict[str, str] | None = None, execute
     try:
         _run_cases(request_path, doc, results, env, execute, done)
     except Terminated:
-        unfinished = _lost_reason(doc)
+        unfinished = req.INTERRUPTED
     except Exception:
         traceback.print_exc()
     final = [done[c["case"]] if c["case"] in done
@@ -154,19 +154,22 @@ def _run_cases(request_path, doc, results, env, execute_fn, done) -> None:
                   strict_tmp=True)
     plugin_dir = Path(doc["repo"]) / doc["plugin_root"]
 
-    def broken_all(why: str, cause: str | None = None) -> None:
+    def broken_all(why: str, cause: str | None = None, reason: str = req.RUNNER_BROKEN) -> None:
         print(f"eval worker: {why}", file=sys.stderr)
         for c in doc["cases"]:
             done[c["case"]] = _write_case(
-                results, req.not_run_case(c["case"], c["runs"], req.RUNNER_BROKEN, cause=cause))
+                results, req.not_run_case(c["case"], c["runs"], reason, cause=cause))
 
     try:
         canary = run_canary(work_dir=request_path, timeout_seconds=CASE_TIMEOUT_SECONDS, **common)
     except (TmpPathTooLong, TmpBaseRefused) as e:
         return broken_all(str(e))
+    if canary["verdict"] != "pass" and canary["reason"] == NOT_SIGNED_IN:
+        return broken_all("the eval runner could not sign in", reason=NOT_SIGNED_IN)
     if canary["verdict"] != "pass":
         return broken_all(f"the canary did not pass ({canary['verdict']}, {canary['reason']})",
                           req.RUNNER_MISSING_CAUSE if canary["reason"] == RUNNER_MISSING else None)
+    req.write_json(request_path / CANARY_NAME, canary)
     for c in doc["cases"]:
         try:
             result = decide_case(
@@ -275,6 +278,24 @@ def _render(request_id: str, cases: list[dict], out, request_cases: list[dict]) 
     return 3 if any(c["verdict"] == "not-run" for c in cases) else 0
 
 
+def sign_in_check(request_id: str, timeout_seconds: float) -> dict | None:
+    """The not-run case result of a request whose worker finished without passing its sign-in check;
+    ``None`` once it passed, when the worker exited without a result, or when ``timeout_seconds`` passed
+    with the check undecided (the worker runs on and ``wait`` reports it)."""
+    path = req.request_dir(request_id)
+    deadline = CLOCK() + timeout_seconds
+    while True:
+        canary = read_json(path / CANARY_NAME)
+        if isinstance(canary, dict) and canary.get("verdict") == "pass":
+            return None
+        finished = _finished(path)
+        if finished is not None:
+            return finished[0] if finished[0]["verdict"] == "not-run" else None
+        if not _worker_alive(path) or CLOCK() >= deadline:
+            return None
+        SLEEP(max(0.0, min(POLL_SECONDS, deadline - CLOCK())))
+
+
 def wait(request_id: str, timeout_seconds: int) -> int:
     """Report a request: 0 all passed, 1 a case failed, 3 none failed and one not run, 4 still
     running when the bound passed. Raises ``Refused`` (exit 2) for an off-shape or unknown id."""
@@ -294,9 +315,8 @@ def wait(request_id: str, timeout_seconds: int) -> int:
             return _render(request_id, finished, out, cases)
         have = _case_files(path, cases)
         if gone:
-            lost = _lost_reason(doc)
             return _render(request_id, [have.get(c["case"]) or req.not_run_case(
-                c["case"], c["runs"], lost) for c in cases], out, cases)
+                c["case"], c["runs"], req.INTERRUPTED) for c in cases], out, cases)
         if CLOCK() >= deadline:
             names = ", ".join(c["case"] for c in cases if c["case"] in have)
             print(f"request: {request_id}", file=out)

@@ -40,8 +40,10 @@ Deciding reads the runner's JSON, never its exit code: the run list is ``cases[0
 is errored when ``error`` is set or ``skippedPaidGraders`` is true; runs requested but absent count as
 errored. A scored run passes at score 1.0. Over ``n`` runs and ``pass_at`` k: pass when passing >= k;
 fail when scored failing > n - k; otherwise nothing is decidable and the reason is ``timeout`` (the
-runner was killed), ``cost-cap`` (partial, ``cost_ceiling``), ``runner-error`` (``auth_failed``
-partial, or a non-zero exit with no usable JSON), else ``runs-errored``.
+runner was killed), ``cost-cap`` (partial, ``cost_ceiling``), ``could-not-sign-in`` (partial,
+``auth_failed``: the runner could not authenticate, as when it runs where the operator's sign-in is
+hidden), ``runner-error`` (a non-zero exit with no usable JSON), else ``runs-errored``. A runner
+that cannot sign in errors every run it reports, so it is never decided ``fail``.
 
 A case is decided in batches: the first call asks for ``min(k, n - k + 1)`` runs, the fewest that
 could decide it; while neither verdict is reached the next asks for the smallest batch that could
@@ -79,6 +81,7 @@ TIMEOUT = "timeout"
 COST_CAP = "cost-cap"
 RUNNER_ERROR = "runner-error"
 RUNS_ERRORED = "runs-errored"
+NOT_SIGNED_IN = "could-not-sign-in"
 SANDBOX_UNWRITABLE = "runner-sandbox-unwritable"
 RUNNER_OVERRIDE_ENV = "PORTAGE_EVAL_RUNNER"
 
@@ -239,7 +242,7 @@ def _decide(doc: object, n: int, pass_at: int, exit_code: int | None, killed: bo
     elif isinstance(doc, dict) and doc.get("partial") and doc.get("partialReason") == "cost_ceiling":
         reason = COST_CAP
     elif isinstance(doc, dict) and doc.get("partial") and doc.get("partialReason") == "auth_failed":
-        reason = RUNNER_ERROR
+        reason = NOT_SIGNED_IN
     else:
         reason = RUNS_ERRORED
     return {**base, "verdict": "not-run", "reason": reason}

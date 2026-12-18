@@ -9,7 +9,8 @@ first detected harness for its eval runner, runs it bounded by a wall-clock time
      "verdict": "pass" | "fail" | "not-run",
      "passed": int, "failed": int, "errored": int,     # scored passes / scored fails / errored runs
      "reason": null | "harness-has-no-eval-runner" | "runner-missing" | "timeout"
-                    | "cost-cap" | "runner-error" | "runs-errored" | "runner-sandbox-unwritable"
+                    | "cost-cap" | "runner-error" | "could-not-sign-in" | "runs-errored"
+                    | "runner-sandbox-unwritable"
                     | "case-removed-on-branch" | "corpus-new-on-branch" | "corpus-paused" | "head-moved",
      "runs": [{"passed": bool, "errored": bool,
                "graders": [{"name": str, "passed": bool}, ...],
@@ -30,8 +31,9 @@ failure, a timeout and a network error all exit 1): the run list is
 run passes at score 1.0. Over ``n`` runs and ``pass_at`` k: pass when passing >= k;
 fail when scored failing > n - k; otherwise nothing is decidable and the reason is
 ``timeout`` (the runner was killed), ``cost-cap`` (partial, ``cost_ceiling``),
-``runner-error`` (``auth_failed`` partial, or a non-zero exit with no usable JSON),
-else ``runs-errored``.
+``could-not-sign-in`` (``auth_failed`` partial: the runner could not authenticate, as inside an
+agent session's sandbox, which hides the operator's sign-in; the verdict stops the change on it),
+``runner-error`` (a non-zero exit with no usable JSON), else ``runs-errored``.
 
 Before the canary and the runner, ``run`` looks the case up in the pass cache (``cache.py``, which
 holds the key and the store). A hit records ``verdict`` ``pass`` with ``cached`` true and the stored

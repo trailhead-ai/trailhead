@@ -97,19 +97,19 @@ class TestBuild:
 
 
 class TestEnvironment:
-    def test_the_marker_and_locale_reach_the_command_and_loader_and_cache_and_unrelated_variables_do_not(
+    def test_identity_and_locale_reach_the_command_and_the_sandbox_marker_loader_and_cache_do_not(
             self, tmp_path, monkeypatch):
         seen = _seen_by_interpreter(tmp_path, monkeypatch, "portage-eval", SESSION)
-        for var in ("SANDBOX_RUNTIME", "USER", "LANG", "TERM", "LC_ALL", "LC_TIME", "HOME"):
+        for var in ("USER", "LANG", "TERM", "LC_ALL", "LC_TIME", "HOME"):
             assert seen[var] == SESSION[var], var
-        for var in ("LD_PRELOAD", "SOME_SESSION_VARIABLE", "XDG_CACHE_HOME"):
+        for var in ("SANDBOX_RUNTIME", "LD_PRELOAD", "SOME_SESSION_VARIABLE", "XDG_CACHE_HOME"):
             assert var not in seen, var
         assert seen["PATH"] == "/usr/bin:/bin"
 
-    def test_a_marker_the_session_did_not_set_is_not_passed_empty(self, tmp_path, monkeypatch):
+    def test_a_variable_the_session_did_not_set_is_not_passed_empty(self, tmp_path, monkeypatch):
         seen = _seen_by_interpreter(
             tmp_path, monkeypatch, "portage-eval", {"HOME": "/home/x", "PATH": "/usr/bin:/bin"})
-        assert "SANDBOX_RUNTIME" not in seen and "USER" not in seen and "LANG" not in seen
+        assert "USER" not in seen and "LANG" not in seen
 
     def test_the_runner_resolved_at_build_time_is_pinned_and_a_session_value_cannot_replace_it(
             self, tmp_path, monkeypatch):

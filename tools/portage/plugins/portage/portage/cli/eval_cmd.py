@@ -3,8 +3,8 @@
 ``start --plugin <repo-relative plugin root> --case <name> [--case ...] [--backend local]
 [--repo <path>] [--require-version N] [--merge-model] [--full-bar]`` loads
 ``<plugin root>/evals/eval-gate.json`` from the working tree, creates a
-request (``portage.eval_command.request``), starts a detached worker and prints ``request: <id>``
-and ``wait: <paste-ready command>`` without waiting, then one ``derived: <plugin root> <case>: <files>`` line
+request (``portage.eval_command.request``), starts a detached worker, waits for its sign-in check (below) and
+prints ``request: <id>`` and ``wait: <paste-ready command>`` without waiting for the cases, then one ``derived: <plugin root> <case>: <files>`` line
 per named declared case (the files its entry's procedure derives, plugin-relative). Exit 0 started, 3 not run
 (the not-run block is printed), 2 refused (a stderr line names why: an undeclared case, a named case its
 mapping pauses (``Mapping.case_paused``), a plugin root that leaves the repo, a mapping that does not load, a
@@ -22,7 +22,7 @@ that count, and its request case also carries ``mapping_runs`` and ``mapping_pas
 when the count is below its runs. ``--merge-model`` runs on the merge model instead (a case marked
 ``needs_merge_model`` always does); ``--full-bar`` keeps the case's own runs and pass_at. The stored runner then
 carries model, allow_tools and max_cost_usd only. Without the setting both flags change nothing. A
-could-not-leave-sandbox command repeats whichever flags were given.
+could-not-sign-in command repeats whichever flags were given.
 
 ``wait <id> [--timeout-seconds N]`` (default 110, 1..540) polls the request and prints a summary
 line, then each case's verdict and each run's score, and for a not-run case its reason and next
@@ -30,12 +30,11 @@ step. Exit 0 every case passed, 1 a case failed, 3 none failed and one not run, 
 (the command to wait again is printed), 2 refused: an identifier that is not ``local-`` plus 12
 lowercase letters or digits (never read as a path), an unknown request, or a bound outside 1..540.
 
-With no ``--backend``, a call the sandbox detector (``portage.eval_gate.sandbox.is_sandboxed``, which reads
-what the sandbox does to Outpost's credential folders, never an environment variable) finds inside the
-sandbox is not run ``could-not-leave-sandbox``: nothing starts, exit 3, and the block is followed by the
-command to run from a host terminal. ``--backend local`` runs
-regardless, but a worker started that way from inside the sandbox is killed when the call returns and
-``wait`` reports it ``could-not-leave-sandbox``; with no marker the local backend is the default.
+``start`` returns only once the worker has passed its sign-in check, finished without passing it, or
+``local.SIGN_IN_WAIT_SECONDS`` passed (``local.sign_in_check``). A worker whose eval runner could not
+authenticate, as from inside an agent session's sandbox, which hides the operator's sign-in, is not run
+``could-not-sign-in``: exit 3, and the block is followed by the command to run from a host terminal. Any other
+failed check is the worker's own not-run block, exit 3. The local backend, the only one, is the default.
 
 The entry points the shim dispatches to are ``cmd_start`` and ``cmd_wait``. The gate's pass cache
 and state directories are never read or written.
@@ -51,7 +50,6 @@ import sys
 from pathlib import Path, PurePosixPath
 
 from ..eval_command import local, request
-from ..eval_gate import sandbox as gate_sandbox
 from ..eval_gate.loads import LoadError, cached, derive, tree_reader
 from ..eval_gate.mapping import CASE_NAME, MappingError, _q, derived_names, load_mapping, valid_corpus_path
 from ..eval_gate.select import MAPPING_NAME, resolve_runner
@@ -159,10 +157,9 @@ def _plan(args: argparse.Namespace) -> tuple[Path, str, list[dict], dict[str, tu
     return repo, root, [_request_case(mapping, mapping.cases[n], args) for n in names], derived
 
 
-def _leave_sandbox(args: argparse.Namespace) -> int:
-    request.print_not_run_block(request.COULD_NOT_LEAVE_SANDBOX)
-    print("this call runs inside the sandbox, which hides Outpost's credentials from eval; "
-          "run eval from a host terminal (outside any Claude Code session)")
+def _could_not_sign_in(args: argparse.Namespace) -> int:
+    print("the eval runner could not sign in: an agent session's sandbox hides the operator's sign-in; "
+          "run eval from a host terminal (outside any agent session)")
     shim = request.shim_from_env()
     if not shim:
         shim = request.default_shim()
@@ -201,8 +198,6 @@ def cmd_start(args: argparse.Namespace) -> int:
         required = int(args.require_version)
         if required > request.EVAL_COMMAND_VERSION:
             return _too_old(required)
-    if args.backend is None and gate_sandbox.is_sandboxed():
-        return _leave_sandbox(args)
     try:
         repo, root, cases, derived = _plan(args)
     except request.Refused as e:
@@ -214,6 +209,11 @@ def cmd_start(args: argparse.Namespace) -> int:
         print(f"eval start: could not start a request: {e}", file=sys.stderr)
         request.print_not_run_block(request.RUNNER_BROKEN)
         return 3
+    failed = local.sign_in_check(request_id, local.SIGN_IN_WAIT_SECONDS)
+    if failed is not None:
+        request.print_not_run_block(failed.get("reason") or request.RUNNER_BROKEN,
+                                    next_step=failed.get("next_step"), cause=failed.get("cause"))
+        return _could_not_sign_in(args) if failed.get("reason") == request.NOT_SIGNED_IN else 3
     print(f"request: {request_id}")
     print(f"wait: {request.wait_command(request_id)}")
     for name, files in derived.items():
