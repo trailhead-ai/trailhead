@@ -419,14 +419,77 @@ def _caller_inside_session(session: str, table, workspace_processes) -> bool:
     return bool(mine & set(panes))
 
 
-def _stop_session_last(session: str) -> None:
-    """Kill the session the caller itself is running in. Nothing runs after it,
-    so everything the caller prints is flushed first."""
+def _stop_session_last(target, *, env: dict[str, str]) -> None:
+    """End the session the caller itself is running in — its tmux session, or
+    its cmux row and the row's terminals. Nothing runs after it, so everything
+    the caller prints is flushed first."""
     from ..launch.tmux import Tmux
 
     sys.stdout.flush()
     sys.stderr.flush()
-    Tmux().kill_session(session)
+    if target.cmux is not None:
+        from ..launch.cmux import CALLER_TERMINAL_ENV
+        from ..launch.recovery import printable_path
+
+        why = target.cmux.kill_session(target.name, last=env.get(CALLER_TERMINAL_ENV))
+        if why is not None:
+            print(printable_path(f"camp remove: could not close cmux row {target.name}: {why}"), file=sys.stderr)
+            sys.stderr.flush()
+    else:
+        Tmux().kill_session(target.name)
+
+
+def _session_to_stop(group_name: str, slug: str, *, env: dict[str, str], force: bool):
+    """The workspace's session as `camp stop` finds it
+    (:func:`camp.launch.backend.session_to_stop`). A backend camp cannot tell
+    refuses the removal unless *force*, which then stops no session (`None`)."""
+    from ..launch.backend import BackendUnknown, session_to_stop
+    from ..launch.tmux import Tmux
+    from ..spine import _die
+
+    try:
+        return session_to_stop(group_name, slug, env=env, tmux=Tmux())
+    except BackendUnknown as exc:
+        if not force:
+            _die(f"camp remove: {exc}; re-run with --force to remove the workspace anyway")
+        print(f"camp remove: {exc}; no session is stopped (--force)", file=sys.stderr)
+        return None
+
+
+def _stop_cmux_row(group_name: str, slug: str, target, *, env: dict[str, str], force: bool):
+    """Stop the workspace's cmux row through the engine `camp stop` uses.
+
+    Returns *target* when the caller runs in one of the row's own terminals:
+    the row is then closed last, after the teardown, as a tmux session the
+    caller runs in is. A stop that could not be confirmed refuses the removal
+    unless *force*.
+    """
+    from ..launch.cmux import CALLER_TERMINAL_ENV
+    from ..launch.stop_workspace import (
+        RefusedCmuxUnsettled,
+        RefusedInsideSession,
+        StillPresent,
+        stop_cmux_session,
+    )
+    from ..launch.recovery import printable_path
+    from ..spine import _die
+
+    outcome = stop_cmux_session(
+        group_name, slug, target.name, cmux=target.cmux, caller_terminal=env.get(CALLER_TERMINAL_ENV)
+    )
+    if isinstance(outcome, RefusedInsideSession):
+        return target
+    if isinstance(outcome, RefusedCmuxUnsettled):
+        reason = f"cmux could not settle the stop of {target.name} — {outcome.reason}"
+    elif isinstance(outcome, StillPresent):
+        reason = f"cmux row {target.name} is still present after the stop"
+    else:
+        return None
+    reason = printable_path(reason)
+    if not force:
+        _die(f"camp remove: {reason}; re-run with --force to remove the workspace anyway")
+    print(f"camp remove: {reason}; continuing (--force)", file=sys.stderr)
+    return None
 
 
 def _reap_workspace_processes(ws_dir: Path, *, force: bool, workspace_processes) -> None:
@@ -455,26 +518,41 @@ def _reap_workspace_processes(ws_dir: Path, *, force: bool, workspace_processes)
         )
 
 
+def _tmux():
+    from ..launch.tmux import Tmux
+
+    return Tmux()
+
+
 def _report_removal_plan(
-    group_name: str, slug: str, ws_dir: Path, table, *, parked, force: bool, workspace_processes
+    group_name: str,
+    slug: str,
+    ws_dir: Path,
+    table,
+    *,
+    parked,
+    force: bool,
+    workspace_processes,
+    env: dict[str, str],
 ) -> None:
     """The dry-run report: the session it would stop, the processes it would
     kill (pid and command name, never arguments), the parked conversations it
     would discard, and the removal. Changes nothing."""
-    from ..launch.naming import workspace_session_name
     from ..launch.recovery import printable_path
-    from ..launch.tmux import Tmux
     from ..spine import _die
 
-    session = workspace_session_name(group_name, slug)
-    present = Tmux().has_session(session)
-    if present is None and not force:
-        _die(
-            f"camp remove: tmux did not answer for {session}, so camp cannot tell "
-            "whether it would stop; re-run with --force to remove the workspace anyway"
-        )
-    if present:
-        print(f"[dry-run] would stop tmux session {session}", file=sys.stderr)
+    target = _session_to_stop(group_name, slug, env=env, force=force)
+    if target is not None:
+        kind = "cmux" if target.cmux is not None else "tmux"
+        present = (target.cmux if target.cmux is not None else _tmux()).has_session(target.name)
+        if present is None and not force:
+            _die(
+                f"camp remove: {kind} did not answer for {target.name}, so camp cannot tell "
+                "whether it would stop; re-run with --force to remove the workspace anyway"
+            )
+        if present:
+            noun = "cmux row" if kind == "cmux" else "tmux session"
+            print(printable_path(f"[dry-run] would stop {noun} {target.name}"), file=sys.stderr)
     if table is not None:
         for proc in workspace_processes.select_victims(
             ws_dir, table, uid=os.getuid(), self_pid=os.getpid()
@@ -629,7 +707,7 @@ def _cmd_remove_group_cli(
     if dry_run:
         _report_removal_plan(
             group_name, slug, ws_dir, table, parked=parked, force=force,
-            workspace_processes=workspace_processes,
+            workspace_processes=workspace_processes, env=resolved_env,
         )
         return
 
@@ -638,12 +716,15 @@ def _cmd_remove_group_cli(
     except ReconcileError as e:
         _die(str(e))
 
-    from ..launch.naming import workspace_session_name
-
-    session = workspace_session_name(group_name, slug)
-    stop_last = _caller_inside_session(session, table, workspace_processes)
-    if not stop_last:
-        _stop_workspace_session(group_name, slug, ws_dir, force=force)
+    target = _session_to_stop(group_name, slug, env=resolved_env, force=force)
+    if target is None:
+        stop_last = None
+    elif target.cmux is not None:
+        stop_last = _stop_cmux_row(group_name, slug, target, env=resolved_env, force=force)
+    else:
+        stop_last = target if _caller_inside_session(target.name, table, workspace_processes) else None
+        if stop_last is None:
+            _stop_workspace_session(group_name, slug, ws_dir, force=force)
     _reap_workspace_processes(ws_dir, force=force, workspace_processes=workspace_processes)
 
     if parked:
@@ -696,8 +777,8 @@ def _cmd_remove_group_cli(
                 file=sys.stderr,
             )
         print(str(group["members"][0]["repo_root"]))
-    if stop_last:
-        _stop_session_last(session)
+    if stop_last is not None:
+        _stop_session_last(stop_last, env=resolved_env)
 
 
 def _cmd_rebase_group_cli(

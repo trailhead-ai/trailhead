@@ -6,10 +6,13 @@ dataclass base that is never returned itself, with one member per outcome.
 Everything but :func:`stop_workspace` is pure — only that one function does
 I/O, and it does it through the injected `tmux` seam and `emit` sink.
 
-Five members: two successes — :class:`Stopped` (killed and confirmed gone)
-and :class:`NotRunning` (nothing to do) — and three failures —
-:class:`StillPresent` (killed, but tmux still answers), and the refusals
-:class:`RefusedNoWorkspace` and :class:`RefusedTmuxUnanswered`. Every member
+Seven members: two successes — :class:`Stopped` (killed and confirmed gone)
+and :class:`NotRunning` (nothing to do) — and five failures —
+:class:`StillPresent` (killed, but the backend still answers), and the
+refusals :class:`RefusedNoWorkspace`, :class:`RefusedTmuxUnanswered`,
+:class:`RefusedCmuxUnsettled` and :class:`RefusedInsideSession` (the last
+two only from :func:`stop_cmux_session`, the engine for a session that is a
+cmux row). Every member
 carries `slug`, `group`, `tmux_session`, and a :class:`StopPreview`, even
 where the preview is empty (`NotRunning` and the refusals never reach the
 point where there is anything to preview) — a uniform shape lets the
@@ -139,12 +142,15 @@ class NotRunning(StopOutcome):
 
 @dataclass(frozen=True)
 class StillPresent(StopOutcome):
-    """The kill was issued and, after the poll, tmux still reports the session."""
+    """The kill was issued and, after the poll, the session's backend still
+    reports it: `backend` is `"tmux"` or `"cmux"` (whose row name
+    `tmux_session` then carries)."""
 
     slug: str
     group: str
     tmux_session: str
     preview: StopPreview
+    backend: str = "tmux"
 
 
 @dataclass(frozen=True)
@@ -160,6 +166,32 @@ class RefusedNoWorkspace(StopOutcome):
 @dataclass(frozen=True)
 class RefusedTmuxUnanswered(StopOutcome):
     """tmux did not answer, so the outcome cannot be determined."""
+
+    slug: str
+    group: str
+    tmux_session: str
+    preview: StopPreview = field(default_factory=StopPreview)
+
+
+@dataclass(frozen=True)
+class RefusedCmuxUnsettled(StopOutcome):
+    """cmux could not settle the stop, for `reason`: it did not answer,
+    more than one row carries the session's name, or the row's terminals
+    could not be read or did not all end. `tmux_session` carries the row
+    name."""
+
+    slug: str
+    group: str
+    tmux_session: str
+    preview: StopPreview = field(default_factory=StopPreview)
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class RefusedInsideSession(StopOutcome):
+    """The caller runs in one of the cmux row's own terminals: closing the
+    row would end camp partway through ending the row's terminals.
+    `tmux_session` carries the row name."""
 
     slug: str
     group: str
@@ -297,6 +329,11 @@ def outcome_line(outcome: StopOutcome) -> str:
     if isinstance(outcome, Stopped):
         return printable_path(f"stopped {outcome.tmux_session}")
     # StillPresent
+    if outcome.backend == "cmux":
+        return printable_path(
+            f"camp stop: cmux row {outcome.tmux_session} is still present after closing it; "
+            "run camp stop again, or close the row in the cmux app"
+        )
     return printable_path(
         f"camp stop: {outcome.tmux_session} is still present after kill-session; "
         f"run camp stop again, or kill it in tmux with tmux kill-session -t ={outcome.tmux_session}"
@@ -340,6 +377,8 @@ _EXIT_STATUS: dict[type, int] = {
     StillPresent: 1,
     RefusedNoWorkspace: 1,
     RefusedTmuxUnanswered: 1,
+    RefusedCmuxUnsettled: 1,
+    RefusedInsideSession: 1,
 }
 
 
@@ -452,3 +491,75 @@ def stop_workspace(
     if result:
         return Stopped(slug=slug, group=group, tmux_session=session_name, preview=preview)
     return StillPresent(slug=slug, group=group, tmux_session=session_name, preview=preview)
+
+
+def stop_cmux_session(
+    group: str,
+    slug: str,
+    row: str,
+    *,
+    cmux: Any,
+    caller_terminal: str | None,
+    poll_timeout: float = POLL_TIMEOUT_SECONDS,
+    poll_interval: float = POLL_INTERVAL_SECONDS,
+    sleep: Callable[[float], None] = time.sleep,
+    monotonic: Callable[[], float] = time.monotonic,
+) -> StopOutcome:
+    """`camp stop`'s engine for a session that is a cmux row named *row*:
+    close the row, end its terminals, and confirm the row is gone.
+
+    The row is found once, by exactly its name (the cmux seam's ``find``),
+    and everything after acts on that one row's id: a row whose name only
+    resembles it — another workspace's — is never closed, and two rows
+    carrying the name are refused rather than one picked. Its terminals are
+    read once, and the same list decides whether the caller is inside and
+    which terminals are ended. Anything cmux cannot settle — it did not
+    answer, the terminals could not be read, or one did not end — is
+    :class:`RefusedCmuxUnsettled`, never read as "not running" or "stopped".
+
+    *caller_terminal* is the id of the cmux terminal camp runs in, when it
+    runs in one. If it is one of the row's own terminals the stop is
+    :class:`RefusedInsideSession` before anything is closed.
+
+    No preview is built and the workspace's window record is not touched:
+    the record describes tmux windows, and a cmux session is not rebuilt
+    from it. The outcome's preview is the unlisted one, so its JSON window
+    fields are null rather than a count camp never took.
+    """
+    unlisted = StopPreview(listed=False)
+
+    def unsettled(why: str | None) -> RefusedCmuxUnsettled:
+        return RefusedCmuxUnsettled(
+            slug=slug, group=group, tmux_session=row, preview=unlisted, reason=why or "cmux did not answer"
+        )
+
+    rows, why = cmux.find(row)
+    if rows is None:
+        return unsettled(why)
+    if not rows:
+        return NotRunning(slug=slug, group=group, tmux_session=row, preview=unlisted)
+    if len(rows) > 1:
+        return unsettled(f"{len(rows)} cmux rows are named {row}")
+    terminals, why = cmux.row_terminals(rows[0].id)
+    if terminals is None:
+        return unsettled(why)
+    if caller_terminal and caller_terminal in terminals:
+        return RefusedInsideSession(slug=slug, group=group, tmux_session=row, preview=unlisted)
+
+    why = cmux.close_row(rows[0].id, terminals)
+    if why is not None:
+        return unsettled(why)
+
+    result = poll_for_absence(
+        cmux,
+        row,
+        sleep=sleep,
+        monotonic=monotonic,
+        poll_timeout=poll_timeout,
+        poll_interval=poll_interval,
+    )
+    if result is None:
+        return unsettled(None)
+    if result:
+        return Stopped(slug=slug, group=group, tmux_session=row, preview=unlisted)
+    return StillPresent(slug=slug, group=group, tmux_session=row, preview=unlisted, backend="cmux")

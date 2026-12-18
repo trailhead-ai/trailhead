@@ -1,4 +1,10 @@
-"""`camp stop <slug> [--json]` — kill a workspace's tmux session.
+"""`camp stop <slug> [--json]` — end a workspace's session, in the backend it lives in.
+
+The session is found as `camp.launch.backend.session_to_stop` finds it: in
+tmux whenever tmux has it, else, on a host switched to cmux, as the cmux row
+`<group>/<slug>@<host>`, which `stop_workspace.stop_cmux_session` closes. A
+cmux stop has no preview and refuses when run from inside one of the row's
+own terminals. The rest of this docstring describes the tmux stop.
 
 The door's inverse (`docs/design/the-record-stays-true-reconciliation-and-
 stopping.md`, "Stopping states its cost, then pays it, then checks"):
@@ -52,6 +58,8 @@ from ..launch.recovery import printable_path
 from ..launch.stop import Tmux
 from ..launch.stop_workspace import (
     NotRunning,
+    RefusedCmuxUnsettled,
+    RefusedInsideSession,
     RefusedNoWorkspace,
     RefusedTmuxUnanswered,
     StillPresent,
@@ -91,8 +99,8 @@ def _refuse(outcome, reason: str, *, as_json: bool) -> NoReturn:
     """One refusal for `camp stop`: `camp stop: <reason>` on stderr under the
     plain form, or `{"ok": false, "outcome": null, "reason": <reason>}` on
     stdout under `--json` — the same `ok`-flagged shape `camp attach`'s
-    `_refuse_door` carries. Neither of stop's refusals renders an outcome
-    word, so `outcome` is always null, and the exit status is the outcome's
+    `_refuse_door` carries. No refusal renders an outcome word, so
+    `outcome` is always null, and the exit status is the outcome's
     own (`stop_workspace.exit_status`) rather than a literal spelled here.
     """
     if as_json:
@@ -198,8 +206,45 @@ def _cmd_stop_cli(args: list[str], env: dict[str, str] | None = None) -> None:
             # on stdout.
             print(line)
 
-    outcome = stop_workspace(group_name, parsed.slug, ws_dir, tmux=tmux, emit=emit)
+    from ..launch.backend import CMUX, BackendUnknown, session_to_stop
+    from ..launch.cmux import CALLER_TERMINAL_ENV
+    from ..launch.stop_workspace import stop_cmux_session
 
+    try:
+        target = session_to_stop(group_name, parsed.slug, env=resolved_env, tmux=tmux)
+    except BackendUnknown as exc:
+        _refuse(
+            RefusedTmuxUnanswered(
+                slug=parsed.slug, group=group_name, tmux_session=workspace_session_name(group_name, parsed.slug)
+            ),
+            str(exc),
+            as_json=parsed.json,
+        )
+
+    if target.backend == CMUX:
+        outcome = stop_cmux_session(
+            group_name,
+            parsed.slug,
+            target.name,
+            cmux=target.cmux,
+            caller_terminal=resolved_env.get(CALLER_TERMINAL_ENV),
+        )
+    else:
+        outcome = stop_workspace(group_name, parsed.slug, ws_dir, tmux=tmux, emit=emit)
+
+    if isinstance(outcome, RefusedCmuxUnsettled):
+        _refuse(
+            outcome,
+            f"cmux could not settle the stop of {outcome.tmux_session} — {outcome.reason}",
+            as_json=parsed.json,
+        )
+    if isinstance(outcome, RefusedInsideSession):
+        _refuse(
+            outcome,
+            f"refusing to stop {outcome.tmux_session} from inside one of {outcome.tmux_session}'s "
+            "own terminals — closing it would end camp partway through; run camp stop from another row",
+            as_json=parsed.json,
+        )
     if isinstance(outcome, RefusedTmuxUnanswered):
         _refuse(outcome, f"tmux did not answer for {outcome.tmux_session}", as_json=parsed.json)
 
