@@ -1308,10 +1308,20 @@ def test_an_attach_whose_lock_wait_runs_out_says_so_starts_nothing_and_says_it_w
 def test_an_attach_that_gets_the_lock_before_the_bound_attaches_and_says_it_waited(
     rig: AttachRig, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
+    from camp.cli import env as env_cli
+
     env = attached_rig(rig)
     short_connect_timeout(rig)
     let_go = hold_lock(lock_file(rig))
-    threading.Timer(0.7, let_go).start()
+    say_waiting = env_cli._say_waiting
+
+    def say_waiting_then_let_go() -> None:
+        # The holder lets go once the attach is seen waiting, not after a set
+        # time a slow runner can outlast before the attach first tries.
+        say_waiting()
+        let_go()
+
+    monkeypatch.setattr(env_cli, "_say_waiting", say_waiting_then_let_go)
 
     attach_in_process(rig, monkeypatch, margin=0.3)
 
