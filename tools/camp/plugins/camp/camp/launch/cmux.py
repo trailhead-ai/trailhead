@@ -247,10 +247,12 @@ class Cmux:
         if done.returncode != 0:
             return None, self.failure_text(done)
         try:
+            rows = [row for row in json.loads(done.stdout or "[]") if str(row["id"]) == row_id]
+            if not rows:
+                return None, f"cmux's answer held no row {row_id}"
             return [
                 tab["content_id"]
-                for row in json.loads(done.stdout or "[]")
-                if str(row["id"]) == row_id
+                for row in rows
                 for pane in row.get("panes", [])
                 for tab in pane.get("tabs", [])
                 if tab.get("content_kind") == "terminal" and tab.get("content_id")

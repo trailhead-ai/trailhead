@@ -58,6 +58,8 @@ if args[:2] == ["workspace", "list"]:
     rows = state["rows"]
     if "--name" in args:
         rows = [r for r in rows if args[args.index("--name") + 1] in r["name"]]
+    if "--id" in args and state.get("tree_omits_rows"):
+        rows = []
     if "--id" in args and state.get("tree_unreadable"):
         save()
         sys.exit(1)
@@ -199,8 +201,11 @@ def test_stop_from_inside_one_of_the_sessions_own_terminals_is_refused(
         # terminals could not be ended: refused, never read as "not inside".
         ({"tree_unreadable": True}, None),
         ({"tree_unreadable": True}, "term_other"),
+        # A listing that holds no such row is not "a row with no terminals".
+        ({"tree_omits_rows": True}, None),
     ],
-    ids=["cmux-does-not-answer", "row-terminals-unreadable", "row-terminals-unreadable-from-a-cmux-terminal"],
+    ids=["cmux-does-not-answer", "row-terminals-unreadable", "row-terminals-unreadable-from-a-cmux-terminal",
+         "row-absent-from-its-terminal-listing"],
 )
 def test_a_stop_cmux_cannot_settle_is_refused_and_closes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, flags, terminal

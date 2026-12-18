@@ -429,8 +429,12 @@ def _stop_session_last(target, *, env: dict[str, str]) -> None:
     sys.stderr.flush()
     if target.cmux is not None:
         from ..launch.cmux import CALLER_TERMINAL_ENV
+        from ..launch.recovery import printable_path
 
-        target.cmux.kill_session(target.name, last=env.get(CALLER_TERMINAL_ENV))
+        why = target.cmux.kill_session(target.name, last=env.get(CALLER_TERMINAL_ENV))
+        if why is not None:
+            print(printable_path(f"camp remove: could not close cmux row {target.name}: {why}"), file=sys.stderr)
+            sys.stderr.flush()
     else:
         Tmux().kill_session(target.name)
 
@@ -467,6 +471,7 @@ def _stop_cmux_row(group_name: str, slug: str, target, *, env: dict[str, str], f
         StillPresent,
         stop_cmux_session,
     )
+    from ..launch.recovery import printable_path
     from ..spine import _die
 
     outcome = stop_cmux_session(
@@ -480,6 +485,7 @@ def _stop_cmux_row(group_name: str, slug: str, target, *, env: dict[str, str], f
         reason = f"cmux row {target.name} is still present after the stop"
     else:
         return None
+    reason = printable_path(reason)
     if not force:
         _die(f"camp remove: {reason}; re-run with --force to remove the workspace anyway")
     print(f"camp remove: {reason}; continuing (--force)", file=sys.stderr)

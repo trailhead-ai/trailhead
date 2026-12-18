@@ -99,8 +99,8 @@ def _refuse(outcome, reason: str, *, as_json: bool) -> NoReturn:
     """One refusal for `camp stop`: `camp stop: <reason>` on stderr under the
     plain form, or `{"ok": false, "outcome": null, "reason": <reason>}` on
     stdout under `--json` — the same `ok`-flagged shape `camp attach`'s
-    `_refuse_door` carries. Neither of stop's refusals renders an outcome
-    word, so `outcome` is always null, and the exit status is the outcome's
+    `_refuse_door` carries. No refusal renders an outcome word, so
+    `outcome` is always null, and the exit status is the outcome's
     own (`stop_workspace.exit_status`) rather than a literal spelled here.
     """
     if as_json:

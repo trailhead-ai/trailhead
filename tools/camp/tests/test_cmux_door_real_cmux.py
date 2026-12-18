@@ -381,7 +381,7 @@ _REAL_TMUX = shutil.which("tmux")
 
 @pytest.mark.needs_tmux
 @pytest.mark.skipif(_REAL_TMUX is None, reason="no tmux binary on PATH")
-def test_a_session_still_running_in_tmux_on_a_switched_host_is_opened_in_tmux(
+def test_a_session_still_running_in_tmux_on_a_switched_host_is_opened_and_stopped_in_tmux(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, make_server
 ) -> None:
     from camp.launch.naming import workspace_session_name
@@ -400,9 +400,17 @@ def test_a_session_still_running_in_tmux_on_a_switched_host_is_opened_in_tmux(
     try:
         code = _run(["attach", _SLUG, "--group", _GROUP], monkeypatch)
         captured = capsys.readouterr()
+        stop_code = _run(["stop", _SLUG, "--group", _GROUP], monkeypatch)
+        stopped = capsys.readouterr()
+        still_there = subprocess.run(
+            [_REAL_TMUX, "-L", sock, "has-session", "-t", f"={session}"], capture_output=True, timeout=10
+        )
     finally:
         subprocess.run([_REAL_TMUX, "-L", sock, "kill-server"], capture_output=True, timeout=10)
 
     assert code == 0, captured.err
     assert f"connected {session}" in captured.out
+    assert stop_code == 0, stopped.err
+    assert stopped.out.splitlines()[-1] == f"stopped {session}"
+    assert still_there.returncode != 0
     assert _camp_rows(server) == []
