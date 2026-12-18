@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from conftest import load_script
-from test_record_sections import _SLICES, _WAITING, _ready_spec
+from test_record_sections import _FOLLOWUPS, _ready_spec
 
 
 def _guards():
@@ -1545,15 +1545,11 @@ def test_a_chain_whose_entries_fan_out_past_the_bound_is_refused():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("decisions", [None, "before-slices", "after-waiting"])
-def test_ready_spec_freeze_accepts_a_slices_and_waiting_edit_whatever_the_decisions_section(decisions):
+@pytest.mark.parametrize("decisions", [None, "before", "after"])
+def test_ready_spec_freeze_accepts_a_followups_edit_whatever_the_decisions_section(decisions):
     g = _guards()
-    before = _ready_spec(_SLICES, _WAITING, decisions)
-    after = _ready_spec(
-        _SLICES + "- second (`task/beta`, closed 2026-01-02, covers AC2)\n\n",
-        _WAITING + "- and the logs\n",
-        decisions,
-    )
+    before = _ready_spec(_FOLLOWUPS, decisions)
+    after = _ready_spec(_FOLLOWUPS + "- F2 and the logs\n", decisions)
     assert before != after
     msg = g.check_frozen_body(
         kind="spec", name="foo", prior_status="ready", prior_body=before, new_body=after,
@@ -1561,10 +1557,10 @@ def test_ready_spec_freeze_accepts_a_slices_and_waiting_edit_whatever_the_decisi
     assert msg is None
 
 
-@pytest.mark.parametrize("decisions", ["before-slices", "after-waiting"])
+@pytest.mark.parametrize("decisions", ["before", "after"])
 def test_ready_spec_freeze_refuses_an_edit_inside_the_decisions_section(decisions):
     g = _guards()
-    before = _ready_spec(_SLICES, _WAITING, decisions)
+    before = _ready_spec(_FOLLOWUPS, decisions)
     after = before.replace("`report.csv`", "`report.tsv`")
     assert before != after
     msg = g.check_frozen_body(

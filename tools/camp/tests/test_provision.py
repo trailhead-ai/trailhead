@@ -11,7 +11,7 @@ Test contract (all must RED before implementation, GREEN after):
 2. spawn_detached_provisioner: builds the `camp setup --background` argv, spawns
    with start_new_session=True, stdin=DEVNULL, std streams → setup.log (0o600).
 
-3. camp ai seeds the manifest with each member provision_state=pending and spawns
+3. camp new seeds the manifest with each member provision_state=pending and spawns
    the detached provisioner (asserted via a spawn seam, not a real claude exec).
 
 4. foreground camp setup: pending→ready on success; a failing member (incl. fetch
@@ -298,13 +298,13 @@ class TestSpawnDetached:
 
 
 # ===========================================================================
-# Test 3: camp ai seeds pending + spawns detached provisioner
+# Test 3: camp new seeds pending + spawns detached provisioner
 # ===========================================================================
 
 
 class TestAiSeedAndSpawn:
     def test_ai_seeds_manifest_members_pending(self, two_member_group, monkeypatch):
-        """camp ai (via bring_up) seeds the manifest with each member pending."""
+        """camp new (via bring_up) seeds the manifest with each member pending."""
         from camp.provision.provision import bring_up_workspace
         import camp.provision.provision as provision
 

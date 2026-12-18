@@ -30,7 +30,7 @@ against the parent's Done when, then one pull request.
 **You write the code.** The task is sized to fit one session. Handing the build to a subagent
 doesn't make it cheaper: the builder runs on the same model, has to re-read what you've already
 learned, and leaves you judging a summary instead of code you wrote. Use subagents only for work
-whose bulk you don't need to keep: a broad map of unfamiliar code (craft:researcher), digging
+whose bulk you don't need to keep: a broad map of unfamiliar code (lore:investigator), digging
 through logs, and the fresh review at the end.
 
 Work out how the code fits before you change it, and read the files yourself where you need the

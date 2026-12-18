@@ -36,7 +36,7 @@ hand-maintained list. A future CLI-bearing tool gets its own
         skills = ["build"]
             # override form (file_path points at a custom md file OR a skill dir):
             # [[harness.plugins.subagents]]
-            # name = "summarizer"
+            # name = "builder"
             # file_path = "/abs/path/custom.md"
 
 Expansion rules

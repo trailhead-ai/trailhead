@@ -210,11 +210,6 @@ def test_a_spec_filled_from_the_template_with_a_decisions_section_still_certifie
     assert result.returncode == 0, (
         f"criterion_gate refuses the filled spec ({variant}):\n{result.stdout}{result.stderr}"
     )
-    covers = subprocess.run(
-        [sys.executable, str(SCRIPTS_DIR / "covers_gate.py"), "--covers", "AC1"],
-        input=spec, capture_output=True, text=True,
-    )
-    assert covers.returncode == 0, f"covers_gate refuses the filled spec ({variant}):\n{covers.stdout}{covers.stderr}"
     stage = subprocess.run(
         [sys.executable, str(SCRIPTS_DIR / "spec_stage.py"), "check"],
         input=spec, capture_output=True, text=True,

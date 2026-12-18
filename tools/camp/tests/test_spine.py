@@ -1543,15 +1543,12 @@ class TestCampPathWindowRecordDegradation:
 
 
 # ---------------------------------------------------------------------------
-# camp help — every LIVE verb it documents must be a reserved token the
-# dispatch tables still treat as live, never a retired one — checked
-# against spine.RESERVED and LEGACY_REDIRECTS, not a hardcoded verb list.
+# camp help — every verb it documents must be a reserved token, checked
+# against spine.RESERVED, not a hardcoded verb list.
 # ---------------------------------------------------------------------------
 
-#: A `camp <verb> ...` usage line, excluding a retired-verb table row (which
-#: carries a `→` somewhere on the same line) — so a table entry naming a
-#: retired verb's replacement is never mistaken for a live command.
-_LIVE_VERB_LINE = re.compile(r"^ {2}camp ([a-z][a-z-]*)\b(?!.*→)", re.MULTILINE)
+#: A `camp <verb> ...` usage line.
+_LIVE_VERB_LINE = re.compile(r"^ {2}camp ([a-z][a-z-]*)\b", re.MULTILINE)
 
 
 def _help_text() -> str:
@@ -1567,18 +1564,11 @@ def _live_verbs(text: str) -> set[str]:
     return set(_LIVE_VERB_LINE.findall(text))
 
 
-def test_every_live_verb_in_help_is_reserved_and_not_retired() -> None:
-    """Every verb `camp help` documents as a live command must be in
-    `spine.RESERVED` and absent from `LEGACY_REDIRECTS` — a retired verb
-    (`sessions`, `kill`, ...) is only ever named in the retired-verb
-    listing, never as a live command line."""
+def test_every_verb_in_help_is_reserved() -> None:
+    """Every verb `camp help` documents must be in `spine.RESERVED`."""
     import camp.spine as spine
-    from camp.workspace.verb_taxonomy import LEGACY_REDIRECTS
 
     live = _live_verbs(_help_text())
     assert live, "camp help documents no live verbs — the extractor drifted"
     for verb in sorted(live):
         assert verb in spine.RESERVED, f"{verb!r} is documented but not RESERVED"
-        assert verb not in LEGACY_REDIRECTS, (
-            f"{verb!r} is documented as a live command but is a retired verb"
-        )

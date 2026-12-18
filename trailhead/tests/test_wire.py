@@ -234,10 +234,10 @@ class TestCraftSubsetWiring:
         from trailhead.wire import wire
 
         selection = {
-            "lore": ({"librarian": None}, dict(_LORE_CAPTURE_SESSION_SKILLS)),
+            "lore": ({"investigator": None}, dict(_LORE_CAPTURE_SESSION_SKILLS)),
             "camp": ({}, {}),
             "craft": (
-                {"researcher": None, "architect": None, "code-reviewer": None},
+                {"test-runner": None, "security-auditor": None, "code-reviewer": None},
                 {"consult": None, "review": None},
             ),
         }
@@ -271,10 +271,10 @@ class TestCraftSubsetWiring:
         from trailhead.wire import wire
 
         selection = {
-            "lore": ({"librarian": None}, dict(_LORE_CAPTURE_SESSION_SKILLS)),
+            "lore": ({"investigator": None}, dict(_LORE_CAPTURE_SESSION_SKILLS)),
             "camp": ({}, {}),
             "craft": (
-                {"researcher": None, "architect": None, "code-reviewer": None},
+                {"test-runner": None, "security-auditor": None, "code-reviewer": None},
                 {"consult": None, "review": None},
             ),
         }
@@ -376,8 +376,8 @@ class TestConsolidatedMarketplace:
         from trailhead.wire import wire
 
         selection = {
-            "lore": ({"librarian": None}, {"flush": None}),
-            "craft": ({"researcher": None}, {"consult": None}),
+            "lore": ({"investigator": None}, {"flush": None}),
+            "craft": ({"test-runner": None}, {"consult": None}),
         }
         wire(
             selection,
@@ -401,7 +401,7 @@ class TestIdempotency:
         """Calling wire twice with the same selection produces the same tree."""
         from trailhead.wire import wire
 
-        selection = {"lore": ({"librarian": None}, {"flush": None})}
+        selection = {"lore": ({"investigator": None}, {"flush": None})}
         wire(
             selection,
             harness=_harness(),
@@ -430,7 +430,7 @@ class TestIdempotency:
         """Re-wiring a narrower selection removes the previously-wired entries."""
         from trailhead.wire import wire
 
-        selection_full = {"lore": ({"librarian": None}, {"flush": None})}
+        selection_full = {"lore": ({"investigator": None}, {"flush": None})}
         wire(
             selection_full,
             harness=_harness(),
@@ -439,7 +439,7 @@ class TestIdempotency:
             runner=_noop_runner,
         )
         plugin_dest = _live_dest(tmp_path, "lore")
-        assert (plugin_dest / "agents" / "librarian.md").exists()
+        assert (plugin_dest / "agents" / "investigator.md").exists()
 
         selection_narrow = {"lore": ({}, {"flush": None})}
         wire(
@@ -449,8 +449,8 @@ class TestIdempotency:
             env=_env(tmp_path),
             runner=_noop_runner,
         )
-        assert not (plugin_dest / "agents" / "librarian.md").exists(), (
-            "librarian.md still present after rewiring without librarian"
+        assert not (plugin_dest / "agents" / "investigator.md").exists(), (
+            "investigator.md still present after rewiring without investigator"
         )
 
 
@@ -618,7 +618,7 @@ class TestRegistrySequencing:
 
         selection = {
             "lore": ({}, {"flush": None}),
-            "craft": ({"researcher": None}, {"consult": None}),
+            "craft": ({"test-runner": None}, {"consult": None}),
         }
         calls = []
 
@@ -717,7 +717,7 @@ class TestMinimalLoreContent:
         from trailhead.wire import wire
 
         skills = dict(_LORE_CAPTURE_SESSION_SKILLS)
-        selection = {"lore": ({"librarian": None}, skills)}
+        selection = {"lore": ({"investigator": None}, skills)}
         wire(
             selection,
             harness=_harness(),
@@ -731,12 +731,12 @@ class TestMinimalLoreContent:
             rel = lore_manifest.skills[name]
             assert (lore_dest / rel).exists(), f"skill {name!r} missing from minimal lore dest"
 
-    def test_lore_minimal_lore_librarian_agent_present(self, tmp_path):
-        """Minimal lore includes the librarian subagent → librarian.md in dest."""
+    def test_lore_minimal_lore_investigator_agent_present(self, tmp_path):
+        """Minimal lore includes the investigator subagent → investigator.md in dest."""
         from trailhead.wire import wire
 
         selection = {
-            "lore": ({"librarian": None}, dict(_LORE_CAPTURE_SESSION_SKILLS)),
+            "lore": ({"investigator": None}, dict(_LORE_CAPTURE_SESSION_SKILLS)),
         }
         wire(
             selection,
@@ -746,8 +746,8 @@ class TestMinimalLoreContent:
             runner=_noop_runner,
         )
         lore_dest = _live_dest(tmp_path, "lore")
-        assert (lore_dest / "agents" / "librarian.md").exists(), (
-            "librarian.md missing from minimal lore dest"
+        assert (lore_dest / "agents" / "investigator.md").exists(), (
+            "investigator.md missing from minimal lore dest"
         )
 
 
@@ -849,7 +849,7 @@ class TestWireErrorIsolation:
                 wire(
                     {
                         "lore": ({}, {"flush": None}),
-                        "craft": ({"researcher": None}, {"consult": None}),
+                        "craft": ({"test-runner": None}, {"consult": None}),
                     },
                     harness=_harness(),
                     manifest_paths=_manifest_paths(),
@@ -876,7 +876,7 @@ class TestWireErrorIsolation:
 
         selection = {
             "lore": ({}, {"flush": None}),
-            "craft": ({"researcher": None}, {"consult": None}),
+            "craft": ({"test-runner": None}, {"consult": None}),
         }
         with patch.object(wire_mod, "compose_plan", side_effect=craft_failing_plan):
             with pytest.raises(WireError):
@@ -909,7 +909,7 @@ class TestWireErrorIsolation:
                 wire(
                     {
                         "lore": ({}, {"flush": None}),
-                        "craft": ({"researcher": None}, {"consult": None}),
+                        "craft": ({"test-runner": None}, {"consult": None}),
                     },
                     harness=_harness(),
                     manifest_paths=_manifest_paths(),
@@ -943,7 +943,7 @@ class TestWireErrorIsolation:
         # lore is processed before craft (ordered dict).
         selection = {
             "lore": ({}, {"flush": None}),
-            "craft": ({"researcher": None}, {"consult": None}),
+            "craft": ({"test-runner": None}, {"consult": None}),
         }
         with patch.object(wire_mod, "compose_plan", side_effect=craft_failing_plan):
             with pytest.raises(WireError):

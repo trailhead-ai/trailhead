@@ -7,7 +7,7 @@ description: >
   "four-lens review", "run a council review on", "what do builder/breaker/attacker/advocate think",
   or wants buildability + reliability + security + UX weighed together on a specific question.
   DO NOT TRIGGER when: the question fits a single lens (dispatch that one agent directly —
-  `architect`, `troubleshooter`, `security-auditor`), or this is a code review (use review).
+  `builder`, `breaker`, `security-auditor`), or this is a code review (use review).
 ---
 
 # Consult the council
@@ -23,8 +23,8 @@ redefine the roster; it reads it from there so `consult` and `planning` can neve
 
 Use `consult` when a question genuinely spans buildability **and** reliability **and** security
 **and** UX, and the cross-lens synthesis is the value. If it fits one lens, dispatch that agent
-directly instead — `architect` for a standalone architecture call, `troubleshooter` for an existing
-failure, `security-auditor` for an audit of existing code. The panel is more expensive and widens
+directly instead — `builder` for a standalone architecture call, `breaker` for failure modes,
+`security-auditor` for an audit of existing code. The panel is more expensive and widens
 the prompt-injection surface; don't convene it for a single-lens question.
 
 ## Process

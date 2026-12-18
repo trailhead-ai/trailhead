@@ -11,7 +11,7 @@
 # skills/agents READ at runtime — omit any and a selected skill/agent points at a
 # path that is not there:
 #   - skills/_shared — council.md (the review-panel roster + dispatch contract), read
-#     by consult, review, receiving-code-review and agents/code-reviewer.md; and security.md
+#     by consult, review and agents/code-reviewer.md; and security.md
 #     (the safe-value rules for vault-sourced values), read by brainstorm, map-stage,
 #     distill and review. It has no SKILL.md, so it is never selectable.
 #   - templates — the body templates, resolved at runtime through

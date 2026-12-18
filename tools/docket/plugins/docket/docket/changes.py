@@ -1,4 +1,4 @@
-"""The docket change commands: add, remove, top, move, attach, detach, depend, undepend, note, unnote, set-order,
+"""The docket change commands: add, remove, top, move, detach, depend, undepend, note, unnote, set-order,
 vault-order.
 
 Each takes its values as separate argv (after `--`), runs the change pipeline in `docket.sync`, and
@@ -56,7 +56,7 @@ docket (each named in the message and given status `refused`) and a dependency t
 The ordering rule. Every change command except undepend (which moves nothing) and vault-order runs its own
 operation and then one settle step, `_keep_the_rule`, so after any change every entry sits below every
 unfinished entry it waits on (`docket.ranking`). The entry the caller asked to place keeps its place (the added
-entry, the moved entry, the dependent, the attached or detached entry; the first of several), and the entries
+entry, the moved entry, the dependent, the detached entry; the first of several), and the entries
 carried to keep the rule are reported after the command's own entries, in their new order, as
 `{"ref": ..., "status": "moved-by-dependency"}` (a target that was raised by depend is reported twice: added,
 then moved). A list read out of order is put right by the next change. A set-order is validated instead,
@@ -143,8 +143,8 @@ Result document:
      ["status_warning": [...],] ["out_of_order": [...],] ["cycle": [...],]   (see above)
      ["lists": {"<vault>": [{"kind", "slug"[, "workspace": {"group", "slug"}]}]}]}    (lost-to-remote only)
 
-Entry statuses: added, already-present, removed, not-found, moved, already-at-top, in-place, placed-near, attached,
-already-attached, detached, not-attached, dependency-added, already-depends, dependency-removed (a target of
+Entry statuses: added, already-present, removed, not-found, moved, already-at-top, in-place, placed-near,
+detached, not-attached, dependency-added, already-depends, dependency-removed (a target of
 undepend, or a dependent of a removed entry, which also carries `"dependency"`), dependency-dropped (carries
 `"dependency"`), not-depending, moved-by-dependency, refused. `entry_count` counts every entry (finished or not) in each
 touched vault's list after the change (as the list stands now, for lost-to-remote); whether an entry is live is
@@ -173,7 +173,7 @@ from docket.store import (
     Workspace, default_runner, entry_doc,
 )
 from docket.validate import (
-    Ref, Refused, check_kind, configured_vaults, parse_ref, parse_vault, parse_workspace, require_configured,
+    Ref, Refused, check_kind, configured_vaults, parse_ref, parse_vault, require_configured,
 )
 
 _DEPENDENCY_COMMANDS = ("depend", "undepend")
@@ -480,13 +480,6 @@ def _lift(entries: Sequence[Entry], keys: set[pipeline.Key]) -> tuple[list[Entry
     return [e for e in entries if e.key in keys], [e for e in entries if e.key not in keys]
 
 
-def place_top(entries: Sequence[Entry], unfinished: set[pipeline.Key], moved: pipeline.Key) -> ranking.Placement:
-    """Where `top` puts `moved` in `entries` once the rule is kept: lifted to the top, then settled with it as the
-    entry asked for, judged against the list as read."""
-    lifted, rest = _lift(entries, {moved})
-    return ranking.settle([*lifted, *rest], unfinished, moved, read=entries)
-
-
 def _top(lists: Lists, p: argparse.Namespace) -> Result:
     out = dict(lists)
     wanted: dict[str, set[pipeline.Key]] = {}
@@ -517,13 +510,6 @@ def _set_workspace(lists: Lists, ref: Ref, workspace: Workspace | None) -> tuple
     entries = tuple(dataclasses.replace(e, workspace=workspace) if e.key == ref.key else e
                     for e in lst.entries)
     return {**lists, ref.vault: DocketList(entries)}, entries != lst.entries
-
-
-def _attach(lists: Lists, p: argparse.Namespace) -> Result:
-    out, changed = _set_workspace(lists, p.ref, p.workspace)
-    text = f"{p.workspace.group}/{p.workspace.slug}"
-    entries = [_status(p.ref, "attached" if changed else "already-attached", workspace=text)]
-    return out, entries, [pipeline.Expectation(p.ref.vault, workspaces={p.ref.key: p.workspace})], {}
 
 
 def _detach(lists: Lists, p: argparse.Namespace) -> Result:
@@ -676,10 +662,6 @@ def _parse_refs(args: argparse.Namespace) -> argparse.Namespace:
     return argparse.Namespace(refs=_refs(args.refs))
 
 
-def _parse_attach(args: argparse.Namespace) -> argparse.Namespace:
-    return argparse.Namespace(ref=parse_ref(args.ref), workspace=parse_workspace(args.workspace))
-
-
 def _parse_detach(args: argparse.Namespace) -> argparse.Namespace:
     return argparse.Namespace(ref=parse_ref(args.ref))
 
@@ -730,7 +712,7 @@ def _asked(name: str, p: argparse.Namespace, vault: str, before: DocketList) -> 
         return next((e.key for e in before.entries if e.key in wanted), None)
     if name == "depend":
         return p.dependent.key
-    if name in ("attach", "detach", "move"):
+    if name in ("detach", "move"):
         return p.ref.key
     return None
 
@@ -815,7 +797,7 @@ def _prepare(name: str, p: argparse.Namespace, touched: Sequence[str], runner: R
     """Look up, after the pre-sync and before the lock, the record status of every entry some entry waits on
     in a touched list, the target of a new dependency included. Nothing is looked up for a list that holds no
     dependency, nor for undepend, note, unnote or a depend that adds nothing, nor for a change that cannot
-    reorder (remove, attach, detach) of a list already in order with every entry taken as unfinished."""
+    reorder (remove, detach) of a list already in order with every entry taken as unfinished."""
     if name in _MOVES_NOTHING:
         return lambda _store: {}
 
@@ -1013,11 +995,6 @@ def _vault_order_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("vaults", nargs="+", metavar="VAULT", help="vault names in the order wanted, after --")
 
 
-def _attach_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("ref", metavar="REF")
-    parser.add_argument("workspace", metavar="GROUP/SLUG")
-
-
 def _move_arguments(parser: argparse.ArgumentParser) -> None:
     where = parser.add_mutually_exclusive_group(required=True)
     where.add_argument("--before", metavar="REF", help="place the entry directly before this entry")
@@ -1047,7 +1024,6 @@ _OPS: dict[str, tuple[Callable[[argparse.Namespace], argparse.Namespace], Callab
     "top": (_parse_refs, _top),
     "depend": (_parse_dependency, _depend),
     "undepend": (_parse_dependency, _undepend),
-    "attach": (_parse_attach, _attach),
     "detach": (_parse_detach, _detach),
     "set-order": (_parse_set_order, _set_order),
     "move": (_parse_move, _move),
@@ -1061,7 +1037,6 @@ _HELP = {
     "top": "Move entries to the top of their vault's list; prints a JSON result.",
     "depend": "Make the first REF depend on each following REF; prints a JSON result.",
     "undepend": "Remove the first REF's dependency on each following REF; prints a JSON result.",
-    "attach": "Attach a camp workspace GROUP/SLUG to an entry; prints a JSON result.",
     "detach": "Detach an entry's workspace; prints a JSON result.",
     "set-order": "Reorder whole lists, refused if any moved since read; prints a JSON result.",
     "move": "Move an entry directly before or after another entry of its vault's list; prints a JSON result.",
@@ -1076,7 +1051,6 @@ _ARGUMENTS: dict[str, Callable[[argparse.ArgumentParser], None]] = {
     "top": _values,
     "depend": _values,
     "undepend": _values,
-    "attach": _attach_arguments,
     "detach": _detach_arguments,
     "set-order": _words,
     "move": _move_arguments,

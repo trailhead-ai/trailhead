@@ -1,4 +1,4 @@
-"""The `camp rm` session guard, and the pool gatherer `camp transfer` reads.
+"""The `camp rm` session guard, and the transcript gatherer it reads.
 
 `camp rm` refuses for one session reason: a Claude conversation is RUNNING,
 in tmux or not, rooted at or under the workspace being removed. Removing the
@@ -35,17 +35,13 @@ know whether a conversation is running here, so the caller refuses and names
 irreversible surface. `--force` remains the operator's override — the guard is
 here so the destruction is chosen, not so it is impossible.
 
-The pool gatherer (:func:`gather_pool`) is a separate seam: it reads every
-harness's transcripts and live-session listing for `camp transfer`, with no
-permissive branch — a nonzero exit is not "no sessions" (the listing command has
-no documented exit-code contract), and a binary missing from PATH is a claim
-about the caller's environment, not the machine. Every way the probe can fail
-to produce a parsed listing is :class:`EnumerationUnavailable`.
+The transcript gatherer (:func:`gather_transcripts`) reads every harness's
+transcripts with no permissive branch: no harness, or a store it cannot read,
+is :class:`EnumerationUnavailable`, never an empty answer.
 """
 
 from __future__ import annotations
 
-import subprocess
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Collection, Iterable, Mapping, Sequence
@@ -53,10 +49,6 @@ from typing import Any, Collection, Iterable, Mapping, Sequence
 from .recovery import SessionCandidate, printable_path, session_candidates
 from .workspace_processes import Proc, path_under
 
-#: The live probe's ceiling. A harness that has not answered by now has not
-#: answered at all, and a `camp rm` that hangs on the question is its own
-#: failure mode.
-PROBE_TIMEOUT_SECONDS = 10.0
 
 _CLAUDE_TOKENS = ("@anthropic-ai/claude-code", "/claude/versions/")
 
@@ -65,38 +57,8 @@ class EnumerationUnavailable(Exception):
     """Camp could not answer whether sessions are rooted in the workspace."""
 
 
-def gather_pool(
-    harnesses: Sequence[Any],
-    *,
-    env: Mapping[str, str],
-) -> tuple[list, list]:
-    """Read (transcripts, live records) from every *harness*, or fail closed.
-
-    Both halves are required from every harness. Unlike the resume path — where
-    a narrowed pool costs the operator a candidate and nothing more — a half
-    camp could not read here is a session it cannot see, and an unseen session
-    is exactly what this guard exists to refuse on.
-    """
-    if not harnesses:
-        raise EnumerationUnavailable(
-            "camp cannot name a harness for any configured group, so it cannot "
-            "tell whether any session is still rooted in this workspace"
-        )
-
-    transcripts: list = []
-    live: list = []
-    for harness in harnesses:
-        transcripts.extend(_probe_transcripts(harness, env))
-        live.extend(_probe_live(harness, env))
-    return transcripts, live
-
-
 def gather_transcripts(harnesses: Sequence[Any], *, env: Mapping[str, str]) -> list:
-    """Every transcript of every *harness*, or fail closed.
-
-    The transcript half of :func:`gather_pool`, for a caller that has no use for
-    the live listing.
-    """
+    """Every transcript of every *harness*, or fail closed."""
     if not harnesses:
         raise EnumerationUnavailable(
             "camp cannot name a harness for any configured group, so it cannot "
@@ -122,49 +84,6 @@ def _probe_transcripts(harness, env: Mapping[str, str]) -> list:
             "can read, so camp cannot tell which of its sessions are recoverable"
         )
     return list(rows)
-
-
-def _probe_live(harness, env: Mapping[str, str]) -> list:
-    argv = harness.session_enumerate(None)
-    if not argv:
-        raise EnumerationUnavailable(
-            f"harness {_display_name(harness)} has no way to report its live "
-            "sessions, so camp cannot tell whether one is running here"
-        )
-    # A `camp.launch.profile.HarnessStore` carries the environment ITS store's
-    # queries must run under (`.env`) — the same binding `_probe_transcripts`
-    # already gets for free through `session_transcripts`'s override. This is
-    # the live probe's half of that: without reading `.env` here, every store
-    # would be probed under the one shared *env* the caller passed in, so a
-    # session running right now under a SECOND declared account would never
-    # be seen. A bare `Harness` with no `.env` (every other caller of this
-    # module) falls back to *env* unchanged.
-    store_env = getattr(harness, "env", env)
-    try:
-        completed = subprocess.run(
-            argv,
-            capture_output=True,
-            text=True,
-            env=dict(store_env),
-            timeout=PROBE_TIMEOUT_SECONDS,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise EnumerationUnavailable(
-            f"camp could not ask harness {_display_name(harness)} which sessions "
-            f"are live: {exc}"
-        ) from exc
-    if completed.returncode != 0:
-        raise EnumerationUnavailable(
-            f"harness {_display_name(harness)}'s live session listing exited "
-            f"{completed.returncode}, so camp does not know what is running here"
-        )
-    try:
-        return list(harness.parse_session_list(completed.stdout))
-    except Exception as exc:  # noqa: BLE001 — an unparsable answer is no answer
-        raise EnumerationUnavailable(
-            f"camp could not read harness {_display_name(harness)}'s live session "
-            f"listing: {exc}"
-        ) from exc
 
 
 def _display_name(harness) -> str:

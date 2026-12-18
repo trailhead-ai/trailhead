@@ -29,11 +29,11 @@ class TestSubagentSelection:
     def test_selected_subagents_are_file_ops(self, tmp_path):
         m = load_manifest(_CRAFT_MANIFEST)
         dest = tmp_path / "dest"
-        plan = compose_plan(m, {"builder": None, "architect": None}, {}, dest)
+        plan = compose_plan(m, {"builder": None, "breaker": None}, {}, dest)
         for op in plan.ops:
             if str(op.dest.relative_to(dest)).startswith("agents/"):
                 assert op.src.is_file()
-        assert _agent_dests(plan, dest) == {"agents/builder.md", "agents/architect.md"}
+        assert _agent_dests(plan, dest) == {"agents/builder.md", "agents/breaker.md"}
 
     def test_unselected_subagents_absent(self, tmp_path):
         m = load_manifest(_CRAFT_MANIFEST)
@@ -52,15 +52,15 @@ class TestSubagentApply:
     def test_subagent_lands_and_content_preserved(self, tmp_path):
         m = load_manifest(_LORE_MANIFEST)
         dest = tmp_path / "dest"
-        apply_plan(compose_plan(m, {"librarian": None}, {}, dest))
-        landed = dest / "agents" / "librarian.md"
+        apply_plan(compose_plan(m, {"investigator": None}, {}, dest))
+        landed = dest / "agents" / "investigator.md"
         assert landed.is_file()
-        assert landed.read_text() == (m.plugin_root / "agents" / "librarian.md").read_text()
+        assert landed.read_text() == (m.plugin_root / "agents" / "investigator.md").read_text()
 
     def test_no_symlinks_in_tree(self, tmp_path):
         m = load_manifest(_CRAFT_MANIFEST)
         dest = tmp_path / "dest"
-        plan = compose_plan(m, {"builder": None, "doc-finder": None}, {"review": None}, dest)
+        plan = compose_plan(m, {"builder": None, "test-runner": None}, {"review": None}, dest)
         apply_plan(plan)
         for path in dest.rglob("*"):
             assert not path.is_symlink()

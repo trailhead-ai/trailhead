@@ -95,9 +95,20 @@ not held on every call: the same command text has run outside the sandbox and be
 refused as sandboxed on another call. A `start` refused that way is run once more before
 it is reported. To tell whether a call gets out without
 starting anything, run `start` with `--case no-such-case`: a refusal that the case is
-not declared means it ran outside. Without the exclusion, or when the retry is refused too, a `start` from a session is not
-run (`could-not-leave-sandbox`) and prints the shim command for the operator to run from a
-terminal: report the eval as not run and ask the operator to run it there.
+not declared means it ran outside. Probe that way before starting a batch, so a refusal
+costs nothing.
+
+From a REPL script, hand the shell the whole command as one plain string
+(`Bash({command})`, or `$` called with a string). Never build it by interpolating
+the shim path into a `$` template: `$` quotes each interpolated value, the path then
+reaches the shell quoted, the exclusion does not match it, and the call stays sandboxed.
+When REPL calls keep refusing a bare command, the plain Bash tool (with Code Mode off) and
+the operator's `!` prompt have been excluded every time.
+
+Without the exclusion, or when the retry is refused too, a `start` from a session is not
+run (`could-not-leave-sandbox`) and prints the shim command: report the eval as not run
+and ask the operator to run that command bare, as `! <command>` in the session or from a
+terminal.
 
 **The shim.** `trailhead install` writes it as `portage-eval` in the `bin`
 directory of trailhead's state directory: `$XDG_STATE_HOME/trailhead/bin/portage-eval`,

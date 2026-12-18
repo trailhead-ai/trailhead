@@ -28,13 +28,11 @@ from typing import IO, Any, NoReturn
 
 from .gitutil import _git_is_dirty, _git_out, _git_repo_status
 from .workspace.verb_taxonomy import (
-    DISABLED_VERBS,
-    LEGACY_REDIRECTS,
     NEEDS_GROUP_VERBS,
     VERB_ALIASES,
     bare_slug_message,
+    canonical_verb,
     needs_group_message,
-    resolve_verb,
 )
 from .cli.parser import CampParser
 
@@ -49,15 +47,13 @@ _NORMALIZE_RE = re.compile(r"[^a-z0-9-]+")
 
 # RESERVED — every token that must NOT be dispatched as a bare slug. It is a
 # SUPERSET of the verb taxonomy: the taxonomy-OWNED tokens are
-# DERIVED from verb_taxonomy so adding/renaming an alias, legacy redirect, disabled
-# verb, or needs-group verb is a single-place edit (no drift vs. the dispatchers).
+# DERIVED from verb_taxonomy so adding/renaming an alias or needs-group verb is a
+# single-place edit (no drift vs. the dispatchers).
 # The remainder — verbs the taxonomy tables do not model — stays an explicit
 # literal. The membership-parity test (test_verb_aliases) pins the full union, so
 # drift in EITHER half fails loudly rather than silently changing slug validation.
 _TAXONOMY_RESERVED = (
     set(VERB_ALIASES)  # alias keys: rm, ls
-    | set(LEGACY_REDIRECTS)  # open, break, init, ai, enter, launch, resume, bookmark, sessions, kill
-    | set(DISABLED_VERBS)  # restock, sweep, code, fire
     | set(NEEDS_GROUP_VERBS)  # new, remove, pwd, activate, setup
 )
 
@@ -74,14 +70,6 @@ _STATIC_RESERVED = frozenset(
         #
         # Read-only group listing.
         "groups",
-        # Dev environments on this machine and on opted-in hosts (dispatched
-        # pre-group-resolve in cli/dispatch.py).
-        "env",
-        # What this host answers about itself, for the transfer preflight's
-        # sending side.
-        "transfer-probe",
-        # The peer side of a workspace move (begin/finish).
-        "transfer-receive",
         # The remote half of a site fetch (dispatched pre-group-resolve in
         # cli/camp): writes one workspace site's tar to binary stdout.
         "site-export",
@@ -91,13 +79,6 @@ _STATIC_RESERVED = frozenset(
         # The cmux picker over every session on every host (dispatched
         # pre-group-resolve in cli/dispatch.py).
         "pick",
-        # The operator-facing dry-run verb. Needs a resolved group (self host,
-        # workspace ownership, peer declaration) — unlike "transfer-probe" and
-        # "groups" above, it is NOT intercepted before group resolution;
-        # main() reaches spine.main() for it only when no group resolves,
-        # which routes it through cmd_needs_group below like every other
-        # group-dependent verb.
-        "transfer",
         "list",
         "status",
         "sync",
@@ -517,17 +498,6 @@ def cmd_help(args: list[str]) -> None:
         "Setup:\n"
         "  camp group <name> [options]       Wire hooks and author a group config\n"
         "  camp groups [--json]              List every configured group (any cwd)\n"
-        "  camp env ls [HOST]                List dev environments on this machine and\n"
-        "                                    on the hosts env_hosts names, or only on\n"
-        "                                    HOST: a declared host (whether or not\n"
-        "                                    env_hosts opts it in) or this machine\n"
-        "                                    (local or its self_name) (any cwd)\n"
-        "  camp env attach TARGET            Put an environment on this machine's\n"
-        "                                    localhost at its standard ports: a background\n"
-        "                                    ssh forward for one on a declared host, a\n"
-        "                                    local relay for one on this machine (any cwd)\n"
-        "  camp env status                   Show what is attached on this machine\n"
-        "  camp env detach                   End what is attached and free its ports\n"
         "\n"
         "Workspace commands:\n"
         "  camp list [--json]                List all worktrees (alias: ls)\n"
@@ -585,15 +555,6 @@ def cmd_help(args: list[str]) -> None:
         "                                    Stop a workspace on one declared\n"
         "                                    remote machine; the group resolves\n"
         "                                    locally and is forwarded\n"
-        "  camp transfer <slug> --to <peer> [--dry-run] [--overwrite] [--json]\n"
-        "                                    Move a workspace's committed history\n"
-        "                                    and working-tree content directly to\n"
-        "                                    a declared peer host; --dry-run\n"
-        "                                    previews without moving anything.\n"
-        "                                    Ownership moves to the peer as the\n"
-        "                                    transfer's last step. A workspace\n"
-        "                                    already present on the peer and owned\n"
-        "                                    by this host needs --overwrite\n"
         "  camp remove [--force] [--name <slug>] Tear down a worktree (alias: rm);\n"
         "                                    run from inside it, returns you to the group repo\n"
         "  camp remove <slug> --host <name> [--group <name>] [--force] [--dry-run]\n"
@@ -606,47 +567,6 @@ def cmd_help(args: list[str]) -> None:
         "\n"
         "Health:\n"
         "  camp doctor [--json]              Read-only workspace health check\n"
-        "\n"
-        "Retired (prints its replacement and exits nonzero):\n"
-        "  camp open       → camp new\n"
-        "  camp break      → camp remove\n"
-        "  camp init       → camp group\n"
-        "  camp ai         → camp new\n"
-        "  camp enter      → camp activate\n"
-        "  camp launch     → camp attach\n"
-        "  camp resume     → camp attach\n"
-        "  camp bookmark   → camp attach\n"
-        "  camp sessions   → camp list\n"
-        "  camp kill       → camp stop\n"
-        "\n"
-        "Exit codes (camp transfer):\n"
-        "  0                Every check passed — a clean verdict, or (without\n"
-        "                   --dry-run) the transfer completed\n"
-        "  1                An unexpected/local error (bad flags, malformed config)\n"
-        "  3                Not clean, for a reason with no more specific code\n"
-        "                   below — read the rendered checks\n"
-        "  4                This host does not own the workspace\n"
-        "  5                The peer could not be reached\n"
-        "  6                No workspace is recorded here for that slug\n"
-        "  7                The named peer is not declared in hosts.toml\n"
-        "  8                The workspace already exists on the peer, owned by\n"
-        "                   this host — pass --overwrite to replace it\n"
-        "  9                A move phase failed before ownership moved —\n"
-        "                   nothing after it ran; re-running the transfer\n"
-        "                   is safe\n"
-        "  10               A move phase failed AFTER ownership had already\n"
-        "                   moved to the peer — not safe to re-run; continue\n"
-        "                   the work on the peer and compare the two hosts'\n"
-        "                   records to confirm they disagree\n"
-        "  11               Ownership moved cleanly but at least one crossed\n"
-        "                   conversation's release failed — this host may\n"
-        "                   still hold a resumable copy of it; see the FAILED\n"
-        "                   line(s) printed for which one(s) need cleaning up\n"
-        "                   by hand\n"
-        "  12               Whether ownership moved is genuinely unknown, even\n"
-        "                   after re-probing the peer — check the peer\n"
-        "                   directly with `camp transfer-probe` before doing\n"
-        "                   anything else\n"
         "\n"
         "Exit codes (camp attach):\n"
         "  0                camp's own part succeeded — the exit status becomes\n"
@@ -1151,7 +1071,7 @@ def cmd_status(args: list[str], dry_run: bool = False) -> None:
 
 
 # ---------------------------------------------------------------------------
-# camp break
+# camp remove
 # ---------------------------------------------------------------------------
 
 
@@ -1259,7 +1179,7 @@ def _doctor_account_roster(env: dict[str, str] | None = None) -> list[dict[str, 
 
     Built from every group config THIS machine's own group-config directory
     holds, fed into the same addressable-store pool `camp remove`'s
-    teardown guard and `camp transfer` already answer from
+    teardown guard already answers from
     (:func:`camp.cli.session._addressable_harnesses`, read here, never
     rebuilt) — deduplicated by each store's RESOLVED binding, not by the
     declared account string, so two groups spelling one
@@ -1514,12 +1434,6 @@ def cmd_doctor(
 # Canonical verb handlers
 # ---------------------------------------------------------------------------
 
-_DISABLED_MESSAGE = (
-    "temporarily disabled while the worktree flow stabilizes.\n"
-    "  Use 'camp new <slug>' to work with worktrees."
-)
-
-
 def cmd_needs_group(verb: str) -> None:
     """Spine fallback for a NEEDS_GROUP verb (new/remove/pwd/activate/setup).
 
@@ -1530,30 +1444,6 @@ def cmd_needs_group(verb: str) -> None:
     source for every per-verb "needs a group" message.
     """
     _die(needs_group_message(verb))
-
-
-def cmd_disabled(verb: str) -> None:
-    """Print the standard disabled message and exit non-zero."""
-    print(
-        f"camp {verb}: {_DISABLED_MESSAGE}",
-        file=sys.stderr,
-    )
-    sys.exit(1)
-
-
-def cmd_legacy_redirect(old_verb: str, new_verb: str) -> None:
-    """Print a redirect message for a retired verb and exit non-zero.
-
-    "Replaced" rather than "renamed": this message is shared by verbs that
-    were literally renamed (open, break, init, ai, enter) and verbs whose job
-    moved to a different verb entirely (launch, resume, bookmark → attach).
-    "Replaced" is true of both; "renamed" is not.
-    """
-    print(
-        f"camp {old_verb}: this command has been replaced — use 'camp {new_verb}' instead.",
-        file=sys.stderr,
-    )
-    sys.exit(1)
 
 
 # ---------------------------------------------------------------------------
@@ -1573,7 +1463,7 @@ def main() -> None:
     from .cli.dispatch import _OPAQUE_PAYLOAD_VERBS
 
     verb = argv[0] if argv else None
-    if verb is not None and resolve_verb(verb)[0] in _OPAQUE_PAYLOAD_VERBS:
+    if verb is not None and canonical_verb(verb) in _OPAQUE_PAYLOAD_VERBS:
         # Only the ARGV read is excluded. `CAMP_DRY_RUN` is documented as
         # equivalent to `--dry-run` and names no token in the payload, so it
         # still applies — and applies most here, since this is the verb that
@@ -1587,19 +1477,8 @@ def main() -> None:
         cmd_help([])
         return
 
-    # One resolver classifies alias→disabled→legacy in a single
-    # defined order, shared with cli/camp's group-aware router, so a token resolves
-    # identically at both entry points. Disabled/legacy are handled here up front;
-    # a "live" kind falls through to the verb dispatch on the canonical name.
-    first, kind = resolve_verb(argv[0])
+    first = canonical_verb(argv[0])
     rest = argv[1:]
-
-    if kind == "disabled":
-        cmd_disabled(first)
-        return
-    if kind == "legacy":
-        cmd_legacy_redirect(first, LEGACY_REDIRECTS[first])
-        return
 
     if first == "list":
         cmd_ls(rest)
@@ -1635,13 +1514,6 @@ def main() -> None:
         from .cli.stop import _cmd_stop_cli
 
         _cmd_stop_cli(rest)
-    # "transfer" needs a resolved group exactly like NEEDS_GROUP_VERBS does,
-    # but it is not a member of that taxonomy set (its real handler lives on
-    # the group-aware path via an explicit dispatch, not the taxonomy-derived
-    # routing those verbs share) — reaching spine.main() for it means no
-    # group resolved, same fallback message.
-    elif first == "transfer":
-        cmd_needs_group(first)
     # Canonical verb surface — these need a resolved group; reaching spine
     # means none resolved (single NEEDS_GROUP_VERBS source of truth).
     elif first in NEEDS_GROUP_VERBS:

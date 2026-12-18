@@ -3,7 +3,7 @@ name: breaker
 description: |
   Council role — Reliability lens. Focuses on how we'll know it works and how it behaves when it doesn't: tests, edge cases, failure modes, recovery, graceful degradation, and user abuse patterns. Returns a single-perspective response, NOT a synthesis.
 
-  Use when you want to probe a design for failure modes, edge cases, and recovery before building it. This is forward-looking reliability review of a *plan or design* — distinct from `troubleshooter`, which diagnoses the root cause of an *already-broken* system. Dispatched standalone or as one lens of the council review panel (alongside advocate / builder / attacker).
+  Use when you want to probe a design for failure modes, edge cases, and recovery before building it. This is forward-looking reliability review of a *plan or design*, not diagnosis of an already-broken system. Dispatched standalone or as one lens of the council review panel (alongside advocate / builder / attacker).
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, Bash, WebFetch, Agent
@@ -75,11 +75,10 @@ Budget: at most 1–2 subagent dispatches. Stay in your lane — don't research 
 threats, or UX patterns; those are other agents' jobs.
 
 Use:
-- **`researcher`** — "how is this class of failure typically detected / tested," common abuse
+- **`lore:researcher`** — "how is this class of failure typically detected / tested," common abuse
   patterns for this shape of feature, known incidents in similar systems
-- **a knowledge-synthesis subagent if one is configured (e.g. `lore:librarian`)** — past dropped
+- **`lore:investigator`, if lore is installed** — past dropped
   approaches, lessons learned, incident notes, subsystem gotchas in the project knowledge vault.
-- **`doc-finder`** — specific test-framework or assertion-library docs
 - **`Explore`** — find existing test patterns in the codebase for similar features
 
 Only dispatch if the answer would materially change a top-ranked risk or test recommendation. Record

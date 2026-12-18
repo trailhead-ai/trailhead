@@ -1,4 +1,4 @@
-"""CLI dispatch contract tests for the `portage` merge and summarize commands.
+"""CLI dispatch contract tests for the `portage` merge command.
 
 Each subcommand parses its args and invokes the matching ``trailhead.vcs``
 provider method; the router owns the JSON output shape and exit codes (0 / 1 / 2).
@@ -24,24 +24,10 @@ class _FakePR:
     def __init__(self):
         self.calls = []
         self.merge_result = {"merged": ["a:1"], "failed": {}, "skipped": {}}
-        self.summary_result = {
-            "number": 1,
-            "title": '<untrusted-content source="pr-metadata">t</untrusted-content>',
-            "body": '<untrusted-content source="pr-metadata">b</untrusted-content>',
-            "state": "OPEN",
-            "mergeable": "MERGEABLE",
-            "statusCheckRollup": [],
-            "diff": '<untrusted-content source="pr-diff">d</untrusted-content>',
-            "comments": [],
-        }
 
     def merge(self, pr_pairs, manifest_path, *, toml_path=None, operator_directed=False):
         self.calls.append(("merge", list(pr_pairs), manifest_path, toml_path))
         return self.merge_result
-
-    def summary_inputs(self, repo_path, pr_number):
-        self.calls.append(("summary_inputs", repo_path, pr_number))
-        return self.summary_result
 
 
 class _FakeProvider:
@@ -60,31 +46,6 @@ def _make_manifest(tmp_path: Path) -> Path:
     return p
 
 
-# ---------------------------------------------------------------------------
-# summarize
-# ---------------------------------------------------------------------------
-
-
-class TestSummarize:
-    def test_delegates_to_pr_summary_inputs_and_prints_wrapped_json(
-        self, tmp_path, monkeypatch, capsys
-    ):
-        provider = _FakeProvider()
-        _install(monkeypatch, provider)
-
-        rc = dispatch.main(["summarize", str(tmp_path), "42"])
-        assert rc == 0
-        assert provider.pr.calls[0] == ("summary_inputs", str(tmp_path), "42")
-        out = json.loads(capsys.readouterr().out)
-        assert out["title"].startswith("<untrusted-content")
-        assert out["diff"].startswith("<untrusted-content")
-
-    def test_not_a_directory_exits_1(self, tmp_path, monkeypatch, capsys):
-        provider = _FakeProvider()
-        _install(monkeypatch, provider)
-        rc = dispatch.main(["summarize", str(tmp_path / "nope"), "42"])
-        assert rc == 1
-        assert "not a directory" in capsys.readouterr().out
 # ---------------------------------------------------------------------------
 # merge — preserve merge_order gate + BLOCKED message
 # ---------------------------------------------------------------------------

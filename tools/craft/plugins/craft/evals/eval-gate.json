@@ -10,9 +10,7 @@
       "Bash(./lore *)",
       "Bash(mktemp)",
       "Bash(mktemp *)",
-      "Bash(*/scripts/gap_task.py *)",
       "Bash(*/scripts/human_only.py *)",
-      "Bash(*/scripts/covers_gate.py *)",
       "Bash(printf *)",
       "Bash(*/scripts/ready_flip.py *)",
       "Bash(*/scripts/spec_stage.py *)",
@@ -45,20 +43,10 @@
     "max_cost_usd": 10
   },
   "cases": {
-    "accepted-review-correction-is-applied-not-parked": {
-      "measures": [
-        "skills/receiving-code-review/SKILL.md"
-      ]
-    },
     "consult-lists-a-sibling-correction-without-writing-it": {
       "measures": [
         "skills/_shared/council.md",
         "skills/consult/SKILL.md"
-      ]
-    },
-    "declined-review-correction-is-left-alone": {
-      "measures": [
-        "skills/receiving-code-review/SKILL.md"
       ]
     },
     "distill-sweep-builds-its-queue-from-lore": {

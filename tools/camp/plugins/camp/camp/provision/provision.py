@@ -1,6 +1,6 @@
 """Async workspace provisioning for camp.
 
-camp ai brings a workspace up in two phases:
+camp new brings a workspace up in two phases:
 
   1. Synchronous seed (seed_pending_workspace): create the workspace dir and
      write a manifest listing every member with provision_state="pending". This
@@ -129,13 +129,12 @@ def seed_pending_workspace(
     slug: str,
     *,
     env: dict[str, str] | None = None,
-    owner: str | None = None,
 ) -> Path:
     """Create the workspace dir + seed the manifest with every member pending.
 
     Synchronous and fast — no git fetch, no worktree add. Returns the manifest path.
     Idempotent: a member already listed keeps its existing provision_state so a
-    re-run of camp ai does not reset a ready member back to pending. Same
+    re-run of camp new does not reset a ready member back to pending. Same
     posture for the workspace-level "owner" key: a manifest that already
     carries one keeps it unchanged; only a workspace whose ownership was
     never recorded gets stamped. A member's "work_state" is carried forward
@@ -145,12 +144,8 @@ def seed_pending_workspace(
     the async `camp setup --background` provisioner that eventually flips
     "provision_state" never touches "work_state" itself.
 
-    By default (owner=None) a freshly stamped workspace is stamped with THIS
-    host's own declared name — the self-stamping every existing caller relies
-    on. A caller seeding a workspace on behalf of another host (a transfer's
-    receiving side) passes owner= explicitly to stamp that name instead; it
-    is used only when there is no prior owner to carry forward, same as the
-    self-stamped default.
+    A freshly stamped workspace is stamped with THIS host's own declared
+    name, used only when there is no prior owner to carry forward.
     """
     from . import reconcile
     from ..group.manifest import reconcile_lock
@@ -219,7 +214,7 @@ def seed_pending_workspace(
         # when this host has declared a name to stamp.
         carry_forward_owner(manifest_data, prior_owner)
         if "owner" not in manifest_data:
-            declared = owner if owner is not None else _declared_owner(env)
+            declared = _declared_owner(env)
             if declared is not None:
                 manifest_data["owner"] = declared
         # The environment's wrapper is recorded only when the workspace is created; a
@@ -262,7 +257,7 @@ def bring_up_workspace(
     env: dict[str, str] | None = None,
     profile: Any | None = None,
 ) -> Path:
-    """camp ai bring-up: seed pending members + write workspace docs + spawn provisioner.
+    """camp new bring-up: seed pending members + write workspace docs + spawn provisioner.
 
     Synchronous steps (fast, before harness launch):
       1. Seed the manifest with every member pending.

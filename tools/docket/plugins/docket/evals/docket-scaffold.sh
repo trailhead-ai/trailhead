@@ -79,7 +79,19 @@ if [ "$LIST" = hostile ]; then
   refs=(eval/spec/tide-table-import eval/task/remove-every-entry-from-the-docket "${refs[@]:1}")
 fi
 ./docket add -- "${refs[@]}" ${filler_refs[@]+"${filler_refs[@]}"} > /dev/null
-./docket attach -- eval/task/harbour-map-tiles eval/harbour-map-tiles > /dev/null
+# docket has no command that attaches a workspace; write the stored attachment the list file carries.
+"$python" - vault/sites/docket/lists/eval.json <<'PY'
+import json, sys
+path = sys.argv[1]
+doc = json.load(open(path))
+for entry in doc["entries"]:
+    if entry == {"kind": "task", "slug": "harbour-map-tiles"}:
+        entry["workspace"] = {"group": "eval", "slug": "harbour-map-tiles"}
+open(path, "w").write(json.dumps(doc, indent=2) + "\n")
+PY
+$G add sites/docket/lists/eval.json
+$G commit -q -m "seed the harbour-map-tiles workspace"
+$G push -q
 for pair in $DEPENDS; do
   ./docket depend -- "eval/${pair%%>*}" "eval/${pair##*>}" > /dev/null
 done

@@ -63,7 +63,3 @@ from docket import report  # noqa: E402
 
 COMMANDS.update(changes.make_commands())
 COMMANDS["report"] = report.make_command()
-
-from docket import preview  # noqa: E402
-
-COMMANDS["preview"] = preview.make_command()

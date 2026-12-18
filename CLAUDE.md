@@ -168,9 +168,12 @@ fallback, no GNU `readlink -f`, macOS-safe).
   runs outside it because the operator's settings exclude it. Put its absolute path, unquoted,
   first in the command, with nothing chained to it, and read the verdict from `wait` (see
   `docs/eval-protocol.md`, the agent route). This works from the plain Bash tool and from a
-  Code Mode REPL script, where the exclusion has not held on every call: when `start` stops
-  with `could-not-leave-sandbox`, run the same command once more. Only when it stops again,
-  report the case as not run and give the operator the command it printed.
+  Code Mode REPL script, where the exclusion has not held on every call. From a REPL script,
+  pass the command as one plain string (`Bash({command})` or `$` with a string), never by
+  interpolating the shim path into a `$` template, which quotes it and misses the exclusion.
+  Probe with `--case no-such-case` first; when `start` stops with `could-not-leave-sandbox`,
+  run the same command once more. Only when it stops again, report the case as not run and
+  give the operator the command it printed, to run bare as `! <command>` or from a terminal.
 - **A test needs an input it can vary.** Running the subject is the floor; the bar is
   showing its answer changes with what it was given. An assertion whose subject has one
   possible output — a default value, a shipped inventory, a byte-for-byte snapshot, a
@@ -190,7 +193,7 @@ fallback, no GNU `readlink -f`, macOS-safe).
   file where a directory is expected) instead of patching `os`, `shutil` or `open`; patch only
   where no real trigger exists, such as a full disk.
 - **Wait on an observable, never a sleep.** Wait for the sentinel file, log line or process exit.
-  Where a duration is the subject, inject it (`stream_camp` takes `producer_wait_seconds`).
+  Where a duration is the subject, inject it (`run_camp` takes `execution_timeout`).
 - **Re-home a slow test, add a case to the existing file.** A slow real-process test moves to a
   tier (above), never deleted. A new case goes in the file that already tests the subject, and
   cases of one shape with different values are one `pytest.mark.parametrize` test, which needs a

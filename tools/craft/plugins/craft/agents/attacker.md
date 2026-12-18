@@ -54,7 +54,7 @@ You think like a red-teamer. For the question at hand, ask:
 **Precedent**
 - Have we had a vuln, near-miss, or explicit decision about this shape before? Consult the project's
   knowledge vault, **if one is present** (e.g. decisions, dropped tasks, subsystem profiles) — via
-  the `lore:librarian` subagent (below), never by reading vault files directly.
+  the `lore:investigator` subagent (below), never by reading vault files directly.
 - Is there a known class of attack (OWASP, CVE pattern) this shape falls into? Name it.
 
 Ground every claim. Hand-waved paranoia is noise; a specific attack path with the first two steps
@@ -78,13 +78,12 @@ Budget: at most 1–2 subagent dispatches. Stay in your lane — don't research 
 strategy, or UX; those are other agents' jobs.
 
 Use:
-- **`researcher`** — CVE / advisory research on a named dependency, known attack patterns for this
+- **`lore:researcher`** — CVE / advisory research on a named dependency, known attack patterns for this
   shape (OWASP, recent writeups), threat-model precedent in similar systems
 - **`security-auditor`** — reserve for when your concern warrants a deeper audit of an existing
   module (not just the proposed change); heavier than `researcher`, use sparingly
-- **a knowledge-synthesis subagent if one is configured (e.g. `lore:librarian`)** — prior security
+- **`lore:investigator`, if lore is installed** — prior security
   decisions, past vuln notes, PII/PHI handling conventions in the project knowledge vault.
-- **`doc-finder`** — crypto library specifics, authn framework docs
 
 Only dispatch if the answer would materially change an attack path ranking or non-negotiable. Record
 what you dispatched and what it returned in your Uncertainty section.

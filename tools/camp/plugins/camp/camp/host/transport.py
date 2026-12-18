@@ -43,56 +43,16 @@ therefore unusable for a binary-verbatim payload with or without a pty, and it
 also passes no ``stdin=PIPE`` at all — the :data:`Runner` signature carries no
 input parameter, so it cannot feed a producer regardless of buffering.
 
-A second channel, :func:`stream_camp`, exists for exactly that payload: one
-local producer's stdout, piped verbatim and binary into one remote camp
-invocation's stdin. It opens its own ``subprocess.Popen`` in binary mode —
-no ``encoding=``, no ``text=True`` — and bypasses :func:`default_runner`
-entirely, reusing only :func:`quote_and_join` and the fixed ssh options, and
-:func:`_classify` for outcome classification, so a peer failure is never
-classified two different ways depending on which channel saw it. It carries
-no wall-clock execution bound — the bound is the producer exiting — so it adds
-``ServerAliveInterval``/``ServerAliveCountMax`` among its ssh options: without
-them a socket that dies without closing (a sleeping laptop, an expired NAT
-entry, a silent partition) hangs both ends for as long as the operator is
-willing to wait. Detection of that dead socket is itself bounded locally,
-derived from those same keepalive settings, rather than relying solely on
-ssh's own server-side detection. That local bound is progress-based, not a
-total-duration cap: it measures time since the last byte observed moving in
-either direction (fed to the ssh child's stdin, or read from its stdout or
-stderr), so a transfer that keeps moving bytes keeps running for as long as
-it takes, and one that goes silent is still killed within the bound.
-
-The producer's stdout is drained to EOF unconditionally, even once the ssh
-child's stdin has broken — a peer that exits without reading stdin (a
-refusal, a wedged child) must never leave the producer blocked writing into
-a full, undrained pipe. Because the producer's stdout always has a reader,
-it is never delivered SIGPIPE by this channel, so a peer's refusal is
-classified from the ssh child's own exit and stderr rather than being masked
-by the producer's exit code. The wait on the producer once the ssh child has
-completed is itself bounded, as a backstop against a producer that keeps
-running after its output is fully drained.
-
-A fourth channel, :func:`run_remote_command`, runs a fixed command that is not a
-camp verb — the caller's own plain string, sent as is with no ``camp_bin`` in it —
-through the same :func:`_ssh_argv` with ``hardened=True``, classified by the same
-:func:`_classify`. It reads at most a caller-chosen number of stdout bytes
-(:func:`bounded_runner` stops one byte past the cap and ends the child), so a far
-side that never stops printing is :class:`TooLarge` rather than held whole in
-memory. It decides nothing from the exit code; that is the caller's reading of the
-reply.
-
 Security: the assembled remote command carries slugs, group names, session
 references, and the host's camp location. Nothing in this module logs it —
 readable by other local users on a multi-user machine.
 """
 from __future__ import annotations
 
-import json
 import os
 import shlex
 import subprocess
 import threading
-import time
 from dataclasses import dataclass
 from typing import BinaryIO, Callable, Mapping, Sequence
 
@@ -107,15 +67,6 @@ DEFAULT_CONNECT_TIMEOUT_SECONDS = 10.0
 #: override via the ``execution_timeout`` parameter.
 DEFAULT_EXECUTION_TIMEOUT_SECONDS = 60.0
 
-#: ssh's own keepalive probe interval, seconds — :func:`stream_camp`'s
-#: ``ServerAliveInterval``. Operator-facing default; override via the
-#: ``server_alive_interval`` parameter.
-DEFAULT_SERVER_ALIVE_INTERVAL_SECONDS = 15.0
-
-#: How many unanswered keepalive probes ssh tolerates before it gives up —
-#: :func:`stream_camp`'s ``ServerAliveCountMax``. Operator-facing default;
-#: override via the ``server_alive_count_max`` parameter.
-DEFAULT_SERVER_ALIVE_COUNT_MAX = 3
 
 # Transport-level failure substrings, measured against real ssh on
 # 2026-09-10 under LC_ALL=C. All three share exit code 255 with every other
@@ -216,17 +167,6 @@ class RemoteRefusal(TransportOutcome):
 
 
 @dataclass(frozen=True)
-class ProducerFailed(TransportOutcome):
-    """:func:`stream_camp`'s local producer exited non-zero. The remote
-    invocation's own exit code and stdout are discarded rather than trusted:
-    a nonzero producer exit means the stream it fed the remote may have been
-    truncated or corrupt, even though the remote child already ran to
-    completion and may itself have reported success."""
-
-    exit_code: int
-
-
-@dataclass(frozen=True)
 class Delivered(TransportOutcome):
     """:func:`fetch_camp_bytes` finished: the remote verb exited 0 and all
     ``bytes_written`` bytes of its stdout are in the caller's handle."""
@@ -309,7 +249,7 @@ def quote_and_join(camp_bin: str, remote_argv: Sequence[str]) -> str:
 
 def _fixed_ssh_options(connect_timeout: float) -> list[str]:
     """The three fixed ``-o`` pairs every remote camp invocation carries —
-    shared by :func:`run_camp` and :func:`stream_camp` so there is exactly
+    shared by every ssh argv this module builds so there is exactly
     one place that decides them, never a second assembly of the same three
     options."""
     return [
@@ -317,44 +257,6 @@ def _fixed_ssh_options(connect_timeout: float) -> list[str]:
         "-o", "StrictHostKeyChecking=yes",
         "-o", f"ConnectTimeout={connect_timeout:g}",
     ]
-
-
-def local_forward_argv(
-    host: Host,
-    links: Sequence[tuple[int, int]],
-    tag: str,
-    connect_timeout: float,
-) -> list[str]:
-    """The ``ssh`` argv for an attachment's background forward.
-
-    *links* are ``(standard, published)`` pairs: each becomes one
-    ``-L 127.0.0.1:<standard>:127.0.0.1:<published>``. Built from
-    :func:`_fixed_ssh_options` plus ``-f -N``, ``ExitOnForwardFailure=yes``, the
-    keep-alive defaults, the no-forwarding/no-tty options, and connection sharing
-    turned off (``ControlMaster=no``, ``ControlPath=none``) so a shared connection
-    from the user's ssh config cannot take the forward over. ``ClearAllForwardings``
-    is deliberately absent: it would cancel the ``-L``. *tag* rides as ``-o Tag=``,
-    which is how the process table finds the forward again.
-    """
-    argv: list[str] = [
-        "ssh",
-        *_fixed_ssh_options(connect_timeout),
-        "-f", "-N",
-        "-o", "ExitOnForwardFailure=yes",
-        "-o", f"ServerAliveInterval={DEFAULT_SERVER_ALIVE_INTERVAL_SECONDS:g}",
-        "-o", f"ServerAliveCountMax={DEFAULT_SERVER_ALIVE_COUNT_MAX}",
-        "-o", "ForwardAgent=no",
-        "-o", "ForwardX11=no",
-        "-o", "PermitLocalCommand=no",
-        "-o", "RequestTTY=no",
-        "-o", "ControlMaster=no",
-        "-o", "ControlPath=none",
-        "-o", f"Tag={tag}",
-    ]
-    for standard, published in links:
-        argv += ["-L", f"127.0.0.1:{standard}:127.0.0.1:{published}"]
-    argv += ["--", host.ssh]
-    return argv
 
 
 #: Extra ``-o`` pairs only the raw-bytes fetch carries: it needs no tty, no
@@ -378,7 +280,7 @@ def _ssh_argv(
     hardened: bool = False,
 ) -> list[str]:
     """The full ``ssh`` argv for one remote command — shared by
-    :func:`run_camp`, :func:`fetch_camp_bytes` and :func:`run_remote_command`.
+    :func:`run_camp` and :func:`fetch_camp_bytes`.
     ``remote_command`` is the single string the far side's shell runs; the
     caller assembles it (camp callers with :func:`quote_and_join`). ``hardened``
     adds ``-T``, the no-forwarding options, and ``--`` before the destination."""
@@ -451,323 +353,6 @@ def _classify(raw: RawResult) -> TransportOutcome:
     return RemoteRefusal(stdout=raw.stdout, stderr=raw.stderr, exit_code=raw.exit_code)
 
 
-#: The injected seam for :func:`run_remote_command` and any other bounded read:
-#: argv, execution bound, environment and a stdout cap in bytes in; a
-#: :class:`RawResult` out. A runner reads at most ``max_stdout_bytes + 1`` bytes
-#: of stdout (one past the cap is enough to know it was exceeded) and raises
-#: ``subprocess.TimeoutExpired`` when the bound passes. A program that cannot be
-#: started raises ``FileNotFoundError`` / ``OSError`` as ``Popen`` does.
-BoundedRunner = Callable[[Sequence[str], float, Mapping[str, str], int], RawResult]
-
-
-def bounded_runner(
-    argv: Sequence[str],
-    execution_timeout: float,
-    env: Mapping[str, str],
-    max_stdout_bytes: int,
-    *,
-    on_start: Callable[[subprocess.Popen], None] | None = None,
-) -> RawResult:
-    """Run ``argv`` with no stdin, stopping once stdout passes ``max_stdout_bytes``
-    or ``execution_timeout`` elapses; never holds more than one chunk past the cap.
-
-    ``on_start``, when given, is called with the child right after it has started, so a caller
-    on another thread can end it (a killed child ends the run as any exited child does).
-
-    ``argv[0]`` is resolved through ``env``'s ``PATH`` when the call is made. Past
-    the cap the child is killed and the stdout returned is the first
-    ``max_stdout_bytes + 1`` bytes. On timeout the child is killed and
-    ``subprocess.TimeoutExpired`` raised.
-    """
-    process = subprocess.Popen(
-        list(argv),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env=dict(env),
-    )
-    if on_start is not None:
-        on_start(process)
-    timed_out = threading.Event()
-
-    def _expire() -> None:
-        timed_out.set()
-        process.kill()
-
-    stderr_chunks: list[bytes] = []
-
-    def _drain_stderr() -> None:
-        kept = 0
-        while True:
-            chunk = process.stderr.read1(_FETCH_CHUNK_BYTES)
-            if not chunk:
-                return
-            if kept < _FETCH_STDERR_LIMIT_BYTES:
-                stderr_chunks.append(chunk[: _FETCH_STDERR_LIMIT_BYTES - kept])
-                kept += len(chunk)
-
-    timer = threading.Timer(execution_timeout, _expire)
-    stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
-    stdout_chunks: list[bytes] = []
-    read = 0
-    try:
-        timer.start()
-        stderr_thread.start()
-        while read <= max_stdout_bytes:
-            chunk = process.stdout.read1(min(_FETCH_CHUNK_BYTES, max_stdout_bytes + 1 - read))
-            if not chunk:
-                break
-            stdout_chunks.append(chunk)
-            read += len(chunk)
-        if read > max_stdout_bytes:
-            process.kill()
-        returncode = process.wait()
-        stderr_thread.join(timeout=5)
-    except BaseException:
-        _kill(process)
-        raise
-    finally:
-        timer.cancel()
-        if process.poll() is None:
-            _kill(process)
-
-    if timed_out.is_set():
-        raise subprocess.TimeoutExpired(list(argv), execution_timeout)
-    return RawResult(
-        stdout=b"".join(stdout_chunks).decode("utf-8", errors="surrogateescape"),
-        stderr=b"".join(stderr_chunks).decode("utf-8", errors="surrogateescape"),
-        exit_code=returncode,
-    )
-
-
-def run_remote_command(
-    host: Host,
-    remote_command: str,
-    *,
-    connect_timeout: float,
-    execution_timeout: float,
-    max_stdout_bytes: int,
-    runner: BoundedRunner = bounded_runner,
-) -> TransportOutcome:
-    """Run ``remote_command`` — one plain string the far side's login shell runs —
-    on ``host`` and classify the outcome.
-
-    Unlike :func:`run_camp` nothing is prefixed with the host's ``camp_bin``: the
-    command is whatever the caller passes, sent as is. The ssh argv is the
-    hardened one (``-T``, no forwarding, ``--`` before the destination).
-    Outcomes: :class:`TooLarge` when stdout passes ``max_stdout_bytes`` (measured
-    in encoded bytes; the reply is never read past one byte over the cap),
-    :class:`StoppedResponding` when ``execution_timeout`` elapses, and otherwise
-    :func:`_classify`'s — the same classification every camp verb gets. The
-    ``max_stdout_bytes`` value is the caller's to choose; this function reads
-    success from no exit code. An ``ssh`` that cannot start raises the ``OSError``
-    from the runner; the caller classifies it.
-    """
-    ssh_argv = _ssh_argv(host, remote_command, connect_timeout, hardened=True)
-    env = {**os.environ, "LC_ALL": "C"}
-    try:
-        raw = runner(ssh_argv, execution_timeout, env, max_stdout_bytes)
-    except subprocess.TimeoutExpired:
-        return StoppedResponding(execution_timeout=execution_timeout)
-    if len(raw.stdout.encode("utf-8", errors="surrogateescape")) > max_stdout_bytes:
-        return TooLarge(max_bytes=max_stdout_bytes)
-    return _classify(raw)
-
-
-# -----------------------------------------------------------------------
-# stream_camp — the binary streaming sibling of run_camp.
-# -----------------------------------------------------------------------
-
-#: The injected seam for :func:`stream_camp` — a callable rather than the
-#: ``Runner`` seam above, because this channel needs the live child process
-#: (its ``stdin``/``stdout``/``stderr`` pipes and ``poll()``) to pump a
-#: producer's bytes into it while it runs, not a single buffered result.
-StreamSpawner = Callable[[Sequence[str], Mapping[str, str]], "subprocess.Popen[bytes]"]
-
-
-def default_stream_spawner(
-    argv: Sequence[str], env: Mapping[str, str]
-) -> "subprocess.Popen[bytes]":
-    """Spawn ``argv`` in binary mode — no ``encoding=``, no ``text=True`` —
-    with its stdin, stdout, and stderr all piped, so :func:`stream_camp` can
-    feed it a producer's bytes and drain its output concurrently."""
-    return subprocess.Popen(
-        list(argv),
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env=dict(env),
-    )
-
-
-#: The injected seam for the local producer :func:`stream_camp` reads from —
-#: argv in, a running ``Popen[bytes]`` with ``stdout=PIPE`` out — so a caller
-#: assembling a producer can substitute a recording fake without touching
-#: :data:`StreamSpawner`, the separate seam for the ssh child itself.
-ProducerSpawner = Callable[[Sequence[str]], "subprocess.Popen[bytes]"]
-
-
-def default_producer_spawn(argv: Sequence[str]) -> "subprocess.Popen[bytes]":
-    """Spawn *argv* with only stdout piped — the shape :func:`stream_camp`
-    requires of a producer it will read from and classify on exit."""
-    return subprocess.Popen(list(argv), stdout=subprocess.PIPE)
-
-
-def stream_camp(
-    host: Host,
-    remote_argv: Sequence[str],
-    producer: "subprocess.Popen[bytes]",
-    *,
-    connect_timeout: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
-    server_alive_interval: float = DEFAULT_SERVER_ALIVE_INTERVAL_SECONDS,
-    server_alive_count_max: int = DEFAULT_SERVER_ALIVE_COUNT_MAX,
-    extra_ssh_options: Sequence[str] = (),
-    spawn: StreamSpawner = default_stream_spawner,
-    producer_wait_seconds: float = 5,
-) -> TransportOutcome:
-    """Run ``camp <remote_argv...>`` on ``host``, piping ``producer``'s stdout
-    into its stdin verbatim and binary, and classify the outcome.
-
-    ``producer`` must already be running with ``stdout=subprocess.PIPE``. Its
-    bytes are copied into the remote invocation's stdin exactly as produced —
-    no text encoding, no newline translation — until ``producer`` closes its
-    stdout. The remote child is always run to completion first; only once it
-    has exited is ``producer``'s own exit checked. If ``producer`` exited
-    non-zero, the outcome is :class:`ProducerFailed` naming its exit code,
-    and the remote child's own exit code and output are discarded rather
-    than trusted — a nonzero producer exit means the stream it fed the
-    remote may have been truncated or corrupt, so even a reported remote
-    success cannot be taken at face value.
-
-    There is no wall-clock execution bound — this channel is expected to run
-    for minutes, bounded only by ``producer`` exiting. A connection that dies
-    without closing is instead caught by a local, progress-based bound
-    derived from ``server_alive_interval`` and ``server_alive_count_max``
-    (``server_alive_interval * server_alive_count_max + connect_timeout``):
-    if no byte has moved in either direction — fed to the remote invocation's
-    stdin, or read from its stdout or stderr — within that bound, it is
-    killed and classified as :class:`StoppedResponding`. An actively
-    streaming transfer of any length never trips it, since every chunk
-    resets the bound.
-
-    Once the remote invocation has finished, ``producer`` gets
-    ``producer_wait_seconds`` to exit before it is killed.
-
-    Reuses :func:`quote_and_join`, :func:`_fixed_ssh_options`, and
-    :func:`_classify` — the same assembly and the same classifier
-    :func:`run_camp` uses, so a peer failure is never classified two
-    different ways depending on which channel observed it.
-    """
-    remote_command = quote_and_join(host.camp_bin, remote_argv)
-    ssh_argv: list[str] = [
-        "ssh",
-        *_fixed_ssh_options(connect_timeout),
-        "-o", f"ServerAliveInterval={server_alive_interval:g}",
-        "-o", f"ServerAliveCountMax={server_alive_count_max}",
-    ]
-    for option in extra_ssh_options:
-        ssh_argv += ["-o", option]
-    ssh_argv += [host.ssh, remote_command]
-
-    env = {**os.environ, "LC_ALL": "C"}
-
-    child = spawn(ssh_argv, env)
-
-    stdout_chunks: list[bytes] = []
-    stderr_chunks: list[bytes] = []
-
-    progress_lock = threading.Lock()
-    last_progress = time.monotonic()
-
-    def _touch_progress() -> None:
-        nonlocal last_progress
-        with progress_lock:
-            last_progress = time.monotonic()
-
-    def _time_since_progress() -> float:
-        with progress_lock:
-            return time.monotonic() - last_progress
-
-    def _feed() -> None:
-        # Always drains producer.stdout to EOF, even after child.stdin
-        # breaks — otherwise a peer that exits without reading stdin (a
-        # refusal, a dead ssh child) leaves the producer blocked writing
-        # into a full, undrained pipe forever. Draining unconditionally
-        # also means the producer is never delivered SIGPIPE by us, so a
-        # peer refusal is never masked as a producer failure.
-        assert producer.stdout is not None
-        pipe_open = True
-        try:
-            for chunk in iter(lambda: producer.stdout.read1(65536), b""):
-                _touch_progress()
-                if pipe_open:
-                    try:
-                        child.stdin.write(chunk)
-                    except (BrokenPipeError, OSError):
-                        pipe_open = False
-        finally:
-            try:
-                child.stdin.close()
-            except OSError:
-                pass
-
-    def _drain(source, sink: list[bytes]) -> None:
-        for chunk in iter(lambda: source.read1(65536), b""):
-            sink.append(chunk)
-            _touch_progress()
-
-    feeder = threading.Thread(target=_feed, daemon=True)
-    stdout_reader = threading.Thread(target=_drain, args=(child.stdout, stdout_chunks), daemon=True)
-    stderr_reader = threading.Thread(target=_drain, args=(child.stderr, stderr_chunks), daemon=True)
-    feeder.start()
-    stdout_reader.start()
-    stderr_reader.start()
-
-    # A progress-based bound, not a total-duration deadline: it measures
-    # time since the last observed byte (fed to the child's stdin, or read
-    # from its stdout/stderr), so an actively-streaming transfer of any
-    # length keeps running, while one that goes silent is still killed
-    # within `bound`. ssh's own ServerAliveInterval/ServerAliveCountMax is
-    # the primary dead-socket detector; this is the local backstop for a
-    # wedged ssh child.
-    bound = server_alive_interval * server_alive_count_max + connect_timeout
-    child_done = False
-    while True:
-        if child.poll() is not None:
-            child_done = True
-            break
-        if _time_since_progress() >= bound:
-            break
-        time.sleep(0.02)
-
-    if not child_done:
-        _kill(child)
-        feeder.join(timeout=5)
-        stdout_reader.join(timeout=5)
-        stderr_reader.join(timeout=5)
-        try:
-            producer.kill()
-            producer.wait(timeout=producer_wait_seconds)
-        except Exception:
-            pass
-        return StoppedResponding(execution_timeout=bound)
-
-    feeder.join()
-    stdout_reader.join()
-    stderr_reader.join()
-
-    try:
-        producer_exit = producer.wait(timeout=producer_wait_seconds)
-    except subprocess.TimeoutExpired:
-        producer.kill()
-        producer_exit = producer.wait()
-    if producer_exit != 0:
-        return ProducerFailed(exit_code=producer_exit)
-
-    stdout = b"".join(stdout_chunks).decode("utf-8", errors="surrogateescape")
-    stderr = b"".join(stderr_chunks).decode("utf-8", errors="surrogateescape")
-    raw = RawResult(stdout=stdout, stderr=stderr, exit_code=child.returncode)
-    return _classify(raw)
 
 
 # -----------------------------------------------------------------------
@@ -883,51 +468,3 @@ def fetch_camp_bytes(
         return StoppedResponding(execution_timeout=execution_timeout)
     stderr = b"".join(stderr_chunks).decode("utf-8", errors="surrogateescape")
     return _classify(RawResult(stdout="", stderr=stderr, exit_code=returncode))
-
-
-def require_answer(outcome: TransportOutcome) -> TransportOutcome:
-    """*outcome*, unless it is an `Answered` whose stdout is not a JSON object
-    — then the `RemoteRefusal` it actually was.
-
-    For a verb that prints a JSON object on stdout whenever it succeeds — every
-    `transfer-receive` phase does — a clean exit is not evidence on its own.
-    An ssh server can report exit 0 whatever the remote command returned
-    (observed with Tailscale SSH into macOS), and a sender that trusts it
-    treats a refusal as a phase that landed. The answer is the evidence: an
-    exit 0 with no answer is reclassified as the refusal it was, carrying the
-    remote's stderr, which names why.
-    """
-    if not isinstance(outcome, Answered):
-        return outcome
-    try:
-        body = json.loads(outcome.stdout)
-    except ValueError:
-        body = None
-    if isinstance(body, dict):
-        return outcome
-    return RemoteRefusal(stdout=outcome.stdout, stderr=outcome.stderr, exit_code=outcome.exit_code)
-
-
-def outcome_detail(outcome: TransportOutcome) -> str:
-    """A human-legible detail string for a non-`Answered` outcome.
-
-    `RemoteRefusal` carries the remote's own stderr verbatim — for a
-    transfer phase, the peer's `camp transfer-receive: <refusal message>`
-    line — since that message already names the specific reason.
-    Every other outcome kind is transport-level rather than remote-refused,
-    so it gets a shape-specific line instead.
-    """
-    if isinstance(outcome, RemoteRefusal):
-        return outcome.stderr.strip() or (
-            f"the peer exited {outcome.exit_code} without an answer or a reason"
-        )
-    if isinstance(outcome, ProducerFailed):
-        return f"the local producer exited {outcome.exit_code} before the stream completed"
-    kind = type(outcome).__name__
-    reason = getattr(outcome, "reason", None)
-    if reason is not None:
-        return f"{kind}: {reason}"
-    execution_timeout = getattr(outcome, "execution_timeout", None)
-    if execution_timeout is not None:
-        return f"{kind}: no response within {execution_timeout}s"
-    return kind

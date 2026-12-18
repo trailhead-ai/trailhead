@@ -42,7 +42,6 @@ from .transport import (
     DEFAULT_CONNECT_TIMEOUT_SECONDS,
     IdentityChanged,
     IdentityUnknown,
-    ProducerFailed,
     RemoteRefusal,
     Runner,
     StoppedResponding,
@@ -87,11 +86,9 @@ class HostAnswer:
 
 @dataclass(frozen=True)
 class _TransportFailure:
-    """The verb-agnostic rendering of one of the seven transport states that
-    never yield a trustable remote answer — shared by every relay shape.
-    (Six never reach a remote camp's own answer at all; `ProducerFailed` is
-    the exception — the remote may have answered, but that answer is
-    discarded as untrustworthy, not absent.) ``rows``-specific and
+    """The verb-agnostic rendering of one of the six transport states that
+    never reach a remote camp's own answer — shared by every relay shape.
+    ``rows``-specific and
     single-object-specific wrapping each build their own payload around
     this; this dataclass carries only what both need.
     """
@@ -109,7 +106,7 @@ def _classify_transport_failure(
     *,
     connect_timeout: float = DEFAULT_CONNECT_TIMEOUT_SECONDS,
 ) -> _TransportFailure | None:
-    """The seven transport-failure renderings, shared by every relay shape.
+    """The six transport-failure renderings, shared by every relay shape.
 
     Returns ``None`` for :class:`Answered` and :class:`RemoteRefusal` — the
     two outcomes that carry the remote's own stdout/stderr for a caller to
@@ -187,22 +184,6 @@ def _classify_transport_failure(
             ],
             exit_code=1,
             reason="host refused our credentials",
-        )
-
-    if isinstance(outcome, ProducerFailed):
-        # `run_camp` never returns this today — only `stream_camp` does, for
-        # a streamed invocation no named-host verb currently relays through
-        # here. Handled anyway so this function stays exhaustive over
-        # `TransportOutcome`, for whenever a stream-fed relay caller lands.
-        return _TransportFailure(
-            notices=[
-                f"camp {verb}: host {host_name!r}'s local producer exited "
-                f"{outcome.exit_code} — its stream may be truncated or "
-                "corrupt, so the remote's own answer is discarded rather "
-                "than trusted"
-            ],
-            exit_code=1,
-            reason=f"local producer failed (exit {outcome.exit_code})",
         )
 
     assert isinstance(outcome, (Answered, RemoteRefusal))

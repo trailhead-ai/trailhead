@@ -110,7 +110,7 @@ def test_the_inventory_is_not_empty():
     """
     agents = [c for c in _CASES if c[1] == "agent"]
     skills = [c for c in _CASES if c[1] == "skill"]
-    assert len(agents) >= 15, f"expected the full agent inventory, found {len(agents)}"
+    assert len(agents) >= 10, f"expected the full agent inventory, found {len(agents)}"
     assert len(skills) >= 15, f"expected the full skill inventory, found {len(skills)}"
 
 

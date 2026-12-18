@@ -1,4 +1,4 @@
-"""camp init <group> — idempotent hook wiring.
+"""camp group <group> — idempotent hook wiring.
 
 For each member repo in the group config, calls hooks_writer to wire
 SessionStart (session-bootstrap) and WorktreeRemove (worktree-cleanup)

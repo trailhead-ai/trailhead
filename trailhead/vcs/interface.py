@@ -115,15 +115,6 @@ class PRSurface(ABC):
         "actor": str | None}``.
         """
 
-    @abstractmethod
-    def summary_inputs(self, repo_path: str, pr_number: str) -> dict[str, Any]:
-        """Fetch a PR's summarizer inputs (metadata/diff/inline comments).
-
-        The single boundary read a PR summary makes, so untrusted free text
-        (title/body/diff/comment bodies) is marker-wrapped once at ingress
-        instead of via ad-hoc direct ``gh`` calls that bypass the marker.
-        """
-
 
 class CISurface(ABC):
     """CI checks read + poll-to-actionable."""

@@ -335,7 +335,6 @@ class TestOtherCommandsKeepNotes:
         ["set-order", "--", DEFAULT, "was", ref(A), ref(B), ref(C), "now", ref(C), ref(B), ref(A)],
         ["depend", "--", ref(C), ref(B)],
         ["undepend", "--", ref(A), ref(B)],
-        ["attach", "--", ref(B), "trailhead/docket"],
         ["detach", "--", ref(B)],
         ["add", "--top", "--", ref("task/n1")],
     ])

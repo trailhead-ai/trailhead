@@ -33,10 +33,10 @@ if str(_PLUGIN_DIR) not in sys.path:
 from camp.cli.parser import CampParser  # noqa: E402
 
 
-def _launch_parser() -> CampParser:
+def _attach_parser() -> CampParser:
     """A parser shaped like a real camp verb: one valued flag, one boolean, one
     optional positional. The shape every leaf handler below is migrating to."""
-    parser = CampParser(verb="launch")
+    parser = CampParser(verb="attach")
     parser.add_argument("--group")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("slug", nargs="?")
@@ -64,7 +64,7 @@ def test_parses_both_flag_spellings_and_positionals(
 ) -> None:
     """Both ``--flag value`` and ``--flag=value`` reach the same attribute, and a
     positional survives alongside them in any order."""
-    args = _launch_parser().parse_args(argv)
+    args = _attach_parser().parse_args(argv)
     assert (args.group, args.slug, args.json) == (expected_group, expected_slug, expected_json)
 
 
@@ -78,10 +78,10 @@ def test_unknown_flag_is_refused_naming_that_flag(flag: str, capsys) -> None:
     """An undeclared flag refuses, and the message names the flag the operator
     actually typed — varying the flag varies the message."""
     with pytest.raises(SystemExit) as exc:
-        _launch_parser().parse_args([flag])
+        _attach_parser().parse_args([flag])
     assert exc.value.code == 1
     err = capsys.readouterr().err
-    assert err == f"camp launch: unknown flag {flag!r}\n"
+    assert err == f"camp attach: unknown flag {flag!r}\n"
 
 
 def test_declared_flag_is_not_refused(capsys) -> None:
@@ -90,7 +90,7 @@ def test_declared_flag_is_not_refused(capsys) -> None:
     Without this, `test_unknown_flag_is_refused_naming_that_flag` would still
     pass against a parser that refused everything.
     """
-    args = _launch_parser().parse_args(["--json"])
+    args = _attach_parser().parse_args(["--json"])
     assert args.json is True
     assert capsys.readouterr().err == ""
 
@@ -104,28 +104,28 @@ def test_declared_flag_is_not_refused(capsys) -> None:
     ("message", "first", "second"),
     [
         pytest.param(
-            "camp launch: unexpected argument 'two'\n",
+            "camp attach: unexpected argument 'two'\n",
             "one",
             "two",
             id="extra_positional_is_refused_as_unexpected_argument",
         ),
         pytest.param(
-            "camp launch: --group requires a value\n",
+            "camp attach: --group requires a value\n",
             "--group",
             "--json",
             id="valued_flag_swallows_no_following_flag",
         ),
         pytest.param(
-            "camp launch: unknown flag '--gro'\n",
+            "camp attach: unknown flag '--gro'\n",
             "--gro",
             "trailhead",
             id="flag_abbreviation_is_not_accepted",
         ),
     ],
 )
-def test_malformed_launch_args_are_refused(capsys, message, first, second) -> None:
+def test_malformed_args_are_refused(capsys, message, first, second) -> None:
     with pytest.raises(SystemExit) as exc:
-        _launch_parser().parse_args([first, second])
+        _attach_parser().parse_args([first, second])
     assert exc.value.code == 1
     assert capsys.readouterr().err == message
 
@@ -138,9 +138,9 @@ def test_malformed_launch_args_are_refused(capsys, message, first, second) -> No
 def test_valued_flag_without_a_value_is_refused(capsys) -> None:
     """``--group`` as the final token refuses, naming the flag that wanted a value."""
     with pytest.raises(SystemExit) as exc:
-        _launch_parser().parse_args(["--group"])
+        _attach_parser().parse_args(["--group"])
     assert exc.value.code == 1
-    assert capsys.readouterr().err == "camp launch: --group requires a value\n"
+    assert capsys.readouterr().err == "camp attach: --group requires a value\n"
 
 
 # ---------------------------------------------------------------------------
@@ -160,7 +160,7 @@ def test_refusal_is_one_camp_line_with_no_usage_block(capsys) -> None:
     is pinned directly against the alternative it replaces.
     """
     with pytest.raises(SystemExit):
-        _launch_parser().parse_args(["--bogus"])
+        _attach_parser().parse_args(["--bogus"])
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "usage:" not in captured.err
@@ -171,11 +171,11 @@ def test_refusal_is_one_camp_line_with_no_usage_block(capsys) -> None:
 def test_verb_names_the_refusal(capsys) -> None:
     """The prefix tracks the verb the parser was built for — varying the verb
     varies every refusal it emits."""
-    parser = CampParser(verb="sessions")
+    parser = CampParser(verb="list")
     parser.add_argument("--json", action="store_true")
     with pytest.raises(SystemExit):
         parser.parse_args(["--bogus"])
-    assert capsys.readouterr().err == "camp sessions: unknown flag '--bogus'\n"
+    assert capsys.readouterr().err == "camp list: unknown flag '--bogus'\n"
 
 
 # ---------------------------------------------------------------------------
@@ -274,9 +274,9 @@ def test_help_flags_are_not_claimed_by_a_verb_parser(flag: str, capsys) -> None:
     than an argparse dump that looks like camp's own help but is not.
     """
     with pytest.raises(SystemExit) as exc:
-        _launch_parser().parse_args([flag])
+        _attach_parser().parse_args([flag])
     assert exc.value.code == 1
-    assert capsys.readouterr().err == f"camp launch: unknown flag {flag!r}\n"
+    assert capsys.readouterr().err == f"camp attach: unknown flag {flag!r}\n"
 
 
 @pytest.mark.parametrize(
@@ -297,5 +297,5 @@ def test_the_first_surplus_token_is_the_one_reported(
     choice is positional, not a property of the token itself.
     """
     with pytest.raises(SystemExit):
-        _launch_parser().parse_args(argv)
-    assert capsys.readouterr().err == f"camp launch: unknown flag {named!r}\n"
+        _attach_parser().parse_args(argv)
+    assert capsys.readouterr().err == f"camp attach: unknown flag {named!r}\n"

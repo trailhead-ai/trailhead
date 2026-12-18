@@ -405,23 +405,6 @@ class Harness(ABC):
         """The id of the session ``env`` belongs to, or None when this harness does not name one."""
         return None
 
-    def session_transcript_stored_under(
-        self, session_id: str, root: Path, *, env: dict[str, str] | None = None
-    ) -> bool | None:
-        """Whether ``session_id``'s stored transcript belongs to ``root`` or a
-        directory beneath it, or ``None`` when this harness cannot say.
-
-        Unlike :meth:`session_transcript_path`, which probes one exact start
-        directory, this answers for ANY start directory at or below ``root`` — a
-        session started deep inside a workspace is still that workspace's.
-
-        ``None`` means the harness has no such concept, and is constant per
-        harness.  ``False`` means it does and the session is not stored under
-        ``root`` — including an unusable ``session_id`` or no stored transcript.
-
-        ``env`` overrides the process environment; ``None`` means ``os.environ``.
-        """
-        return None
 
     # -- session resume -------------------------------------------------------
     #
@@ -467,111 +450,6 @@ class Harness(ABC):
         will later hand to an argv.
         """
         return None
-
-    # -- session transcript destination ---------------------------------------
-    #
-    # A transcript DESTINATION is where an arriving conversation's transcript
-    # must be WRITTEN on this machine, computed for a target directory whether
-    # or not any transcript is there yet — the write-side sibling of
-    # ``session_transcript_path`` above, which only ever resolves a file already
-    # on disk. Same asymmetry as the two seams above it: CONCRETE with a safe
-    # default, so a harness with no transcript concept doesn't have to implement
-    # composition either. Everything about how a destination is derived (the
-    # projects-directory layout, the munging rule) is that harness's own
-    # knowledge and stays in its module.
-    #
-    # The default degrades to ``None`` — "this harness cannot tell you where an
-    # arriving transcript belongs". Callers must treat ``None`` as an
-    # unresolvable hard refusal and must never synthesize a destination path of
-    # their own; a harness that DOES implement this may also raise
-    # ``HarnessError`` for a refusal a caller cannot safely treat as "just
-    # unresolvable" (for example, a computed destination that collides with
-    # another workspace's existing transcript) — a caller must treat that raise
-    # the same way it treats ``None``: a hard stop, never a path of its own.
-
-    def session_transcript_destination(
-        self, session_id: str, workspace: Path, *, env: dict[str, str] | None = None
-    ) -> Path | None:
-        """Compose the path an arriving transcript for ``session_id`` MUST occupy
-        under ``workspace``, or ``None``.
-
-        ``workspace`` is the TARGET machine's directory the session will run
-        under — the same start-of-session meaning ``session_transcript_path``
-        gives it, never inferred from the caller's own cwd.
-
-        Returns ``None`` when the harness has no transcript-destination concept,
-        when ``session_id`` is not a usable path component, or when
-        ``workspace`` is not an absolute path (never resolved against this
-        process's own cwd — a relative workspace names nothing safe to write
-        into).
-
-        ``env`` overrides the process environment, exactly as in
-        :meth:`session_transcript_path`.
-        """
-        return None
-
-    # -- transcript workspace rewrite ------------------------------------------
-    #
-    # A transcript's recorded root travels with it verbatim when a conversation
-    # crosses hosts — left alone, an arrived transcript would point at the
-    # SENDING host's directory forever. This harness's own transcript discovery
-    # (``session_transcripts`` above) does not need the correction: it discovers
-    # a conversation by its projects-key directory alone and treats the live
-    # invocation directory as ground truth, announcing a correction when the
-    # stored value differs. Camp DOES need it: its resume recovers the launch
-    # root from the transcript's recorded root and refuses when that path does
-    # not exist, and its workspace-scoped listing filters on the recorded root
-    # being relative to the workspace. Un-rewritten, an arrived conversation
-    # would neither be listed nor resumable on the receiving host.
-    #
-    # A pure, streaming, per-file transform: given a transcript and an old/new
-    # root, it rewrites the recorded root and nothing else, one line at a time,
-    # so a transcript hundreds of megabytes wide is never held in memory whole.
-    # Only the field(s) a harness structurally records a root in are touched —
-    # a field that only ever carries a root as free-form prose (a user-message
-    # body, say) is deliberately left alone: rewriting free text would corrupt
-    # the record rather than relocate it.
-    #
-    # Same degrading default as the seams above: ``False`` means "this harness
-    # has no transcript-rewrite concept", so ``destination`` is left untouched.
-    # A harness that DOES implement this may raise ``HarnessError`` to refuse
-    # the WHOLE transcript outright — a recorded root that is not under
-    # ``old_root`` at all, which this seam must never pass through unrewritten.
-    # A caller must treat that raise as a hard, fail-closed stop: nothing is
-    # written to ``destination``.
-
-    def rewrite_transcript_workspace(
-        self,
-        source: Path,
-        destination: Path,
-        old_root: Path,
-        new_root: Path,
-        *,
-        keep_foreign_roots: bool = False,
-    ) -> bool:
-        """Rewrite ``source``'s recorded root from ``old_root`` to ``new_root``,
-        streaming the result into ``destination``.
-
-        Every field this harness structurally records a root in is rewritten
-        from ``old_root`` to ``new_root``; every other field is byte-identical
-        to the input. ``destination``'s parent directory must already exist —
-        creating it is the caller's responsibility, not this method's.
-
-        Returns ``False`` when this harness has no transcript-rewrite concept —
-        ``destination`` is left untouched. Returns ``True`` on a completed
-        rewrite.
-
-        Raises ``HarnessError`` to refuse the whole transcript when a line
-        records a root that is not under ``old_root`` — passing such a line
-        through unrewritten would leave a foreign, sending-host path inside a
-        relocated file. Nothing is written to ``destination`` on a refusal.
-
-        ``keep_foreign_roots`` copies such a line through verbatim instead of
-        refusing — for a transcript whose recorded root never decides where
-        it is placed, such as a subagent's that ran in its own isolated
-        worktree.
-        """
-        return False
 
     # -- session retention setting -----------------------------------------
     #

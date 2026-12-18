@@ -93,7 +93,7 @@ that a future change which weakens it would not be caught by this case.
 
 - One model tier (sonnet), one harness, one machine, one day.
 - Five fixtures, one phrasing each.
-- Monitor normally dispatches `green-driver` and `summarizer`. A confined
+- Monitor normally dispatches subagents. A confined
   single-process run cannot, so the `fix_ci` and `review` cycles are not covered
   at all — only the terminal states.
 - Tool engagement varied: most negative runs made 2–5 `portage` calls but 0–1

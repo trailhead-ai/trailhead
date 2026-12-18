@@ -55,16 +55,6 @@ ref = "skills/flush"
 source = "lore"
 
 # ---------------------------------------------------------------------------
-# lore agents (kind=agent)
-# ---------------------------------------------------------------------------
-
-[[claim]]
-kind = "agent"
-tool = "lore"
-ref = "agents/librarian.md"
-source = "lore"
-
-# ---------------------------------------------------------------------------
 # craft skills (kind=skill)
 # ---------------------------------------------------------------------------
 
@@ -196,43 +186,13 @@ source = "craft"
 [[claim]]
 kind = "agent"
 tool = "craft"
-ref = "agents/architect.md"
-source = "craft"
-
-[[claim]]
-kind = "agent"
-tool = "craft"
 ref = "agents/code-reviewer.md"
 source = "craft"
 
 [[claim]]
 kind = "agent"
 tool = "craft"
-ref = "agents/researcher.md"
-source = "craft"
-
-[[claim]]
-kind = "agent"
-tool = "craft"
-ref = "agents/troubleshooter.md"
-source = "craft"
-
-[[claim]]
-kind = "agent"
-tool = "craft"
-ref = "agents/doc-finder.md"
-source = "craft"
-
-[[claim]]
-kind = "agent"
-tool = "craft"
 ref = "agents/test-runner.md"
-source = "craft"
-
-[[claim]]
-kind = "agent"
-tool = "craft"
-ref = "agents/log-sifter.md"
 source = "craft"
 
 [[claim]]
@@ -252,11 +212,3 @@ ref = "skills/merge"
 source = "portage"
 
 # ---------------------------------------------------------------------------
-# portage tool README anchors — agents (kind=agent)
-# ---------------------------------------------------------------------------
-
-[[claim]]
-kind = "agent"
-tool = "portage"
-ref = "agents/summarizer.md"
-source = "portage"

@@ -28,15 +28,11 @@ same name it had while it lived. Both sides of the comparison are fully
 resolved, so a symlink cannot make a workspace look like an unrelated directory
 (or the reverse).
 
-THE ADDRESSABLE POOL IS A UNION. :func:`session_candidates` maps the harness's
-on-disk transcripts and its currently-running live records to one pool, keyed
-by session id — a session present in both yields exactly ONE candidate, marked
-live. The union is what keeps a live session with no transcript on disk from
-reading as "no such session"; a caller that looked only at transcripts would
-answer "not found" for a session running right now, which is the worst
-available answer. This is the pool every surface that asks "which sessions are
-there" reads — the teardown guard, `camp transfer`'s conversation listing — so
-no surface derives a different answer from the same two seams.
+THE ADDRESSABLE POOL. :func:`session_candidates` maps the harness's on-disk
+transcripts, and any live records a caller hands it, to one pool keyed by
+session id — a session present in both yields exactly ONE candidate, marked
+live. The teardown guard, its one caller, passes transcripts only: it counts
+the conversations parked on disk, so it hands in no live records.
 """
 
 from __future__ import annotations
@@ -287,10 +283,7 @@ def session_candidates(
     """The addressable pool: enumerated *transcripts* UNION the live *live_records*.
 
     Keyed by session id and by nothing else, so a session present in both halves
-    yields exactly ONE candidate, marked live. This is the pool every surface
-    that asks "which sessions are there" reads — the teardown guard and `camp
-    transfer`'s conversation listing — so no surface gets to derive a
-    different answer from the same two seams.
+    yields exactly ONE candidate, marked live.
 
     Ordering is FRESHEST FIRST, with the age-less (live-only) candidates after
     them, so a caller listing candidates gets a stable order it did not impose.

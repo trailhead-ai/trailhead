@@ -4,11 +4,6 @@ the two-axis merged answer per
 `task/wire-the-all-hosts-option-and-render-the-merged-answer`'s test
 contract.
 
-`camp sessions -a` redirects to `camp list` before ever reaching this
-wiring (LEGACY_REDIRECTS) — its own coverage lives in
-`test_sessions_and_kill_host_redirect_before_reaching_the_relay` below and
-in `test_verb_aliases.py` / `test_cli_surface.py`.
-
 Drives `camp.cli.dispatch.main()` in-process (sys.argv/env monkeypatched,
 the same style `test_cli_dispatch_split.py` and `test_camp_list_host.py`
 already use), with `camp.host.transport.run_camp` injected so no real SSH
@@ -957,11 +952,7 @@ def test_relay_route_verb_set_is_every_host_verb_except_handoff_verbs():  # iner
     transport seam), so the parametrized relay test below excludes them for
     their own reason (covered in test_new_host_cli.py,
     test_teardown_host_cli.py and test_attach_cli.py); `list` is
-    the only member left, and it is the one that actually reaches the relay.
-    `sessions`/`kill`/`launch` are retired and absent from `_HOST_VERBS`
-    entirely — a retired verb never reaches this relay route at all,
-    redirecting instead (LEGACY_REDIRECTS), before main() ever reaches the
-    `--host` block that reads this set."""
+    the only member left, and it is the one that actually reaches the relay."""
     dispatch = _dispatch_module()
     assert dispatch._HOST_VERBS - {"attach", "new", "remove", "stop", "status"} == {"list"}
 
@@ -977,14 +968,9 @@ def test_every_relay_host_verb_threads_the_declared_connect_timeout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, argv: list[str]
 ) -> None:
     """Drives every member of `_HOST_VERBS` that still actually reaches the
-    single-host `--host` relay — only `list` today (`sessions`/`kill` now
-    redirect before dispatch ever reaches this relay, covered by
-    `test_sessions_and_kill_host_redirect_before_reaching_the_relay` below;
-    `attach`'s and `new`'s `--host` paths hand off interactively and are
-    covered separately, in test_attach_cli.py's cross-host probe route and
-    test_new_host_cli.py; `launch` is
-    retired and redirects before ever reaching this relay, covered in
-    test_cli_dispatch_split.py). A verb left reading the old constant
+    single-host `--host` relay — only `list` today (`attach`'s and `new`'s
+    `--host` paths hand off interactively and are covered separately, in
+    test_attach_cli.py's cross-host probe route and test_new_host_cli.py). A verb left reading the old constant
     instead of the resolved value fails this test rather than shipping."""
     _hosts_and_group_env_with_connect_timeout(tmp_path, monkeypatch, "connect_timeout = 9\n")
     transport = _transport_module()
@@ -1000,49 +986,6 @@ def test_every_relay_host_verb_threads_the_declared_connect_timeout(
     capsys.readouterr()
 
     assert seen == [9.0]
-
-
-@pytest.mark.parametrize(
-    "argv,replaced,target",
-    [
-        (["sessions", "--host", "andromeda", "--json"], "sessions", "list"),
-        (["kill", "ref1", "--host", "andromeda", "--json"], "kill", "stop"),
-    ],
-    ids=["sessions", "kill"],
-)
-def test_sessions_and_kill_host_redirect_before_reaching_the_relay(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture,
-    argv: list[str],
-    replaced: str,
-    target: str,
-) -> None:
-    """`sessions`/`kill` are absent from `_HOST_VERBS`
-    (`test_relay_route_verb_set_is_every_host_verb_except_handoff_verbs` above) —
-    the legacy check in `main()` runs ahead of every host route, so typing
-    either with `--host` never reaches `_dispatch_host_command` or the
-    transport at all — it prints the same local redirect a bare invocation
-    does, and forwards nothing."""
-    _hosts_and_group_env_with_connect_timeout(tmp_path, monkeypatch, "connect_timeout = 9\n")
-    transport = _transport_module()
-    calls: list[tuple] = []
-
-    def fake_run_camp(host, remote_argv, **kw):
-        calls.append((host, remote_argv, kw))
-        return transport.Unreachable(reason="Connection timed out")
-
-    monkeypatch.setattr(transport, "run_camp", fake_run_camp)
-
-    code = _run(monkeypatch, argv)
-    captured = capsys.readouterr()
-
-    assert code == 1
-    assert captured.out == ""
-    assert captured.err == (
-        f"camp {replaced}: this command has been replaced — use 'camp {target}' instead.\n"
-    )
-    assert calls == [], f"the transport must never be reached, got {calls!r}"
 
 
 # ---------------------------------------------------------------------------

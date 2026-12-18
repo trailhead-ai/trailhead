@@ -1,4 +1,4 @@
-"""``portage`` PR subcommands: merge and summarize.
+"""``portage`` PR subcommand: merge.
 
 All are thin consumers of ``trailhead.vcs``: each parses argv, calls the matching
 ``get_provider().pr`` method, and reproduces the JSON output shape + exit codes.
@@ -34,7 +34,6 @@ from ..pairs import PairFormatError, split_pair
 
 def add_pr_subparsers(sub) -> None:
     _add_merge(sub)
-    _add_summarize(sub)
 
 
 # ---------------------------------------------------------------------------
@@ -192,34 +191,3 @@ def cmd_merge(args: argparse.Namespace) -> int:
         return 1
     return 0
 
-
-# ---------------------------------------------------------------------------
-# summarize
-# ---------------------------------------------------------------------------
-
-
-def _add_summarize(sub) -> None:
-    p = sub.add_parser(
-        "summarize",
-        help="Fetch a PR's summarizer inputs through the VCS boundary.",
-        description=(
-            "Fetch a PR's summarizer inputs (metadata/diff/comments) through "
-            "trailhead.vcs, with untrusted free-text fields marker-wrapped."
-        ),
-    )
-    p.add_argument("repo_path")
-    p.add_argument("pr_number")
-    p.set_defaults(func=cmd_summarize)
-
-
-def cmd_summarize(args: argparse.Namespace) -> int:
-    if not Path(args.repo_path).is_dir():
-        print(json.dumps({"error": f"not a directory: {args.repo_path}"}))
-        return 1
-    try:
-        result = get_provider().pr.summary_inputs(args.repo_path, args.pr_number)
-    except (RuntimeError, InvalidInputError) as e:
-        print(json.dumps({"error": str(e)}))
-        return 1
-    print(json.dumps(result, indent=2))
-    return 0

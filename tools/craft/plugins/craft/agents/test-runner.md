@@ -15,7 +15,7 @@ description: |
   This agent runs whatever command it is given — it is not tied to any specific stack.
 
   Bad fits:
-  - Diagnosing *why* a test failed (use troubleshooter)
+  - Diagnosing *why* a test failed (caller's job)
   - Fixing failing tests (caller's job)
 model: haiku
 effort: low
@@ -101,7 +101,7 @@ Total: 1420 passed, 3 failed, 7.1s
 
 ## Anti-patterns
 
-- Don't suggest fixes. The caller will ask the troubleshooter if they want a diagnosis.
+- Don't suggest fixes or diagnose. Report what failed; the caller decides why.
 - Don't include full stack traces unless asked. First error line only.
 - Don't paraphrase. Copy the actual failure message.
 - Don't re-run the tests "to confirm" unless the caller asks.

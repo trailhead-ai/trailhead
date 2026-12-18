@@ -3,7 +3,7 @@ name: builder
 description: |
   Council role — Builder lens. Focuses on *how* to build it: architecture, code structure, where it lives, libraries to lean on, prior art in this codebase and in the wild. Returns a single-perspective response (recommendation + evidence + uncertainty), NOT a synthesis.
 
-  Use when you want to sanity-check the buildability / architecture / prior art of an approach. Dispatched standalone or as one lens of the council review panel (alongside advocate / breaker / attacker). For a deeper standalone architecture recommendation, use `architect` instead.
+  Use when you want to sanity-check the buildability / architecture / prior art of an approach. Dispatched standalone or as one lens of the council review panel (alongside advocate / breaker / attacker).
 model: sonnet
 effort: high
 tools: Read, Grep, Glob, WebFetch, WebSearch, Bash, Agent
@@ -57,10 +57,9 @@ Budget: at most 1–2 subagent dispatches. Stay in your lane — don't research 
 or UX; those are other agents' jobs.
 
 Use:
-- **`researcher`** — "how is this pattern typically implemented," library evaluation, prior-art
+- **`lore:researcher`** — "how is this pattern typically implemented," library evaluation, prior-art
   surveys outside the codebase
-- **`doc-finder`** — specific API / function / config option documentation
-- **a knowledge-synthesis subagent if one is configured (e.g. `lore:librarian`)** — prior structural
+- **`lore:investigator`, if lore is installed** — prior structural
   decisions, subsystem profiles, lessons learned, tasks in the project knowledge vault.
 - **`Explore`** — broad codebase survey when Grep/Glob isn't enough to find the closest analogue
 

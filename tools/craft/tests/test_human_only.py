@@ -36,7 +36,6 @@ CHIME = (
     "  *Verified by: manual check.* *Human-only: hearing the chime — no instrument hears as a person does.*"
 )
 AUTOMATED = "- **AC3.** The count is shown.\n  *Verified by: automated assertion.*"
-STOPGAP = "- **AC4.** The probe reads it.\n  *Verified by: manual check.* *Stopgap: beta/task/some-gap.*"
 PLAIN = "- **AC5.** Something is checked.\n  *Verified by: manual check.*"
 
 
@@ -193,8 +192,8 @@ def test_a_criterion_whose_id_prefixes_a_longer_id_the_reply_names_is_left_unapp
 
 @pytest.mark.parametrize(
     "criteria,body_criteria",
-    [("AC3", [AUTOMATED]), ("AC4", [STOPGAP]), ("AC5", [PLAIN]), ("AC8", [BANNER])],
-    ids=["automated", "stopgap", "no-class", "undeclared"],
+    [("AC3", [AUTOMATED]), ("AC5", [PLAIN]), ("AC8", [BANNER])],
+    ids=["automated", "no-class", "undeclared"],
 )
 def test_approve_refuses_a_criterion_with_no_human_only_qualifier_and_writes_nothing(
     runner, capsys, tmp_path, criteria, body_criteria

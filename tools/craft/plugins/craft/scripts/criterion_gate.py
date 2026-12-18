@@ -50,11 +50,9 @@ pattern family `_shared/security.md`'s credential-pattern scrub guards)
 is redacted before it is echoed into the refusal text.
 
 Ready mode (`--ready`): the gate additionally certifies, from the document
-alone, that every criterion not set aside states a class (`certify_ready`
-makes no lore call). A
-manual check states one of two qualifiers beside its one trailer:
+alone and with no lore call, that every manual check states its class. A
+manual check states one qualifier beside its one trailer:
 
-    *Stopgap: <vault>/task/<name>.*
     *Human-only: <sense or act> — <why no instrument can stand in>.*
 
 Automated assertion and design doc review (an eval-pinned criterion is an
@@ -62,19 +60,11 @@ automated assertion) are machine-verified and need no qualifier. A
 human-only criterion needs a line `- **ACn** — approved — <fingerprint>` in
 `## Human-only approvals`, the fingerprint being `fingerprint()` of the
 criterion's current bullet text, so rewording the criterion or its sense
-voids the approval. A criterion with a set-aside entry in `## Waiting` whose
-latest status is `waiting` (read only through `waiting.parse_waiting`) needs
-no class. Each refusal is one `ready-refusal:` line per criterion naming the
-criterion, a bracketed `READY_*` reason code and what would clear it; an
-approval line for a criterion the spec does not declare is flagged too.
-`certify_ready` returns the refusals and the stopgap links it certified. An
-unreadable `## Waiting` section or a duplicate approvals heading exits 2.
-Each certified stopgap link is then read through `gap_task.status` (the only lore
-calls, made by `check_gap_tasks` through an injectable runner): a gap task that is
-missing, dropped, done, or not a gap task is one more refusal naming its own
-condition, and a link that could not be checked (unreadable or unconfigured vault,
-lore failure) is a refusal that makes the run exit 2, never read as missing, done or
-dropped. Default mode is unaffected by every one of these and never calls lore.
+voids the approval. Each refusal is one `ready-refusal:` line per criterion
+naming the criterion, a bracketed `READY_*` reason code and what would clear
+it; an approval line for a criterion the spec does not declare is flagged too.
+A duplicate approvals heading exits 2. Default mode is unaffected by every one
+of these.
 
 Exit codes:
     0  certified — every criterion carries no refused span and exactly one
@@ -113,9 +103,7 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 import covers_gate  # noqa: E402
-import gap_task  # noqa: E402
 import markdown_section  # noqa: E402
-import waiting  # noqa: E402
 from observation_gate import (  # noqa: E402
     _SANCTIONED_METHODS,
     _ends_inside_masked_region,
@@ -131,38 +119,23 @@ _STDIN_TOO_LARGE_REASON_CODE = "stdin-too-large"
 
 READY_FLAG = "--ready"
 READY_NO_CLASS = "ready-no-class"
-READY_STOPGAP_NO_LINK = "ready-stopgap-no-link"
-READY_STOPGAP_BAD_LINK = "ready-stopgap-malformed-link"
 READY_TWO_CLASSES = "ready-two-classes"
 READY_HUMAN_ONLY_NO_SENSE = "ready-human-only-no-sense"
 READY_HUMAN_ONLY_UNAPPROVED = "ready-human-only-unapproved"
 READY_HUMAN_ONLY_STALE = "ready-human-only-stale-approval"
 READY_APPROVAL_UNDECLARED = "ready-approval-for-undeclared-criterion"
 READY_APPROVAL_MALFORMED = "ready-approvals-unreadable"
-READY_GAP_TASK_MISSING = "ready-gap-task-missing"
-READY_GAP_TASK_DROPPED = "ready-gap-task-dropped"
-READY_GAP_TASK_DONE = "ready-gap-task-done"
-READY_GAP_TASK_NOT_A_GAP_TASK = "ready-gap-task-not-a-gap-task"
-READY_GAP_TASK_UNREADABLE = "ready-gap-task-unreadable"
 READY_REASON_CODES = frozenset(
     {
         READY_NO_CLASS,
-        READY_STOPGAP_NO_LINK,
-        READY_STOPGAP_BAD_LINK,
         READY_TWO_CLASSES,
         READY_HUMAN_ONLY_NO_SENSE,
         READY_HUMAN_ONLY_UNAPPROVED,
         READY_HUMAN_ONLY_STALE,
         READY_APPROVAL_UNDECLARED,
         READY_APPROVAL_MALFORMED,
-        READY_GAP_TASK_MISSING,
-        READY_GAP_TASK_DROPPED,
-        READY_GAP_TASK_DONE,
-        READY_GAP_TASK_NOT_A_GAP_TASK,
-        READY_GAP_TASK_UNREADABLE,
     }
 )
-READY_WAITING_UNREADABLE = "waiting-unreadable"
 READY_DUPLICATE_APPROVALS_HEADING = "duplicate-human-only-approvals-heading"
 
 # Fail-closed backstop against a pathologically large vault record, ahead of
@@ -443,14 +416,12 @@ def _snippet(text: str, limit: int = 48) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Ready mode — class grammar, approvals and set-aside exemption
+# Ready mode — class grammar and approvals
 # ---------------------------------------------------------------------------
 
 APPROVALS_HEADING = "## Human-only approvals"
 _APPROVAL_RE = re.compile(r"^- \*\*(AC[1-9][0-9]{0,8})\*\* — approved — ([0-9a-f]{64})$")
-_STOPGAP_RE = re.compile(r"\*\s*Stopgap:([^*]*)\*", re.IGNORECASE)
 _HUMAN_ONLY_RE = re.compile(r"\*\s*Human-only:([^*]*)\*", re.IGNORECASE)
-_LINK_RE = re.compile(r"([a-z0-9][a-z0-9._-]*)/task/([a-z0-9][a-z0-9._-]*)")
 _SENSE_SEPARATOR = "—"
 
 
@@ -474,7 +445,6 @@ class Refusal:
 class ReadyResult:
     refusals: tuple[Refusal, ...]
     classes: tuple[tuple[str, str], ...]
-    stopgaps: tuple[tuple[str, str, str], ...]  # (criterion id, vault, task name)
 
 
 def _flat(text: str) -> str:
@@ -528,18 +498,11 @@ def _parse_approvals(spec_body: str) -> tuple[dict[str, str], list[Refusal]]:
 
 def certify_ready(spec_body: str) -> ReadyResult:
     """Certify the class of every criterion from the document alone. Raises
-    `waiting.WaitingParseError` or `covers_gate.DuplicateHeadingError` when a
-    section it must read cannot be read."""
+    `covers_gate.DuplicateHeadingError` when a section it must read cannot be read."""
     entries = covers_gate.parse_criteria_with_text(spec_body)
-    set_aside = {
-        e.criterion_id
-        for e in waiting.parse_waiting(spec_body)
-        if e.kind == "set aside" and e.status == "waiting"
-    }
     approvals, malformed = _parse_approvals(spec_body)
     refusals: list[Refusal] = list(malformed)
     classes: list[tuple[str, str]] = []
-    stopgaps: list[tuple[str, str, str]] = []
     declared = {identifier for identifier, _ in entries if identifier is not None}
 
     for identifier, text in entries:
@@ -551,40 +514,17 @@ def certify_ready(spec_body: str) -> ReadyResult:
         if method != "manual-check":
             classes.append((identifier, "machine-verified"))
             continue
-        if identifier in set_aside:
-            classes.append((identifier, "set-aside"))
-            continue
         flat = _flat(text)
-        stopgap_found = _STOPGAP_RE.findall(flat)
         human_found = _HUMAN_ONLY_RE.findall(flat)
 
         def refuse(code: str, message: str, identifier: str = identifier) -> None:
             refusals.append(Refusal(identifier, code, message))
 
-        if len(stopgap_found) + len(human_found) > 1:
+        if len(human_found) > 1:
             refuse(
                 READY_TWO_CLASSES,
-                "states more than one class — keep exactly one of Stopgap or Human-only",
+                "states more than one Human-only qualifier — keep exactly one",
             )
-        elif stopgap_found:
-            link = stopgap_found[0].strip()
-            if link.endswith("."):
-                link = link[:-1].strip()
-            m = _LINK_RE.fullmatch(link)
-            if not link:
-                refuse(
-                    READY_STOPGAP_NO_LINK,
-                    "Stopgap names no gap task — write *Stopgap: <vault>/task/<name>.*",
-                )
-            elif m is None:
-                refuse(
-                    READY_STOPGAP_BAD_LINK,
-                    f"Stopgap link {_clean(link, 80)!r} is not <vault>/task/<name> — "
-                    "name the gap task as <vault>/task/<name>",
-                )
-            else:
-                classes.append((identifier, "stopgap"))
-                stopgaps.append((identifier, m.group(1), m.group(2)))
         elif human_found:
             body = human_found[0].strip()
             sense = body.partition(_SENSE_SEPARATOR)[0].strip().rstrip(".").strip()
@@ -611,9 +551,9 @@ def certify_ready(spec_body: str) -> ReadyResult:
         else:
             refuse(
                 READY_NO_CLASS,
-                "manual check states no class — add *Stopgap: <vault>/task/<name>.* linking "
-                "the gap task for the missing means, or *Human-only: <sense or act> — <why no "
-                "instrument can stand in>.* for the operator to approve, or set it aside in ## Waiting",
+                "manual check states no class — add *Human-only: <sense or act> — <why no "
+                "instrument can stand in>.* for the operator to approve, or make it an "
+                "automated assertion",
             )
 
     for identifier in approvals:
@@ -626,69 +566,26 @@ def certify_ready(spec_body: str) -> ReadyResult:
                     f"remove the line from {APPROVALS_HEADING}",
                 )
             )
-    return ReadyResult(tuple(refusals), tuple(classes), tuple(stopgaps))
-
-
-_GAP_TASK_REFUSALS = {
-    gap_task.MISSING: (READY_GAP_TASK_MISSING, "gap task {link} does not exist — create it or fix the link"),
-    gap_task.DROPPED: (
-        READY_GAP_TASK_DROPPED,
-        "gap task {link} is dropped, so the means will not come — link a live gap task or "
-        "set the criterion aside in ## Waiting",
-    ),
-    gap_task.DONE: (
-        READY_GAP_TASK_DONE,
-        "gap task {link} is done, so the means now exists — reword the criterion to an "
-        "automated assertion (*Verified by: automated assertion.*) and drop the Stopgap",
-    ),
-    gap_task.NOT_A_GAP_TASK: (
-        READY_GAP_TASK_NOT_A_GAP_TASK,
-        "{link} is not a gap task ({detail}) — fix the task record",
-    ),
-    gap_task.COULD_NOT_CHECK: (
-        READY_GAP_TASK_UNREADABLE,
-        "could not check gap task {link} ({detail}) — retry once the vault is readable",
-    ),
-}
-
-
-def check_gap_tasks(
-    stopgaps: tuple[tuple[str, str, str], ...], runner=None
-) -> tuple[list[Refusal], bool]:
-    """One refusal per stopgap whose gap task is not live, and whether any could not
-    be checked."""
-    refusals: list[Refusal] = []
-    unreadable = False
-    for identifier, vault, name in stopgaps:
-        result = gap_task.status(vault, name, runner)
-        if result.state == gap_task.LIVE:
-            continue
-        code, template = _GAP_TASK_REFUSALS[result.state]
-        link = f"{vault}/task/{name}"
-        refusals.append(
-            Refusal(identifier, code, template.format(link=link, detail=_clean(result.detail, 160)))
-        )
-        unreadable = unreadable or result.state == gap_task.COULD_NOT_CHECK
-    return refusals, unreadable
+    return ReadyResult(tuple(refusals), tuple(classes))
 
 
 def _err(msg: str) -> None:
     print(f"criterion-gate: {msg}", file=sys.stderr)
 
 
-def main(argv: list[str], runner=None) -> int:
+def main(argv: list[str]) -> int:
     if "--help" in argv or "-h" in argv:
         print(f"usage: criterion_gate.py [{READY_FLAG}]  (spec body on stdin)")
         return 0
-    return certify(READY_FLAG in argv, sys.stdin.buffer.read(_MAX_STDIN_BYTES + 1), runner)
+    return certify(READY_FLAG in argv, sys.stdin.buffer.read(_MAX_STDIN_BYTES + 1))
 
 
-def certify_outcome(ready: bool, raw: bytes, runner=None) -> tuple[int, str | None]:
+def certify_outcome(ready: bool, raw: bytes) -> tuple[int, str | None]:
     """The gate's whole run over `raw`, the spec body as read from stdin (at most one byte
     over the cap, so an oversized body is still refused): prints to stdout and stderr and
     returns the exit code and, for the one refusal a caller may decide on, its reason code: only a spec
     with no `**ACn.**` identifiers returns `_ZERO_CRITERIA_REASON_CODE`, every other outcome None.
-    `ready_flip.py` calls it in-process with its own lore runner and never reads the printed text."""
+    `ready_flip.py` calls it in-process and never reads the printed text."""
     if len(raw) > _MAX_STDIN_BYTES:
         _err(
             f"reason: spec body on stdin exceeds the {_MAX_STDIN_BYTES}-byte "
@@ -742,21 +639,10 @@ def certify_outcome(ready: bool, raw: bytes, runner=None) -> tuple[int, str | No
     if ready:
         try:
             ready_result = certify_ready(spec_body)
-        except waiting.WaitingParseError as e:
-            _err(f"reason: {_clean(str(e), 200)}")
-            _err(f"reason-code: {READY_WAITING_UNREADABLE}")
-            return 2, None
         except covers_gate.DuplicateHeadingError as e:
             _err(f"reason: {e}")
             _err(f"reason-code: {READY_DUPLICATE_APPROVALS_HEADING}")
             return 2, None
-
-    gap_unreadable = False
-    if ready_result is not None and ready_result.stopgaps:
-        gap_refusals, gap_unreadable = check_gap_tasks(ready_result.stopgaps, runner)
-        ready_result = ReadyResult(
-            ready_result.refusals + tuple(gap_refusals), ready_result.classes, ready_result.stopgaps
-        )
 
     violations: list[str] = []
     certified: list[tuple[str, str]] = []
@@ -800,8 +686,6 @@ def certify_outcome(ready: bool, raw: bytes, runner=None) -> tuple[int, str | No
             line = f"{refusal.identifier}: [{refusal.code}] {refusal.message}"
             _err(f"ready-refusal: {_scrub_credential_shaped(_neutralize_control_chars(line))}")
 
-    if gap_unreadable:
-        return 2, None
     if violations or (ready_result is not None and ready_result.refusals):
         return 1, None
 
@@ -811,18 +695,14 @@ def certify_outcome(ready: bool, raw: bytes, runner=None) -> tuple[int, str | No
         return 0, None
 
     classes = dict(ready_result.classes)
-    links = {i: f"{v}/task/{n}" for i, v, n in ready_result.stopgaps}
     for identifier, method in certified:
-        klass = classes[identifier]
-        if klass == "stopgap":
-            klass = f"stopgap {links[identifier]}"
-        print(f"{identifier}: {method} [{klass}]")
+        print(f"{identifier}: {method} [{classes[identifier]}]")
     return 0, None
 
 
-def certify(ready: bool, raw: bytes, runner=None) -> int:
+def certify(ready: bool, raw: bytes) -> int:
     """`certify_outcome`'s exit code alone."""
-    return certify_outcome(ready, raw, runner)[0]
+    return certify_outcome(ready, raw)[0]
 
 
 if __name__ == "__main__":

@@ -259,7 +259,7 @@ class TestWorkspaceDocGuidance:
         return (ws_dir / "CLAUDE.md").read_text()
 
     def test_inert_until_camp_enter(self, tmp_path: Path):
-        """CLAUDE.md documents that members are inert until 'camp enter'."""
+        """CLAUDE.md documents that members are inert until 'camp activate'."""
         content = self._write_and_read(tmp_path)
         # Accept several phrasings: "inert until", "inactive until", "not active until"
         inert_signals = ["inert until", "inactive until", "not active until", "INERT UNTIL"]

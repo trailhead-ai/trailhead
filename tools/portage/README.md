@@ -19,11 +19,6 @@ group's pull requests in dependency order.
 | `/portage:merge` | Merge the open PRs in dependency order, leaving each repo on its branch |
 | `portage eval-gate plan\|run\|verdict\|splice` | Run the eval cases a branch's prose changes select |
 
-## Agents
-
-- `portage:summarizer` — compact PR brief (diff + review comments) without loading
-  the full thread into context.
-
 ## Configuration
 
 Per-group behavior is read from the `[release]` block of the group TOML:

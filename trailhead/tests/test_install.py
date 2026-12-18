@@ -303,9 +303,9 @@ def _write_override_config(tmp_path: Path) -> Path:
     path = tmp_path / "override.toml"
     path.write_text(
         '[[harness]]\nname="claude_code"\n'
-        '  [[harness.plugins]]\n  name="portage"\n'
-        '    [[harness.plugins.subagents]]\n    name="summarizer"\n'
-        '    file_path="/custom/summarizer.md"\n'
+        '  [[harness.plugins]]\n  name="lore"\n'
+        '    [[harness.plugins.subagents]]\n    name="researcher"\n'
+        '    file_path="/custom/researcher.md"\n'
     )
     return path
 
@@ -316,7 +316,7 @@ class TestOverrideDisclosure:
         with _patched(detected=True):
             run_install(env=_env(tmp_path), config_arg=str(cfg_path), quiet=True)
         out = capsys.readouterr().out
-        assert "/custom/summarizer.md" in out
+        assert "/custom/researcher.md" in out
         assert "overrides" in out.lower()
 
     def test_json_summary_lists_active_override(self, tmp_path, capsys):
@@ -326,12 +326,12 @@ class TestOverrideDisclosure:
         with _patched(detected=True):
             run_install(env=_env(tmp_path), config_arg=str(cfg_path), as_json=True, quiet=True)
         data = _json.loads(capsys.readouterr().out)
-        assert any(o["file_path"] == "/custom/summarizer.md" for o in data["overrides"])
-        entry = next(o for o in data["overrides"] if o["file_path"] == "/custom/summarizer.md")
+        assert any(o["file_path"] == "/custom/researcher.md" for o in data["overrides"])
+        entry = next(o for o in data["overrides"] if o["file_path"] == "/custom/researcher.md")
         assert entry["harness"] == "claude_code"
-        assert entry["plugin"] == "portage"
+        assert entry["plugin"] == "lore"
         assert entry["kind"] == "subagent"
-        assert entry["name"] == "summarizer"
+        assert entry["name"] == "researcher"
 
     def test_human_summary_omits_overrides_section_when_none_active(self, tmp_path, capsys):
         with _patched(detected=True):

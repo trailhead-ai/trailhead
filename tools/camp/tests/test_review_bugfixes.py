@@ -5,7 +5,7 @@ BUG 1 — `camp setup --status` was a phantom flag: it fell through to slug
   against a phantom `status` workspace on every SessionStart. Fixed to be a
   real, read-only status handler that prints a summary and exits 0 always.
 
-BUG 2 — `camp rm` left the workspace dir behind, so the next `camp ai <slug>`
+BUG 2 — `camp rm` left the workspace dir behind, so the next `camp new <slug>`
   saw `ws_dir.exists()` True and wrongly took the resume path. Fixed:
   reconcile_break removes the now-camp-owned workspace dir after removing the
   member worktrees + manifest (under the same confinement guard).
@@ -171,7 +171,7 @@ class TestBug1SetupStatus:
 
 
 # ===========================================================================
-# BUG 2 — `camp rm` removes the workspace dir so the next `camp ai` is `new`
+# BUG 2 — `camp rm` removes the workspace dir so the next `camp new` starts fresh
 # ===========================================================================
 
 
