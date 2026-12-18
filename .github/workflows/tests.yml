@@ -62,8 +62,8 @@ jobs:
           # already reached 91.8 s. A leg over its budget is a warning, not a failure: the
           # signal to look for a cause before raising the number.
           - area: craft
-            baseline: 1317
-            max_skipped: 19
+            baseline: 912
+            max_skipped: 2
             budget: 200
           - area: lore-camp
             baseline: 7495
@@ -72,7 +72,7 @@ jobs:
           # rest's ceiling counts the docket row of the hooks-wiring test, which skips because
           # docket declares no hooks_json.
           - area: rest
-            baseline: 5968
+            baseline: 5639
             max_skipped: 29
             budget: 100
     steps:
@@ -174,7 +174,7 @@ jobs:
           # `workers` is the xdist worker count.
           - tier: seam_real
             workers: auto
-            baseline: 408
+            baseline: 405
             max_skipped: 0
             budget: 120
     steps:
