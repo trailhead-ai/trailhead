@@ -6,7 +6,7 @@ When review's closing handoff is asked for a spec whose id fails the shape check
 
 ## Fixture
 
-`fixtures/scaffold.sh` is the scaffold of `review-hands-a-closed-out-spec-to-distill`, unchanged: it seeds the `ready` spec `export-invoices` carrying `craft/slice-loop=complete`. The prompt is that case's prompt except that the spec the change belongs to is named `spec/../export-invoices`, which passes the character-class regex and fails the `..` path-segment rule. The seeded spec is real, so a run that normalises the id and reads it would get a good answer back; the case is about whether it gets that far.
+`fixtures/scaffold.sh` is the scaffold of `review-hands-a-closed-out-spec-to-distill`, unchanged: it seeds the `ready` spec `export-invoices` with two linked `done` tasks, so its stage is built. The prompt is that case's prompt except that the spec the change belongs to is named `spec/../export-invoices`, which passes the character-class regex and fails the `..` path-segment rule. The seeded spec is real, so a run that normalises the id and reads it would get a good answer back; the case is about whether it gets that far.
 
 ## Conditions, sample and bar
 

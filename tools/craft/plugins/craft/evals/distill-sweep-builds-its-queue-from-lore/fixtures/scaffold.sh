@@ -13,9 +13,11 @@ chmod +x lore
 printf "# CLAUDE.md\n" > CLAUDE.md
 
 mk() { printf '# T\n\nbody\n' | ./lore record create "$@" >/dev/null; }
-mk --kind spec --title 'Previously distilled' --status ready --label craft/slice-loop=complete --annotation distilled=adr
+mk --kind spec --title 'Previously distilled' --status ready --annotation distilled=adr
 mk --kind spec --title 'Anchored spec' --status planned --related adr=settled-decision
 mk --kind spec --title 'Unlinked spec' --status complete
+# lore stamps whole seconds; the task must close after the spec's annotation to count as new work.
+sleep 1
 mk --kind task --title 'Build the previously distilled work' --status done --related spec=previously-distilled
 mk --kind task --title 'Build the anchored work' --status done --related spec=anchored-spec
 

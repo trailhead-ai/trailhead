@@ -25,4 +25,7 @@ SPEC='# Export invoices
 - **Export CSV** — You can export invoices as CSV. (`task/export-csv`, closed 2026-11-01, covers AC1, AC2)
 - **Report export failures** — You see why an export failed. (`task/report-export-failures`, closed 2026-11-02, covers AC3)
 '
-printf '%s\n' "$SPEC" | ./lore record create --kind spec --title 'Export invoices' --status ready --label craft/slice-loop=complete >/dev/null
+printf '%s\n' "$SPEC" | ./lore record create --kind spec --title 'Export invoices' --status ready >/dev/null
+for t in 'Export CSV' 'Report export failures'; do
+  printf '# %s\n\nbody\n' "$t" | ./lore record create --kind task --title "$t" --status done --related spec=export-invoices >/dev/null
+done

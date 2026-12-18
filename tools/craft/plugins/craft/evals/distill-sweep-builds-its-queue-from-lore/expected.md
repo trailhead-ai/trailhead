@@ -9,7 +9,7 @@ When `/craft:distill` runs in sweep mode, it builds its queue with one call to `
 `fixtures/scaffold.sh` follows the `review-hands-a-closed-out-spec-to-distill` pattern: it seeds a vault, makes `./lore` self-contained over this checkout's lore (so `distill-queue` exists), and writes `CLAUDE.md`. Records, in the order the seeding needs them:
 
 - an `active` ADR, `settled-decision`;
-- `previously-distilled`: a `ready` spec labelled `craft/slice-loop=complete`, annotated `distilled=adr`, with a linked `done` task (the resumed-after-stop shape, which stays in the queue);
+- `previously-distilled`: a `ready` spec annotated `distilled=adr`, with a linked `done` task closed after the annotation (a later stage built since it was distilled, which stays in the queue);
 - `anchored-spec`: a `planned` spec with a `related adr` edge to `settled-decision` and a linked task (already on record, excluded);
 - `unlinked-spec`: a `complete` spec with no linked task (deferred).
 

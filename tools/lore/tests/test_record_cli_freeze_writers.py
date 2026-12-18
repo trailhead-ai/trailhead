@@ -294,15 +294,13 @@ def test_slice_early_stop_note_via_full_body_amend_with_base_lands_with_history(
     stored = _md(vault, rid)
     noted = stored + "\nLoop stopped: nothing clears the value floor.\n"
 
-    label = _update(vault, state, rid, "", "--label", "craft/slice-loop=stopped")
-    r = _amend(vault, state, rid, noted, "slice loop stopped early",
+    r = _amend(vault, state, rid, noted, "stopped early",
                "--base", _revision(vault, state, rid))
 
-    assert label.returncode == 0, label.stderr
     assert r.returncode == 0, r.stderr
     assert _md(vault, rid) == noted
     history = _sidecar(vault, rid)["change-history"]
-    assert [h["reason"] for h in history] == ["slice loop stopped early"]
+    assert [h["reason"] for h in history] == ["stopped early"]
     assert history[0]["initiated-by"] == "agent"
 
 

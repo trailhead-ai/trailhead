@@ -173,12 +173,12 @@ with the review verdict alone.
 
 Once the reviewed diff is merged and the id has passed the check, read the spec record
 (`lore record show spec/<id>`) and end with one fully-formed handoff, the real spec id, never a
-`<placeholder>`. Which one depends on whether the spec's build has ended — it has when the spec
-carries `craft/slice-loop=complete` or `craft/slice-loop=stopped` (a marker that may still be read
-as "ended"), or its status is `complete`.
+`<placeholder>`. Which one depends on whether the spec's current stage is built — it is when
+every task linked to the spec (`lore search "kind:task related-spec:<id>"`) is `done` or `dropped`
+and at least one is `done`, or when the spec's status is `complete`.
 
-**The build is still running** (it has not ended: no such marker and a status other than
-`complete`): hand back into `/craft:map-stage` for the spec's next stage. A `ready` spec is the
+**The stage is still being built** (a linked task is still open, in progress or blocked, or none is
+linked, and the status is not `complete`): hand back into `/craft:map-stage` for the spec's next stage. A `ready` spec is the
 usual case. `/craft:map-stage` refuses a spec that is not `ready`, so for any other status name its
 remedy in prose (a `draft` goes to `/craft:spec-review` first) instead of printing the fenced
 command:
@@ -189,16 +189,16 @@ command:
 /craft:map-stage spec/streaming-export
 ```
 
-**The build has ended:** hand off to distill, bare and fenced on its own line:
+**The stage is built:** hand off to distill, bare and fenced on its own line:
 
-> "The build of spec/streaming-export has ended. Run this to distill it."
+> "The current stage of spec/streaming-export is built. Run this to distill it."
 
 ```
 /craft:distill spec/streaming-export
 ```
 
 Distill's targeted mode takes `spec/<id>` and expands it to the spec's whole cluster; it flips a spec
-`complete` only when it is `ready` and carries `craft/slice-loop=complete`.
+`complete` only when it is `ready` and its last stage is built.
 
 ## Red Flags
 

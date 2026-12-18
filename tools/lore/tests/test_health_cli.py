@@ -2303,12 +2303,13 @@ def test_no_spec_waiting_but_one_deferred_puts_the_count_in_the_heading(world):
 
 
 def test_one_spec_waiting_renders_the_finding_the_heading_and_the_action_line(world):
-    _spec(world.roots["trailhead"], "streaming-export", "ready", updated="2026-09-02T00:00:00Z",
-          labels={"craft/slice-loop": "complete"})
+    _spec(world.roots["trailhead"], "streaming-export", "ready", updated="2026-09-02T00:00:00Z", linked=False)
+    _put(world.roots["trailhead"], "task", "t-streaming-export", status="done",
+         related={"spec": ["streaming-export"]})
     r = world.run()
     assert group(r.stdout, DQ) == [
         f"{DQ} — 1 finding, oldest first",
-        "  trailhead/spec/streaming-export  2026-09-02  ready  slice loop complete, not yet distilled",
+        "  trailhead/spec/streaming-export  2026-09-02  ready  stage built, not yet distilled",
         DQ_ACTION,
     ]
     assert rows(r.stdout, DQ)["trailhead"] == ("1", "1", "no")
@@ -3019,8 +3020,8 @@ def _characterization_world(world, mp):
     _put(t, "adr", "names-file", updated="2026-03-10T00:00:00Z",
          **{"related-files-or-folders": ["tools/lore/x.py", "tools/lore/gone2.py"]})
     # distill-queue: one waiting spec per reason shape, and a deferred one
-    _put(d, "spec", "waits", status="ready", updated="2026-02-01T00:00:00Z", labels={"craft/slice-loop": "complete"})
-    _put(d, "task", "t-waits", status="open", related={"spec": ["waits"]})
+    _put(d, "spec", "waits", status="ready", updated="2026-02-01T00:00:00Z")
+    _put(d, "task", "t-waits", status="done", related={"spec": ["waits"]})
     _put(t, "adr", "drafty", status="draft")
     _put(t, "spec", "adr-draft", status="planned", updated="2026-02-02T00:00:00Z", related={"adr": ["drafty"]})
     _put(t, "task", "t-adr-draft", status="open", related={"spec": ["adr-draft"]})
@@ -3053,8 +3054,8 @@ lore health — 3 vaults
 
 vault      check           records  findings  skipped
 default    dangling-links  16       3         no
-default    retired-links   9        2         no
-default    stale-tasks     4        4         no
+default    retired-links   8        2         no
+default    stale-tasks     3        3         no
 default    missing-paths   5        1         no
 default    distill-queue   2        1         no
 default    lesson-growth   2        1         no
@@ -3087,9 +3088,8 @@ retired-links — 3 findings, oldest first
   trailhead/adr/src  2026-03-08  related decision → decision/lone-old: superseded, and no record supersedes it; it links back to this record, so if this record replaced it, record that: `lore record supersede decision/lone-old --by adr/src`
 Act on these with /lore:correct: point a superseded link at a named live successor; for a superseded record that links back, run the lore record supersede command shown; remove a link to a dropped record, or to one with no live successor, unless it still applies.
 
-stale-tasks — 7 findings, oldest first (window: 30 days): 5 stale on age, 1 tied to a retired spec, 1 undated
+stale-tasks — 6 findings, oldest first (window: 30 days): 4 stale on age, 1 tied to a retired spec, 1 undated
   trailhead/task/undated  undated  open  no readable last-updated time
-  default/task/t-waits  2026-03-01  open  last updated 269 days ago
   trailhead/task/t-adr-draft  2026-03-01  open  last updated 269 days ago
   default/task/shared  2026-09-25  open  last updated 61 days ago; a task of this name is also in vault trailhead; to drop this one, run `lore record update task/shared --status dropped --diff --vault default`
   trailhead/task/shared  2026-09-25  open  last updated 61 days ago; a task of this name is also in vault default; to drop this one, run `lore record update task/shared --status dropped --diff --vault trailhead`
@@ -3106,7 +3106,7 @@ missing-paths — 2 findings, oldest first
 Act on these with /lore:correct: point the record at where the code now lives, or, if the feature it describes was removed, drop or supersede the record. If a repository line above is old, fetch it first; a path added on a branch not yet merged clears once it merges.
 
 distill-queue — 2 findings, oldest first (1 deferred: no linked task; list them with lore distill-queue and distill each with /craft:distill spec/<name>)
-  default/spec/waits  2026-02-01  ready  slice loop complete, not yet distilled
+  default/spec/waits  2026-02-01  ready  stage built, not yet distilled
   trailhead/spec/adr-draft  2026-02-02  planned  planned, not yet distilled; its ADR is still draft
 Act on these with /craft:distill: a sweep takes every waiting spec, including any not shown; /craft:distill spec/<name> takes one. The id is spec/<name>, without the vault prefix.
 
@@ -3120,7 +3120,7 @@ CHAR_QUEUE = """\
 lore distill-queue — 2 waiting, 1 deferred
 
 waiting:
-  default/spec/waits  2026-02-01  ready  slice loop complete, not yet distilled
+  default/spec/waits  2026-02-01  ready  stage built, not yet distilled
   trailhead/spec/adr-draft  2026-02-02  planned  planned, not yet distilled; its ADR is still draft
 
 deferred, no linked task (distill each by target):
