@@ -103,13 +103,13 @@ class TestNameSelection:
     def test_selected_subagent_file_in_plan(self, tmp_path):
         m = load_manifest(_LORE_MANIFEST)
         dest = tmp_path / "dest"
-        dests = {op.dest for op in compose_plan(m, {"librarian": None}, {}, dest).ops}
-        assert dest / "agents" / "librarian.md" in dests
+        dests = {op.dest for op in compose_plan(m, {"investigator": None}, {}, dest).ops}
+        assert dest / "agents" / "investigator.md" in dests
 
     def test_src_under_plugin_root_for_in_repo(self, tmp_path):
         m = load_manifest(_LORE_MANIFEST)
         root = (_LORE_MANIFEST.parent / "plugins" / "lore").resolve()
-        plan = compose_plan(m, {"librarian": None}, {"flush": None}, tmp_path / "d")
+        plan = compose_plan(m, {"investigator": None}, {"flush": None}, tmp_path / "d")
         for op in plan.ops:
             assert op.src.is_relative_to(root)
 
@@ -137,9 +137,9 @@ class TestOverrides:
         custom.parent.mkdir()
         custom.write_text("custom agent")
         dest = tmp_path / "dest"
-        plan = compose_plan(m, {"librarian": str(custom)}, {}, dest)
+        plan = compose_plan(m, {"investigator": str(custom)}, {}, dest)
         apply_plan(plan)
-        landed = dest / "agents" / "librarian.md"
+        landed = dest / "agents" / "investigator.md"
         assert landed.read_text() == "custom agent"
 
     def test_skill_file_override_lands_as_skill_md(self, tmp_path):
@@ -175,13 +175,13 @@ class TestOverrides:
         custom.parent.mkdir()
         custom.write_text("x")
         # Must not raise:
-        compose_plan(m, {"librarian": str(custom)}, {}, tmp_path / "dest")
+        compose_plan(m, {"investigator": str(custom)}, {}, tmp_path / "dest")
 
     def test_missing_override_raises(self, tmp_path):
         _make_plugin_root(tmp_path, "t")
         m = load_manifest(_basic_manifest(tmp_path, "t"))
         with pytest.raises(OverrideError):
-            compose_plan(m, {"librarian": str(tmp_path / "ghost.md")}, {}, tmp_path / "d")
+            compose_plan(m, {"investigator": str(tmp_path / "ghost.md")}, {}, tmp_path / "d")
 
 
 # ---------------------------------------------------------------------------
@@ -226,7 +226,7 @@ class TestPurity:
     def test_compose_plan_creates_nothing(self, tmp_path):
         m = load_manifest(_LORE_MANIFEST)
         before = set(tmp_path.rglob("*"))
-        compose_plan(m, {"librarian": None}, {"flush": None}, tmp_path / "dest")
+        compose_plan(m, {"investigator": None}, {"flush": None}, tmp_path / "dest")
         assert set(tmp_path.rglob("*")) == before
 
 

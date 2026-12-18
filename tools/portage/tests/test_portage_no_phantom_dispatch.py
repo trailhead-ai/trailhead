@@ -25,7 +25,7 @@ _TOOLS_DIR = _REPO_ROOT / "tools"
 _PORTAGE_PLUGIN_ROOT = _REPO_ROOT / "tools" / "portage" / "plugins" / "portage"
 
 # Prose naming a dispatch target, with or without its namespace:
-# "dispatch `updater`", "Dispatch `craft:log-sifter`".
+# "dispatch `updater`", "Dispatch `craft:test-runner`".
 _PROSE_DISPATCH = re.compile(
     r"[Dd]ispatch(?:es|ing|ed)?\s+`((?:[a-z][a-z0-9-]*:)?[a-z][a-z0-9-]*)`"
 )

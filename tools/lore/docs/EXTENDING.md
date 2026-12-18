@@ -44,11 +44,10 @@ with a status guard. It has **no** dependency on craft and no knowledge of
 your app.
 
 **craft** is the dev-agent layer: planning, code review, subagent-driven
-development, and the helper agents (`test-runner`, `log-sifter`,
-`pr-summarizer`, `researcher`, the council). craft **may** use lore — several of
+development, and the helper agents (`test-runner`, `security-auditor`, the council). craft **may** use lore — several of
 its skills and agents write durable notes to the vault through the `lore` CLI,
-and the council agents will consult a knowledge-synthesis subagent
-(`lore:librarian`) if one is installed. This dependency only ever points
+and the council agents will consult lore's `investigator` if lore is
+installed. This dependency only ever points
 **down**.
 
 **The dependency rule:**
@@ -162,12 +161,6 @@ truth is the DEGRADATION reference, which you should link to and follow:**
 
 Describe these generically for your own stack: `build_test_commands` → *your*
 test/lint commands. There is nothing provider-specific baked into the plugins.
-
-> **Not extension points.** The shipped agents `log-sifter` (a log path is just
-> passed in) and `pr-summarizer` (it summarizes whatever review-bot comments
-> exist) are stack-agnostic by design — they have **no** configurable seam, no
-> visible-skip, and no re-add path. Don't wire them as extension points; just
-> call them with the inputs you have.
 
 ### 3.2 lore's own degradations
 

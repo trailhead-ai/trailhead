@@ -80,12 +80,10 @@ class TestLoreInventory:
         assert isinstance(load_manifest(_LORE_MANIFEST), Manifest)
 
     def test_lore_agents_discovered(self):
-        # The lore agent roster: librarian (unchanged) +
-        # investigator (deep investigation, opus/xhigh) + researcher (lighter
-        # lookups + tracking-backlog polling, haiku/low).
+        # The lore agent roster: investigator (deep investigation, opus/xhigh) +
+        # researcher (lighter lookups + tracking-backlog polling, haiku/low).
         m = load_manifest(_LORE_MANIFEST)
         assert m.subagents == {
-            "librarian": "agents/librarian.md",
             "investigator": "agents/investigator.md",
             "researcher": "agents/researcher.md",
         }
@@ -130,10 +128,6 @@ class TestCraftInventory:
     def test_helper_subagents_discovered(self):
         m = load_manifest(_CRAFT_MANIFEST)
         for name in (
-            "doc-finder",
-            "log-sifter",
-            "researcher",
-            "troubleshooter",
             "test-runner",
             "security-auditor",
         ):

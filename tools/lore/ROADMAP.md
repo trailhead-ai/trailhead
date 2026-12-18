@@ -6,7 +6,7 @@ a tier are roughly ordered by value, not necessarily by implementation order.
 ## Tier 1 (shipped)
 
 Session lifecycle, five capture skills, `lore` CLI, pre-commit status guard,
-vault-sync, and the librarian agent. See the README for the full feature list.
+vault-sync, and the research agents. See the README for the full feature list.
 
 ## Tier 1.5 — Near-term additions
 

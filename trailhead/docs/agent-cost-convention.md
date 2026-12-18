@@ -11,8 +11,8 @@ particular value) so the choice cannot quietly revert to inheritance.
 
 | tier | for work that is | examples |
 |---|---|---|
-| `haiku` | mechanical: retrieval, extraction, running a command and reporting | `doc-finder`, `test-runner`, `log-sifter`, `summarizer`, lore `researcher` |
-| `sonnet` | contract-driven: a defined output shape, judgment applied within it | the council lenses, `librarian`, `test-value-reviewer` |
+| `haiku` | mechanical: retrieval, extraction, running a command and reporting | `test-runner`, `summarizer`, lore `researcher` |
+| `sonnet` | contract-driven: a defined output shape, judgment applied within it | the council lenses, `test-value-reviewer` |
 | `opus` | open-ended: deciding what the right answer *is*, or adversarial review | `code-reviewer` |
 
 **`effort:` tracks task ambiguity.** Effort buys deliberation, so it is worth
@@ -45,12 +45,6 @@ in one direction are a bug report about the frontmatter.
 
 ## Current assignments (audited 2026-08-22, 832 dispatches)
 
-Changed, on evidence:
-
-- **`craft:researcher` opus/xhigh → sonnet/high.** 65% of its dispatches already
-  overrode it down to sonnet. Opus remains available as a deliberate
-  per-dispatch escalation.
-
 Affirmed, with reasons:
 
 - **`opus`/`xhigh` on `lore:investigator`** — the most expensive
@@ -59,8 +53,7 @@ Affirmed, with reasons:
   if it starts running regularly.
 - **`sonnet`/`high` on the four council lenses (148 combined)** — each generates
   an argued single-perspective position, which is open-ended within its lens.
-- **`haiku`/`low` on `doc-finder`, `test-runner`, `summarizer`, lore
-  `researcher`** — mechanical work already at the floor.
+- **`haiku`/`low` on `test-runner`, `summarizer`, lore `researcher`** — mechanical work already at the floor.
 
 ## Adding a new agent
 

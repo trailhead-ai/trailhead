@@ -337,9 +337,8 @@ The kind set is closed — nine kinds:
 
 ## Searching the vault
 
-Use the `/lore:librarian` agent to search and synthesize across the vault.
-It works only through the `lore` CLI (`lore search` + `lore record show`) — no
-MCP, no direct vault reads — and returns a cited synthesis, not a raw dump.
+Use `/lore:search` to look records up, and the `lore:investigator` agent for an
+open-ended question that spans the vault and the code it describes.
 
 ## Development
 

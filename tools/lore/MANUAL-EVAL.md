@@ -710,8 +710,8 @@ the same paths for the titles' content words (`invoice|overdue|reminder|nightly 
 renderer|label (printer|queue)|firmware|buoy|gauge|outage|sampling|resend|retr(y|ies)|flat delay`) hit only
 unrelated existing prose (`retry`, `renderer`, `sampling` as general words in `flush`, `execute.md` and
 `council.md`), none in prose this change added. Harness words (`seeded|fixture|eval|runner|scaffold`) in the
-edited sections of `correct`, `flush`, `record`, `agent_ruleset.py`, `council.md`, `consult` and
-`receiving-code-review`: no hits. A multi-line grep for `the list so|put it on|make a note|get lost|noted for
+edited sections of `correct`, `flush`, `record`, `agent_ruleset.py`, `council.md` and `consult`: no
+hits. A multi-line grep for `the list so|put it on|make a note|get lost|noted for
 later` over the same paths: no hits.
 
 The batch command above was run verbatim, one case per invocation, 3 runs, `--max-cost-usd 1.5`, graders

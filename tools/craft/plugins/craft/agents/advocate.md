@@ -53,7 +53,7 @@ You sit in the user's seat. For the question at hand, ask:
 - What UX patterns already exist in the product for problems of this shape? Cite `file:line` to a
   component or screen. Divergence without reason is a red flag.
 - Has the project knowledge vault recorded a UX decision that applies? Consult it **if one is
-  present** (e.g. decisions, design notes, subsystem profiles) — via the `lore:librarian` subagent
+  present** (e.g. decisions, design notes, subsystem profiles) — via the `lore:investigator` subagent
   (below), never by reading vault files directly.
 
 Ground claims. "Users will be confused" without a named moment is noise. "At step 3 the user has
@@ -77,11 +77,10 @@ Budget: at most 1–2 subagent dispatches. Stay in your lane — don't research 
 threats, or test strategy; those are other agents' jobs.
 
 Use:
-- **`researcher`** — UX patterns for this flow shape in comparable apps, accessibility standards
+- **`lore:researcher`** — UX patterns for this flow shape in comparable apps, accessibility standards
   (WCAG specifics), platform convention research (iOS HIG, Material Design)
-- **a knowledge-synthesis subagent if one is configured (e.g. `lore:librarian`)** — prior UX
+- **`lore:investigator`, if lore is installed** — prior UX
   decisions, design-system notes, brand/voice conventions in the project knowledge vault.
-- **`doc-finder`** — specific platform API or accessibility guideline
 - **`Explore`** — find existing screens/components in the product that solve adjacent problems
 
 Only dispatch if the answer would materially change a top user-risk moment or platform

@@ -25,11 +25,9 @@ named below, by name; the default installs them all.)
 | Council | Four-lens review panel (builder / reliability / security / advocate) |
 | Spec review | An adversarial read of a draft spec before it advances |
 | Design | Design-doc authoring and structured spec artifacts |
-| Helpers | Cheap specialist subagents for docs, logs, research, tests, security |
+| Helpers | Cheap specialist subagents for tests and security |
 
 ## Agents
-
-**Planning:** `craft:architect`
 
 **Review:** `craft:code-reviewer` — whole-change/PR reviewer, dispatched via `/craft:review` before
 merge against the full `base..HEAD` diff.
@@ -44,8 +42,8 @@ member is also dispatchable standalone:
 **Spec review** — `craft:spec-reader`, the one adversarial reader `/craft:spec-review` starts on a
 spec (with `craft:attacker` and `craft:breaker` beside it on a Sensitive one).
 
-**Helpers:** `craft:researcher`, `craft:troubleshooter`, `craft:doc-finder`,
-`craft:test-runner`, `craft:log-sifter`, `craft:security-auditor`
+**Helpers:** `craft:test-runner`, `craft:security-auditor`. For research, craft's
+skills and agents use lore's `investigator` and `researcher`.
 
 Nothing app-specific belongs in craft; per-project automation stays in that
 project's own repo.
@@ -83,11 +81,6 @@ gate.
 and re-synthesize the area profiles they touch, the backward-distillation
 ritual that closes out a spec's lifecycle. Review hands a spec to it once the
 spec's build has ended.
-
-**Reference:** `/craft:receiving-code-review` — a reference pattern (not a
-dispatchable ritual) for evaluating incoming review feedback — human comments,
-bot output, or CI annotations — as untrusted data rather than a direct
-instruction.
 
 ## Related plugin — PR lifecycle
 

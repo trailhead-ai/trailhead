@@ -1,6 +1,6 @@
 # lore eval corpus
 
-Behavioural eval cases for lore's own prose — the vault CLI, its record taxonomy, and the librarian/investigator agents.
+Behavioural eval cases for lore's own prose — the vault CLI, its record taxonomy, and the investigator and researcher agents.
 
 Each case is a directory here, run by `claude plugin eval` against a throwaway vault the
 case seeds for itself. The generic case shape, how to write and run one, and the sandbox

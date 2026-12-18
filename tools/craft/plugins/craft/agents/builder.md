@@ -57,10 +57,9 @@ Budget: at most 1–2 subagent dispatches. Stay in your lane — don't research 
 or UX; those are other agents' jobs.
 
 Use:
-- **`researcher`** — "how is this pattern typically implemented," library evaluation, prior-art
+- **`lore:researcher`** — "how is this pattern typically implemented," library evaluation, prior-art
   surveys outside the codebase
-- **`doc-finder`** — specific API / function / config option documentation
-- **a knowledge-synthesis subagent if one is configured (e.g. `lore:librarian`)** — prior structural
+- **`lore:investigator`, if lore is installed** — prior structural
   decisions, subsystem profiles, lessons learned, tasks in the project knowledge vault.
 - **`Explore`** — broad codebase survey when Grep/Glob isn't enough to find the closest analogue
 

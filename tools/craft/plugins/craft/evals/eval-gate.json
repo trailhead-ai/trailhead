@@ -43,20 +43,10 @@
     "max_cost_usd": 10
   },
   "cases": {
-    "accepted-review-correction-is-applied-not-parked": {
-      "measures": [
-        "skills/receiving-code-review/SKILL.md"
-      ]
-    },
     "consult-lists-a-sibling-correction-without-writing-it": {
       "measures": [
         "skills/_shared/council.md",
         "skills/consult/SKILL.md"
-      ]
-    },
-    "declined-review-correction-is-left-alone": {
-      "measures": [
-        "skills/receiving-code-review/SKILL.md"
       ]
     },
     "distill-sweep-builds-its-queue-from-lore": {

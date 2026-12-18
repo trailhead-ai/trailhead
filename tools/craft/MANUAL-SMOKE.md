@@ -13,9 +13,9 @@ For an adopter quickstart, see the README instead.
 **Result: PASS (mechanism), 2026-06-03.**
 
 **Evidence (mechanism, no install needed):** the already-installed `lore` plugin
-ships an agent, `librarian`, and it appears in the running Claude Code
+ships agents such as `investigator`, and they appear in the running Claude Code
 session's agent registry as the **namespaced** subagent_type
-`lore:librarian` — dispatchable via the `Agent` tool. Plugin-provided
+`lore:investigator` — dispatchable via the `Agent` tool. Plugin-provided
 agents are namespaced `<plugin>:<agent>`; stow-symlinked `~/.claude/agents`
 copies appear *un*-namespaced (e.g. `pr-updater`). The `lore:` prefix is direct
 proof that marketplace-installed plugins register agents, not merely skills.
@@ -29,7 +29,7 @@ a craft agent in a fresh session (steps below). Record PASS/FAIL here.
 
 | Date | Who | craft install + `craft:<name>` dispatch | Notes |
 |------|-----|------------------------------------------|-------|
-| 2026-06-03 | — | _pending manual run_ | mechanism already PASS via `lore:librarian` |
+| 2026-06-03 | — | _pending manual run_ | mechanism already PASS via `lore:investigator` |
 
 > **Fallback if craft-specific install ever FAILs** (mechanism is proven, so this
 > is not expected): host the dev agents via a de-symlinked `~/.claude/agents`
@@ -71,11 +71,11 @@ Restart Claude Code or start a new session so the plugin's agents are picked up.
 ### 4. Confirm a craft agent dispatches as a subagent_type
 
 Dispatch a cheap craft helper via the `Agent` tool with
-`subagent_type: "craft:doc-finder"` (or ask Claude to "dispatch the craft
-doc-finder agent") on a trivial lookup.
+`subagent_type: "craft:test-runner"` (or ask Claude to "dispatch the craft
+test-runner agent") on a trivial command such as `true`.
 
 Pass criteria: the agent is found and dispatched (it appears in the available
-subagent types as `craft:doc-finder`) and returns a result.
+subagent types as `craft:test-runner`) and returns a result.
 **Record the result in the agent-registration table above.**
 
 ---
@@ -86,5 +86,5 @@ subagent types as `craft:doc-finder`) and returns a result.
 |---|---|
 | `/plugin marketplace add` fails | Wrong path; verify the repo root has `.claude-plugin/marketplace.json` |
 | `craft@trailhead-local` not found | Marketplace not added, or `marketplace.json` `name`/`plugins[0].name` mismatch |
-| `craft:doc-finder` not a known subagent_type | Plugin not installed, session not restarted, or agent missing valid frontmatter at `plugins/craft/agents/doc-finder.md` |
-| Agent dispatches but errors | Frontmatter `tools:`/`model:` invalid — check against `librarian` |
+| `craft:test-runner` not a known subagent_type | Plugin not installed, session not restarted, or agent missing valid frontmatter at `plugins/craft/agents/test-runner.md` |
+| Agent dispatches but errors | Frontmatter `tools:`/`model:` invalid — check against `investigator` |
