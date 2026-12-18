@@ -4,7 +4,8 @@
 [--repo <path>] [--require-version N] [--merge-model] [--full-bar]`` loads
 ``<plugin root>/evals/eval-gate.json`` from the working tree, creates a
 request (``portage.eval_command.request``), starts a detached worker, waits for its sign-in check (below) and
-prints ``request: <id>`` and ``wait: <paste-ready command>`` without waiting for the cases, then one ``derived: <plugin root> <case>: <files>`` line
+prints ``request: <id>`` and ``wait: <paste-ready command>`` without waiting for the cases, then one
+``derived: <plugin root> <case>: <files>`` line
 per named declared case (the files its entry's procedure derives, plugin-relative). Exit 0 started, 3 not run
 (the not-run block is printed), 2 refused (a stderr line names why: an undeclared case, a named case its
 mapping pauses (``Mapping.case_paused``), a plugin root that leaves the repo, a mapping that does not load, a

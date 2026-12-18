@@ -1,6 +1,7 @@
 """`portage eval start | wait` on the local backend.
 
-Every test drives the real ``dispatch.main(["eval", ...])`` with ``--backend local``, a stub runner pinned through ``PORTAGE_EVAL_RUNNER``, and the
+Every test drives the real ``dispatch.main(["eval", ...])`` with ``--backend local``, a stub runner pinned
+through ``PORTAGE_EVAL_RUNNER``, and the
 real detached worker. The stub blocks on files in a control directory the test releases, so the
 tests can observe a request mid-run. A started worker lives as long as the pytest process does.
 """
@@ -1375,7 +1376,8 @@ class TestSignIn:
         lines = out.splitlines()
         assert lines[:2] == ["not run: could-not-sign-in", "next step: stop and report"]
         assert "host terminal" in out and "Outpost" not in out
-        assert f"run from a host terminal: {SHIM} start --plugin plugins/p --case c1 --case c2 --repo {ws.repo}" in lines
+        assert (f"run from a host terminal: {SHIM} start --plugin plugins/p --case c1 --case c2 "
+                f"--repo {ws.repo}") in lines
         assert "request:" not in out
         assert ws.count("case-started-c1") == 0 and ws.count("case-started-c2") == 0
         rc, out, _ = ws.wait(_only_request(ws))
@@ -1441,7 +1443,8 @@ class TestSignIn:
         assert rc == 3
         lines = out.splitlines()
         assert lines[:2] == ["not run: runner-broken", "next step: stop and report"]
-        assert f"run from a host terminal: {default} start --plugin plugins/p --case c1 --case c2 --repo {ws.repo}" in lines
+        assert (f"run from a host terminal: {default} start --plugin plugins/p --case c1 --case c2 "
+                f"--repo {ws.repo}") in lines
         assert not any(line.startswith(("request:", "wait:")) for line in lines)
         assert ws.count("canary-started") == 0
 
