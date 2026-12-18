@@ -38,6 +38,10 @@ from .session import SessionEnvironment
 CMUX_TIMEOUT_SECONDS = 5.0
 CMUX_CREATE_TIMEOUT_SECONDS = 30.0
 
+#: The variable cmux sets in each terminal it runs to that terminal's id: how
+#: camp tells that it is running inside one of a row's own terminals.
+CALLER_TERMINAL_ENV = "CMUX_TUI_TERMINAL_ID"
+
 #: The ``env`` that states a new terminal's environment. Absolute, so the
 #: answer does not depend on the cmux server's own PATH.
 _ENV_BIN = "/usr/bin/env"
@@ -233,11 +237,14 @@ class Cmux:
                 return done, why
             time.sleep(poll_seconds)
 
-    def _terminals(self, row_id: str) -> list[str]:
-        """The terminal ids in the row *row_id*'s tabs (empty when unreadable)."""
-        done, _why = self._ask(["workspace", "list", "--id", row_id, "--tree", "--json"])
-        if done is None or done.returncode != 0:
-            return []
+    def _terminals(self, row_id: str) -> tuple[list[str] | None, str | None]:
+        """The terminal ids in the row *row_id*'s tabs, or ``(None, why)``
+        when cmux did not answer."""
+        done, why = self._ask(["workspace", "list", "--id", row_id, "--tree", "--json"])
+        if done is None:
+            return None, why
+        if done.returncode != 0:
+            return None, self.failure_text(done)
         try:
             return [
                 tab["content_id"]
@@ -245,9 +252,20 @@ class Cmux:
                 for pane in row.get("panes", [])
                 for tab in pane.get("tabs", [])
                 if tab.get("content_kind") == "terminal" and tab.get("content_id")
-            ]
-        except (ValueError, AttributeError, TypeError):
-            return []
+            ], None
+        except (ValueError, AttributeError, TypeError, KeyError) as exc:
+            return None, f"cmux answered something camp cannot read — {exc}"
+
+    def terminals(self, name: str) -> tuple[list[str] | None, str | None]:
+        """The terminal ids of the row named exactly *name* — the row
+        :meth:`kill_session` closes — or ``(None, why)`` when cmux did not
+        answer; empty when no row has that name."""
+        rows, why = self.find(name)
+        if rows is None:
+            return None, why
+        if not rows:
+            return [], None
+        return self._terminals(rows[0].id)
 
     def kill_session(self, name: str) -> tuple[subprocess.CompletedProcess | None, str | None]:
         """Close the row *name* and end its terminals.
@@ -261,10 +279,10 @@ class Cmux:
             return None, why
         if not rows:
             return None, f"no cmux row is named {name}"
-        terminals = self._terminals(rows[0].id)
+        terminals, _why = self._terminals(rows[0].id)
         done, why = self._ask(["workspace", rows[0].id, "close"])
         if done is not None and done.returncode == 0:
-            for terminal in terminals:
+            for terminal in terminals or ():
                 self._ask(["terminal", terminal, "close", "--if-unplaced"])
         return done, why
 

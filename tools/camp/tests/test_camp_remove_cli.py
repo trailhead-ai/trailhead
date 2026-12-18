@@ -2215,3 +2215,58 @@ class TestRemoveSucceedsPastADirectoryAtTheTaskWrapperSidecarPath:
         assert "camp remove: removed worktree 'ws-slug'" in r.stderr, r.stderr
         assert not _manifest_path(remove_env).exists()
         assert (planted / "keep.txt").read_text() == "keep"
+
+
+class TestCampRemoveOnAHostSwitchedToCmux:
+    """On a host switched to cmux, the workspace's session is its cmux row:
+    removal closes it before the worktrees go, or last when the caller runs
+    in one of the row's own terminals."""
+
+    @pytest.fixture()
+    def provisioned(self, inproc_group, monkeypatch):
+        import camp.launch.tmux as tmux_mod
+        import camp.launch.workspace_processes as workspace_processes
+        from camp.group.manifest import workspace_dir
+
+        from .test_stop_cmux import _cmux_host
+
+        g = inproc_group
+        _provision_inproc(g, "feat-cmux")
+        g["ws_dir"] = workspace_dir("removegroup", "feat-cmux", env=g["env"])
+        tmp_path = g["tmp_path"]
+        g["env"] = {**g["env"], "CAMP_CONFIG_DIR": str(tmp_path / "config"), "HOME": str(tmp_path / "home")}
+        g["cmux_state"] = _cmux_host(
+            tmp_path,
+            [
+                {"id": "ws_target", "name": "removegroup/feat-cmux@h", "terminals": ["term_a"]},
+                {"id": "ws_near", "name": "removegroup/feat-cmux@h2", "terminals": ["term_near"]},
+            ],
+            config_dir=tmp_path / "config",
+            watch=g["ws_dir"],
+        )
+        monkeypatch.setattr(tmux_mod, "Tmux", lambda *a, **kw: _FakeTmux(g["ws_dir"], initial=False))
+        # The caller alone: no conversation runs and nothing is left to reap.
+        me = workspace_processes.Proc(
+            pid=os.getpid(), ppid=1, uid=os.getuid(), started="0", comm="python", argv=("python",), cwd=None
+        )
+        monkeypatch.setattr(workspace_processes, "read_table", lambda **kw: [me])
+        return g
+
+    @pytest.mark.parametrize(
+        ("terminal", "workspace_present_at_close"),
+        [(None, True), ("term_near", True), ("term_a", False)],
+        ids=["outside-cmux", "in-another-rows-terminal", "in-the-rows-own-terminal"],
+    )
+    def test_removal_closes_exactly_the_workspaces_row(
+        self, provisioned, monkeypatch, terminal, workspace_present_at_close
+    ):
+        g = provisioned
+        env = {**g["env"], **({"CMUX_TUI_TERMINAL_ID": terminal} if terminal else {})}
+
+        _load_cli_module()._cmd_remove_group_cli(["feat-cmux"], g["group"], env, dry_run=False)
+
+        state = json.loads(g["cmux_state"].read_text(encoding="utf-8"))
+        assert [r["name"] for r in state["rows"]] == ["removegroup/feat-cmux@h2"]
+        assert state["closed_terminals"] == ["term_a"]
+        assert state["watch_at_close"] == [workspace_present_at_close]
+        assert not g["ws_dir"].exists()

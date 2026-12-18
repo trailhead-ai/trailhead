@@ -18,6 +18,10 @@ is opened there. Only a session tmux does not have — including when tmux is
 not installed or not answering on a host that has moved off it — is opened
 in cmux, as the row ``<group>/<slug>@<host>``, where ``<host>`` is this host's
 ``self_name`` (its short hostname when it declares none).
+
+`camp stop` and `camp remove` find the session to stop the same way
+(:func:`session_to_stop`): in tmux when tmux has it, else, on a host switched
+to cmux, as that row.
 """
 
 from __future__ import annotations
@@ -122,6 +126,53 @@ def open_workspace_session(
         group=group,
     )
     return OpenedSession(probe, CMUX, cmux)
+
+
+class BackendUnknown(Exception):
+    """camp cannot tell which backend holds the session: hosts.toml cannot be
+    read and tmux does not have it."""
+
+
+@dataclass(frozen=True)
+class StopTarget:
+    """Where the session to stop lives: ``name`` is its tmux session name,
+    or its cmux row name when ``cmux`` is set."""
+
+    backend: str
+    name: str
+    cmux: Cmux | None = None
+
+
+def session_to_stop(
+    group_name: str, slug: str, *, env: Mapping[str, str] | None, tmux: "Tmux"
+) -> StopTarget:
+    """The workspace's session as a stop must find it: in tmux whenever tmux
+    has it — on a host switched to cmux too, where a session started before
+    the switch keeps running in tmux — and otherwise, on a host switched to
+    cmux, its row ``<group>/<slug>@<host>``.
+
+    With no config directory to resolve there is no hosts.toml to name cmux,
+    so the session is in tmux, as the listing reads it. A hosts.toml camp
+    cannot read still finds a session running in tmux; with none there it
+    raises :class:`BackendUnknown`, naming the file, rather than guess the
+    session is not running.
+    """
+    from trailhead.paths import PathResolutionError
+
+    env_dict = dict(env) if env is not None else None
+    tmux_name = workspace_session_name(group_name, slug)
+    try:
+        setting = session_backend(env_dict)
+        host = local_host_name(env_dict) if setting.kind == CMUX else None
+    except PathResolutionError:
+        return StopTarget(TMUX, tmux_name)
+    except HostConfigError as exc:
+        if tmux.has_session(tmux_name):
+            return StopTarget(TMUX, tmux_name)
+        raise BackendUnknown(f"cannot tell which backend holds {tmux_name} — {exc}") from exc
+    if setting.kind == TMUX or tmux.has_session(tmux_name):
+        return StopTarget(TMUX, tmux_name)
+    return StopTarget(CMUX, row_name(group_name, slug, host), Cmux(setting.cmux_bin))
 
 
 def hand_over(opened: OpenedSession, *, tmux: "Tmux", env: Mapping[str, str]) -> NoReturn:
