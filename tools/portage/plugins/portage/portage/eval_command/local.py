@@ -293,8 +293,12 @@ def sign_in_check(request_id: str, timeout_seconds: float) -> dict | None:
         if finished is not None:
             return finished[0] if finished[0]["verdict"] == "not-run" else None
         if not _worker_alive(path):
-            if read_json(path / CANARY_NAME) is not None or _finished(path) is not None:
-                continue
+            canary = read_json(path / CANARY_NAME)
+            if isinstance(canary, dict) and canary.get("verdict") == "pass":
+                return None
+            finished = _finished(path)
+            if finished is not None:
+                return finished[0] if finished[0]["verdict"] == "not-run" else None
             return {"verdict": "not-run", "reason": req.RUNNER_BROKEN, "next_step": "stop and report",
                     "cause": "the eval worker exited before its sign-in check"}
         if CLOCK() >= deadline:
