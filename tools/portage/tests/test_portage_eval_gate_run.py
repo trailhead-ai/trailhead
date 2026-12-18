@@ -746,12 +746,12 @@ class TestCorpusPaused:
 
 class TestUnexpectedErrors:
     def test_a_crash_inside_the_run_records_runner_error_and_exits_non_zero(self, env, monkeypatch, capsys):
-        from portage.eval_gate import canary
+        from portage.eval_gate import run as gate_run
 
         def boom(state):
             raise RuntimeError("kaboom")
 
-        monkeypatch.setattr(canary, "read_cached", boom)
+        monkeypatch.setattr(gate_run, "read_cached_canary", boom)
         env.fake(_result([PASS] * 3))
         assert env.run() == 1
         r = env.result()

@@ -18,7 +18,8 @@ import pytest
 import _portage_cli  # noqa: F401  (prepends the plugin root onto sys.path)
 from _portage_cli import contained_tempdir  # noqa: F401  (autouse fixture)
 
-from portage.eval_gate import canary, unmapped_runner_cases
+from portage.eval_core import canary
+from portage.eval_gate import unmapped_runner_cases
 from test_portage_eval_gate_plan import _commit, _corpus, _git, _plan, _write
 from test_portage_eval_gate_run import ERR, FAIL, PASS, Env, _fixture, _result
 
@@ -280,11 +281,11 @@ class TestOverrideTrust:
         assert env.result()["verdict"] == "pass"
 
     def test_an_override_owned_by_someone_else_is_refused(self, env, monkeypatch):
-        from portage.eval_gate import run as run_mod
+        from portage.eval_core import run as core_run
 
         pinned = env.fake(_result([PASS] * 3), path=env.tmp / "pinned-claude")
         env.mp.setenv("PORTAGE_EVAL_RUNNER", str(pinned))
-        monkeypatch.setattr(run_mod, "_trusted_uids", lambda: {424242})
+        monkeypatch.setattr(core_run, "_trusted_uids", lambda: {424242})
         assert env.run() == 0
         assert env.calls == []
         assert env.result()["reason"] == "runner-missing"

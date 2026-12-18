@@ -51,9 +51,9 @@ import sys
 from pathlib import Path, PurePosixPath
 
 from ..eval_command import local, request
-from ..eval_gate.loads import LoadError, cached, derive, tree_reader
-from ..eval_gate.mapping import CASE_NAME, MappingError, _q, derived_names, load_mapping, valid_corpus_path
-from ..eval_gate.select import MAPPING_NAME, resolve_runner
+from ..eval_core.loads import LoadError, cached, derive, tree_reader
+from ..eval_core.mapping import (CASE_NAME, MAPPING_NAME, MappingError, _q, derived_names, load_mapping, resolve_runner,
+                                 valid_corpus_path)
 
 
 REQUEST_OPTIONS = {

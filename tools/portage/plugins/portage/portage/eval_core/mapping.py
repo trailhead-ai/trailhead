@@ -63,6 +63,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+MAPPING_NAME = "eval-gate.json"
 SCHEMA_VERSION = 1
 DEFAULT_RUNS = 3
 DEFAULT_PASS_AT = 2
@@ -360,3 +361,14 @@ def load_mapping(
     if not isinstance(paused, bool):
         raise MappingError(file, "paused must be a boolean")
     return Mapping(runner, cases, paused)
+
+
+def resolve_runner(runner: dict, tier: str, needs_merge_model: str | None) -> dict:
+    """The runner block a case runs under at ``tier``: ``runner`` is the base mapping's block and
+    ``needs_merge_model`` the base's mark for the case. The merge tier runs ``model``; the push tier
+    runs ``push_model`` unless the case is marked or the block has none, then ``model``. The result
+    never carries ``push_model``."""
+    model = runner["model"]
+    if tier == "push" and needs_merge_model is None:
+        model = runner.get("push_model") or model
+    return {"model": model, "allow_tools": runner["allow_tools"], "max_cost_usd": runner["max_cost_usd"]}

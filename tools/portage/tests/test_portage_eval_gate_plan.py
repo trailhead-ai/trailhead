@@ -21,7 +21,7 @@ from _portage_cli import contained_tempdir  # noqa: F401  (autouse fixture; impo
 
 from portage.cli import dispatch
 from portage.eval_gate import merge_check, select, unmapped_runner_cases
-from portage.eval_gate.loads import LoadError
+from portage.eval_core.loads import LoadError
 
 RUNNER = {"model": "sonnet", "allow_tools": ["Read"], "max_cost_usd": 2.0}
 
@@ -584,7 +584,7 @@ def _runner_doc(**over) -> str:
 
 
 def _fault(text: str) -> str:
-    from portage.eval_gate.mapping import MappingError, load_mapping
+    from portage.eval_core.mapping import MappingError, load_mapping
 
     with pytest.raises(MappingError) as e:
         load_mapping(text, "p/evals/eval-gate.json")
@@ -598,7 +598,7 @@ class TestRunnerBlockValidation:
         "Write", "Bash(mktemp)", "Bash()", "Read(a,b)",
     ])
     def test_real_grant_shapes_load(self, grant):
-        from portage.eval_gate.mapping import load_mapping
+        from portage.eval_core.mapping import load_mapping
 
         assert load_mapping(_runner_doc(allow_tools=[grant]), "f").runner["allow_tools"] == [grant]
 
@@ -672,7 +672,7 @@ class TestRunnerBlockValidation:
         "grant", ["Bash(ab c)", "Bash(git status *)", "Bash(a,b c)", "Bash(~|{}!@#$%^&*+=;:<>?/-.)"]
     )
     def test_the_nearest_accepted_neighbour_of_each_refused_shape_still_loads(self, grant):
-        from portage.eval_gate.mapping import load_mapping
+        from portage.eval_core.mapping import load_mapping
 
         assert load_mapping(_runner_doc(allow_tools=[grant]), "f").runner["allow_tools"] == [grant]
 
@@ -682,7 +682,7 @@ class TestRunnerBlockValidation:
 
     @pytest.mark.parametrize("cost", [0.01, 25, 25.0])
     def test_a_cost_cap_inside_the_bound_loads(self, cost):
-        from portage.eval_gate.mapping import load_mapping
+        from portage.eval_core.mapping import load_mapping
 
         assert load_mapping(_runner_doc(max_cost_usd=cost), "f").runner["max_cost_usd"] == cost
 
@@ -692,7 +692,7 @@ class TestRunnerBlockValidation:
 
     @pytest.mark.parametrize("model", ["sonnet", "claude-opus-5-5", "claude-sonnet-4.5"])
     def test_a_conventional_model_id_loads(self, model):
-        from portage.eval_gate.mapping import load_mapping
+        from portage.eval_core.mapping import load_mapping
 
         assert load_mapping(_runner_doc(model=model), "f").runner["model"] == model
 
@@ -704,7 +704,7 @@ class TestRunnerBlockValidation:
 
     @pytest.mark.parametrize("runs", [1, 10])
     def test_runs_at_the_bounds_loads(self, runs):
-        from portage.eval_gate.mapping import load_mapping
+        from portage.eval_core.mapping import load_mapping
 
         text = json.dumps({"schema_version": 1, "runner": json.loads(_runner_doc())["runner"],
                            "cases": {"a": {"measures": ["x"], "runs": runs, "pass_at": 1}}})
@@ -949,20 +949,20 @@ def _mapping_with(runner_over: dict | None = None, case_over: dict | None = None
 
 class TestPushModelAndNeedsMergeModel:
     def test_a_push_model_loads_and_rides_in_the_runner(self):
-        from portage.eval_gate.mapping import load_mapping
+        from portage.eval_core.mapping import load_mapping
 
         runner = load_mapping(_mapping_with({"push_model": "claude-sonnet-4.5"}), "f").runner
         assert runner["push_model"] == "claude-sonnet-4.5"
         assert runner["model"] == "claude-opus-5-5"
 
     def test_a_build_session_runs_count_loads_and_rides_in_the_runner(self):
-        from portage.eval_gate.mapping import load_mapping
+        from portage.eval_core.mapping import load_mapping
 
         runner = load_mapping(_mapping_with({"push_model": "sonnet", "build_session_runs": 1}), "f").runner
         assert runner["build_session_runs"] == 1
 
     def test_a_runner_without_build_session_runs_carries_no_such_entry(self):
-        from portage.eval_gate.mapping import load_mapping
+        from portage.eval_core.mapping import load_mapping
 
         runner = load_mapping(_mapping_with({"push_model": "sonnet"}), "f").runner
         assert "build_session_runs" not in runner
@@ -973,7 +973,7 @@ class TestPushModelAndNeedsMergeModel:
         assert "runner.build_session_runs" in fault
 
     def test_a_build_session_runs_of_ten_loads(self):
-        from portage.eval_gate.mapping import load_mapping
+        from portage.eval_core.mapping import load_mapping
 
         runner = load_mapping(_mapping_with({"push_model": "sonnet", "build_session_runs": 10}), "f").runner
         assert runner["build_session_runs"] == 10
@@ -992,19 +992,19 @@ class TestPushModelAndNeedsMergeModel:
         assert "'model'" in _fault(json.dumps(doc))
 
     def test_a_valid_reason_loads_onto_the_case(self):
-        from portage.eval_gate.mapping import load_mapping
+        from portage.eval_core.mapping import load_mapping
 
         reason = "Needs deep tool-use reasoning (multi-step), see 3.5_notes-v2"
         m = load_mapping(_mapping_with(case_over={"needs_merge_model": reason}), "f")
         assert m.cases["alpha"].needs_merge_model == reason
 
     def test_a_case_without_the_key_has_none(self):
-        from portage.eval_gate.mapping import load_mapping
+        from portage.eval_core.mapping import load_mapping
 
         assert load_mapping(_mapping_with(), "f").cases["alpha"].needs_merge_model is None
 
     def test_a_200_character_reason_loads(self):
-        from portage.eval_gate.mapping import load_mapping
+        from portage.eval_core.mapping import load_mapping
 
         m = load_mapping(_mapping_with(case_over={"needs_merge_model": "a" * 200}), "f")
         assert m.cases["alpha"].needs_merge_model == "a" * 200
@@ -1030,14 +1030,14 @@ class TestPushModelAndNeedsMergeModel:
         assert bad not in fault
 
     def test_a_reason_with_www_inside_a_word_part_is_judged_by_the_same_rule(self):
-        from portage.eval_gate.mapping import load_mapping
+        from portage.eval_core.mapping import load_mapping
 
         reason = "needs the www model"
         m = load_mapping(_mapping_with(case_over={"needs_merge_model": reason}), "f")
         assert m.cases["alpha"].needs_merge_model == reason
 
     def test_a_mapping_with_neither_key_loads_as_before(self):
-        from portage.eval_gate.mapping import load_mapping
+        from portage.eval_core.mapping import load_mapping
 
         m = load_mapping(_mapping_with(), "f")
         assert m.runner == {"model": "claude-opus-5-5", "allow_tools": ["Bash(./lore *)"], "max_cost_usd": 2.0}
@@ -1226,7 +1226,7 @@ HOSTILE = "@victim https://evil.example/x"
 
 
 def _load(cases: dict, tmp_path: Path | None = None, runner: dict | None = None, raw: dict | None = None):
-    from portage.eval_gate.mapping import load_mapping
+    from portage.eval_core.mapping import load_mapping
 
     text = json.dumps(raw) if raw is not None else _mapping(cases, runner)
     if tmp_path is None:
@@ -1267,7 +1267,7 @@ class TestCaseDeclarations:
     ])
     def test_an_unsafe_or_missing_entry_or_branch_path_is_refused(self, tmp_path, key, path, fault):
         case = {"entry": path} if key == "entry" else {"entry": "skills/a.md", "branches": [path]}
-        from portage.eval_gate.mapping import MappingError
+        from portage.eval_core.mapping import MappingError
 
         with pytest.raises(MappingError) as e:
             _load({"alpha": case}, tmp_path)
@@ -1328,7 +1328,7 @@ class TestFaultsDoNotEchoMappingText:
                                              HOSTILE: {"measures": ["skills/a.md"]}}))
 
     def test_the_echo_helper_passes_safe_values_and_describes_unsafe_ones(self):
-        from portage.eval_gate.mapping import echo
+        from portage.eval_core.mapping import echo
 
         assert echo("skills/a.md", 3) == "skills/a.md"
         assert echo("x" * 121, 3) == "#3"
@@ -1633,7 +1633,7 @@ class TestDeclaredCases:
     def test_a_hand_written_only_mapping_plans_exactly_as_the_pre_change_selection_built_it(
         self, repo, capsys
     ):
-        from portage.eval_gate.mapping import load_mapping
+        from portage.eval_core.mapping import load_mapping
 
         base_cases = {"alpha": {"measures": ["skills/a.md"]},
                       "beta": {"measures": ["skills/b.md"], "runs": 5, "pass_at": 3, "merge_only": True,
@@ -1873,7 +1873,7 @@ class TestCaseCap:
         assert plan["mapping_invalid"]["revision"] == "head"
 
     def test_the_case_count_is_checked_before_any_case_is_validated(self):
-        from portage.eval_gate.mapping import MappingError, load_mapping
+        from portage.eval_core.mapping import MappingError, load_mapping
 
         cases = {f"k{i}": {"measures": ["skills/a.md"]} for i in range(257)}
         cases["k0"] = {"bogus": 1}
@@ -1882,7 +1882,7 @@ class TestCaseCap:
         assert e.value.fault == "257 cases in 'p/evals/eval-gate.json' exceed the cap of 256"
 
     def test_256_cases_with_an_invalid_one_report_that_case_not_the_cap(self):
-        from portage.eval_gate.mapping import MappingError, load_mapping
+        from portage.eval_core.mapping import MappingError, load_mapping
 
         cases = {f"k{i}": {"measures": ["skills/a.md"]} for i in range(256)}
         cases["k0"] = {"bogus": 1}
@@ -2312,13 +2312,13 @@ class TestBlobCap:
         return _plan(repo, capsys, "--base", "base")
 
     def test_a_procedure_file_of_exactly_the_cap_is_read(self, repo, capsys):
-        from portage.eval_gate.mapping import MAX_BLOB_BYTES
+        from portage.eval_core.mapping import MAX_BLOB_BYTES
 
         _, plan, _ = self._plan_with_core_of(repo, capsys, MAX_BLOB_BYTES)
         assert plan["status"] == "cases-selected"
 
     def test_a_procedure_file_one_byte_over_the_cap_is_mapping_invalid_naming_it(self, repo, capsys):
-        from portage.eval_gate.mapping import MAX_BLOB_BYTES
+        from portage.eval_core.mapping import MAX_BLOB_BYTES
 
         _, plan, _ = self._plan_with_core_of(repo, capsys, MAX_BLOB_BYTES + 1)
         assert plan["status"] == "mapping-invalid"
@@ -2393,7 +2393,7 @@ class TestCaseListCaps:
 
     @pytest.mark.parametrize("key", ["measures", "branches"])
     def test_a_list_of_exactly_the_cap_loads_and_one_more_is_refused(self, key):
-        from portage.eval_gate.mapping import MAX_CASE_LIST, MappingError, load_mapping
+        from portage.eval_core.mapping import MAX_CASE_LIST, MappingError, load_mapping
 
         def paths(n):
             return [f"skills/p{i}.md" for i in range(n)]
@@ -2410,7 +2410,7 @@ class TestCaseListCaps:
 
     @pytest.mark.parametrize("key", ["measures", "branches"])
     def test_distinct_paths_load(self, key):
-        from portage.eval_gate.mapping import load_mapping
+        from portage.eval_core.mapping import load_mapping
 
         load_mapping(_mapping(self._case_with(key, ["skills/p.md", "skills/q.md"])), "p/evals/eval-gate.json")
 
@@ -2730,7 +2730,7 @@ def _paused_mapping(paused, cases: dict = M) -> str:
 class TestPausedKey:
     @pytest.mark.parametrize("value, expected", [(True, True), (False, False), (None, False)])
     def test_only_boolean_true_pauses(self, value, expected):
-        from portage.eval_gate.mapping import load_mapping
+        from portage.eval_core.mapping import load_mapping
 
         assert load_mapping(_paused_mapping(value), "p/evals/eval-gate.json").paused is expected
 
@@ -2744,7 +2744,7 @@ class TestPausedCaseKey:
     @pytest.mark.parametrize("corpus, case, expected", [
         (True, False, False), (True, None, True), (False, True, True), (None, True, True), (None, None, False)])
     def test_a_case_own_pause_wins_over_its_corpus_and_absent_inherits_it(self, corpus, case, expected):
-        from portage.eval_gate.mapping import load_mapping
+        from portage.eval_core.mapping import load_mapping
 
         alpha = {"measures": ["skills/a.md"]} | ({} if case is None else {"paused": case})
         mapping = load_mapping(_paused_mapping(corpus, {**M, "alpha": alpha}), "p/evals/eval-gate.json")

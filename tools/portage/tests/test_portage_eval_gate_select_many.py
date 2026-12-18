@@ -251,7 +251,7 @@ _BLOB = "100644"
 def _mapping_of(cases):
     import json
 
-    from portage.eval_gate.mapping import load_mapping
+    from portage.eval_core.mapping import load_mapping
     runner = {"model": "sonnet", "allow_tools": ["Read"], "max_cost_usd": 1.0}
     return load_mapping(json.dumps({"schema_version": 1, "runner": runner, "cases": cases}), _MAPPING_PATH)
 

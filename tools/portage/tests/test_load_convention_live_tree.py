@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 import _portage_cli  # noqa: F401  (prepends the plugin root onto sys.path)
-from portage.eval_gate.convention import check_plugin
+from portage.eval_core.convention import check_plugin
 
 TOOLS = Path(__file__).resolve().parents[2]
 

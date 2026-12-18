@@ -93,11 +93,11 @@ import subprocess
 import tempfile
 from pathlib import Path, PurePosixPath
 
-from .loads import LoadError, NotRegularFile, cached, derive, is_branch_file, missing_loads, reaches_branch
-from .mapping import (MAX_BLOB_BYTES, MAX_MAPPING_FILES, MAX_PROCEDURE_FILES, Mapping, MappingError, _q,
-                      is_procedure_path, load_mapping, valid_corpus_path)
+from portage.eval_core.loads import LoadError, NotRegularFile, cached, derive, is_branch_file, missing_loads, reaches_branch
+from portage.eval_core.mapping import (MAPPING_NAME, MAX_BLOB_BYTES, MAX_MAPPING_FILES, MAX_PROCEDURE_FILES, Mapping,
+                                       MappingError, _q, is_procedure_path, load_mapping, resolve_runner,
+                                       valid_corpus_path)
 
-MAPPING_NAME = "eval-gate.json"
 SCHEMA_VERSION = 1
 
 
@@ -404,17 +404,6 @@ def _touches(name: str, measures: tuple[str, ...], plugin: PurePosixPath, change
             if c == target or c.startswith(target + "/"):
                 return True
     return False
-
-
-def resolve_runner(runner: dict, tier: str, needs_merge_model: str | None) -> dict:
-    """The runner block a case runs under at ``tier``: ``runner`` is the base mapping's block and
-    ``needs_merge_model`` the base's mark for the case. The merge tier runs ``model``; the push tier
-    runs ``push_model`` unless the case is marked or the block has none, then ``model``. The result
-    never carries ``push_model``."""
-    model = runner["model"]
-    if tier == "push" and needs_merge_model is None:
-        model = runner.get("push_model") or model
-    return {"model": model, "allow_tools": runner["allow_tools"], "max_cost_usd": runner["max_cost_usd"]}
 
 
 def _mark_change(base_mark: str | None, head_mark: str | None) -> str | None:
