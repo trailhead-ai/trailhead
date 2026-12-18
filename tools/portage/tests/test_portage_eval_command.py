@@ -772,14 +772,6 @@ class TestStart:
         rc, out, err = ws.start("c1")
         assert rc == 2 and "eval-gate.json" in err
 
-    def test_a_start_that_cannot_create_its_request_is_not_run_runner_broken_with_exit_3(self, ws):
-        state = ws.home / ".local" / "state"
-        state.parent.mkdir(parents=True, exist_ok=True)
-        state.write_text("a file where the state directory should be")
-        rc, out, err = ws.start("c1")
-        assert rc == 3
-        assert "not run: runner-broken" in out and "next step: stop and report" in out
-        assert "request:" not in out
 
 
 def _replace_atomically(path, doc):
@@ -1431,6 +1423,36 @@ class TestSignIn:
         expected = f"run from a host terminal: {default} start --plugin plugins/p --case c1 --case c2 --repo {ws.repo}"
         assert expected in out
         assert "not installed" not in out
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root writes into a read-only folder")
+    def test_a_request_that_cannot_be_created_is_runner_broken_with_the_command_to_run_from_a_host_terminal(
+            self, ws, monkeypatch):
+        monkeypatch.delenv("PORTAGE_EVAL_SHIM", raising=False)
+        default = ws.home / ".local" / "state" / "trailhead" / "bin" / "portage-eval"
+        default.parent.mkdir(parents=True)
+        default.write_text("#!/bin/sh\nexit 0\n")
+        default.chmod(0o755)
+        ws.eval_root.mkdir(parents=True, exist_ok=True)
+        ws.eval_root.chmod(0o500)
+        try:
+            rc, out, _ = ws.main(*self._argv(ws))
+        finally:
+            ws.eval_root.chmod(0o700)
+        assert rc == 3
+        lines = out.splitlines()
+        assert lines[:2] == ["not run: runner-broken", "next step: stop and report"]
+        assert f"run from a host terminal: {default} start --plugin plugins/p --case c1 --case c2 --repo {ws.repo}" in lines
+        assert not any(line.startswith(("request:", "wait:")) for line in lines)
+        assert ws.count("canary-started") == 0
+
+    def test_a_worker_gone_before_its_sign_in_check_is_runner_broken_not_a_started_request(self, ws):
+        request_id, _ = request.create_request({
+            "repo": str(ws.repo), "plugin_root": "plugins/p",
+            "cases": [{"case": "c1", "runs": 1, "pass_at": 1, "runner": MAPPING["runner"]}]})
+        failed = local.sign_in_check(request_id, 5)
+        assert failed is not None
+        assert (failed["verdict"], failed["reason"], failed["next_step"]) == (
+            "not-run", "runner-broken", "stop and report")
 
     def test_not_through_the_shim_with_no_default_shim_says_it_is_not_installed_and_names_no_command(
             self, ws, monkeypatch):

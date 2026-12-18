@@ -95,11 +95,13 @@ Mode REPL script the exclusion has not been seen to hold, whatever the calling f
 shim path as a plain string, with a `cd` prefix, with a leading `~`, through `Bash({command})`,
 and the plain `portage eval` name all ran inside the sandbox.
 
-`start` checks first that its worker can sign in, before it runs any case, and says so
-within seconds when it cannot: the case is not run (`could-not-sign-in`) and `start`
-prints the shim command. No probe is needed. Report the eval as not run and ask the
-operator to run that command bare, as `! <command>` in the session or from a terminal;
-retrying from the same session does not help.
+Inside the sandbox, `start` stops before any case runs and says so within seconds: the
+case is not run `runner-broken` with a `cause:` line when the request cannot be created
+(the sandbox makes the eval state directory read-only), or `could-not-sign-in` when the
+request's worker cannot sign in. Either way `start` prints a `run from a host terminal:`
+command. No probe is needed. Report the eval as not run and ask the operator to run that
+command bare, as `! <command>` in the session or from a terminal; retrying from the same
+session does not help.
 
 **The shim.** `trailhead install` writes it as `portage-eval` in the `bin`
 directory of trailhead's state directory: `$XDG_STATE_HOME/trailhead/bin/portage-eval`,

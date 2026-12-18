@@ -35,6 +35,11 @@ block it prints one of:
 - when the shim is not installed (absent or not executable): `the pinned portage-eval shim is not installed on
   this host ...; run trailhead update with claude on PATH, then chezmoi apply and run eval from a host terminal`.
 
+A request that cannot be created or its worker started (inside a session's sandbox the eval state directory is
+read-only) is not run `runner-broken`, with a `cause:` line naming the error, and `start` prints the same
+host-terminal command (or the not-installed line). A worker that exits with neither a passed check nor a result is
+not run `runner-broken` too, with the cause that it exited before its sign-in check.
+
 Waiting there is what lets a sandboxed call report the reason itself: the sandbox kills a detached worker when
 the call that started it returns, and `wait` would then see only a worker that was `interrupted`. Any other
 failed check prints the worker's own not-run block (`runner-broken`, with a `cause:` line when the pinned
@@ -66,7 +71,7 @@ When `start` ran through the shim, the `wait:` line is the paste-ready command n
 | Exit | Meaning |
 |------|---------|
 | 0 | started |
-| 3 | not run: `could-not-sign-in` (above), the worker's sign-in check failed otherwise or the request could not be created or started (`runner-broken`); prints the not-run block |
+| 3 | not run: `could-not-sign-in` (above), the worker's sign-in check failed otherwise, the worker exited before it, or the request could not be created or started (`runner-broken`; this last prints the host-terminal command too); prints the not-run block |
 | 2 | refused: an undeclared case (named), a plugin root that leaves the repo, a mapping that does not load |
 
 ## wait

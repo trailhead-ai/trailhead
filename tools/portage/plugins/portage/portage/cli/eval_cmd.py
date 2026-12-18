@@ -160,6 +160,11 @@ def _plan(args: argparse.Namespace) -> tuple[Path, str, list[dict], dict[str, tu
 def _could_not_sign_in(args: argparse.Namespace) -> int:
     print("the eval runner could not sign in: an agent session's sandbox hides the operator's sign-in; "
           "run eval from a host terminal (outside any agent session)")
+    return _host_terminal_command(args)
+
+
+def _host_terminal_command(args: argparse.Namespace) -> int:
+    """Print the paste-ready shim command for the operator, or say the shim is not installed; return 3."""
     shim = request.shim_from_env()
     if not shim:
         shim = request.default_shim()
@@ -207,8 +212,8 @@ def cmd_start(args: argparse.Namespace) -> int:
         request_id = local.start_request(repo=str(repo), plugin_root=root, cases=cases)
     except local.StartFailed as e:
         print(f"eval start: could not start a request: {e}", file=sys.stderr)
-        request.print_not_run_block(request.RUNNER_BROKEN)
-        return 3
+        request.print_not_run_block(request.RUNNER_BROKEN, cause=f"could not start a request: {e}")
+        return _host_terminal_command(args)
     failed = local.sign_in_check(request_id, local.SIGN_IN_WAIT_SECONDS)
     if failed is not None:
         request.print_not_run_block(failed.get("reason") or request.RUNNER_BROKEN,

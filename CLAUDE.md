@@ -168,10 +168,11 @@ fallback, no GNU `readlink -f`, macOS-safe).
   runs outside it because the operator's settings exclude it. Put its absolute path, unquoted,
   first in the command, with nothing chained to it, from the plain Bash tool, and read the
   verdict from `wait` (see `docs/eval-protocol.md`, the agent route). From a Code Mode REPL
-  script the exclusion has not been seen to hold in any calling form. `start` checks that its
-  worker can sign in before running anything; when it stops with `could-not-sign-in`, report
-  the case as not run and give the operator the command it printed, to run bare as
-  `! <command>` or from a terminal.
+  script the exclusion has not been seen to hold in any calling form. Inside the sandbox `start`
+  stops before any case runs: `runner-broken` when it cannot create its request (the sandbox
+  makes the eval state read-only), or `could-not-sign-in` when its worker cannot sign in. Either
+  way, report the case as not run and give the operator the `run from a host terminal:` command
+  it printed, to run bare as `! <command>` or from a terminal.
 - **A test needs an input it can vary.** Running the subject is the floor; the bar is
   showing its answer changes with what it was given. An assertion whose subject has one
   possible output — a default value, a shipped inventory, a byte-for-byte snapshot, a

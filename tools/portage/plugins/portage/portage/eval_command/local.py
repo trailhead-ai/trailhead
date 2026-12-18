@@ -279,9 +279,10 @@ def _render(request_id: str, cases: list[dict], out, request_cases: list[dict]) 
 
 
 def sign_in_check(request_id: str, timeout_seconds: float) -> dict | None:
-    """The not-run case result of a request whose worker finished without passing its sign-in check;
-    ``None`` once it passed, when the worker exited without a result, or when ``timeout_seconds`` passed
-    with the check undecided (the worker runs on and ``wait`` reports it)."""
+    """The not-run case result of a request whose worker finished without passing its sign-in check, or
+    a ``runner-broken`` one when the worker exited with neither a passed check nor a result; ``None`` once
+    the check passed, or when ``timeout_seconds`` passed with it undecided (the worker runs on and ``wait``
+    reports it)."""
     path = req.request_dir(request_id)
     deadline = CLOCK() + timeout_seconds
     while True:
@@ -291,7 +292,12 @@ def sign_in_check(request_id: str, timeout_seconds: float) -> dict | None:
         finished = _finished(path)
         if finished is not None:
             return finished[0] if finished[0]["verdict"] == "not-run" else None
-        if not _worker_alive(path) or CLOCK() >= deadline:
+        if not _worker_alive(path):
+            if read_json(path / CANARY_NAME) is not None or _finished(path) is not None:
+                continue
+            return {"verdict": "not-run", "reason": req.RUNNER_BROKEN, "next_step": "stop and report",
+                    "cause": "the eval worker exited before its sign-in check"}
+        if CLOCK() >= deadline:
             return None
         SLEEP(max(0.0, min(POLL_SECONDS, deadline - CLOCK())))
 
