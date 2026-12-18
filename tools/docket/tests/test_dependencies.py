@@ -441,20 +441,6 @@ class TestAnyChangeKeepsTheRule:
         assert stored(env)[1] == [C, A, "task/n1", B]
         assert statuses(doc) == [(ref(C), "moved")]
 
-    def test_an_unrelated_attach_puts_a_list_read_out_of_order_right_and_reports_the_carried_entry(self, env, records):
-        put(env, (A, [B]), "task/n1", B)
-        code, doc, _ = env.run("attach", "--", ref("task/n1"), "trailhead/docket")
-        assert (code, doc["outcome"]) == (0, "saved")
-        assert stored(env)[1] == [B, A, "task/n1"]
-        assert statuses(doc) == [(ref("task/n1"), "attached"), (ref(B), "moved-by-dependency")]
-
-    def test_the_attached_entry_keeps_its_place_and_what_waits_on_it_sinks_below_it(self, env, records):
-        put(env, (A, ["task/n1"]), B, "task/n1")
-        code, doc, _ = env.run("attach", "--", ref("task/n1"), "trailhead/docket")
-        assert (code, doc["outcome"]) == (0, "saved")
-        assert stored(env)[1] == [B, "task/n1", A]
-        assert statuses(doc) == [(ref("task/n1"), "attached"), (ref(A), "moved-by-dependency")]
-
     def test_an_unrelated_detach_puts_a_list_read_out_of_order_right(self, env, records):
         put(env, (A, [B]), "task/n1", B)
         code, doc, _ = env.run("detach", "--", ref("task/n1"))
@@ -567,7 +553,6 @@ class TestCycleOnDisk:
         ["add", "--top", "--", ref("task/n1")],
         ["top", "--", ref(A)],
         ["remove", "--", ref(A)],
-        ["attach", "--", ref(A), "trailhead/docket"],
         ["depend", "--", ref(A), ref(B)],
         ["set-order", "--", DEFAULT, "was", ref(A), ref(B), "now", ref(B), ref(A)],
     ])

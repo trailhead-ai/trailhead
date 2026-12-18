@@ -241,16 +241,16 @@ class TestPluginExpansion:
         path = _write(
             tmp_path,
             '[[harness]]\nname="claude_code"\n'
-            '  [[harness.plugins]]\n  name="portage"\n'
-            '    [[harness.plugins.subagents]]\n    name="summarizer"\n'
-            '    file_path="/custom/summarizer.md"\n'
-            '    [[harness.plugins.skills]]\n    name="merge"\n'
+            '  [[harness.plugins]]\n  name="lore"\n'
+            '    [[harness.plugins.subagents]]\n    name="researcher"\n'
+            '    file_path="/custom/researcher.md"\n'
+            '    [[harness.plugins.skills]]\n    name="search"\n'
             '    file_path="/custom/SKILL.md"\n',
         )
         cfg = resolve_config(config_path=path, detected_harnesses=[])
-        portage = cfg.harnesses[0].plugins[0]
-        assert portage.subagents["summarizer"] == "/custom/summarizer.md"
-        assert portage.skills["merge"] == "/custom/SKILL.md"
+        lore = cfg.harnesses[0].plugins[0]
+        assert lore.subagents["researcher"] == "/custom/researcher.md"
+        assert lore.skills["search"] == "/custom/SKILL.md"
 
 
 # ---------------------------------------------------------------------------

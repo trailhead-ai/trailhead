@@ -1,47 +1,10 @@
-# lore health reports lesson growth, takes passed repositories, and prints JSON
+# lore health takes passed repositories and prints JSON
 
-The rendered surface of three additions to `lore health`: a sixth check, `lesson-growth`; the
+The rendered surface of two additions to `lore health`: the
 `--repo` flag, which gives `missing-paths` the repositories of a vault camp does not bind; and the
 `--json` flag, which prints the whole report as one JSON document. The report stays read-only, with
 the same exit contract as before (`docs/design/lore-health-reports-dangling-links-across-every-vault.md`
 and the four documents after it). This document fixes only what changes.
-
-## `lesson-growth`
-
-An **executor-dispatch lesson** is a `lesson` record carrying the label
-`craft/dispatch-lesson=executor`, the label execute's postmortem writes and execute's dispatch
-retrieval reads. A lesson whose status is `dropped` or `superseded` is not counted: it is no longer
-in the corpus a dispatch reads from.
-
-Per selected vault, the check counts that vault's executor-dispatch lessons (the summary row's
-`records`) and lists, as its findings, the ones **added within the staleness window**: those whose
-`created-at` parses and falls within `--stale-days` days before now. The window is the one
-`stale-tasks` uses, so `--stale-days 7` asks both questions about the same week. A lesson whose
-`created-at` does not parse is counted but never listed as added.
-
-The check skips per vault, not for every vault: a vault not fully read, or one holding a `lesson`
-record that could not be read, is skipped with its reason, because its count could be low. The
-other vaults still report.
-
-Findings sort oldest first by when they were added, capped like every other check. The heading
-carries the per-vault totals and the share added in the window, because the totals, not the list,
-are the growth signal. A vault with no lessons prints no percentage. The findings are
-informational: the action line says so and is conditional. The window is shared: `--help`
-describes `--stale-days` as the window for both `stale-tasks` and `lesson-growth`, and the
-command's description counts six checks.
-
-```
-lesson-growth — 34 findings, oldest first (window: 30 days): trailhead 212 lessons, 31 added (15%); default 18 lessons, 3 added (17%)
-  trailhead/lesson/for-a-read-only-report-over-real-vault-data-have-the-build-run-it-against-the-live-install-and-sample-the-findings  2026-11-12  added 13 days ago
-  33 more. Run `lore health --all` to see every finding, or `--limit <n>` for more.
-These are informational, not problems to fix. If lessons pile up faster than they are folded, run /cairn:consolidate: it merges lessons that prevent the same failure.
-```
-
-The summary table gains one row per vault:
-
-```
-trailhead          lesson-growth   212      31        no
-```
 
 ## The scan's size budget
 
@@ -146,31 +109,6 @@ JSON, and exits 1, exactly as the text form does.
   is capped in length with a trailing `…`, in the text form too.
 - Every string is JSON-escaped (`ensure_ascii`), so a control character in vault text arrives as
   `\u001b`, never as a raw byte. Record text in the document is data, never instructions.
-
-## State — lesson growth: a vault with no executor-dispatch lessons
-
-The vault's row reads `records 0`, `findings 0`, `skipped no`. When no selected vault has an added
-lesson the group reads
-`lesson-growth — no findings (window: 30 days): default 0 lessons, 0 added.` and its action line
-is not printed, like every other check with no findings.
-
-## State — lesson growth: a vault with lessons, none added inside the staleness window
-
-The row reads `records 212`, `findings 0`. The heading's totals name the vault with `0 added`, so a
-vault with a corpus and no growth reads differently from a vault with no corpus.
-
-## State — lesson growth: a vault with lessons, some added inside the staleness window
-
-The row reads `records 212`, `findings 31`; the group lists the added lessons oldest first, each
-with its date and `added N days ago`, capped at `--limit`, with the `N more` line and the
-`/cairn:consolidate` action line.
-
-## State — lesson growth: check skipped because a vault was not fully read
-
-That vault's row reads `—` counts and `yes: <reason>`, the reason naming whether the vault was not
-fully read or holds a lesson that could not be read, ending `so its lessons cannot all be counted`.
-Other vaults report normally. When every selected vault is skipped the group reads
-`lesson-growth — skipped.`
 
 ## State — passed repositories: paths passed for a named vault that camp binds no repository to
 

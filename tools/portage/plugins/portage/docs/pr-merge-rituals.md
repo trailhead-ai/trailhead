@@ -104,11 +104,10 @@ the commands to run, whatever `--operator-directed` says. The merge is then pinn
 a push after the check makes `gh pr merge` refuse. A repo whose change touches no `merge_only` case merges as
 before. See `eval-gate.md`, "Before merge".
 
-## Error convention split
+## Error convention
 
-`portage summarize` returns **JSON on stdout including errors** (callers parse structured output).
-`portage merge` uses **exit-code + stderr** for errors (exit 2 on config/manifest failure or a refused
-merge gate, exit 1 on partial-merge). The two conventions are not mixed within a single operation.
+`portage merge` prints its result as JSON on stdout and uses **exit-code + stderr** for errors (exit 2 on
+config/manifest failure or a refused merge gate, exit 1 on partial-merge).
 
 ## Injectable runner
 

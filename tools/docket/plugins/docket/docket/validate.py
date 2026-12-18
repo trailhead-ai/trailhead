@@ -20,7 +20,7 @@ from typing import NamedTuple, Sequence
 
 from docket.errors import DocketError
 from docket.store import (
-    Runner, StoreError, UnsafeNameError, Workspace, locate_default_vault, validate_kind, validate_slug,
+    Runner, StoreError, UnsafeNameError, locate_default_vault, validate_kind, validate_slug,
     validate_vault_name,
 )
 
@@ -71,17 +71,6 @@ def parse_vault(value: str) -> str:
         raise Refused(f"{value!r} is not a vault name; expected <vault> was <REF...> now <REF...>")
     try:
         return validate_vault_name(value)
-    except UnsafeNameError as exc:
-        raise Refused(str(exc)) from exc
-
-
-def parse_workspace(value: str) -> Workspace:
-    _no_dash(value)
-    parts = value.split("/")
-    if len(parts) != 2 or not all(parts):
-        raise Refused(f"{value!r} is not a workspace; expected GROUP/SLUG")
-    try:
-        return Workspace(validate_vault_name(parts[0]), validate_slug(parts[1]))
     except UnsafeNameError as exc:
         raise Refused(str(exc)) from exc
 

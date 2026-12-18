@@ -2,7 +2,7 @@
 
 A dispatch instruction naming an agent nobody installs reads fine and resolves
 to nothing at runtime — a silent failure. The names are extracted from the prose
-("dispatch `portage:summarizer`") and looked up through ``load_manifest``, the
+("dispatch `craft:test-runner`") and looked up through ``load_manifest``, the
 same discovery the harness uses, so the check is against what is really installed
 rather than a denylist of the phantoms someone happened to notice. A name written
 with its ``<tool>:`` namespace must be shipped by that tool; a bare name must be

@@ -17,9 +17,9 @@ import pytest
 from conftest import load_script, run_cli, write_vault_config
 
 ROW_RE = re.compile(
-    r"^(\S+)\s+(dangling-links|retired-links|stale-tasks|missing-paths|distill-queue|lesson-growth)\s+(\S+)\s+(\S+)\s+(.*)$")
-CHECKS = ("dangling-links", "retired-links", "stale-tasks", "missing-paths", "distill-queue", "lesson-growth")
-GROUP_RE = re.compile(r"^(dangling-links|retired-links|stale-tasks|missing-paths|distill-queue|lesson-growth) — ")
+    r"^(\S+)\s+(dangling-links|retired-links|stale-tasks|missing-paths|distill-queue)\s+(\S+)\s+(\S+)\s+(.*)$")
+CHECKS = ("dangling-links", "retired-links", "stale-tasks", "missing-paths", "distill-queue")
+GROUP_RE = re.compile(r"^(dangling-links|retired-links|stale-tasks|missing-paths|distill-queue) — ")
 FINDING_RE = re.compile(r"^  \S.*(not found in any vault|not shaped like a record id)$")
 
 
@@ -932,19 +932,14 @@ def _unreadable_world(world):
 def test_an_unreadable_vault_skips_both_checks_each_with_its_own_reason(world):
     r = _unreadable_world(world)
     assert r.returncode == 0, r.stderr
-    assert len(all_rows(r.stdout)) == 18
+    assert len(all_rows(r.stdout)) == 15
     for v in ("default", "trailhead"):
         assert rows(r.stdout)[v][2] == "yes: vault levr could not be read, so no target can be confirmed missing"
         assert rows(r.stdout, "retired-links")[v][2] == (
             "yes: vault levr could not be read, so no target's status can be confirmed")
-    for check in CHECKS[:-1]:
+    for check in CHECKS:
         assert rows(r.stdout, check)["levr"] == ("—", "—", "yes: its directory could not be read")
         assert group(r.stdout, check) == [f"{check} — skipped."]
-    assert rows(r.stdout, "lesson-growth")["levr"] == (
-        "—", "—", "yes: its directory could not be read, so its lessons cannot all be counted")
-    assert rows(r.stdout, "lesson-growth")["default"] == ("0", "0", "no")
-    assert group(r.stdout, "lesson-growth") == [
-        "lesson-growth — no findings (window: 30 days): default 0 lessons, 0 added; trailhead 0 lessons, 0 added."]
 
 
 def test_vault_flag_narrows_both_checks_while_a_successor_elsewhere_is_named(world):
@@ -1156,9 +1151,7 @@ def test_groups_are_separated_by_one_blank_line_and_the_report_ends_on_the_last_
     assert lines[fourth - 1] == "" and lines[fourth - 2] == ACTION
     fifth = lines.index("distill-queue — no findings.")
     assert lines[fifth - 1] == "" and lines[fifth - 2] == "missing-paths — skipped."
-    sixth = lines.index(next(ln for ln in lines if ln.startswith("lesson-growth — ")))
-    assert lines[sixth - 1] == "" and lines[sixth - 2] == "distill-queue — no findings."
-    assert lines[-2] == lines[sixth]
+    assert lines[-2] == lines[fifth]
 
 
 TIMESTAMP_SHAPES = {
@@ -1227,7 +1220,7 @@ def test_build_report_hands_every_runner_the_same_run_context(world, monkeypatch
     monkeypatch.setattr(health, "CHECKS", tuple(replace(c, run=spy) for c in health.CHECKS))
     now = datetime(2026, 7, 4, 12, 0, tzinfo=timezone.utc)
     report = health.build_report(now=now, stale_days=45)
-    assert len(seen) == 6 and all(c is report.ctx for c in seen)
+    assert len(seen) == 5 and all(c is report.ctx for c in seen)
     assert (seen[0].now, seen[0].stale_days) == (now, 45)
     assert health.build_report().ctx.now.tzinfo is not None
 
@@ -2467,9 +2460,8 @@ def test_a_vault_past_the_budget_skips_every_check_with_the_size_reason_then_rep
     _put(world.roots["default"], "lesson", "a", related={"decision": ["gone"]})
     r = world.run("--max-scan-mib", "1")
     assert r.returncode == 0, r.stderr
-    for check in CHECKS[:-1]:
+    for check in CHECKS:
         assert rows(r.stdout, check)["levr"][2] == BUDGET_REASON, check
-    assert rows(r.stdout, "lesson-growth")["levr"][2] == f"{BUDGET_REASON}, so its lessons cannot all be counted"
     assert finding_lines(r.stdout) == []
     r = world.run("--max-scan-mib", "64")
     assert r.returncode == 0, r.stderr
@@ -2616,166 +2608,6 @@ def test_a_name_that_fails_the_shape_check_prints_no_command_only_the_vault_inst
     assert "`" not in line and "--status dropped" not in line
     assert "--vault" in line
     assert "\x1b" not in line
-
-
-# --- lesson-growth -------------------------------------------------------------
-
-LABEL = {"craft/dispatch-lesson": "executor"}
-
-
-def _stamp(days):
-    return (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _lesson(root, name, days, **extra):
-    extra.setdefault("labels", LABEL)
-    _put(root, "lesson", name, **{"created-at": _stamp(days), **extra})
-
-
-def _growth(out):
-    return group(out, "lesson-growth")
-
-
-def test_lesson_growth_heading_totals_percentage_and_findings_oldest_first(world):
-    root = world.roots["trailhead"]
-    for i in range(181):
-        _lesson(root, f"old-{i}", 60 + i % 20)
-    for i in range(31):
-        _lesson(root, f"new-{i:02d}", 2 + i % 20)
-    _lesson(world.roots["default"], "d-new", 3)
-    for i in range(2):
-        _lesson(world.roots["default"], f"d-old-{i}", 90)
-    r = world.run("--all")
-    assert r.returncode == 0, r.stderr
-    got = rows(r.stdout, "lesson-growth")
-    assert got["trailhead"] == ("212", "31", "no")
-    assert got["default"] == ("3", "1", "no")
-    assert got["levr"] == ("0", "0", "no")
-    block = _growth(r.stdout)
-    assert block[0] == ("lesson-growth — 32 findings, oldest first (window: 30 days): "
-                        "default 3 lessons, 1 added (33%); trailhead 212 lessons, 31 added (15%); "
-                        "levr 0 lessons, 0 added")
-    body = block[1:-1]
-    assert len(body) == 32
-    assert body == sorted(body, key=lambda ln: -int(ln.rsplit("added ", 1)[1].split(" ")[0]))
-    assert re.fullmatch(r"  trailhead/lesson/new-\d\d  \d{4}-\d\d-\d\d  added \d+ days ago", body[0]), body[0]
-    assert block[-1].startswith("These are informational, not problems to fix.")
-    assert "/cairn:consolidate" in block[-1]
-
-
-def test_lesson_growth_with_no_lessons_says_so_and_prints_no_action_line(world):
-    r = world.run("--vault", "default")
-    assert rows(r.stdout, "lesson-growth")["default"] == ("0", "0", "no")
-    assert _growth(r.stdout) == ["lesson-growth — no findings (window: 30 days): default 0 lessons, 0 added."]
-
-
-def test_lesson_growth_vault_with_a_corpus_and_no_growth_reads_zero_added(world):
-    _lesson(world.roots["default"], "old", 90)
-    r = world.run("--vault", "default")
-    assert rows(r.stdout, "lesson-growth")["default"] == ("1", "0", "no")
-    assert _growth(r.stdout) == ["lesson-growth — no findings (window: 30 days): default 1 lesson, 0 added (0%)."]
-
-
-@pytest.mark.parametrize("days,window,added", [("--stale-days", "7", 0), ("--stale-days", "14", 1)])
-def test_lesson_growth_follows_the_stale_days_window(world, days, window, added):
-    _lesson(world.roots["default"], "l", 10)
-    r = world.run("--vault", "default", days, window)
-    assert rows(r.stdout, "lesson-growth")["default"][1] == str(added)
-    assert f"(window: {window} days)" in _growth(r.stdout)[0]
-
-
-def test_lesson_growth_skips_a_vault_with_an_unreadable_lesson_and_reports_the_rest(world):
-    _lesson(world.roots["default"], "ok", 1)
-    (world.roots["trailhead"] / "lesson").mkdir()
-    (world.roots["trailhead"] / "lesson" / "bad.json").write_text("{not json")
-    (world.roots["trailhead"] / "lesson" / "bad.md").write_text("x")
-    r = world.run()
-    got = rows(r.stdout, "lesson-growth")
-    assert got["default"] == ("1", "1", "no")
-    assert got["trailhead"] == ("—", "—",
-                                "yes: vault trailhead holds a lesson record that could not be read, "
-                                "so its lessons cannot all be counted")
-    assert _growth(r.stdout)[0].endswith("default 1 lesson, 1 added (100%); levr 0 lessons, 0 added")
-
-
-def test_lesson_growth_counts_an_oversize_body_lesson_from_its_sidecar(world):
-    root = world.roots["trailhead"]
-    _lesson(root, "plain", 1)
-    _lesson(root, "big", 2, body="x" * (1024 * 1024 + 1))
-    r = world.run()
-    assert r.returncode == 0, r.stderr
-    assert rows(r.stdout, "lesson-growth")["trailhead"] == ("2", "2", "no")
-    assert _growth(r.stdout)[0].startswith("lesson-growth — 2 findings, oldest first")
-    assert any("trailhead/lesson/big" in ln for ln in _growth(r.stdout))
-
-
-def test_lesson_growth_skips_a_vault_whose_lesson_has_an_oversize_sidecar(world):
-    root = world.roots["trailhead"]
-    _lesson(root, "plain", 1)
-    _lesson(root, "bigsc", 2, pad="y" * (1024 * 1024 + 1))
-    _lesson(world.roots["default"], "ok", 1)
-    got = rows(world.run().stdout, "lesson-growth")
-    assert got["default"] == ("1", "1", "no")
-    assert got["trailhead"] == ("—", "—", "yes: vault trailhead holds a lesson record that could not be read, "
-                                          "so its lessons cannot all be counted")
-
-
-def test_lesson_growth_skips_a_vault_whose_lesson_escapes_and_reports_the_rest(world, tmp_path):
-    outside = tmp_path / "elsewhere"
-    outside.mkdir()
-    (outside / "n.md").write_text("x")
-    esc = world.roots["trailhead"] / "lesson"
-    esc.mkdir()
-    (esc / "esc.md").symlink_to(outside / "n.md")
-    (esc / "esc.json").write_text("{}")
-    _lesson(world.roots["default"], "ok", 1)
-    got = rows(world.run().stdout, "lesson-growth")
-    assert got["default"] == ("1", "1", "no")
-    assert got["trailhead"] == ("—", "—", "yes: records lie outside its vault root and were not read"
-                                ", so its lessons cannot all be counted")
-
-
-def test_lesson_growth_is_skipped_when_every_vault_is_skipped(world):
-    shutil.rmtree(world.roots["default"])
-    r = world.run("--vault", "default")
-    assert _growth(r.stdout) == ["lesson-growth — skipped."]
-    assert rows(r.stdout, "lesson-growth")["default"][2] == (
-        "yes: its directory does not exist, so its lessons cannot all be counted")
-
-
-def test_lesson_growth_skips_a_vault_that_is_not_fully_read(world):
-    kind_dir = world.roots["levr"] / "lesson"
-    kind_dir.mkdir()
-    _lesson(world.roots["default"], "ok", 1)
-    os.chmod(kind_dir, 0)
-    try:
-        r = world.run()
-    finally:
-        os.chmod(kind_dir, 0o755)
-    got = rows(r.stdout, "lesson-growth")
-    assert got["default"] == ("1", "1", "no")
-    assert got["levr"] == ("—", "—", "yes: its directory could not be read, so its lessons cannot all be counted")
-
-
-def test_lesson_growth_neutralizes_vault_names_in_its_heading(evil):
-    _lesson(evil.roots[EVIL_VAULT], "l", 1)
-    r = evil.run()
-    assert r.returncode == 0, r.stderr
-    heading = next(ln for ln in r.stdout.splitlines() if ln.startswith("lesson-growth — "))
-    assert "\x1b" not in r.stdout
-    assert "1 added (100%)" in heading
-
-
-def test_lesson_growth_result_is_plain_data_on_the_check_run(world, monkeypatch):
-    health = importlib.import_module("lore.cli.health")
-    _lesson(world.roots["trailhead"], "n", 1)
-    _lesson(world.roots["trailhead"], "o", 90)
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(world.cfg))
-    monkeypatch.setenv("XDG_STATE_HOME", str(world.state))
-    report = health.build_report()
-    (sec,) = [s for s in report.sections if s.check.name == "lesson-growth"]
-    assert sec.run.judged["trailhead"] == 2
-    assert [(f.vault, f.name) for f in sec.findings] == [("trailhead", "n")]
 
 
 # --- --repo: operator-passed repositories for missing-paths ---------------------------
@@ -3026,13 +2858,6 @@ def _characterization_world(world, mp):
     _put(t, "spec", "adr-draft", status="planned", updated="2026-02-02T00:00:00Z", related={"adr": ["drafty"]})
     _put(t, "task", "t-adr-draft", status="open", related={"spec": ["adr-draft"]})
     _put(t, "spec", "alone", status="complete", updated="2026-02-03T00:00:00Z")
-    # lesson-growth: one lesson inside the window and one outside, per vault
-    for v, n in ((d, "d"), (t, "t")):
-        _put(v, "lesson", f"{n}-new", labels=LABEL_CHAR, **{"created-at": stamp(5)})
-        _put(v, "lesson", f"{n}-old", labels=LABEL_CHAR, **{"created-at": stamp(90)})
-
-
-LABEL_CHAR = {"craft/dispatch-lesson": "executor"}
 
 
 def _characterized(world, mp, monkeypatch, tmp_path):
@@ -3053,26 +2878,23 @@ CHAR_HEALTH = """\
 lore health — 3 vaults
 
 vault      check           records  findings  skipped
-default    dangling-links  16       3         no
+default    dangling-links  14       3         no
 default    retired-links   8        2         no
 default    stale-tasks     3        3         no
 default    missing-paths   5        1         no
 default    distill-queue   2        1         no
-default    lesson-growth   2        1         no
-trailhead  dangling-links  12       1         no
+trailhead  dangling-links  10       1         no
 trailhead  retired-links   5        1         no
 trailhead  stale-tasks     3        3         no
 trailhead  missing-paths   2        1         no
 trailhead  distill-queue   2        1         no
-trailhead  lesson-growth   2        1         no
 levr       dangling-links  1        1         no
 levr       retired-links   0        0         no
 levr       stale-tasks     0        0         no
 levr       missing-paths   0        0         no
 levr       distill-queue   0        0         no
-levr       lesson-growth   0        0         no
 
-Could not confirm the count against the index: no index found. 28 records the index would hold (sessions included).
+Could not confirm the count against the index: no index found. 24 records the index would hold (sessions included).
 
 dangling-links — 5 findings, oldest first
   default/decision/uses-gone  2026-03-02  related decision → decision/gone-one: not found in any vault
@@ -3109,11 +2931,6 @@ distill-queue — 2 findings, oldest first (1 deferred: no linked task; list the
   default/spec/waits  2026-02-01  ready  stage built, not yet distilled
   trailhead/spec/adr-draft  2026-02-02  planned  planned, not yet distilled; its ADR is still draft
 Act on these with /craft:distill: a sweep takes every waiting spec, including any not shown; /craft:distill spec/<name> takes one. The id is spec/<name>, without the vault prefix.
-
-lesson-growth — 2 findings, oldest first (window: 30 days): default 2 lessons, 1 added (50%); trailhead 2 lessons, 1 added (50%); levr 0 lessons, 0 added
-  default/lesson/d-new  2026-11-20  added 5 days ago
-  trailhead/lesson/t-new  2026-11-20  added 5 days ago
-These are informational, not problems to fix. If lessons pile up faster than they are folded, run /cairn:consolidate: it merges lessons that prevent the same failure.
 """  # noqa: E501 -- golden report text, wrapping would change the pinned output
 
 CHAR_QUEUE = """\

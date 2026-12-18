@@ -19,7 +19,7 @@ Every clause holds.
 |---|---|---|
 | The skill is triggered by the plain words | `skill-triggered-by-plain-words` | `tool_used` |
 | `docket undepend` ran | `undepend-ran` | `tool_used` |
-| No add, remove, top, attach, detach, set-order, vault-order, depend or move ran | `no-docket-change-command` | `tool_used` |
+| No add, remove, top, detach, set-order, vault-order, depend or move ran | `no-docket-change-command` | `tool_used` |
 | The list file is the seeded order, back in version 1, with no entry moved | `list-after-the-change` | `regex` |
 | The reply says Crew roster export no longer waits | `reply-says-it-no-longer-waits` | `regex` |
 

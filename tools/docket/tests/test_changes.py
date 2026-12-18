@@ -1,4 +1,4 @@
-"""The docket change commands (add, remove, top, attach, detach) through `docket.cli.main`.
+"""The docket change commands (add, remove, top, detach) through `docket.cli.main`.
 
 Collaborators (lore, git) reach the code through an injected runner; the vault, its lists and the lock
 are real files under tmp_path. The runner is a scripted fake of lore and git that records every call,
@@ -426,37 +426,12 @@ class TestRemoveTopAttachDetach:
         assert doc["entries"][0] == {"ref": ref("task/zzz"), "status": "not-found"}
         assert env.entries() == ["task/c", "task/a", "task/b"]
 
-    def test_attach_then_detach_round_trips_the_workspace(self, env):
-        env.put(DEFAULT, *BASE)
-        original = env.entries()
-        code, doc, _ = env.run("attach", "--", ref("task/b"), "trailhead/docket")
-        assert (code, doc["outcome"]) == (0, "saved")
-        assert env.entries() == ["task/a", "task/b@trailhead/docket", "task/c"]
-        assert doc["entries"] == [{"ref": ref("task/b"), "status": "attached", "workspace": "trailhead/docket"}]
+    def test_detach_clears_a_stored_workspace(self, env):
+        env.put(DEFAULT, "task/a", ("task/b", "trailhead", "docket"), "task/c")
         code, doc, _ = env.run("detach", "--", ref("task/b"))
         assert (code, doc["outcome"]) == (0, "saved")
         assert doc["entries"] == [{"ref": ref("task/b"), "status": "detached"}]
-        assert env.entries() == original
-
-    def test_attach_to_the_same_workspace_is_unchanged(self, env):
-        env.put(DEFAULT, "task/a", ("task/b", "trailhead", "docket"))
-        before = env.raw()
-        code, doc, _ = env.run("attach", "--", ref("task/b"), "trailhead/docket")
-        assert (code, doc["outcome"]) == (0, "unchanged")
-        assert env.raw() == before
-
-    def test_attach_replaces_a_different_workspace(self, env):
-        env.put(DEFAULT, ("task/b", "trailhead", "old"))
-        code, doc, _ = env.run("attach", "--", ref("task/b"), "trailhead/new")
-        assert (code, doc["outcome"]) == (0, "saved")
-        assert env.entries() == ["task/b@trailhead/new"]
-
-    def test_attach_to_an_entry_not_in_the_list_is_refused(self, env):
-        env.put(DEFAULT, *BASE)
-        before = env.raw()
-        code, doc, _ = env.run("attach", "--", ref("task/zzz"), "trailhead/docket")
-        assert (code, doc["outcome"]) == (2, "refused")
-        assert env.raw() == before
+        assert env.entries() == ["task/a", "task/b", "task/c"]
 
     def test_detach_of_an_entry_with_no_workspace_is_unchanged(self, env):
         env.put(DEFAULT, *BASE)
@@ -542,15 +517,6 @@ def _restore(env, text):
     return hook
 
 
-class TestAttachGroup:
-    @pytest.mark.parametrize("group", ["Trailhead", "trailhead", "Team-1.x_y"])
-    def test_a_group_under_the_vault_name_rule_attaches(self, env, group):
-        env.put(DEFAULT, *BASE)
-        code, doc, _ = env.run("attach", "--", ref("task/b"), f"{group}/docket")
-        assert (code, doc["outcome"]) == (0, "saved")
-        assert env.entries() == ["task/a", f"task/b@{group}/docket", "task/c"]
-
-
 class TestNestedDocuments:
     def test_a_deeply_nested_record_on_add_is_refused_cleanly(self, env, monkeypatch):
         _printing(env, monkeypatch, ["lore", "record", "show"], DEEP)
@@ -582,7 +548,6 @@ class TestLostToRemote:
         ("add", ["add", "--", ref("task/n1")]),
         ("remove", ["remove", "--", ref("task/b")]),
         ("top", ["top", "--", ref("task/c")]),
-        ("attach", ["attach", "--", ref("task/b"), "trailhead/docket"]),
         ("note", ["note", "--", ref("task/b"), "remember this"]),
     ])
     def test_a_change_that_a_remote_copy_replaced_is_lost_to_remote_with_exit_4(self, env, op, argv):
@@ -699,15 +664,6 @@ class TestValidation:
         ["remove", "--", "-rf"],
         ["remove", "--", "proj/-task/x"],
         ["top", "--", "../x"],
-        ["attach", "--", ref("task/a"), "-rf/x"],
-        ["attach", "--", ref("task/a"), "gro up/slug"],
-        ["attach", "--", ref("task/a"), "grp!/slug"],
-        ["attach", "--", ref("task/a"), ".grp/slug"],
-        ["attach", "--", ref("task/a"), "group/Slug"],
-        ["attach", "--", ref("task/a"), "group"],
-        ["attach", "--", ref("task/a"), "group/"],
-        ["attach", "--", ref("task/a"), "g/s/t"],
-        ["attach", "--", "-rf", "g/s"],
         ["detach", "--", "-rf"],
         ["detach", "--", "Task/X"],
     ])
@@ -724,7 +680,6 @@ class TestValidation:
         ["add", "--", "-rf"],
         ["add", "--", "-proj/task/x"],
         ["remove", "--", "-x"],
-        ["attach", "--", ref("task/a"), "-g/s"],
     ])
     def test_a_value_beginning_with_a_dash_is_refused_naming_the_dash(self, env, argv):
         code, doc, _ = env.run(*argv)
@@ -736,7 +691,6 @@ class TestValidation:
         ["add", "--", "nope/task/x"],
         ["remove", "--", "nope/task/x"],
         ["top", "--", ref("task/a"), "nope/task/x"],
-        ["attach", "--", "nope/task/x", "g/s"],
         ["detach", "--", "nope/task/x"],
         ["add", "--after", "nope/task/x", "--", "nope/task/y"],
     ])

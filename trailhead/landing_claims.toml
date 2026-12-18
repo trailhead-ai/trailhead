@@ -212,11 +212,3 @@ ref = "skills/merge"
 source = "portage"
 
 # ---------------------------------------------------------------------------
-# portage tool README anchors — agents (kind=agent)
-# ---------------------------------------------------------------------------
-
-[[claim]]
-kind = "agent"
-tool = "portage"
-ref = "agents/summarizer.md"
-source = "portage"

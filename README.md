@@ -175,13 +175,13 @@ name = "codex"
 
     # Override form: point a subagent/skill at your own file or directory.
     [[harness.plugins]]
-    name = "portage"
+    name = "lore"
         [[harness.plugins.subagents]]
-        name = "summarizer"
-        file_path = "/path/to/custom/summarizer.md"
+        name = "researcher"
+        file_path = "/path/to/custom/researcher.md"
         [[harness.plugins.skills]]
-        name = "merge"
-        file_path = "/path/to/custom/merge"
+        name = "search"
+        file_path = "/path/to/custom/search"
 ```
 
 A plugin written as a bare string (`plugins = ["camp"]`) expands to **all** of its
