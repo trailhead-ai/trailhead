@@ -423,9 +423,8 @@ def _camp(cli_env, *args, extra_env=None, cwd=None):
 
 def _new_workspace(cli_env, slug: str, group: str = "mygroup"):
     """Seed a workspace for a test that needs one to exist — not `camp new`'s
-    own door dispatch, which every other caller of this helper (`camp
-    list`, `test_statelessness.py`'s transfer-probe walk) then drives its
-    own flow against. `--no-session` keeps this helper from also
+    own door dispatch, which every caller of this helper (`camp list`) then
+    drives its own flow against. `--no-session` keeps this helper from also
     creating the workspace's tmux session, which would otherwise show up as
     an extra, untracked session alongside whatever the calling test starts
     itself."""
@@ -433,17 +432,6 @@ def _new_workspace(cli_env, slug: str, group: str = "mygroup"):
     assert result.returncode == 0, result.stderr
     _wait_for_workspace_ready(cli_env, slug, group=group)
     return result.stdout.strip()
-
-
-def _workspace_launch_dir(cli_env, slug: str) -> Path:
-    """The directory a slug launch resolves to.
-
-    Used by `test_statelessness.py`'s transfer-probe walk, which needs a real
-    workspace on disk for `camp transfer-probe --slug <name>` to answer about.
-    """
-    return Path(_new_workspace(cli_env, slug)).resolve()
-
-
 
 
 def _tmux_argv(cli_env) -> list[list[str]]:

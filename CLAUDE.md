@@ -190,7 +190,7 @@ fallback, no GNU `readlink -f`, macOS-safe).
   file where a directory is expected) instead of patching `os`, `shutil` or `open`; patch only
   where no real trigger exists, such as a full disk.
 - **Wait on an observable, never a sleep.** Wait for the sentinel file, log line or process exit.
-  Where a duration is the subject, inject it (`stream_camp` takes `producer_wait_seconds`).
+  Where a duration is the subject, inject it (`run_camp` takes `execution_timeout`).
 - **Re-home a slow test, add a case to the existing file.** A slow real-process test moves to a
   tier (above), never deleted. A new case goes in the file that already tests the subject, and
   cases of one shape with different values are one `pytest.mark.parametrize` test, which needs a

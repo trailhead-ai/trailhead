@@ -159,5 +159,4 @@ def test_builder_never_reaches_the_listing_transport(monkeypatch):
         raise AssertionError("listing transport reached")
 
     monkeypatch.setattr(transport, "run_camp", boom)
-    monkeypatch.setattr(transport, "stream_camp", boom)
     handoff.remote_camp_argv(_HOST, _creation("s", "g"))

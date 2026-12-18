@@ -1,6 +1,6 @@
 """`_addressable_harnesses` resolves a declared group's harness, plus the
 always-probed default store, deduping when both resolve the same harness — the
-pool `camp remove`'s teardown guard, `camp transfer` and `camp doctor` all read.
+pool `camp remove`'s teardown guard and `camp doctor` both read.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ class _FakeHarness:
 
 def test_addressable_harnesses_resolves_a_groups_harness(monkeypatch) -> None:
     """`cli.session._addressable_harnesses` builds the harness pool `camp
-    remove`, `camp transfer` and `camp doctor` all read."""
+    remove` and `camp doctor` both read."""
     import camp.cli.session as cli_session
 
     harness = _FakeHarness()

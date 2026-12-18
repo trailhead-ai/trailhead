@@ -1781,125 +1781,16 @@ def test_launch_account_keeps_ordinary_non_ascii(tmp_path: Path) -> None:
     assert cfg["launch"]["account"] == "~/Comptes/café/.claude"
 
 
-# ---------------------------------------------------------------------------
-# member 'excluded' field — declared regenerable state
-# ---------------------------------------------------------------------------
-
-
-def test_excluded_single_entry_loads_as_normalized_relative_string(tmp_path: Path) -> None:
-    """A single excluded entry loads as a normalized relative path string —
-    resolution against the member's own worktree happens at consumption time,
-    not at config load (no worktree exists yet at load time)."""
-    cfg = _write_and_load(tmp_path, 'excluded = ["build"]\n')
-    assert cfg["members"][0]["excluded"] == ("build",)
-
-
-def test_excluded_multiple_entries_preserve_declaration_order(tmp_path: Path) -> None:
-    """Several excluded entries load with all of them, in declaration order."""
-    cfg = _write_and_load(tmp_path, 'excluded = ["build", "dist", ".cache"]\n')
-    assert cfg["members"][0]["excluded"] == ("build", "dist", ".cache")
-
-
-def test_excluded_explicit_empty_list_is_not_none(tmp_path: Path) -> None:
-    """An explicit empty list means 'declares nothing regenerable', which is a
-    different, distinguishable answer from 'never declared' (no key at all)."""
-    cfg = _write_and_load(tmp_path, "excluded = []\n")
-    assert cfg["members"][0]["excluded"] == ()
-    assert cfg["members"][0]["excluded"] is not None
-
-
-def test_excluded_absent_key_is_none(tmp_path: Path) -> None:
-    """No 'excluded' key at all loads as None — 'never declared' — which must
-    never compare equal to the explicit-empty-list answer."""
-    f = tmp_path / "testgroup.toml"
-    f.write_text(_VALID_TOML_NO_BOOTSTRAP)
-    from camp.group.config import load_group
-
-    cfg = load_group(f)
-    assert cfg["members"][0]["excluded"] is None
-    assert cfg["members"][0]["excluded"] != ()
-
-
-@pytest.mark.parametrize(
-    "entry",
-    [
-        "/etc/passwd",
-        "../escape",
-        "sub/../../escape",
-        r"sub\..\..\escape",
-    ],
-)
-def test_excluded_entry_escaping_the_worktree_raises(tmp_path: Path, entry: str) -> None:
-    """An absolute path, a '..' segment that would leave the member's worktree,
-    or a path-separator escape (embedded backslash) is refused at load with a
-    named config error identifying the member and the entry.
-
-    TOML literal strings (single-quoted) are used so a backslash entry is not
-    itself interpreted as a TOML escape sequence by the parser.
-    """
-    from camp.group.config import GroupConfigError
-
-    with pytest.raises(GroupConfigError) as exc_info:
-        _write_and_load(tmp_path, f"excluded = ['{entry}']\n")
-    msg = str(exc_info.value)
-    assert "myrepo" in msg
-    assert repr(entry) in msg
-
-
-@pytest.mark.parametrize(
-    "excluded_line",
-    [
-        'excluded = "build"',
-        "excluded = [1]",
-        "excluded = [true]",
-    ],
-)
-def test_excluded_non_list_or_non_string_entry_raises(tmp_path: Path, excluded_line: str) -> None:
-    """A non-list value, and a list carrying a non-string, are each refused at
-    load with a named config error."""
-    from camp.group.config import GroupConfigError
-
-    with pytest.raises(GroupConfigError) as exc_info:
-        _write_and_load(tmp_path, f"{excluded_line}\n")
-    assert "excluded" in str(exc_info.value)
-
-
-def test_excluded_with_unrecognized_sibling_key_drops_the_unrecognized_key(
+def test_a_member_key_camp_does_not_read_is_dropped_and_the_config_still_loads(
     tmp_path: Path,
 ) -> None:
-    """A member table carrying both 'excluded' and an unrecognized sibling key
-    loads with 'excluded' recognized and the unrecognized key dropped, exactly
-    as an unrecognized key is dropped today — recognizing 'excluded' introduces
-    no member-key allowlist."""
+    """A group config written for an older camp can carry member keys this one
+    no longer reads (`excluded`, say); the member loads without them rather
+    than the whole group being refused."""
     cfg = _write_and_load(tmp_path, 'excluded = ["build"]\nbogus_key = "whatever"\n')
     member = cfg["members"][0]
-    assert member["excluded"] == ("build",)
+    assert member["name"] == "myrepo"
+    assert "excluded" not in member
     assert "bogus_key" not in member
-
-
-def test_declaring_excluded_changes_nothing_else_the_config_loads(tmp_path: Path) -> None:
-    """The same group config loaded with and without an 'excluded' declaration on its
-    member differs only in that member's 'excluded' value — declaring it disturbs no
-    other member field and nothing outside the members."""
-    from camp.group.config import load_group
-
-    plain = tmp_path / "plain.toml"
-    plain.write_text(_VALID_TOML_NO_BOOTSTRAP)
-    declared = tmp_path / "declared.toml"
-    declared.write_text(_VALID_TOML_NO_BOOTSTRAP + 'excluded = ["build"]\n')
-
-    without, with_ = load_group(plain), load_group(declared)
-
-    assert without["members"][0]["excluded"] is None
-    assert with_["members"][0]["excluded"] == ("build",)
-
-    def _members_minus_excluded(cfg):
-        return [{k: v for k, v in m.items() if k != "excluded"} for m in cfg["members"]]
-
-    assert _members_minus_excluded(with_) == _members_minus_excluded(without)
-    # '_toml_path' differs only because each config was read from its own file.
-    assert {k: v for k, v in with_.items() if k not in ("members", "_toml_path")} == {
-        k: v for k, v in without.items() if k not in ("members", "_toml_path")
-    }
 
 

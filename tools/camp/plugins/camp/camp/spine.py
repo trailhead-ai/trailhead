@@ -70,11 +70,6 @@ _STATIC_RESERVED = frozenset(
         #
         # Read-only group listing.
         "groups",
-        # What this host answers about itself, for the transfer preflight's
-        # sending side.
-        "transfer-probe",
-        # The peer side of a workspace move (begin/finish).
-        "transfer-receive",
         # The remote half of a site fetch (dispatched pre-group-resolve in
         # cli/camp): writes one workspace site's tar to binary stdout.
         "site-export",
@@ -84,13 +79,6 @@ _STATIC_RESERVED = frozenset(
         # The cmux picker over every session on every host (dispatched
         # pre-group-resolve in cli/dispatch.py).
         "pick",
-        # The operator-facing dry-run verb. Needs a resolved group (self host,
-        # workspace ownership, peer declaration) — unlike "transfer-probe" and
-        # "groups" above, it is NOT intercepted before group resolution;
-        # main() reaches spine.main() for it only when no group resolves,
-        # which routes it through cmd_needs_group below like every other
-        # group-dependent verb.
-        "transfer",
         "list",
         "status",
         "sync",
@@ -567,15 +555,6 @@ def cmd_help(args: list[str]) -> None:
         "                                    Stop a workspace on one declared\n"
         "                                    remote machine; the group resolves\n"
         "                                    locally and is forwarded\n"
-        "  camp transfer <slug> --to <peer> [--dry-run] [--overwrite] [--json]\n"
-        "                                    Move a workspace's committed history\n"
-        "                                    and working-tree content directly to\n"
-        "                                    a declared peer host; --dry-run\n"
-        "                                    previews without moving anything.\n"
-        "                                    Ownership moves to the peer as the\n"
-        "                                    transfer's last step. A workspace\n"
-        "                                    already present on the peer and owned\n"
-        "                                    by this host needs --overwrite\n"
         "  camp remove [--force] [--name <slug>] Tear down a worktree (alias: rm);\n"
         "                                    run from inside it, returns you to the group repo\n"
         "  camp remove <slug> --host <name> [--group <name>] [--force] [--dry-run]\n"
@@ -588,35 +567,6 @@ def cmd_help(args: list[str]) -> None:
         "\n"
         "Health:\n"
         "  camp doctor [--json]              Read-only workspace health check\n"
-        "\n"
-        "Exit codes (camp transfer):\n"
-        "  0                Every check passed — a clean verdict, or (without\n"
-        "                   --dry-run) the transfer completed\n"
-        "  1                An unexpected/local error (bad flags, malformed config)\n"
-        "  3                Not clean, for a reason with no more specific code\n"
-        "                   below — read the rendered checks\n"
-        "  4                This host does not own the workspace\n"
-        "  5                The peer could not be reached\n"
-        "  6                No workspace is recorded here for that slug\n"
-        "  7                The named peer is not declared in hosts.toml\n"
-        "  8                The workspace already exists on the peer, owned by\n"
-        "                   this host — pass --overwrite to replace it\n"
-        "  9                A move phase failed before ownership moved —\n"
-        "                   nothing after it ran; re-running the transfer\n"
-        "                   is safe\n"
-        "  10               A move phase failed AFTER ownership had already\n"
-        "                   moved to the peer — not safe to re-run; continue\n"
-        "                   the work on the peer and compare the two hosts'\n"
-        "                   records to confirm they disagree\n"
-        "  11               Ownership moved cleanly but at least one crossed\n"
-        "                   conversation's release failed — this host may\n"
-        "                   still hold a resumable copy of it; see the FAILED\n"
-        "                   line(s) printed for which one(s) need cleaning up\n"
-        "                   by hand\n"
-        "  12               Whether ownership moved is genuinely unknown, even\n"
-        "                   after re-probing the peer — check the peer\n"
-        "                   directly with `camp transfer-probe` before doing\n"
-        "                   anything else\n"
         "\n"
         "Exit codes (camp attach):\n"
         "  0                camp's own part succeeded — the exit status becomes\n"
@@ -1229,7 +1179,7 @@ def _doctor_account_roster(env: dict[str, str] | None = None) -> list[dict[str, 
 
     Built from every group config THIS machine's own group-config directory
     holds, fed into the same addressable-store pool `camp remove`'s
-    teardown guard and `camp transfer` already answer from
+    teardown guard already answers from
     (:func:`camp.cli.session._addressable_harnesses`, read here, never
     rebuilt) — deduplicated by each store's RESOLVED binding, not by the
     declared account string, so two groups spelling one
@@ -1564,13 +1514,6 @@ def main() -> None:
         from .cli.stop import _cmd_stop_cli
 
         _cmd_stop_cli(rest)
-    # "transfer" needs a resolved group exactly like NEEDS_GROUP_VERBS does,
-    # but it is not a member of that taxonomy set (its real handler lives on
-    # the group-aware path via an explicit dispatch, not the taxonomy-derived
-    # routing those verbs share) — reaching spine.main() for it means no
-    # group resolved, same fallback message.
-    elif first == "transfer":
-        cmd_needs_group(first)
     # Canonical verb surface — these need a resolved group; reaching spine
     # means none resolved (single NEEDS_GROUP_VERBS source of truth).
     elif first in NEEDS_GROUP_VERBS:

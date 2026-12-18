@@ -54,9 +54,9 @@ _EXPECTED_ARGUMENTS = re.compile(
 class CampParser(argparse.ArgumentParser):
     """An ``ArgumentParser`` that refuses in camp's voice.
 
-    *verb* is the command as the operator types it (``launch``, ``transfer
-    probe``) and becomes the prefix on every refusal this parser emits. It is
-    the only required argument; everything else is stock argparse.
+    *verb* is the command as the operator types it (``attach``, ``list``)
+    and becomes the prefix on every refusal this parser emits. It is the
+    only required argument; everything else is stock argparse.
     """
 
     def __init__(self, verb: str, **kwargs) -> None:

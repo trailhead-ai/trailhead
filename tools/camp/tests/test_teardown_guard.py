@@ -13,9 +13,8 @@ Test contract:
 - The refusal names every running conversation by pid, command name and cwd
   (never its arguments), escapes control characters, and offers both
   `camp stop` and `--force`.
-- The pool gatherer (`gather_pool`, read by `camp transfer`) fails closed:
-  a harness with no enumeration concept, a probe that times out, is not
-  installed, exits nonzero or answers unparsably is UNKNOWN, never empty.
+- The transcript gatherer (`gather_transcripts`) fails closed: no harness, or
+  an unreadable store, is UNKNOWN, never empty.
 - The module stays pure data-to-data: no printing, no exiting, no
   `os.environ`.
 
@@ -26,7 +25,6 @@ Every path comes from ``tmp_path`` and every group state dir from an injected
 from __future__ import annotations
 
 import ast
-import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -365,34 +363,11 @@ class _Harness:
         return list(self._records)
 
 
-def _gather(harnesses, env, monkeypatch, *, run=None):
-    import camp.launch.teardown_guard as guard
-
-    if run is not None:
-        monkeypatch.setattr(guard.subprocess, "run", run)
-    return guard.gather_pool(harnesses, env=env)
-
-
-def _ok(stdout: str = "[]"):
-    def run(argv, **kwargs):
-        return subprocess.CompletedProcess(argv, 0, stdout, "")
-
-    return run
-
-
-def test_gather_pool_returns_both_halves(tmp_path: Path, monkeypatch) -> None:
-    ws = _workspace(tmp_path, "g", "ws")
-    harness = _Harness(transcripts=[_transcript(_UUID_A, ws)], records=[_record(_UUID_B, ws)])
-    transcripts, live = _gather([harness], _env(tmp_path), monkeypatch, run=_ok())
-    assert [t.session_id for t in transcripts] == [_UUID_A]
-    assert [r.session_id for r in live] == [_UUID_B]
-
-
 def test_gather_transcripts_returns_every_harnesss_transcripts_without_probing_live(
     tmp_path: Path,
 ) -> None:
-    """The count of parked conversations has no use for the live listing, so a
-    harness with no enumeration concept does not stop it."""
+    """Transcripts are read without any live listing, so a harness with no
+    enumeration concept does not stop the count."""
     import camp.launch.teardown_guard as guard
 
     ws = _workspace(tmp_path, "g", "ws")
@@ -416,80 +391,6 @@ def test_gather_transcripts_fails_closed_on_an_unreadable_store(tmp_path: Path) 
 
     with pytest.raises(guard.EnumerationUnavailable):
         guard.gather_transcripts([_Harness(transcripts=None)], env=_env(tmp_path))
-
-
-def test_no_harness_fails_closed(tmp_path: Path, monkeypatch) -> None:
-    from camp.launch.teardown_guard import EnumerationUnavailable
-
-    with pytest.raises(EnumerationUnavailable):
-        _gather([], _env(tmp_path), monkeypatch)
-
-
-def test_an_unreadable_transcript_store_fails_closed(tmp_path: Path, monkeypatch) -> None:
-    from camp.launch.teardown_guard import EnumerationUnavailable
-
-    harness = _Harness(transcripts=None)
-    with pytest.raises(EnumerationUnavailable):
-        _gather([harness], _env(tmp_path), monkeypatch, run=_ok())
-
-
-def test_a_harness_with_no_enumeration_concept_fails_closed(
-    tmp_path: Path, monkeypatch
-) -> None:
-    from camp.launch.teardown_guard import EnumerationUnavailable
-
-    harness = _Harness(enumerate_argv=())
-    with pytest.raises(EnumerationUnavailable):
-        _gather([harness], _env(tmp_path), monkeypatch, run=_ok())
-
-
-def test_a_probe_that_times_out_fails_closed(tmp_path: Path, monkeypatch) -> None:
-    from camp.launch.teardown_guard import EnumerationUnavailable
-
-    def run(argv, **kwargs):
-        raise subprocess.TimeoutExpired(argv, 1.0)
-
-    harness = _Harness()
-    with pytest.raises(EnumerationUnavailable):
-        _gather([harness], _env(tmp_path), monkeypatch, run=run)
-
-
-def test_a_probe_camp_cannot_parse_fails_closed(tmp_path: Path, monkeypatch) -> None:
-    from camp.launch.teardown_guard import EnumerationUnavailable
-
-    class _Unparsable(_Harness):
-        def parse_session_list(self, output):
-            raise ValueError("garbage")
-
-    with pytest.raises(EnumerationUnavailable):
-        _gather([_Unparsable()], _env(tmp_path), monkeypatch, run=_ok())
-
-
-def test_an_uninstalled_harness_binary_fails_closed(tmp_path: Path, monkeypatch) -> None:
-    """A binary missing from PATH is a fact about the CALLER'S ENVIRONMENT, not
-    about the machine: a session launched from a login shell runs perfectly well
-    while a stripped-PATH `camp rm` cannot find the binary to ask about it."""
-    from camp.launch.teardown_guard import EnumerationUnavailable
-
-    def run(argv, **kwargs):
-        raise FileNotFoundError(argv[0])
-
-    with pytest.raises(EnumerationUnavailable):
-        _gather([_Harness()], _env(tmp_path), monkeypatch, run=run)
-
-
-def test_a_probe_that_exited_nonzero_fails_closed(tmp_path: Path, monkeypatch) -> None:
-    """The enumeration is a general listing command with no documented
-    exit-code contract, so a nonzero exit is as consistent with a transient
-    auth failure or a crash as with an empty list — and camp reads this same
-    seam as "could not tell" everywhere else."""
-    from camp.launch.teardown_guard import EnumerationUnavailable
-
-    def run(argv, **kwargs):
-        return subprocess.CompletedProcess(argv, 1, "", "not logged in")
-
-    with pytest.raises(EnumerationUnavailable):
-        _gather([_Harness()], _env(tmp_path), monkeypatch, run=run)
 
 
 def _write_transcript(projects: Path, session_id: str, cwd: Path, **extra: Any) -> None:
@@ -599,9 +500,8 @@ class _AccountAwareHarness:
 
     name = "acctharness"
 
-    def __init__(self, transcripts_by_account, live_by_account=None):
+    def __init__(self, transcripts_by_account):
         self._by_account = transcripts_by_account
-        self._live_by_account = live_by_account or {}
 
     def session_launch_env_unset(self):
         return []
@@ -612,33 +512,6 @@ class _AccountAwareHarness:
     def session_transcripts(self, workspace=None, *, env=None):
         return list(self._by_account.get((env or {}).get("FAKE_STORE_KEY"), []))
 
-    def session_enumerate(self, workspace=None):
-        return ["probe"]
-
-    def parse_session_list(self, output):
-        records = []
-        for line in output.splitlines():
-            if "\t" not in line:
-                continue
-            session_id, cwd = line.split("\t", 1)
-            records.append(_record(session_id, Path(cwd)))
-        return records
-
-
-def _live_probe_run(harness):
-    """A `guard.subprocess.run` stand-in whose answer depends on which
-    STORE'S environment the probe was actually run under — proving the live
-    probe reads `harness.env` rather than broadcasting one shared environment
-    to every store.
-    """
-
-    def run(argv, **kwargs):
-        account = (kwargs.get("env") or {}).get("FAKE_STORE_KEY")
-        rows = harness._live_by_account.get(account, [])
-        stdout = "".join(f"{session_id}\t{cwd}\n" for session_id, cwd in rows)
-        return subprocess.CompletedProcess(argv, 0, stdout, "")
-
-    return run
 
 
 def test_a_session_in_the_second_declared_store_is_still_counted(
@@ -646,9 +519,9 @@ def test_a_session_in_the_second_declared_store_is_still_counted(
 ) -> None:
     """The pinned regression: before the pool camp gathers
     was keyed by (harness, store), two groups sharing a harness collapsed to
-    ONE queried store, so `gather_pool` never saw a session sitting in the
+    ONE queried store, so the guard never saw a session sitting in the
     account the collapse discarded — and removal proceeded over it. Feeding
-    `_addressable_harnesses`'s own output into `gather_pool` proves the
+    `_addressable_harnesses`'s own output into `gather_transcripts` proves the
     workspace is still recognized as blocked once both stores answer.
     """
     import camp.cli.session as cli_session
@@ -661,7 +534,6 @@ def test_a_session_in_the_second_declared_store_is_still_counted(
         "/acct/b": [_transcript(_UUID_A, ws)],
     })
     monkeypatch.setattr(profile, "harness_for", lambda group: harness)
-    monkeypatch.setattr(guard.subprocess, "run", _ok())
 
     groups = [
         {"group": {"name": "g1"}},
@@ -669,7 +541,7 @@ def test_a_session_in_the_second_declared_store_is_still_counted(
     ]
     stores = cli_session._addressable_harnesses(groups, env={})
 
-    transcripts, live = guard.gather_pool(stores, env={})
+    transcripts = guard.gather_transcripts(stores, env={})
     parked = guard.parked_conversations(
         ws, transcripts=transcripts, groups=groups, env={}, now=_NOW
     )
@@ -685,9 +557,9 @@ def test_a_session_in_the_default_store_is_still_counted_when_every_group_declar
     EMPTY. On a machine where every configured group declares an account —
     the case here, both `g1` and `g2` do — the default store never entered
     the pool at all, so a session running under it was invisible to
-    `gather_pool` and a removal of the workspace it was rooted in would
+    the guard and a removal of the workspace it was rooted in would
     proceed without being blocked. Feeding `_addressable_harnesses`'s own
-    output into `gather_pool` proves the default store is queried and the
+    output into `gather_transcripts` proves the default store is queried and the
     workspace is recognized as blocked.
     """
     import camp.cli.session as cli_session
@@ -701,7 +573,6 @@ def test_a_session_in_the_default_store_is_still_counted_when_every_group_declar
         "/acct/b": [],
     })
     monkeypatch.setattr(profile, "harness_for", lambda group: harness)
-    monkeypatch.setattr(guard.subprocess, "run", _ok())
 
     groups = [
         {"group": {"name": "g1"}, "launch": {"account": "/acct/a"}},
@@ -709,42 +580,10 @@ def test_a_session_in_the_default_store_is_still_counted_when_every_group_declar
     ]
     stores = cli_session._addressable_harnesses(groups, env={})
 
-    transcripts, live = guard.gather_pool(stores, env={})
+    transcripts = guard.gather_transcripts(stores, env={})
     parked = guard.parked_conversations(
         ws, transcripts=transcripts, groups=groups, env={}, now=_NOW
     )
 
     assert [c.session_id for c in parked] == [_UUID_A]
 
-
-def test_a_session_in_the_second_declared_store_is_still_listed_live(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """The LIVE-probe half of the regression above: `_probe_transcripts`
-    already reads each store's own environment through
-    `HarnessStore.session_transcripts`'s override, but the live probe built
-    its OWN subprocess environment from the caller's ambient *env* and
-    broadcast it to every store — so a session running RIGHT NOW under a
-    second declared account was invisible to the guard, and a removal of the
-    workspace it was rooted in was not yet guaranteed to be blocked.
-    """
-    import camp.cli.session as cli_session
-    import camp.launch.profile as profile
-    import camp.launch.teardown_guard as guard
-
-    ws = _workspace(tmp_path, "g", "ws")
-    harness = _AccountAwareHarness(
-        {None: [], "/acct/b": []},
-        live_by_account={None: [], "/acct/b": [(_UUID_A, str(ws))]},
-    )
-    monkeypatch.setattr(profile, "harness_for", lambda group: harness)
-    monkeypatch.setattr(guard.subprocess, "run", _live_probe_run(harness))
-
-    groups = [
-        {"group": {"name": "g1"}},
-        {"group": {"name": "g2"}, "launch": {"account": "/acct/b"}},
-    ]
-    stores = cli_session._addressable_harnesses(groups, env={})
-
-    transcripts, live = guard.gather_pool(stores, env={})
-    assert [r.session_id for r in live] == [_UUID_A]

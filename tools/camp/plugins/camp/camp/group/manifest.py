@@ -49,10 +49,9 @@ Schema (v1):
         # recorded") rather than raising; there is no migration step. None
         # never means "owned by this host" and never triggers a rewrite.
         # Every writer in this module passes through write_central_manifest,
-        # which refuses to drop or change an on-disk owner unless the caller
-        # passes allow_owner_change=True — a rebuild site that forgets to
-        # carry an owner forward fails loudly on its first write instead of
-        # shipping silently.
+        # which refuses to drop or change an on-disk owner — a rebuild site
+        # that forgets to carry an owner forward fails loudly on its first
+        # write instead of shipping silently.
         "owner": "<declared host name, or absent>",
         # The raw CAMP_TASK_WRAPPER text (a JSON array of strings) read when
         # the workspace was created; every later run of the workspace's steps
@@ -106,7 +105,7 @@ class LockTimeout(Exception):
 _LOCK_POLL_INTERVAL_SECONDS = 0.05
 
 
-def write_central_manifest(path: Path, data: dict[str, Any], *, allow_owner_change: bool = False) -> None:
+def write_central_manifest(path: Path, data: dict[str, Any]) -> None:
     """Write data to path atomically with mode 0o600.
 
     Uses a temp file in the same directory + os.replace for atomicity.
@@ -117,26 +116,22 @@ def write_central_manifest(path: Path, data: dict[str, Any], *, allow_owner_chan
     write that would silently drop a recorded owner. Before writing, if a
     manifest already exists at `path` and carries a string "owner", the
     incoming `data` must carry that SAME owner value, or the write is
-    refused with a named ManifestError — unless the caller passes
-    `allow_owner_change=True`, the explicit opt-in a deliberate ownership
-    change (or clear) uses. A path with no on-disk manifest, or an on-disk
-    manifest carrying no owner, has nothing to protect and every write is
-    accepted unconditionally, opt-in or not — this guard is invisible on the
-    hot path of an ownerless workspace.
+    refused with a named ManifestError. A path with no on-disk manifest, or an
+    on-disk manifest carrying no owner, has nothing to protect and every write
+    is accepted unconditionally — this guard is invisible on the hot path of
+    an ownerless workspace.
 
     An on-disk manifest whose "owner" is present but not a string is refused
     the same way as a would-be drop, rather than treated as "nothing to
     protect" — that shape is exactly the case this guard exists to catch,
     and letting it read as ownerless would silently disable the guard for
-    the one write that most needs it. `allow_owner_change=True` still opts
-    out, same as every other refusal here.
+    the one write that most needs it.
 
     An on-disk manifest that cannot even be read (malformed or truncated
     JSON) is different: there is no owner to protect because there is
     nothing to read, so this is treated as ownerless rather than refused —
     refusing here would block every writer (including reconcile's own
-    self-heal) on damage the write is trying to repair, with no
-    `allow_owner_change` surface most callers can reach to recover. The
+    self-heal) on damage the write is trying to repair. The
     write proceeds, but never silently: a diagnostic naming the path and
     the read failure goes to stderr first, so an operator sees that
     whatever owner the corrupt file may have carried was not verified.
@@ -144,17 +139,12 @@ def write_central_manifest(path: Path, data: dict[str, Any], *, allow_owner_chan
     Args:
         path:  Absolute path for the manifest file (parent must exist).
         data:  Dict to serialize as JSON.
-        allow_owner_change: Opt in to writing a value that changes or drops
-            a known on-disk owner (a string "owner" successfully read, or a
-            non-string "owner" value). Defaults to False. Has no bearing on
-            an unreadable on-disk manifest, which is never refused.
 
     Raises:
         ManifestError: If the write would drop or change a known on-disk
-            owner, or the on-disk owner is present but not a string — none
-            without `allow_owner_change=True`.
+            owner, or the on-disk owner is present but not a string.
     """
-    if not allow_owner_change and path.is_file():
+    if path.is_file():
         try:
             on_disk: dict[str, Any] | None = read_central_manifest(path)
         except ManifestError as e:
@@ -172,16 +162,12 @@ def write_central_manifest(path: Path, data: dict[str, Any], *, allow_owner_chan
                     raise ManifestError(
                         f"camp: refusing to write manifest at {path}: the "
                         f"on-disk owner is not a string (got "
-                        f"{type(disk_owner).__name__}) — pass "
-                        f"allow_owner_change=True for a deliberate ownership "
-                        f"change"
+                        f"{type(disk_owner).__name__})"
                     )
                 if data.get("owner") != disk_owner:
                     raise ManifestError(
                         f"camp: refusing to write manifest at {path}: this write "
-                        f"would drop or change the recorded owner {disk_owner!r} "
-                        f"— pass allow_owner_change=True for a deliberate "
-                        f"ownership change"
+                        f"would drop or change the recorded owner {disk_owner!r}"
                     )
 
     path.parent.mkdir(parents=True, exist_ok=True)

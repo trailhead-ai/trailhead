@@ -1,5 +1,5 @@
 """The ``attach`` verb (re-enter a workspace), plus the harness/store addressing
-helpers `camp remove`, `camp transfer` and `camp doctor` share.
+helpers `camp remove` and `camp doctor` share.
 
 `camp attach` resolves a slug against exactly one group — `--group` if given,
 else the same `resolve_from_cwd` every other group-resolved verb uses — and
@@ -11,8 +11,7 @@ the argv untouched to that machine, where it is that machine's own door.
 `_addressable_harnesses` is the pool of (harness, credential store) pairs camp
 can ask about sessions at all — every configured group's harness, not only the
 one the invocation resolved, because a store camp cannot bind is a session it
-cannot see. `camp remove`'s teardown guard, `camp transfer`'s conversation
-listing and `camp doctor` all read this pool; `_parsable_groups` is the
+cannot see. `camp remove`'s teardown guard and `camp doctor` both read this pool; `_parsable_groups` is the
 malformed-config-tolerant loader that feeds it.
 
 `trigger_activate_phase_work` is `camp new --activate`'s non-interactive

@@ -405,23 +405,6 @@ class Harness(ABC):
         """The id of the session ``env`` belongs to, or None when this harness does not name one."""
         return None
 
-    def session_transcript_stored_under(
-        self, session_id: str, root: Path, *, env: dict[str, str] | None = None
-    ) -> bool | None:
-        """Whether ``session_id``'s stored transcript belongs to ``root`` or a
-        directory beneath it, or ``None`` when this harness cannot say.
-
-        Unlike :meth:`session_transcript_path`, which probes one exact start
-        directory, this answers for ANY start directory at or below ``root`` — a
-        session started deep inside a workspace is still that workspace's.
-
-        ``None`` means the harness has no such concept, and is constant per
-        harness.  ``False`` means it does and the session is not stored under
-        ``root`` — including an unusable ``session_id`` or no stored transcript.
-
-        ``env`` overrides the process environment; ``None`` means ``os.environ``.
-        """
-        return None
 
     # -- session resume -------------------------------------------------------
     #
@@ -489,26 +472,6 @@ class Harness(ABC):
     # another workspace's existing transcript) — a caller must treat that raise
     # the same way it treats ``None``: a hard stop, never a path of its own.
 
-    def session_transcript_destination(
-        self, session_id: str, workspace: Path, *, env: dict[str, str] | None = None
-    ) -> Path | None:
-        """Compose the path an arriving transcript for ``session_id`` MUST occupy
-        under ``workspace``, or ``None``.
-
-        ``workspace`` is the TARGET machine's directory the session will run
-        under — the same start-of-session meaning ``session_transcript_path``
-        gives it, never inferred from the caller's own cwd.
-
-        Returns ``None`` when the harness has no transcript-destination concept,
-        when ``session_id`` is not a usable path component, or when
-        ``workspace`` is not an absolute path (never resolved against this
-        process's own cwd — a relative workspace names nothing safe to write
-        into).
-
-        ``env`` overrides the process environment, exactly as in
-        :meth:`session_transcript_path`.
-        """
-        return None
 
     # -- transcript workspace rewrite ------------------------------------------
     #
@@ -540,38 +503,6 @@ class Harness(ABC):
     # A caller must treat that raise as a hard, fail-closed stop: nothing is
     # written to ``destination``.
 
-    def rewrite_transcript_workspace(
-        self,
-        source: Path,
-        destination: Path,
-        old_root: Path,
-        new_root: Path,
-        *,
-        keep_foreign_roots: bool = False,
-    ) -> bool:
-        """Rewrite ``source``'s recorded root from ``old_root`` to ``new_root``,
-        streaming the result into ``destination``.
-
-        Every field this harness structurally records a root in is rewritten
-        from ``old_root`` to ``new_root``; every other field is byte-identical
-        to the input. ``destination``'s parent directory must already exist —
-        creating it is the caller's responsibility, not this method's.
-
-        Returns ``False`` when this harness has no transcript-rewrite concept —
-        ``destination`` is left untouched. Returns ``True`` on a completed
-        rewrite.
-
-        Raises ``HarnessError`` to refuse the whole transcript when a line
-        records a root that is not under ``old_root`` — passing such a line
-        through unrewritten would leave a foreign, sending-host path inside a
-        relocated file. Nothing is written to ``destination`` on a refusal.
-
-        ``keep_foreign_roots`` copies such a line through verbatim instead of
-        refusing — for a transcript whose recorded root never decides where
-        it is placed, such as a subagent's that ran in its own isolated
-        worktree.
-        """
-        return False
 
     # -- session retention setting -----------------------------------------
     #

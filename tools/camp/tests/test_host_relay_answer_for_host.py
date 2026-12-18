@@ -8,11 +8,7 @@ transport outcome and hold nothing across calls.
 
 Covers each of the eleven transport-reachable named-host states (the
 twelfth, "host not declared", is refused before a host is ever resolved and
-never reaches this seam — see the task report for the enumeration), plus
-`ProducerFailed` — not reachable through `run_camp` (only `stream_camp`
-returns it, for a streamed invocation no named-host verb relays through
-this seam today) but exercised here anyway so `_classify_transport_failure`
-stays exhaustive over every `TransportOutcome`.
+never reaches this seam).
 """
 from __future__ import annotations
 
@@ -207,15 +203,6 @@ def test_credentials_refused_reason_and_row(monkeypatch) -> None:
         {"ok": False, "host": "andromeda", "reason": "host refused our credentials"}
     ]
     assert any("ssh-add" in n for n in answer.notices)
-
-
-def test_producer_failed_reason_and_row(monkeypatch) -> None:
-    transport = _transport_module()
-    answer = _answer(monkeypatch, transport.ProducerFailed(exit_code=2))
-    assert answer.rows == [
-        {"ok": False, "host": "andromeda", "reason": "local producer failed (exit 2)"}
-    ]
-    assert any("exited 2" in n and "discarded" in n for n in answer.notices)
 
 
 # ---------------------------------------------------------------------------

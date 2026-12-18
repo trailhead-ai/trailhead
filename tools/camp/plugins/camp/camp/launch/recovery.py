@@ -35,7 +35,7 @@ live. The union is what keeps a live session with no transcript on disk from
 reading as "no such session"; a caller that looked only at transcripts would
 answer "not found" for a session running right now, which is the worst
 available answer. This is the pool every surface that asks "which sessions are
-there" reads — the teardown guard, `camp transfer`'s conversation listing — so
+there" reads — the teardown guard among them — so
 no surface derives a different answer from the same two seams.
 """
 
@@ -288,8 +288,7 @@ def session_candidates(
 
     Keyed by session id and by nothing else, so a session present in both halves
     yields exactly ONE candidate, marked live. This is the pool every surface
-    that asks "which sessions are there" reads — the teardown guard and `camp
-    transfer`'s conversation listing — so no surface gets to derive a
+    that asks "which sessions are there" reads — the teardown guard among them — so no surface gets to derive a
     different answer from the same two seams.
 
     Ordering is FRESHEST FIRST, with the age-less (live-only) candidates after

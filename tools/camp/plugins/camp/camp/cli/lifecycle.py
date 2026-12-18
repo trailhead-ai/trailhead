@@ -210,22 +210,6 @@ def _cmd_sync_group_cli(
         print(f"  {name}: {info.get('action', '?')}")
 
 
-def _refuse_on_dropped_store(config: dict, error: Exception) -> None:
-    """The `_addressable_harnesses` ``on_drop`` callback `camp remove`'s
-    session guard passes: a store camp cannot bind is a session it cannot
-    see, so it must be raised into the SAME fail-closed refusal
-    `gather_pool` reaches on a store it cannot READ — never degraded to a
-    notice-and-continue the way a fail-open listing (`camp list`) is
-    allowed to.
-    """
-    from ..launch import teardown_guard
-
-    name = (config.get("group") or {}).get("name", "?")
-    raise teardown_guard.EnumerationUnavailable(
-        f"group {name!r}'s credential store could not be bound — {error}"
-    )
-
-
 def _ownership_notice(mpath: Path, env: dict[str, str] | None) -> str | None:
     """Return the `camp remove` ownership notice, or None when nothing is
     unknown.

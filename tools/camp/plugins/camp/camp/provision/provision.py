@@ -129,7 +129,6 @@ def seed_pending_workspace(
     slug: str,
     *,
     env: dict[str, str] | None = None,
-    owner: str | None = None,
 ) -> Path:
     """Create the workspace dir + seed the manifest with every member pending.
 
@@ -145,12 +144,8 @@ def seed_pending_workspace(
     the async `camp setup --background` provisioner that eventually flips
     "provision_state" never touches "work_state" itself.
 
-    By default (owner=None) a freshly stamped workspace is stamped with THIS
-    host's own declared name — the self-stamping every existing caller relies
-    on. A caller seeding a workspace on behalf of another host (a transfer's
-    receiving side) passes owner= explicitly to stamp that name instead; it
-    is used only when there is no prior owner to carry forward, same as the
-    self-stamped default.
+    A freshly stamped workspace is stamped with THIS host's own declared
+    name, used only when there is no prior owner to carry forward.
     """
     from . import reconcile
     from ..group.manifest import reconcile_lock
@@ -219,7 +214,7 @@ def seed_pending_workspace(
         # when this host has declared a name to stamp.
         carry_forward_owner(manifest_data, prior_owner)
         if "owner" not in manifest_data:
-            declared = owner if owner is not None else _declared_owner(env)
+            declared = _declared_owner(env)
             if declared is not None:
                 manifest_data["owner"] = declared
         # The environment's wrapper is recorded only when the workspace is created; a

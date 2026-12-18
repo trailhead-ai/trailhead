@@ -224,13 +224,9 @@ collide with a declared peer:
 self_name = "sunrise"
 ```
 
-Every machine `camp transfer` runs between must declare its **own**,
-**different** `self_name` — nothing here checks that for you. A machine
-that never declares one is a supported "not yet participating" state, not
-an error; `camp transfer` itself refuses on that host and names this file
-and the requirement (see [Transferring a workspace](#transferring-a-workspace)
-below — the refusal, not this section, is the primary way an operator
-learns the file exists). Two machines sharing a name silently pass every
+Every machine should declare its **own**, **different** `self_name` —
+nothing here checks that for you. A machine that never declares one is a
+supported "not yet participating" state, not an error. Two machines sharing a name silently pass every
 ownership check on *both* sides at once, since a peer's declared name is
 only ever compared for equality — pick names that cannot collide, the way
 `andromeda`/`sunrise` do above, not `host1`/`host2`.
@@ -379,93 +375,6 @@ workspace. If the connection fails, what you see is ssh's own error.
 `camp remove` leaves the workspace's branch in each far-side member repo —
 `worktree-<slug>` unless the group's `[branch] pattern` says otherwise;
 deleting those is your call.
-
-## Transferring a workspace
-
-```
-camp transfer <slug> --to <peer> [--dry-run] [--overwrite] [--json]
-```
-
-Moves a workspace's committed history, working-tree content, and every
-conversation rooted in it directly to a declared peer host (see [Remote
-hosts](#remote-hosts) for declaring one) — and, as the transfer's last step,
-ownership itself: the peer becomes the recorded owner, and this host stops
-offering the conversations that just crossed. A conversation that cannot
-cross — its transcript is unreadable or gone, it changed mid-stream, or the
-peer refused it — never blocks the transfer: the rest still moves, and the
-verb ends in an error (exit 13) naming each one left behind, still resumable
-on this host. `--dry-run` previews the same checks without moving anything. A workspace already present on the peer and
-owned by this host needs `--overwrite` to be replaced.
-
-Each member's regenerable state — build output, installed dependencies,
-anything a transfer should recreate on the peer rather than copy — is
-declared per member as `excluded`, a list of paths relative to that
-member's worktree inside the workspace (`<workspace>/<member>`) — the tree a
-transfer would walk, not the original clone:
-
-```toml
-[[members]]
-name = "trailhead-ai.github.io"
-repo_root = "/path/to/trailhead-ai.github.io"
-excluded = ["node_modules"]
-```
-
-Absence of the key is its own state, distinct from declaring it empty: a
-member that has never declared `excluded` reads as "never declared" (not
-"declares nothing regenerable"), and `camp transfer --dry-run` refuses by
-name, listing the member(s), until every member states one or the other —
-an empty list is a legitimate answer, silence is not.
-
-Exit codes:
-
-```
-0  every check passed — a clean verdict with --dry-run, or (without it) the
-   transfer completed
-1  an unexpected/local error (bad flags, malformed config)
-3  not clean, for a reason with no more specific code below
-4  this host does not own the workspace
-5  the peer could not be reached
-6  no workspace is recorded here for that slug
-7  the named peer is not declared in hosts.toml
-8  the workspace already exists on the peer, owned by this host — pass
-   --overwrite to replace it
-9  a move phase failed before ownership moved — nothing after it ran;
-   re-running the transfer is safe
-10 a move phase failed after ownership had already moved to the peer — a
-   re-run is NOT safe; continue the work on the peer and compare the two
-   hosts' records to confirm they disagree
-11 ownership moved cleanly but at least one crossed conversation's release
-   failed — this host may still hold a resumable copy of it; see the
-   FAILED line(s) printed for which conversation(s) still need cleaning up
-   by hand
-12 whether ownership moved is genuinely unknown, even after re-probing the
-   peer — check the peer directly with `camp transfer-probe` before doing
-   anything else
-13 the transfer completed and ownership moved, but at least one conversation
-   did not cross — each is named with why, and is still resumable on this
-   host (11 takes precedence when a release also failed)
-```
-
-`transfer` and `transfer-probe` (the wire-level answer `--dry-run` reads
-from the peer) are reserved verb names, and so is `transfer-receive` (the
-peer side of a move), so none of the three can be dispatched as a bare slug
-(`camp transfer` alone always means the verb). `transfer-probe` and
-`transfer-receive` are each intercepted before a group is ever resolved, and
-that interception — not membership in the reserved set — is what stops a
-same-named workspace slug shadowing them today; the reserved set is the
-backstop if that interception is ever reordered or removed. A workspace is
-still free to *be named* `transfer`, `transfer-probe`, or `transfer-receive`,
-and stays fully reachable through its group's own named verbs:
-
-```
-camp transfer transfer --to <peer> --dry-run --group <name>
-camp transfer-probe --group <name> --slug transfer-probe
-camp transfer transfer-receive --to <peer> --dry-run --group <name>
-```
-
-The first previews a workspace literally named `transfer`; the second
-answers for one named `transfer-probe`; the third previews one named
-`transfer-receive`.
 
 ## Group setup
 

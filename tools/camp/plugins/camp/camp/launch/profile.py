@@ -184,13 +184,12 @@ class HarnessStore:
     actually use. See :func:`harness_store_for`, which is the only place this
     is built.
 
-    Every ``Harness`` method BUT ``session_transcripts``,
-    ``session_transcript_destination`` and ``session_transcript_stored_under``
-    is proxied straight through to ``harness`` via ``__getattr__``, so a caller
-    holding one of these needs no isinstance check to use it as a harness.
-    Those three are the exceptions because each takes its own ``env`` keyword,
-    and a caller iterating a pool of stores must get THIS store's binding no
-    matter what it passes — that is the one property this type exists to
+    Every ``Harness`` method BUT ``session_transcripts`` is proxied straight
+    through to ``harness`` via ``__getattr__``, so a caller holding one of
+    these needs no isinstance check to use it as a harness. That one is the
+    exception because it takes its own ``env`` keyword, and a caller
+    iterating a pool of stores must get THIS store's binding no matter what
+    it passes — that is the one property this type exists to
     guarantee.
     """
 
@@ -203,16 +202,6 @@ class HarnessStore:
 
     def session_transcripts(self, workspace: Path | None = None, *, env: dict[str, str] | None = None):
         return self.harness.session_transcripts(workspace, env=self.env)
-
-    def session_transcript_destination(
-        self, session_id: str, workspace: Path, *, env: dict[str, str] | None = None
-    ) -> Path | None:
-        return self.harness.session_transcript_destination(session_id, workspace, env=self.env)
-
-    def session_transcript_stored_under(
-        self, session_id: str, root: Path, *, env: dict[str, str] | None = None
-    ) -> bool | None:
-        return self.harness.session_transcript_stored_under(session_id, root, env=self.env)
 
 
 class StoreBindingError(Exception):

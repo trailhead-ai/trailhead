@@ -201,8 +201,8 @@ def _refuse_host_flag(verb: str) -> "NoReturn":
     """Refuse ``--host`` on a verb that has no meaning for it.
 
     The one place this refusal is worded, so the verbs dispatched before the
-    router's own ``--host`` handling (``group``, ``groups``, ``transfer-probe``,
-    ``transfer-receive``) and the applicability check in `main()` cannot come to
+    router's own ``--host`` handling (``group``, ``groups``,
+    ``site-export``, ``site-fetch``) and the applicability check in `main()` cannot come to
     say it differently.
     """
     print(f"camp {verb}: {HOST_FLAG} has no meaning here", file=sys.stderr)
@@ -580,29 +580,6 @@ def main() -> None:
         _refuse_host_flag_if_present(first, argv[1:])
         from ..attach.cmux_picker import run_cli as _pick_cli
         _pick_cli(argv[1:])
-        return
-
-    # 'transfer-probe' answers what THIS host is, for the transfer preflight's
-    # sending side — dispatched here, before group resolution, for the same
-    # reason 'groups' is: "the named group is not configured here" is a valid,
-    # distinct answer this verb must produce itself, never a dispatch-time
-    # refusal that never gets the chance to say so. --host has no meaning
-    # here either — this verb never asks a third host about itself.
-    if first == "transfer-probe":
-        _refuse_host_flag_if_present(first, argv[1:])
-        from .transfer import _cmd_transfer_probe_cli
-        _cmd_transfer_probe_cli(argv[1:])
-        return
-
-    # 'transfer-receive' is the peer side of a workspace move (begin/finish),
-    # dispatched here before group resolution for the same reason
-    # 'transfer-probe' is: "the named group is not configured here" is a
-    # valid, distinct answer this verb must produce itself. --host has no
-    # meaning here either — this verb never asks a third host about itself.
-    if first == "transfer-receive":
-        _refuse_host_flag_if_present(first, argv[1:])
-        from .transfer import _cmd_transfer_receive_cli
-        _cmd_transfer_receive_cli(argv[1:])
         return
 
     # 'site-export' is the remote half of a site fetch: it writes a tar to
@@ -1391,20 +1368,6 @@ def _doctor_probe_worker(host_name: str, host: "Host", *, connect_timeout: float
             notices=failure.notices if failure is not None else None,
         )
 
-    if isinstance(outcome, _transport.ProducerFailed):
-        # `run_camp` never returns this today — only `stream_camp` does,
-        # for a channel doctor's probe never uses. Handled anyway so this
-        # mapping stays total over the closed outcome set rather than
-        # relying on the trailing assert to also cover it.
-        failure = _classify_transport_failure(
-            "doctor", host, host_name, outcome, connect_timeout=connect_timeout
-        )
-        return _doctor_probe_answer(
-            _doctor_host_row(host_name, "WARN", failure.reason),
-            answered=False,
-            notices=failure.notices,
-        )
-
     if isinstance(outcome, _transport.RemoteRefusal):
         try:
             parsed = _json.loads(outcome.stdout)
@@ -1766,7 +1729,6 @@ def _dispatch_group_command(
         _cmd_ls_group_cli,
     )
     from .status import _cmd_status_group_cli
-    from .transfer import _cmd_transfer_group_cli
 
     # The alias table is shared with spine.main, so a token routes identically
     # at both entry points.
@@ -1787,9 +1749,6 @@ def _dispatch_group_command(
         return
     if cmd == "pwd":
         _cmd_pwd_group_cli(rest, group, group_env)
-        return
-    if cmd == "transfer":
-        _cmd_transfer_group_cli(rest, group, group_env, dry_run)
         return
     # Bare slug removed: any non-RESERVED token that isn't a known verb → error
     # (shared message, defined in verb_taxonomy).

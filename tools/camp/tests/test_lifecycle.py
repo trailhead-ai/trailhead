@@ -1905,37 +1905,7 @@ class TestSetupActivatePhaseRetry:
         )
 
 
-class TestRemoveGuardRefusesOnADroppedStore:
-    """The ``on_drop`` wiring `camp transfer`'s pool gather uses: a group whose
-    harness resolves but whose store cannot be bound must REFUSE outright,
-    the same fail-closed posture `gather_pool` takes on a store it cannot
-    read — never degrade to a notice-and-continue.
-    """
-
-    def test_a_dropped_store_reaches_the_removal_guards_refusal(self, monkeypatch):
-        from camp.cli.lifecycle import _refuse_on_dropped_store
-        from camp.cli.session import _addressable_harnesses
-        from camp.launch import teardown_guard
-        import camp.launch.profile as profile
-
-        class _UnbindableHarness:
-            name = "unbindable"
-
-            def session_launch_env_set(self, account, *, env=None):
-                raise ValueError("account is not absolute")
-
-            def session_launch_env_unset(self):
-                return []
-
-        monkeypatch.setattr(profile, "harness_for", lambda group: _UnbindableHarness())
-        groups = [{"group": {"name": "flaky"}, "launch": {"account": "rel/path"}}]
-
-        with pytest.raises(teardown_guard.EnumerationUnavailable) as excinfo:
-            _addressable_harnesses(groups, env={}, on_drop=_refuse_on_dropped_store)
-
-        assert "flaky" in str(excinfo.value)
-        assert "not absolute" in str(excinfo.value)
-
+class TestRemoveWithAStoreItCannotBind:
     @pytest.mark.needs_process_table
     def test_camp_remove_itself_is_not_stopped_by_a_store_it_cannot_bind(
         self, monkeypatch, tmp_path, capsys

@@ -16,7 +16,7 @@ every call camp's OWN production code makes onto the isolated socket.
 verbatim from `test_resurrect_real_tmux.py`'s own real-tmux suite, never
 reinvented: `camp.provision.lifecycle.cmd_ls_group` (so the test needs no
 real git worktree on disk for a member's `repo_root`) and, only for the
-transfer-rooting test, the trailhead harness seam
+member-subpath test, the trailhead harness seam
 (`camp.launch.profile.harness_for`) — the resurrection planner's own
 boundary, faked there for the same reason `test_resurrect_real_tmux.py`
 fakes it: only the harness knows a transcript path and a resume argv, and
@@ -330,22 +330,19 @@ def test_roots_prints_the_notice_exactly_once_on_every_separate_camp_invocation(
 
 
 # ---------------------------------------------------------------------------
-# A transferred conversation's member subpath roots the resurrected
+# A recorded conversation's member subpath roots the resurrected
 # window there, varied across two members.
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.needs_tmux
 @pytest.mark.skipif(_REAL_TMUX is None, reason="no tmux binary on PATH (captured at import time)")
-def test_a_transferred_conversations_member_subpath_roots_the_resurrected_window_there(
+def test_a_recorded_conversations_member_subpath_roots_the_resurrected_window_there(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, make_server
 ) -> None:
-    """`camp transfer` needs a second host to set up, so this seeds the
-    received record the way `test_transfer_receive.py` does — writing a
-    `WindowEntry` whose `cwd` is a member subpath directly via the real
-    `write_window_record`, rather than running an actual two-host transfer
-    — then reaches it through the door (`camp attach`), exactly the way an
-    operator would after the receiving side's provisioner ran. Varied
+    """Seeds a window record whose `WindowEntry` `cwd` is a member subpath
+    directly via the real `write_window_record`, then reaches it through the
+    door (`camp attach`), exactly the way an operator would. Varied
     across TWO members (not member-vs-root) so the resurrected windows'
     directories cannot trivially agree by both being the workspace root.
     """
