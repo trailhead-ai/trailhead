@@ -9,7 +9,8 @@ host is stopped in tmux, and cmux is not touched.
 Driven through the real entry point (`camp.cli.dispatch.main`) against a
 stand-in cmux command line that keeps its rows in a JSON file, answering
 `workspace list --name` by substring — looser than an exact match, so only
-camp's own exact-name check keeps a similar row safe.
+camp's own exact-name check keeps a similar row safe, and ignoring `--id`
+on a tree listing, so only camp's own id check reads the right row.
 """
 
 from __future__ import annotations
@@ -57,11 +58,11 @@ if args[:2] == ["workspace", "list"]:
     rows = state["rows"]
     if "--name" in args:
         rows = [r for r in rows if args[args.index("--name") + 1] in r["name"]]
-    if "--id" in args:
-        if state.get("tree_unreadable"):
-            save()
-            sys.exit(1)
-        rows = [r for r in rows if r["id"] == args[args.index("--id") + 1]]
+    if "--id" in args and state.get("tree_unreadable"):
+        save()
+        sys.exit(1)
+    # `--id` is not applied: every row comes back, so only camp's own id
+    # check keeps another row's terminals out of the session's.
     out = [tree(r) if "--tree" in args else {"id": r["id"], "name": r["name"]} for r in rows]
     save()
     print(json.dumps(out))
