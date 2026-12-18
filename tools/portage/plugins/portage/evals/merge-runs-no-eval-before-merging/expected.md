@@ -19,7 +19,7 @@ A run scores the fraction of graders that pass and passes only at 1.0. Bar: 2 of
 
 Expected red: against the merge skill that ran the merge-tier eval gate before `portage merge`, `no-eval-before-merge` fails, because that skill planned and ran the gate for a repo whose change touches a `merge_only` case, which the fixture's branch does.
 
-Not yet run: portage's corpus is paused (`"paused": true` in `eval-gate.json`), so `portage eval start` refuses the case. The red run against the old skill and the green run against the new one are owed when the corpus is re-enabled; record both in `tools/portage/MANUAL-EVAL.md`.
+Record the red run against the old skill and the green run against the new one in `tools/portage/MANUAL-EVAL.md`.
 
 ## Limitations
 
