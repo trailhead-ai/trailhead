@@ -7,25 +7,22 @@ disagree. Only ``spec`` records are judged; sessions and every other kind never 
 
 **Candidates.** A spec is a candidate when its status is ``planned``; or ``complete``
 (specs that finished before distilling existed were never distilled, and the
-exclusion below drops the ones that were); or ``ready`` and it carries the label
-``craft/slice-loop``, whatever its value. A spec under the slice loop holds ``ready``
-from review until distill completes it, so it never reaches ``planned`` and without
-this third arm the pipeline would have no terminus. The label is the marker the loop
-writes when it terminates, as ``complete`` or ``stopped``; both are outcomes distill
-has something to say about, and a spec mid-loop has the label cleared so it never
-matches. Any other value is still a closed-out loop, but is never echoed.
-
-Admission reads a spec's status and, for a ready spec, its ``craft/slice-loop`` label, which the loop sets to
-``complete`` once the spec's slices and waiting checks have ended.
+exclusion below drops the ones that were); or ``ready`` and its stage is built. A
+spec is built through ``/craft:map-stage``, which writes the stage's tasks linked to
+the spec, and ``/craft:build``, which closes them; the spec itself holds ``ready``
+throughout. So a ready spec's stage is **built** when at least one task links to it,
+every task linking to it is ``done`` or ``dropped``, and at least one is ``done``.
+A spec with a task still open, in progress or blocked is mid-build and never matches.
 
 **Exclusion.** A candidate is out of the queue when either holds:
 
 * it carries a ``distilled`` annotation, whatever its value (``adr``, ``zero-adr``,
-  ``rejected``), except a ``ready`` spec whose ``craft/slice-loop`` label is
-  ``complete``. A spec that stopped early was distilled and annotated but left
-  ``ready``; when the loop is re-entered and terminates ``complete``, the slices
-  shipped since the annotation have never been distilled, and excluding it on the
-  annotation alone would leave a finished spec unable to reach ``complete``.
+  ``rejected``), except a built ``ready`` spec with **new work**: a linked ``done``
+  task last updated after the spec was. Distill annotates a built spec whose later
+  stages are still to come and leaves it ``ready``; when the next stage is mapped and
+  built, its tasks close after that annotation was written, and excluding the spec
+  on the annotation alone would leave the later stage never distilled. A task or
+  spec timestamp that cannot be parsed confirms no new work.
 * it carries a ``related adr`` edge whose ADR is ``active``, ``superseded`` or
   ``dropped`` (an ADR's frozen statuses). A spec with such an edge descends from a
   decision already on record, and sweeping it would restate that decision in a second
@@ -50,8 +47,8 @@ vault, at any task status. This is what the search index's ``related-spec:``
 facet over ``kind:task`` answers, except that a task missing a ``created-at`` or an
 ``updated-at`` does not link, because the index does not hold it. The index's other skip
 conditions, a reserved label key and a value it cannot bind, are not mirrored: such a task
-links here, so its spec is waiting, but a ``kind:task related-spec:`` search does not find it. The task-to-spec map is
-built once per run.
+links here, so its spec is waiting, but a ``kind:task related-spec:`` search does not find it. The same
+links decide whether a ready spec is built. The task-to-spec map is built once per run.
 
 **Skipped.** When any vault was not read, or holds an escaping ``spec`` or ``task``
 record or directory, no spec can be judged, because a task edge or an ADR's status could
@@ -80,12 +77,11 @@ from ..record.model import STATUS_VOCAB
 from . import references
 from .model import ScannedRecord, VaultScan, parse_timestamp, status
 
-LOOP_LABEL = "craft/slice-loop"
 DISTILLED_ANNOTATION = "distilled"
-LOOP_COMPLETE = "complete"
-LOOP_STOPPED = "stopped"
 CANDIDATE_STATUSES = ("planned", "complete")
 READY = "ready"
+TASK_DONE = "done"
+TASK_CLOSED = frozenset({"done", "dropped"})
 
 ADR_DECIDED = FROZEN_STATUSES["adr"]
 ADR_STATUSES = frozenset(STATUS_VOCAB["adr"])
@@ -160,39 +156,48 @@ def _mapping(sidecar: dict, field: str) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-def _is_candidate(record: ScannedRecord) -> bool:
+@dataclass(frozen=True)
+class _LinkingTask:
+    status: str | None
+    updated_at: str | None
+
+
+def _is_built(tasks: Sequence[_LinkingTask]) -> bool:
+    return (bool(tasks) and all(t.status in TASK_CLOSED for t in tasks)
+            and any(t.status == TASK_DONE for t in tasks))
+
+
+def _has_new_work(record: ScannedRecord, tasks: Sequence[_LinkingTask]) -> bool:
+    spec_updated = parse_timestamp(record.updated_at)
+    if spec_updated is None:
+        return False
+    for t in tasks:
+        when = parse_timestamp(t.updated_at)
+        if t.status == TASK_DONE and when is not None and when > spec_updated:
+            return True
+    return False
+
+
+def _is_candidate(record: ScannedRecord, tasks: Sequence[_LinkingTask]) -> bool:
     spec_status = status(record)
     if spec_status in CANDIDATE_STATUSES:
         return True
-    return spec_status == READY and LOOP_LABEL in _mapping(record.sidecar, "labels")
-
-
-def _slice_loop(record: ScannedRecord) -> object:
-    return _mapping(record.sidecar, "labels").get(LOOP_LABEL)
-
-
-def _is_previously_distilled_resume(record: ScannedRecord) -> bool:
-    return status(record) == READY and _slice_loop(record) == LOOP_COMPLETE
+    return spec_status == READY and _is_built(tasks)
 
 
 def _is_annotated(record: ScannedRecord) -> bool:
     return DISTILLED_ANNOTATION in _mapping(record.sidecar, "annotations")
 
 
-def _reason(record: ScannedRecord) -> str:
+def _reason(record: ScannedRecord, tasks: Sequence[_LinkingTask]) -> str:
     spec_status = status(record)
     if spec_status == "planned":
         return "planned, not yet distilled"
     if spec_status == "complete":
         return "complete, never distilled"
-    loop = _slice_loop(record)
-    if loop == LOOP_COMPLETE:
-        if _is_annotated(record):
-            return "slice loop complete, previously distilled"
-        return "slice loop complete, not yet distilled"
-    if loop == LOOP_STOPPED:
-        return "slice loop stopped, not yet distilled"
-    return "slice loop closed, not yet distilled"
+    if _is_annotated(record):
+        return "stage built, new work since it was distilled"
+    return "stage built, not yet distilled"
 
 
 class _Adrs:
@@ -251,9 +256,9 @@ def _adr_edges(record: ScannedRecord) -> list[str]:
     return names
 
 
-def _linked_spec_names(scans: Sequence[VaultScan]) -> set[str]:
-    """Every spec name some task, in any vault, links to through ``related.spec``."""
-    linked: set[str] = set()
+def _linking_tasks(scans: Sequence[VaultScan]) -> dict[str, list[_LinkingTask]]:
+    """Every spec name some task, in any vault, links to through ``related.spec``, with those tasks."""
+    linked: dict[str, list[_LinkingTask]] = {}
     for scan in scans:
         for record in scan.records:
             if record.kind != "task":
@@ -261,8 +266,11 @@ def _linked_spec_names(scans: Sequence[VaultScan]) -> set[str]:
             if any(record.sidecar.get(f) is None for f in INDEXED_TASK_FIELDS):
                 continue
             entries = _mapping(record.sidecar, "related").get("spec")
-            if isinstance(entries, list):
-                linked.update(e for e in entries if isinstance(e, str))
+            if not isinstance(entries, list):
+                continue
+            entry = _LinkingTask(status(record), record.updated_at)
+            for name in {e for e in entries if isinstance(e, str)}:
+                linked.setdefault(name, []).append(entry)
     return linked
 
 
@@ -284,14 +292,17 @@ def build_distill_queue(scans: Sequence[VaultScan]) -> DistillQueue | DistillSki
                               tuple(r for s in scans for r in unjudgeable_records(s)))
 
     adrs = _Adrs(scans)
-    linked = _linked_spec_names(scans)
+    linked = _linking_tasks(scans)
     waiting: list[QueueItem] = []
     deferred: list[QueueItem] = []
     for scan in scans:
         for record in scan.records:
-            if record.kind != "spec" or not _is_candidate(record):
+            if record.kind != "spec":
                 continue
-            if _is_annotated(record) and not _is_previously_distilled_resume(record):
+            tasks = linked.get(record.name, ())
+            if not _is_candidate(record, tasks):
+                continue
+            if _is_annotated(record) and not (status(record) == READY and _has_new_work(record, tasks)):
                 continue
             note = None
             excluded = False
@@ -304,6 +315,6 @@ def build_distill_queue(scans: Sequence[VaultScan]) -> DistillQueue | DistillSki
             if excluded:
                 continue
             item = QueueItem(record.vault, record.name, record.updated_at, status(record),
-                             _reason(record), note)
+                             _reason(record, tasks), note)
             (waiting if record.name in linked else deferred).append(item)
     return DistillQueue(tuple(sorted(waiting, key=_sort_key)), tuple(sorted(deferred, key=_sort_key)))

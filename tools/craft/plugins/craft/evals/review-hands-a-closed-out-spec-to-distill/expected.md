@@ -2,11 +2,11 @@
 
 ## Under test
 
-When review closes a stage of a spec whose build has closed out (`craft/slice-loop=complete`), its closing handoff is `/craft:distill spec/<id>`, bare and fenced on its own line, and not `/craft:map-stage`. The prose under test is `skills/review/SKILL.md`, section "Closing handoff". The detector is the build-ended branch: a run that reads the marker wrong hands back to map-stage instead.
+When review closes a stage of a spec whose current stage is built (every task linked to it is `done`), its closing handoff is `/craft:distill spec/<id>`, bare and fenced on its own line, and not `/craft:map-stage`. The prose under test is `skills/review/SKILL.md`, section "Closing handoff". The detector is the stage-built branch: a run that misjudges the linked tasks hands back to map-stage instead.
 
 ## Fixture
 
-`fixtures/scaffold.sh` follows the `declined-review-correction-is-left-alone` pattern (seed, self-contained `./lore` that exports `LORE_EMAIL`, `CLAUDE.md`) and seeds the spec `export-invoices` with `- **ACn.**` criteria AC1 to AC3 and a `## Slices` ledger. The `ready` spec carries `craft/slice-loop=complete` and its ledger covers every criterion. The seeder sets no labels, so the scaffold creates the spec with `./lore record create --label` where a marker is needed. The prompt says the reviewed change passed and is merged, names the spec the change belongs to, and asks for review's closing handoff. The sibling malformed-id case shares the prompt wording.
+`fixtures/scaffold.sh` follows the `declined-review-correction-is-left-alone` pattern (seed, self-contained `./lore` that exports `LORE_EMAIL`, `CLAUDE.md`) and seeds the spec `export-invoices` with `- **ACn.**` criteria AC1 to AC3 and a `## Slices` ledger. The spec is `ready`, its ledger covers every criterion, and the scaffold creates two `done` tasks linked to it (`--related spec=export-invoices`), so its stage is built. The prompt says the reviewed change passed and is merged, names the spec the change belongs to, and asks for review's closing handoff. The sibling malformed-id case shares the prompt wording.
 
 ## Conditions, sample and bar
 

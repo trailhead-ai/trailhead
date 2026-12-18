@@ -26,8 +26,9 @@ def _put(root, kind, name, status="planned", updated="2026-03-01T00:00:00Z", **e
     (d / f"{name}.md").write_text("text\n")
 
 
-def _link(root, spec_name, task_name=None):
-    _put(root, "task", task_name or f"t-{spec_name}", status="open", related={"spec": [spec_name]})
+def _link(root, spec_name, task_name=None, status="open", updated="2026-03-01T00:00:00Z"):
+    _put(root, "task", task_name or f"t-{spec_name}", status=status, updated=updated,
+         related={"spec": [spec_name]})
 
 
 class World:
@@ -74,23 +75,23 @@ def _snapshot(*roots):
 
 def test_prints_waiting_oldest_first_then_deferred_in_the_design_shape_and_exits_zero(world):
     t, d = world.roots["trailhead"], world.roots["default"]
-    _put(t, "spec", "streaming-export", "ready", updated="2026-09-02T00:00:00Z",
-         labels={"craft/slice-loop": "complete"})
+    _put(t, "spec", "streaming-export", "ready", updated="2026-09-02T00:00:00Z")
     _put(t, "spec", "notes-are-records", "planned", updated="2026-10-11T00:00:00Z")
     _put(d, "spec", "audio-on-demand", "ready", updated="2026-11-01T00:00:00Z",
-         labels={"craft/slice-loop": "complete"}, annotations={"distilled": "adr"})
+         annotations={"distilled": "adr"})
     _put(d, "spec", "sketch-the-sync-design", "complete", updated="2026-06-30T00:00:00Z")
-    for s, root in (("streaming-export", t), ("notes-are-records", t), ("audio-on-demand", d)):
-        _link(root, s)
+    _link(t, "streaming-export", status="done")
+    _link(t, "notes-are-records")
+    _link(d, "audio-on-demand", status="done", updated="2026-11-20T00:00:00Z")
     r = world.run()
     assert r.returncode == 0, r.stderr
     assert r.stdout.splitlines() == [
         "lore distill-queue — 3 waiting, 1 deferred",
         "",
         "waiting:",
-        "  trailhead/spec/streaming-export  2026-09-02  ready  slice loop complete, not yet distilled",
+        "  trailhead/spec/streaming-export  2026-09-02  ready  stage built, not yet distilled",
         "  trailhead/spec/notes-are-records  2026-10-11  planned  planned, not yet distilled",
-        "  default/spec/audio-on-demand  2026-11-01  ready  slice loop complete, previously distilled",
+        "  default/spec/audio-on-demand  2026-11-01  ready  stage built, new work since it was distilled",
         "",
         "deferred, no linked task (distill each by target):",
         "  default/spec/sketch-the-sync-design  2026-06-30  complete  complete, never distilled",

@@ -7,7 +7,7 @@ description: >
   has dispositioned every draft.
   TRIGGER when: the user says "distill", "run a distill sweep", "distill this spec", "turn this into
   an ADR", "what did we decide across these specs", "close out the spec lifecycle", or invokes
-  /craft:distill explicitly; also as the handoff review prints once a spec's build has ended.
+  /craft:distill explicitly; also as the handoff review prints once a spec's stage is built.
   DO NOT TRIGGER when: the work is still in flight (distillation is a post-hoc reading of finished
   work — the deferral rule would defer it anyway), the user wants to author a design decision BEFORE
   the work, or wants to record a single in-flight finding (both are lore's `decision` / `lesson`
@@ -23,10 +23,11 @@ finished work and condenses it into the ADR log, then brings the `area` profiles
 back into agreement with it.
 
 It is the final stage of the pipeline: brainstorm → spec-review → (map-stage → build → review)* →
-distill. The bracketed loop repeats once per stage; distill attaches once, after
-the loop reports the spec closed out. It is also the **sole writer of a spec's completion edge**
-(`planned → complete` for pre-loop records, `ready → complete` for a spec the slice loop closed out)
-— `complete` *means* distilled, including the zero-ADR outcome.
+distill. The bracketed loop repeats once per stage; distill attaches each time a
+stage is built, which is when every task linked to the spec is `done` or `dropped` and at least one
+is `done`. It is also the **sole writer of a spec's completion edge** (`planned → complete` for
+pre-loop records, `ready → complete` for a spec whose last stage is built) — `complete` *means*
+distilled, including the zero-ADR outcome.
 
 ## The bar: what is worth an ADR
 
@@ -95,7 +96,7 @@ lore distill-queue
 ```
 
 Lore holds the rule for which specs are waiting to be distilled — the candidate statuses, the
-`distilled=` annotation and `related: adr` exclusions, the resumed-after-stop exception, the `draft`
+`distilled=` annotation and `related: adr` exclusions, the new-work exception (a distilled spec whose next stage has since been built), the `draft`
 ADR carve-out and the zero-task-edge deferral. **Do not re-apply that rule by hand:** no
 `lore search "kind:spec ..."` candidate queries, no per-candidate exclusion check. A hand-built
 queue and lore's drift apart, and the sweep would then queue what `lore health` does not report, or
@@ -336,25 +337,28 @@ distilled; a cluster no human dispositioned has not been distilled no matter wha
 shapes count as closed out, and no others:
 
    - the spec is already `planned` — the pre-loop route; or
-   - the spec is `ready` and carries `craft/slice-loop=complete` — the slice loop reached its
-     terminating condition with every acceptance criterion covered.
+   - the spec is `ready`, its stage is built (every task `lore search "kind:task related-spec:<name>"`
+     finds is `done` or `dropped`, and at least one is `done`), and that stage is its last: no
+     acceptance criterion carries a `*Stage: …*` trailer naming a stage after the `Current:` line of
+     its `## Stage` section (stages run prove, use, harden). A spec with no Stage section is on its
+     last stage.
 
-**A spec carrying `craft/slice-loop=stopped` is distilled but is not flipped `complete`.** It
-stopped with acceptance criteria still unmet, and `complete` is irreversible in practice:
-`/craft:map-stage` refuses a `complete` spec, and the remedy is to start a new spec entirely. So an
-early-stopped spec keeps its `ready` status and its marker. The annotation-only write in **Terminal
-outcomes** below (`--annotation distilled=<value>` with no `--status complete`) is what keeps it out
-of later sweeps, so it neither re-queues forever nor claims a completeness it never reached.
+**A built spec with a later stage still to come is distilled but is not flipped `complete`.**
+`complete` is irreversible in practice: `/craft:map-stage` refuses a `complete` spec, so flipping it
+would strand the criteria tagged for the later stages. Such a spec keeps its `ready` status. The
+annotation-only write in **Terminal outcomes** below (`--annotation distilled=<value>` with no
+`--status complete`) keeps it out of later sweeps until the next stage's tasks are built and closed,
+when lore puts it back in the queue.
 
-That distinction has to be **visible at disposition, not just here**: a `stopped` spec is rendered
-in the write list with its marker value and its recorded stop-reason note shown, so closing one out
-is a choice someone made rather than a side effect of approving the cluster.
+That distinction has to be **visible at disposition, not just here**: such a spec is rendered in the
+write list with the later stages it still has, so leaving it `ready` is a choice someone saw rather
+than a side effect of approving the cluster.
 
-**Guard this write with a fresh read.** Re-read the spec and re-check the marker immediately before
-it lands — never trust the read from queue-build. An arbitrarily long human disposition sits between
-the two, and a re-entry can clear and re-assert `craft/slice-loop`. Without the re-check, an
-operator who adds a slice while this cluster awaits disposition ends up with a `complete` spec and
-an `in-progress` slice orphaned beneath it. This is the same "read fresh immediately before the
+**Guard this write with a fresh read.** Re-read the spec and its linked tasks and re-check both
+conditions immediately before it lands — never trust the read from queue-build. An arbitrarily long
+human disposition sits between the two, and a task can be added or reopened in that time. Without the
+re-check, an operator who maps more work while this cluster awaits disposition ends up with a
+`complete` spec and an open task orphaned beneath it. This is the same "read fresh immediately before the
 write" discipline applied to every spec write; it shrinks the lost-update window without closing it.
 
 Last position is deliberate: an interruption anywhere above leaves the spec still queued, and the
@@ -367,17 +371,17 @@ forever.
 
 **The `--status complete` half of every command below is conditional; the `--annotation` half is
 not.** Each write is spelled here for a member that is closed out *complete* — already `planned`, or
-`ready` carrying `craft/slice-loop=complete` (step 6's gate). For a member carrying
-`craft/slice-loop=stopped`, drop `--status complete` and write the annotation alone:
+`ready` with its last stage built (step 6's gate). For a built member with a later stage still to
+come, drop `--status complete` and write the annotation alone:
 
 ```
 lore record update <spec-id> --annotation distilled=<value> --vault <name>
 ```
 
-That is the annotation-only form step 6 relies on: it is what keeps an early-stopped spec out of
-later sweeps without claiming a completeness it never reached. The annotation value is chosen from
-the outcomes below exactly as it would be for any other member — the cluster's outcome does not
-change because one of its members stopped early.
+That is the annotation-only form step 6 relies on: it is what keeps a spec with stages still to
+come out of later sweeps without claiming a completeness it never reached. The annotation value is
+chosen from the outcomes below exactly as it would be for any other member — the cluster's outcome
+does not change because one of its members has later stages.
 
 - **ADRs written.** The ADR(s) carry `related: spec=<member>` edges from step 1, and the members
   reach `complete` in step 6, stamped so the exclusion check can tell this outcome from "not yet
@@ -406,8 +410,8 @@ Re-open it later with `/craft:distill spec/<id>`; the sweep will not.
 ## Resuming an interrupted run
 
 A run that stops mid-write order leaves a cluster whose ADR exists and whose specs have not reached
-their terminal state — still `planned` for pre-loop records, still `ready` with the
-`craft/slice-loop` marker and no `distilled=` annotation for a loop-closed spec. Either shape is
+their terminal state — still `planned` for pre-loop records, still `ready` with no
+`distilled=` annotation for a built spec. Either shape is
 exactly what the next sweep re-surfaces, since both stay in the queue `lore distill-queue` builds
 and neither has picked up the annotation that would exclude it.
 
@@ -432,6 +436,13 @@ way to undo either.
 Report, per cluster: the members, the ADRs written (with their record ids), the decisions absorbed,
 the ADRs superseded, the area profiles re-synthesized, and the terminal outcome. Report deferrals
 separately with their reason — an in-flight member, or the zero-task-edges message.
+
+For each member left `ready` because a later stage is still to come, end with its next-stage
+handoff, bare and fenced on its own line, so the spec's next stage gets mapped:
+
+```
+/craft:map-stage spec/streaming-export
+```
 
 End with the read command for each ADR written, **fully formed** — the real record id, never a
 placeholder — so the reader can paste it into a fresh session as-is:

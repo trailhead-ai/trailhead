@@ -13,13 +13,14 @@ A spec is a **candidate** when any of these holds:
 
 - its status is `planned`;
 - its status is `complete`;
-- its status is `ready` and it carries the label `craft/slice-loop`, whatever its value.
+- its status is `ready` and its stage is built: at least one task links to it, every task linking
+  to it is `done` or `dropped`, and at least one is `done`.
 
 A candidate is **excluded** when either holds:
 
-- it carries a `distilled` annotation, whatever its value — except a `ready` spec whose
-  `craft/slice-loop` label is `complete`, which stays in: its annotation records an earlier
-  distillation, and the slices shipped since the loop resumed have never been distilled;
+- it carries a `distilled` annotation, whatever its value — except a built `ready` spec with a
+  linked `done` task last updated after the spec was, which stays in: its annotation records an
+  earlier stage's distillation, and the stage built since has never been distilled;
 - it carries a `related adr` edge whose ADR is `active`, `superseded` or `dropped`. An edge whose
   ADR is `draft`, has an unrecognised or missing status, cannot be found, or cannot be read does
   not exclude it: no decision is on record yet. The ADR is looked up in the spec's own vault first. When that vault does not hold it, every
@@ -54,13 +55,10 @@ A finding line names the spec, its last update, its status, and why it is waitin
 |---|---|
 | `planned` | `planned, not yet distilled` |
 | `complete`, no annotation | `complete, never distilled` |
-| `ready`, slice loop `complete` | `slice loop complete, not yet distilled` |
-| `ready`, slice loop `stopped` | `slice loop stopped, not yet distilled` |
-| `ready`, slice loop any other value | `slice loop closed, not yet distilled` |
-| `ready`, slice loop `complete`, annotated | `slice loop complete, previously distilled` |
+| `ready`, stage built | `stage built, not yet distilled` |
+| `ready`, stage built, annotated, new work since | `stage built, new work since it was distilled` |
 
-The label's value is printed only when it is `complete` or `stopped`; any other value is never
-echoed. A spec kept waiting despite a `related adr` edge says why, after the reason: `; its ADR is
+A spec kept waiting despite a `related adr` edge says why, after the reason: `; its ADR is
 still draft`, `; its ADR has no recognised status`, `; its ADR could not be found`, or `; its ADR
 could not be read`.
 
@@ -77,9 +75,9 @@ shape rule every health finding uses:
 lore distill-queue — 3 waiting, 1 deferred
 
 waiting:
-  trailhead/spec/streaming-export  2026-09-02  ready  slice loop complete, not yet distilled
+  trailhead/spec/streaming-export  2026-09-02  ready  stage built, not yet distilled
   trailhead/spec/notes-are-records  2026-10-11  planned  planned, not yet distilled
-  levr/spec/audio-on-demand  2026-11-01  ready  slice loop complete, previously distilled
+  levr/spec/audio-on-demand  2026-11-01  ready  stage built, new work since it was distilled
 
 deferred, no linked task (distill each by target):
   default/spec/sketch-the-sync-design  2026-06-30  complete  complete, never distilled
@@ -128,7 +126,7 @@ distill-queue — no findings (1 deferred: no linked task; list them with lore d
 
 ```
 distill-queue — 1 finding, oldest first
-  trailhead/spec/streaming-export  2026-09-02  ready  slice loop complete, not yet distilled
+  trailhead/spec/streaming-export  2026-09-02  ready  stage built, not yet distilled
 Act on these with /craft:distill: a sweep takes every waiting spec, including any not shown; /craft:distill spec/<name> takes one. The id is spec/<name>, without the vault prefix.
 ```
 
