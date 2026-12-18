@@ -31,9 +31,10 @@ settings, or from a host terminal. There are two routes to the runner. **A perso
 [The terminal route](#the-terminal-route-a-person-running-the-runner-directly).
 **An agent** (a build session, a helper it dispatches, any session that is not a person
 at a terminal) goes through the bare eval command, which runs when the shim is
-excluded from the sandbox and otherwise stops with `could-not-leave-sandbox` and the
+excluded from the sandbox and otherwise stops with `could-not-sign-in` and the
 command for the operator to run from a terminal: see [The agent route](#the-agent-route). The push gate (`portage eval-gate`)
-behaves the same way: sandboxed, it stops with `eval-gate: sandboxed` and nothing is pushed.
+behaves the same way: where its runner cannot sign in, each case is not run `could-not-sign-in` and the
+gate's verdict stops the push.
 
 ## Write and run a case, step by step
 
@@ -85,30 +86,20 @@ change to a decision point.
 ## The agent route
 
 An agent never runs `claude plugin eval` itself; it runs the shim. A sandboxed
-command cannot start a worker that is signed in to Claude Code, so the shim runs a case
+command cannot reach the operator's Claude Code sign-in, so the shim runs a case
 from a session only when the operator's harness settings exclude it from the sandbox
 (in Claude Code, `sandbox.excludedCommands` naming the shim's path and that path
 followed by ` *`). The exclusion matches the command's text, so the shim's absolute
-path must be the command's first word, unquoted. In Claude Code it runs from the
-plain Bash tool and from a Code Mode REPL script, but from a REPL script the exclusion has
-not held on every call: the same command text has run outside the sandbox and been
-refused as sandboxed on another call. A `start` refused that way is run once more before
-it is reported. To tell whether a call gets out without
-starting anything, run `start` with `--case no-such-case`: a refusal that the case is
-not declared means it ran outside. Probe that way before starting a batch, so a refusal
-costs nothing.
+path must be the command's first word, unquoted, from the plain Bash tool. From a Code
+Mode REPL script the exclusion has not been seen to hold, whatever the calling form: the
+shim path as a plain string, with a `cd` prefix, with a leading `~`, through `Bash({command})`,
+and the plain `portage eval` name all ran inside the sandbox.
 
-From a REPL script, hand the shell the whole command as one plain string
-(`Bash({command})`, or `$` called with a string). Never build it by interpolating
-the shim path into a `$` template: `$` quotes each interpolated value, the path then
-reaches the shell quoted, the exclusion does not match it, and the call stays sandboxed.
-When REPL calls keep refusing a bare command, the plain Bash tool (with Code Mode off) and
-the operator's `!` prompt have been excluded every time.
-
-Without the exclusion, or when the retry is refused too, a `start` from a session is not
-run (`could-not-leave-sandbox`) and prints the shim command: report the eval as not run
-and ask the operator to run that command bare, as `! <command>` in the session or from a
-terminal.
+`start` checks first that its worker can sign in, before it runs any case, and says so
+within seconds when it cannot: the case is not run (`could-not-sign-in`) and `start`
+prints the shim command. No probe is needed. Report the eval as not run and ask the
+operator to run that command bare, as `! <command>` in the session or from a terminal;
+retrying from the same session does not help.
 
 **The shim.** `trailhead install` writes it as `portage-eval` in the `bin`
 directory of trailhead's state directory: `$XDG_STATE_HOME/trailhead/bin/portage-eval`,
@@ -140,8 +131,9 @@ is not inside the repository, pass `--repo <absolute repo path>` rather than
   Two optional flags ask for more than that default; see
   [The default form and when to ask for more](#the-default-form-and-when-to-ask-for-more).
   Plugins without the setting, and the terminal route, are unchanged.
-- `start` prints `request: <id>` and `wait: <command>` and returns at once; the
-  run continues in the background by design. Exit 0 means started, 3 means the
+- `start` waits for its worker's sign-in check (seconds; at most a minute), prints
+  `request: <id>` and `wait: <command>` and returns; the cases run in the background by
+  design. Exit 0 means started, 3 means the
   request was not run (a not-run block is printed), 2 means refused (a stderr line
   says why: an undeclared case, a plugin root outside the repo, a bad
   `--require-version`, a plugin whose evals are paused).
@@ -173,7 +165,7 @@ prints `not run: <reason>`, `next step: <step>`, and sometimes a `cause:` line.
 
 | Next step | Reasons | What to do |
 |-----------|---------|------------|
-| `stop and report` | `runner-broken` (the sandbox-write canary did not pass, or the worker crashed), `could-not-leave-sandbox` (the call, or the worker, ran inside the sandbox), `eval-command-too-old`, `harness-has-no-eval-runner`, `runner-missing` (the pinned runner binary is gone; the `cause:` line names the fix), `cost-cap`, `runner-error`, `runs-errored`, `runner-sandbox-unwritable`, and any reason this table does not name | Stop. Report to your caller that the case was **not run**, with the reason and the `cause:` line if there is one. Do not retry, do not wrap or reroute the command, do not describe it as a failure of the prose, and do not score it as a pass. |
+| `stop and report` | `runner-broken` (the sandbox-write canary did not pass, or the worker crashed), `could-not-sign-in` (the eval runner could not authenticate, as from inside a session's sandbox; `start` prints the command for the operator), `eval-command-too-old`, `harness-has-no-eval-runner`, `runner-missing` (the pinned runner binary is gone; the `cause:` line names the fix), `cost-cap`, `runner-error`, `runs-errored`, `runner-sandbox-unwritable`, and any reason this table does not name | Stop. Report to your caller that the case was **not run**, with the reason and the `cause:` line if there is one. Do not retry, do not wrap or reroute the command, do not describe it as a failure of the prose, and do not score it as a pass. |
 | `resubmit` | `interrupted` (the worker died before deciding the case), `timeout` | Run the same `start` command again for the cases that were not run, and `wait` on the new request. If the same case comes back not run a second time, report it as not run with its reason. A timeout is never evidence that the prose failed. |
 
 The command's vocabulary also names `retry later`, but no not-run case carries it

@@ -40,8 +40,7 @@ checking each is mergeable. Every member of the group is a peer. `$ARGUMENTS` ma
       `split_procedure=true` the gate applies; keep `<dir>`. With any other `status` (`gate-off` included), or no such line,
       there is no gate for this repo: skip it and give `portage merge` no `--eval-state` for it (`portage merge` makes the same
       decision itself and refuses when one was needed). If `plan` exits non-zero, say so in the
-      report and rely on that refusal. An exit 3 with `eval-gate: sandboxed` means this session cannot run
-      the gate: tell the operator to run the merge-tier gate from a terminal, and do not merge.
+      report and rely on that refusal.
    2. Run every planned case, one foreground call each, one at a time, passing the case name alone
       (the part after the last colon of the printed line). Give the Bash tool `timeout: 600000`; never
       background a run:
@@ -60,7 +59,8 @@ checking each is mergeable. Every member of the group is a peer. `$ARGUMENTS` ma
       ```
 
       Exit 0 means go, exit 1 means stop. A stop prints `merge-only-not-run: <case>` for a
-      `merge_only` case that could not run; a failed case makes the first line `eval-gate: fail…`.
+      `merge_only` case that could not run, and `could-not-sign-in: <case>` for a case whose eval runner
+      could not sign in (this session cannot run the gate); a failed case makes the first line `eval-gate: fail…`.
       Save the body with `gh pr view <pr_number> --json body --jq .body` redirected to
       `<dir>/pr-body.md`, run `portage eval-gate splice --body-file <dir>/pr-body.md --state <dir>
       --out <dir>/pr-body-new.md`, then `gh pr edit <pr_number> --body-file <dir>/pr-body-new.md`.
@@ -69,7 +69,9 @@ checking each is mergeable. Every member of the group is a peer. `$ARGUMENTS` ma
    If any verdict exits 1, **merge nothing in any repo** and report no PR ready. Name every failing
    or not-run case and the recovery. For a failure: fix the prose or the case and push, then merge
    again, which re-runs only what changed. For a `merge_only` case that could not run (the
-   verdict's reason `merge-only-not-run`): merge again after the usage limit resets, or merge by hand. Any other verdict exit (a fault) is also a stop; report its exit and stderr line.
+   verdict's reason `merge-only-not-run`): merge again after the usage limit resets, or merge by hand. For
+   `could-not-sign-in`: tell the operator to run the merge-tier gate from a terminal on this host, and do not
+   merge. Any other verdict exit (a fault) is also a stop; report its exit and stderr line.
 
 3. **Run `portage merge`** with the collected pairs in `<repo_path>:<pr_number>:<member_name>` format,
    and `--eval-state <repo_path>=<dir>` for each repo whose gate exited 0 (the same `<repo_path>` as
