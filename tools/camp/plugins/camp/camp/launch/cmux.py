@@ -237,9 +237,10 @@ class Cmux:
                 return done, why
             time.sleep(poll_seconds)
 
-    def _terminals(self, row_id: str) -> tuple[list[str] | None, str | None]:
+    def row_terminals(self, row_id: str) -> tuple[list[str] | None, str | None]:
         """The terminal ids in the row *row_id*'s tabs, or ``(None, why)``
-        when cmux did not answer."""
+        when cmux did not answer. Only the row cmux reports with exactly that
+        id is read, whatever else its answer holds."""
         done, why = self._ask(["workspace", "list", "--id", row_id, "--tree", "--json"])
         if done is None:
             return None, why
@@ -249,6 +250,7 @@ class Cmux:
             return [
                 tab["content_id"]
                 for row in json.loads(done.stdout or "[]")
+                if str(row["id"]) == row_id
                 for pane in row.get("panes", [])
                 for tab in pane.get("tabs", [])
                 if tab.get("content_kind") == "terminal" and tab.get("content_id")
@@ -256,33 +258,45 @@ class Cmux:
         except (ValueError, AttributeError, TypeError, KeyError) as exc:
             return None, f"cmux answered something camp cannot read — {exc}"
 
-    def terminals(self, name: str) -> tuple[list[str] | None, str | None]:
-        """The terminal ids of the row named exactly *name* — the row
-        :meth:`kill_session` closes — or ``(None, why)`` when cmux did not
-        answer; empty when no row has that name."""
-        rows, why = self.find(name)
-        if rows is None:
-            return None, why
-        if not rows:
-            return [], None
-        return self._terminals(rows[0].id)
 
-    def kill_session(self, name: str) -> tuple[subprocess.CompletedProcess | None, str | None]:
-        """Close the row *name* and end its terminals.
+    def close_row(
+        self, row_id: str, terminals: Sequence[str], *, last: str | None = None
+    ) -> str | None:
+        """Close the row *row_id* and end *terminals*, the terminals it held.
 
-        Closing a row leaves its terminals running in the server, so each
-        terminal the row held is then ended — only when nothing else shows it
-        (``close --if-unplaced``).
+        Closing a row leaves its terminals running in the server, so each is
+        then ended — only when nothing else shows it (``close --if-unplaced``).
+        *last*, the terminal camp itself runs in when it is one of them, is
+        ended after every other: ending it ends camp.
+
+        Returns ``None`` when the row closed and every terminal ended, else
+        why not, in cmux's words.
         """
+        done, why = self._ask(["workspace", row_id, "close"])
+        if done is None:
+            return why
+        if done.returncode != 0:
+            return self.failure_text(done)
+        failed = []
+        for terminal in sorted(terminals, key=lambda t: t == last):
+            done, why = self._ask(["terminal", terminal, "close", "--if-unplaced"])
+            if done is None or done.returncode != 0:
+                failed.append(terminal)
+        if failed:
+            return f"the row closed but its terminals {', '.join(failed)} did not end"
+        return None
+
+    def kill_session(self, name: str, *, last: str | None = None) -> str | None:
+        """Close the one row named exactly *name* and end its terminals
+        (:meth:`close_row`). Returns ``None`` on success, else why not —
+        including when no row, or more than one, carries that name."""
         rows, why = self.find(name)
         if rows is None:
-            return None, why
-        if not rows:
-            return None, f"no cmux row is named {name}"
-        terminals, _why = self._terminals(rows[0].id)
-        done, why = self._ask(["workspace", rows[0].id, "close"])
-        if done is not None and done.returncode == 0:
-            for terminal in terminals or ():
-                self._ask(["terminal", terminal, "close", "--if-unplaced"])
-        return done, why
+            return why
+        if len(rows) != 1:
+            return f"{len(rows)} cmux rows are named {name}"
+        terminals, why = self.row_terminals(rows[0].id)
+        if terminals is None:
+            return why
+        return self.close_row(rows[0].id, terminals, last=last)
 

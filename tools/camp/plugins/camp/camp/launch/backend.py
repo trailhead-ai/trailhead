@@ -26,10 +26,11 @@ to cmux, as that row.
 
 from __future__ import annotations
 
+import shutil
 import socket
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Mapping, NoReturn
+from typing import TYPE_CHECKING, Callable, Mapping, NoReturn
 
 from ..host.config import HostConfigError, self_host_name, session_backend
 from . import workspace_session
@@ -144,12 +145,20 @@ class StopTarget:
 
 
 def session_to_stop(
-    group_name: str, slug: str, *, env: Mapping[str, str] | None, tmux: "Tmux"
+    group_name: str,
+    slug: str,
+    *,
+    env: Mapping[str, str] | None,
+    tmux: "Tmux",
+    which: Callable[[str], str | None] = shutil.which,
 ) -> StopTarget:
     """The workspace's session as a stop must find it: in tmux whenever tmux
     has it — on a host switched to cmux too, where a session started before
     the switch keeps running in tmux — and otherwise, on a host switched to
-    cmux, its row ``<group>/<slug>@<host>``.
+    cmux, its row ``<group>/<slug>@<host>``. A tmux that is installed but
+    did not answer might still hold the session, so that raises
+    :class:`BackendUnknown`; with no tmux installed (*which* finds none) no
+    session can be running there.
 
     With no config directory to resolve there is no hosts.toml to name cmux,
     so the session is in tmux, as the listing reads it. A hosts.toml camp
@@ -170,8 +179,16 @@ def session_to_stop(
         if tmux.has_session(tmux_name):
             return StopTarget(TMUX, tmux_name)
         raise BackendUnknown(f"cannot tell which backend holds {tmux_name} — {exc}") from exc
-    if setting.kind == TMUX or tmux.has_session(tmux_name):
+    if setting.kind == TMUX:
         return StopTarget(TMUX, tmux_name)
+    in_tmux = tmux.has_session(tmux_name)
+    if in_tmux:
+        return StopTarget(TMUX, tmux_name)
+    if in_tmux is None and which("tmux") is not None:
+        raise BackendUnknown(
+            f"tmux did not answer for {tmux_name}, so camp cannot tell whether the session "
+            "still runs in tmux or is a cmux row"
+        )
     return StopTarget(CMUX, row_name(group_name, slug, host), Cmux(setting.cmux_bin))
 
 

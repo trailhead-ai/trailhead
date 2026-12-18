@@ -2238,7 +2238,7 @@ class TestCampRemoveOnAHostSwitchedToCmux:
         g["cmux_state"] = _cmux_host(
             tmp_path,
             [
-                {"id": "ws_target", "name": "removegroup/feat-cmux@h", "terminals": ["term_a"]},
+                {"id": "ws_target", "name": "removegroup/feat-cmux@h", "terminals": ["term_a", "term_b"]},
                 {"id": "ws_near", "name": "removegroup/feat-cmux@h2", "terminals": ["term_near"]},
             ],
             config_dir=tmp_path / "config",
@@ -2253,12 +2253,17 @@ class TestCampRemoveOnAHostSwitchedToCmux:
         return g
 
     @pytest.mark.parametrize(
-        ("terminal", "workspace_present_at_close"),
-        [(None, True), ("term_near", True), ("term_a", False)],
+        ("terminal", "workspace_present_at_close", "closed_terminals"),
+        [
+            (None, True, ["term_a", "term_b"]),
+            ("term_near", True, ["term_a", "term_b"]),
+            # The caller's own terminal is ended last: ending it ends camp.
+            ("term_a", False, ["term_b", "term_a"]),
+        ],
         ids=["outside-cmux", "in-another-rows-terminal", "in-the-rows-own-terminal"],
     )
     def test_removal_closes_exactly_the_workspaces_row(
-        self, provisioned, monkeypatch, terminal, workspace_present_at_close
+        self, provisioned, monkeypatch, terminal, workspace_present_at_close, closed_terminals
     ):
         g = provisioned
         env = {**g["env"], **({"CMUX_TUI_TERMINAL_ID": terminal} if terminal else {})}
@@ -2267,6 +2272,16 @@ class TestCampRemoveOnAHostSwitchedToCmux:
 
         state = json.loads(g["cmux_state"].read_text(encoding="utf-8"))
         assert [r["name"] for r in state["rows"]] == ["removegroup/feat-cmux@h2"]
-        assert state["closed_terminals"] == ["term_a"]
+        assert state["closed_terminals"] == closed_terminals
         assert state["watch_at_close"] == [workspace_present_at_close]
         assert not g["ws_dir"].exists()
+
+    def test_dry_run_names_the_row_it_would_stop_and_closes_nothing(self, provisioned, capsys):
+        g = provisioned
+
+        _load_cli_module()._cmd_remove_group_cli(["feat-cmux"], g["group"], g["env"], dry_run=True)
+
+        state = json.loads(g["cmux_state"].read_text(encoding="utf-8"))
+        assert "would stop cmux row removegroup/feat-cmux@h" in capsys.readouterr().err
+        assert len(state["rows"]) == 2
+        assert g["ws_dir"].is_dir()

@@ -58,7 +58,7 @@ from ..launch.recovery import printable_path
 from ..launch.stop import Tmux
 from ..launch.stop_workspace import (
     NotRunning,
-    RefusedCmuxUnanswered,
+    RefusedCmuxUnsettled,
     RefusedInsideSession,
     RefusedNoWorkspace,
     RefusedTmuxUnanswered,
@@ -232,8 +232,12 @@ def _cmd_stop_cli(args: list[str], env: dict[str, str] | None = None) -> None:
     else:
         outcome = stop_workspace(group_name, parsed.slug, ws_dir, tmux=tmux, emit=emit)
 
-    if isinstance(outcome, RefusedCmuxUnanswered):
-        _refuse(outcome, f"cmux did not answer for {outcome.tmux_session} ({outcome.reason})", as_json=parsed.json)
+    if isinstance(outcome, RefusedCmuxUnsettled):
+        _refuse(
+            outcome,
+            f"cmux could not settle the stop of {outcome.tmux_session} — {outcome.reason}",
+            as_json=parsed.json,
+        )
     if isinstance(outcome, RefusedInsideSession):
         _refuse(
             outcome,

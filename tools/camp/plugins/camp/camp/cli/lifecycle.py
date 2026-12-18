@@ -419,7 +419,7 @@ def _caller_inside_session(session: str, table, workspace_processes) -> bool:
     return bool(mine & set(panes))
 
 
-def _stop_session_last(target) -> None:
+def _stop_session_last(target, *, env: dict[str, str]) -> None:
     """End the session the caller itself is running in — its tmux session, or
     its cmux row and the row's terminals. Nothing runs after it, so everything
     the caller prints is flushed first."""
@@ -428,7 +428,9 @@ def _stop_session_last(target) -> None:
     sys.stdout.flush()
     sys.stderr.flush()
     if target.cmux is not None:
-        target.cmux.kill_session(target.name)
+        from ..launch.cmux import CALLER_TERMINAL_ENV
+
+        target.cmux.kill_session(target.name, last=env.get(CALLER_TERMINAL_ENV))
     else:
         Tmux().kill_session(target.name)
 
@@ -460,7 +462,7 @@ def _stop_cmux_row(group_name: str, slug: str, target, *, env: dict[str, str], f
     """
     from ..launch.cmux import CALLER_TERMINAL_ENV
     from ..launch.stop_workspace import (
-        RefusedCmuxUnanswered,
+        RefusedCmuxUnsettled,
         RefusedInsideSession,
         StillPresent,
         stop_cmux_session,
@@ -472,8 +474,8 @@ def _stop_cmux_row(group_name: str, slug: str, target, *, env: dict[str, str], f
     )
     if isinstance(outcome, RefusedInsideSession):
         return target
-    if isinstance(outcome, RefusedCmuxUnanswered):
-        reason = f"cmux did not answer for {target.name} ({outcome.reason}), so camp cannot tell whether it stopped"
+    if isinstance(outcome, RefusedCmuxUnsettled):
+        reason = f"cmux could not settle the stop of {target.name} — {outcome.reason}"
     elif isinstance(outcome, StillPresent):
         reason = f"cmux row {target.name} is still present after the stop"
     else:
@@ -770,7 +772,7 @@ def _cmd_remove_group_cli(
             )
         print(str(group["members"][0]["repo_root"]))
     if stop_last is not None:
-        _stop_session_last(stop_last)
+        _stop_session_last(stop_last, env=resolved_env)
 
 
 def _cmd_rebase_group_cli(

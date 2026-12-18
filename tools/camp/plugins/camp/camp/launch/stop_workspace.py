@@ -10,7 +10,7 @@ Seven members: two successes — :class:`Stopped` (killed and confirmed gone)
 and :class:`NotRunning` (nothing to do) — and five failures —
 :class:`StillPresent` (killed, but the backend still answers), and the
 refusals :class:`RefusedNoWorkspace`, :class:`RefusedTmuxUnanswered`,
-:class:`RefusedCmuxUnanswered` and :class:`RefusedInsideSession` (the last
+:class:`RefusedCmuxUnsettled` and :class:`RefusedInsideSession` (the last
 two only from :func:`stop_cmux_session`, the engine for a session that is a
 cmux row). Every member
 carries `slug`, `group`, `tmux_session`, and a :class:`StopPreview`, even
@@ -174,10 +174,11 @@ class RefusedTmuxUnanswered(StopOutcome):
 
 
 @dataclass(frozen=True)
-class RefusedCmuxUnanswered(StopOutcome):
-    """cmux did not answer, in cmux's own words (`reason`), so camp cannot
-    tell whether the row exists, whether the caller runs inside it, or
-    whether it closed. `tmux_session` carries the row name."""
+class RefusedCmuxUnsettled(StopOutcome):
+    """cmux could not settle the stop, for `reason`: it did not answer,
+    more than one row carries the session's name, or the row's terminals
+    could not be read or did not all end. `tmux_session` carries the row
+    name."""
 
     slug: str
     group: str
@@ -376,7 +377,7 @@ _EXIT_STATUS: dict[type, int] = {
     StillPresent: 1,
     RefusedNoWorkspace: 1,
     RefusedTmuxUnanswered: 1,
-    RefusedCmuxUnanswered: 1,
+    RefusedCmuxUnsettled: 1,
     RefusedInsideSession: 1,
 }
 
@@ -507,16 +508,18 @@ def stop_cmux_session(
     """`camp stop`'s engine for a session that is a cmux row named *row*:
     close the row, end its terminals, and confirm the row is gone.
 
-    The row is found by exactly its name (the cmux seam's ``find``), so a
-    row whose name only resembles it — another workspace's — is never
-    closed. A cmux that does not answer is :class:`RefusedCmuxUnanswered`,
-    never read as "not running".
+    The row is found once, by exactly its name (the cmux seam's ``find``),
+    and everything after acts on that one row's id: a row whose name only
+    resembles it — another workspace's — is never closed, and two rows
+    carrying the name are refused rather than one picked. Its terminals are
+    read once, and the same list decides whether the caller is inside and
+    which terminals are ended. Anything cmux cannot settle — it did not
+    answer, the terminals could not be read, or one did not end — is
+    :class:`RefusedCmuxUnsettled`, never read as "not running" or "stopped".
 
     *caller_terminal* is the id of the cmux terminal camp runs in, when it
     runs in one. If it is one of the row's own terminals the stop is
-    :class:`RefusedInsideSession` before anything is closed; if the row's
-    terminals cannot be read it is :class:`RefusedCmuxUnanswered`, since
-    camp cannot tell it is not inside.
+    :class:`RefusedInsideSession` before anything is closed.
 
     No preview is built and the workspace's window record is not touched:
     the record describes tmux windows, and a cmux session is not rebuilt
@@ -525,25 +528,27 @@ def stop_cmux_session(
     """
     unlisted = StopPreview(listed=False)
 
-    def unanswered(why: str | None) -> RefusedCmuxUnanswered:
-        return RefusedCmuxUnanswered(
-            slug=slug, group=group, tmux_session=row, preview=unlisted, reason=why or "no answer"
+    def unsettled(why: str | None) -> RefusedCmuxUnsettled:
+        return RefusedCmuxUnsettled(
+            slug=slug, group=group, tmux_session=row, preview=unlisted, reason=why or "cmux did not answer"
         )
 
-    present, why = cmux.has_session_with_reason(row)
-    if present is None:
-        return unanswered(why)
-    if not present:
+    rows, why = cmux.find(row)
+    if rows is None:
+        return unsettled(why)
+    if not rows:
         return NotRunning(slug=slug, group=group, tmux_session=row, preview=unlisted)
+    if len(rows) > 1:
+        return unsettled(f"{len(rows)} cmux rows are named {row}")
+    terminals, why = cmux.row_terminals(rows[0].id)
+    if terminals is None:
+        return unsettled(why)
+    if caller_terminal and caller_terminal in terminals:
+        return RefusedInsideSession(slug=slug, group=group, tmux_session=row, preview=unlisted)
 
-    if caller_terminal:
-        terminals, why = cmux.terminals(row)
-        if terminals is None:
-            return unanswered(why)
-        if caller_terminal in terminals:
-            return RefusedInsideSession(slug=slug, group=group, tmux_session=row, preview=unlisted)
-
-    cmux.kill_session(row)
+    why = cmux.close_row(rows[0].id, terminals)
+    if why is not None:
+        return unsettled(why)
 
     result = poll_for_absence(
         cmux,
@@ -554,7 +559,7 @@ def stop_cmux_session(
         poll_interval=poll_interval,
     )
     if result is None:
-        return unanswered(None)
+        return unsettled(None)
     if result:
         return Stopped(slug=slug, group=group, tmux_session=row, preview=unlisted)
     return StillPresent(slug=slug, group=group, tmux_session=row, preview=unlisted, backend="cmux")

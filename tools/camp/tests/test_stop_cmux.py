@@ -72,6 +72,9 @@ elif args[0] == "workspace" and args[2:] == ["close"]:
     state["rows"] = [r for r in state["rows"] if r["id"] != args[1]]
     save()
 elif args[0] == "terminal" and args[2:] == ["close", "--if-unplaced"]:
+    if state.get("terminal_close_fails"):
+        save()
+        sys.exit(1)
     state["closed_terminals"].append(args[1])
     save()
 else:
@@ -191,11 +194,12 @@ def test_stop_from_inside_one_of_the_sessions_own_terminals_is_refused(
     ("flags", "terminal"),
     [
         ({"unanswered": True}, None),
-        # Inside a cmux terminal, a row whose terminals cannot be read might
-        # hold the caller: that is refused, never read as "not inside".
+        # A row whose terminals cannot be read might hold the caller, and its
+        # terminals could not be ended: refused, never read as "not inside".
+        ({"tree_unreadable": True}, None),
         ({"tree_unreadable": True}, "term_other"),
     ],
-    ids=["cmux-does-not-answer", "row-terminals-unreadable"],
+    ids=["cmux-does-not-answer", "row-terminals-unreadable", "row-terminals-unreadable-from-a-cmux-terminal"],
 )
 def test_a_stop_cmux_cannot_settle_is_refused_and_closes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, flags, terminal
@@ -207,8 +211,74 @@ def test_a_stop_cmux_cannot_settle_is_refused_and_closes_nothing(
     err = capsys.readouterr().err
 
     assert code == 1
-    assert f"cmux did not answer for {_ROW}" in err
+    assert f"cmux could not settle the stop of {_ROW}" in err
     assert not any(c[2:3] == ["close"] or c[:1] == ["terminal"] for c in _state(state)["calls"])
+
+
+def test_two_rows_carrying_the_sessions_name_are_refused_and_neither_is_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    _isolated_env(tmp_path, monkeypatch)
+    rows = _rows_with_neighbours() + [{"id": "ws_twin", "name": _ROW, "terminals": ["term_twin"]}]
+    state = _cmux_host(tmp_path, rows)
+
+    code = _stop(tmp_path, monkeypatch, tmux=_ScriptedTmux(initial=False), terminal=None)
+
+    assert code == 1
+    assert f"2 cmux rows are named {_ROW}" in capsys.readouterr().err
+    assert len(_state(state)["rows"]) == 4
+
+
+def test_a_terminal_that_does_not_end_is_reported_never_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    _isolated_env(tmp_path, monkeypatch)
+    _cmux_host(tmp_path, _rows_with_neighbours(), terminal_close_fails=True)
+
+    code = _stop(tmp_path, monkeypatch, tmux=_ScriptedTmux(initial=False), terminal=None)
+    captured = capsys.readouterr()
+
+    assert code == 1
+    assert "terminals term_a, term_b did not end" in captured.err
+    assert "stopped" not in captured.out
+
+
+@pytest.mark.parametrize(
+    ("tmux_installed", "hosts_toml", "expected"),
+    [
+        (True, None, "tmux did not answer for"),
+        (False, None, None),
+        (True, "session_backend = [\n", "cannot tell which backend holds"),
+    ],
+    ids=["tmux-installed-and-silent", "no-tmux-installed", "hosts-toml-unreadable"],
+)
+def test_a_stop_that_cannot_tell_where_the_session_lives_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture,
+    tmux_installed, hosts_toml, expected,
+) -> None:
+    _isolated_env(tmp_path, monkeypatch)
+    state = _cmux_host(tmp_path, _rows_with_neighbours())
+    if hosts_toml is not None:
+        (tmp_path / "config" / "hosts.toml").write_text(hosts_toml, encoding="utf-8")
+    path_dir = tmp_path / "path"
+    path_dir.mkdir()
+    if tmux_installed:
+        (path_dir / "tmux").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        (path_dir / "tmux").chmod(0o755)
+    monkeypatch.setenv("PATH", str(path_dir))
+    tmux = _ScriptedTmux(initial=None if hosts_toml is None else False)
+
+    code = _stop(tmp_path, monkeypatch, tmux=tmux, terminal=None)
+    err = capsys.readouterr().err
+
+    if expected is None:
+        # With no tmux on the host, no session can be running there: the row is stopped.
+        assert code == 0, err
+        assert len(_state(state)["rows"]) == 2
+    else:
+        assert code == 1
+        assert expected in err
+        assert len(_state(state)["rows"]) == 3
 
 
 def test_a_session_still_running_in_tmux_on_a_switched_host_is_stopped_in_tmux(
