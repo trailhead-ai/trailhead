@@ -33,7 +33,9 @@ its terminal. When camp refused, its words stay on screen until Enter.
 
 Which backend a host uses is read from this host's camp configuration for
 this host, and inferred from the listing for another host: a host with any
-session listed in cmux uses cmux.
+session listed in cmux uses cmux. A host that uses cmux but lists no session
+yet reads as tmux, so a session created there opens through a new row here
+that is left behind once the app has switched to the far side's row.
 """
 
 from __future__ import annotations
@@ -55,9 +57,10 @@ CMUX = "cmux"
 TMUX = "tmux"
 
 #: ``[group/]slug[@host]``. A slug follows camp's own slug rule; a group or
-#: host is any run of characters with no slash, at sign or space.
+#: host is any run of characters with no slash, at sign or space. None of the
+#: three may start with a dash, which camp would read as an option.
 _TYPED_RE = re.compile(
-    r"^(?:(?P<group>[^/@\s]+)/)?(?P<slug>[a-z0-9-]+)(?:@(?P<host>[^/@\s]+))?$"
+    r"^(?:(?P<group>[^-/@\s][^/@\s]*)/)?(?P<slug>[a-z0-9][a-z0-9-]*)(?:@(?P<host>[^-/@\s][^/@\s]*))?$"
 )
 
 Matcher = Callable[[str, Sequence[str]], list[str]]
@@ -306,9 +309,12 @@ def _open(plan: Plan, cmux, camp: list[str], env: Mapping[str, str]) -> str | No
     if rows is None:
         return f"cmux did not answer — {why}"
     if not rows:
-        created = cmux.new_session(
-            plan.row, cwd=Path(env.get("HOME") or "/"), argv=[*camp, *plan.camp_args]
-        )
+        try:
+            created = cmux.new_session(
+                plan.row, cwd=Path(env.get("HOME") or "/"), argv=[*camp, *plan.camp_args]
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return f"cmux could not open {plan.row} — {exc}"
         if created.returncode != 0:
             return cmux.failure_text(created)
     done, why = cmux.focus(plan.row)
@@ -328,8 +334,8 @@ def run(env: Mapping[str, str] | None = None) -> int:
     if fzf is None:
         _pause("camp pick: needs fzf on PATH (brew install fzf)")
         return 1
-    self_host = local_host_name(env)
     try:
+        self_host = local_host_name(env)
         backend = session_backend(env)
         known_hosts = list(load_hosts())
     except HostConfigError as exc:
@@ -345,11 +351,19 @@ def run(env: Mapping[str, str] | None = None) -> int:
     except ValueError:
         listing = []
     sessions = sessions_from_listing(listing, self_host=self_host)
+    if not sessions and listed.returncode != 0:
+        _pause(f"camp pick: camp list -ag failed — {(listed.stderr or '').strip()}")
+        _close_own_row(cmux, env)
+        return 1
 
     with tempfile.TemporaryDirectory(prefix="camp-pick-") as scratch:
         state = Path(scratch) / "state.json"
         _write_state(state, sessions, self_host, known_hosts)
         reload = shlex.join([*camp, "pick", "--rows", str(state)]) + " {q}"
+        # Enter is plain accept: one pressed while a reload is still running
+        # comes back with no row (fzf exits 1, "no match"), and the top row is
+        # then worked out from the final query below. After each reload the cursor goes back to the
+        # top, so Enter takes the top row.
         picked = _choose(
             fzf,
             [s.name for s in sessions],
@@ -358,15 +372,24 @@ def run(env: Mapping[str, str] | None = None) -> int:
                 "--disabled",
                 "--print-query",
                 "--header=Enter opens · group/slug@host creates",
-                "--bind=enter:accept-non-empty",
-                f"--bind=change:reload:{reload}",
+                f"--bind=change:reload~{reload}~+first",
             ],
         )
-    if picked.returncode != 0:
+        if picked.returncode in (0, 1):
+            lines = (picked.stdout or "").split("\n")
+            query, row = lines[0], (lines[1] if len(lines) > 1 else "")
+            if not row:
+                top = list_rows(
+                    query,
+                    sessions,
+                    self_host=self_host,
+                    known_hosts=known_hosts,
+                    matcher=lambda q, names: fzf_filter(q, names, fzf=fzf),
+                )
+                row = top[0] if top else ""
+    if picked.returncode not in (0, 1) or not row:
         _close_own_row(cmux, env)
         return 0
-    lines = (picked.stdout or "").split("\n")
-    query, row = lines[0], (lines[1] if len(lines) > 1 else "")
 
     def choose_group() -> str | None:
         groups = subprocess.run([*camp, "groups", "--json"], capture_output=True, text=True)
@@ -374,6 +397,9 @@ def run(env: Mapping[str, str] | None = None) -> int:
             names = [g["name"] for g in json.loads(groups.stdout or "[]")]
         except (ValueError, KeyError, TypeError):
             names = []
+        if not names:
+            _pause(f"camp pick: camp groups listed no group — {(groups.stderr or '').strip()}")
+            return None
         chosen = _choose(fzf, names, f"group for {query.strip()}> ")
         return chosen.stdout.strip() if chosen.returncode == 0 else None
 

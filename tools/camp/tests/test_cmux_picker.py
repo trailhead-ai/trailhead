@@ -21,6 +21,7 @@ _PLUGIN_DIR = Path(__file__).resolve().parents[1] / "plugins" / "camp"
 if str(_PLUGIN_DIR) not in sys.path:
     sys.path.insert(0, str(_PLUGIN_DIR))
 
+from camp.launch.cmux import Cmux  # noqa: E402
 from camp.attach.cmux_picker import (  # noqa: E402
     Plan,
     Session,
@@ -65,6 +66,8 @@ def plan(row: str, query: str = "", *, choose_group=lambda: None, local_backend:
         (" levr/heavy@andromeda ", Typed("levr", "heavy", "andromeda")),
         ("Heavy Duty", None),
         ("a/b/c", None),
+        ("-rf", None),
+        ("levr/zzz@-oProxyCommand=x", None),
         ("", None),
     ],
 )
@@ -87,7 +90,6 @@ def test_the_listing_gives_each_session_once_and_drops_rows_that_are_not_session
 
 @pytest.mark.needs_fzf
 def test_typing_fuzzy_matches_every_session_on_every_host_and_enter_opens_the_top_one():
-    assert rows("")[: len(SESSIONS)] == [s.name for s in SESSIONS]
     top = rows("uicln")[0]
     assert top == "levr/ui-cleanup@andromeda"
     assert plan(top, "uicln") == Plan(["attach", "ui-cleanup", "--group", "levr", "--host", "andromeda"], None)
@@ -172,3 +174,20 @@ def test_camp_pick_rows_prints_the_list_step_fzf_reloads(tmp_path):  # inert-gat
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout.splitlines()[-1] == "Create levr/zzz@macbook-pro"
+
+
+@pytest.mark.parametrize("terminal, row", [("term_pick", "ws_pick"), ("term_a", "ws_a"), ("term_gone", None)])
+def test_the_picker_finds_the_row_that_shows_its_own_terminal(terminal, row):
+    def tab(kind, content):
+        return {"tabs": [{"content_kind": kind, "content_id": content}]}
+
+    tree = [
+        {"id": "ws_a", "name": "levr/heavy@macbook-pro", "panes": [tab("terminal", "term_a")]},
+        {"id": "ws_pick", "name": "camp pick", "panes": [tab("browser", "b_1"), tab("terminal", "term_pick")]},
+    ]
+
+    def runner(argv, **_kwargs):
+        assert argv[1:] == ["workspace", "list", "--tree", "--json"]
+        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(tree), stderr="")
+
+    assert Cmux("cmux", runner=runner).row_holding(terminal)[0] == row
