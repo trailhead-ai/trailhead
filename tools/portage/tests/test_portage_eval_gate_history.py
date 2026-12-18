@@ -24,7 +24,7 @@ from _portage_cli import contained_tempdir  # noqa: F401  (autouse fixture)
 from portage.eval_gate import history
 from portage.eval_gate import run as gate_run
 from portage.eval_gate.run import run_case
-from test_portage_eval_gate_run import ERR, FAIL, PASS, Env, _result
+from _eval_runner_fake import ERR, FAIL, PASS, Env, _result
 
 NOW = datetime(2026, 11, 19, 12, 30, 0, tzinfo=timezone.utc)
 

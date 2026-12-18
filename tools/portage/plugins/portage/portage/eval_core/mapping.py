@@ -372,3 +372,17 @@ def resolve_runner(runner: dict, tier: str, needs_merge_model: str | None) -> di
     if tier == "push" and needs_merge_model is None:
         model = runner.get("push_model") or model
     return {"model": model, "allow_tools": runner["allow_tools"], "max_cost_usd": runner["max_cost_usd"]}
+
+
+def unmapped_runner_cases(corpus: Path) -> list[str]:
+    """Case directories under ``corpus`` (an ``evals`` dir) holding a ``case.yaml``
+    with no entry in its ``eval-gate.json``. Raises ``MappingError`` on a bad mapping."""
+    corpus = Path(corpus)
+    mapping_file = corpus / MAPPING_NAME
+    mapped: set[str] = set()
+    if mapping_file.is_file():
+        mapped = set(load_mapping(mapping_file.read_text(), str(mapping_file)).cases)
+    return sorted(
+        d.name for d in corpus.iterdir()
+        if d.is_dir() and (d / "case.yaml").is_file() and d.name not in mapped
+    )

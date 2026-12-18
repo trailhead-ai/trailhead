@@ -20,7 +20,7 @@ import _portage_cli  # noqa: F401  (prepends the plugin root onto sys.path)
 from _portage_cli import contained_tempdir  # noqa: F401  (autouse fixture)
 
 from portage.cli import dispatch
-from portage.eval_gate import unmapped_runner_cases
+from portage.eval_core.mapping import unmapped_runner_cases
 from portage.eval_core.mapping import load_mapping
 from portage.eval_gate.run import MAX_TIMEOUT_SECONDS
 from test_portage_eval_gate_plan import _git

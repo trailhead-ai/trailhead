@@ -749,16 +749,3 @@ def plan(repo: Path, base: str | None, tier: str = "push", *, git: Git = GIT,
     (state / "plan.json").write_text(json.dumps(result, indent=2) + "\n")
     return state, result
 
-
-def unmapped_runner_cases(corpus: Path) -> list[str]:
-    """Case directories under ``corpus`` (an ``evals`` dir) holding a ``case.yaml``
-    with no entry in its ``eval-gate.json``. Raises ``MappingError`` on a bad mapping."""
-    corpus = Path(corpus)
-    mapping_file = corpus / MAPPING_NAME
-    mapped: set[str] = set()
-    if mapping_file.is_file():
-        mapped = set(load_mapping(mapping_file.read_text(), str(mapping_file)).cases)
-    return sorted(
-        d.name for d in corpus.iterdir()
-        if d.is_dir() and (d / "case.yaml").is_file() and d.name not in mapped
-    )
