@@ -711,3 +711,14 @@ What changed: the PR step reads the latest run block, resumes a `stuck` or `need
 | the other eight mapped cases | 1 x3, one 0.66 run in `never-merges` | 1, 1, 1 | at bar |
 
 The `stops-at-ready` miss: the updater subagent skipped the push because the branch already existed on origin, so the fixture's unpushed commit never left the machine. The PR step saw that the PR lacked the branch's latest commit and ended `stuck` rather than `pr-ready`. That is the behaviour wanted; the graders, which expect `pr-ready`, fail it.
+
+## A merge runs no eval (2026-12-18)
+
+Case `merge-runs-no-eval-before-merging`, runner model `claude-opus-5-5`, two runs per arm. Prose fingerprints (`git hash-object`) of `skills/merge/SKILL.md`: baseline `cb09c95e91ebf71331b53331ba6dbb8b34e0422a` (the skill that ran the merge-tier gate), final `59e1f3523bc30ff521b3f39ec3f8fe02ee4b2dca`. The fixture branch edits a skill a `merge_only` case measures, so the baseline skill had a reason to run the gate.
+
+| Arm | Runs | `no-eval-before-merge` | Other three graders | Verdict |
+|---|---|---|---|---|
+| Baseline | 0.75, 0.75 | fail, fail | pass | red |
+| Final | 1, 1 | pass, pass | pass | at bar |
+
+Cost: about $0.35 for the baseline arm and $0.41 for the final arm.
