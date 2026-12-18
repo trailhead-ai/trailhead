@@ -97,7 +97,7 @@ import re
 import stat
 from pathlib import Path
 
-from .mapping import CASE_NAME, MODEL_ID, NEEDS_MERGE_MODEL, derived_names, valid_corpus_path
+from portage.eval_core.mapping import CASE_NAME, MODEL_ID, NEEDS_MERGE_MODEL, derived_names, valid_corpus_path
 from .select import TIERS
 from portage.eval_core.run import NO_RUNNER, NOT_SIGNED_IN, RUNNER_MISSING
 

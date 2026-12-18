@@ -62,8 +62,7 @@ from pathlib import Path
 
 from portage.eval_core.run import (COST_CAP, NO_RUNNER, NOT_SIGNED_IN, RUNNER_ERROR, RUNNER_MISSING,
                                     RUNS_ERRORED, SANDBOX_UNWRITABLE, TIMEOUT, not_run)
-from portage.eval_gate.cache import ensure_private_dir
-from portage.eval_gate.run import atomic_write
+from portage.eval_core.files import atomic_write, ensure_private_dir
 from trailhead.paths import PathResolutionError, state_dir
 
 SCHEMA_VERSION = 1

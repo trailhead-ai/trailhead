@@ -3,7 +3,7 @@
 ``check_plugin(root)`` walks the ``.md`` files of ``<root>/skills`` and ``<root>/agents`` with
 ``loads.parse_directives`` and returns one fault per breach, ``<file>:<line>: <rule>: <detail>; use: <sentence>``
 (an empty list for a clean tree). Values echo through ``mapping.echo``. Command line:
-``python -m portage.eval_gate.convention <plugin-root>`` prints one fault per line and exits 1 on any, 0 when
+``python -m portage.eval_core.convention <plugin-root>`` prints one fault per line and exits 1 on any, 0 when
 clean, 2 when the root is not a directory.
 
 Rules, by the name each fault carries:
@@ -253,7 +253,7 @@ def check_plugin(root: Path) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m portage.eval_gate.convention",
+    parser = argparse.ArgumentParser(prog="python -m portage.eval_core.convention",
                                      description="Check one plugin root against the load convention.")
     parser.add_argument("root", type=Path)
     args = parser.parse_args(argv)

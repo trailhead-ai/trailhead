@@ -1,8 +1,7 @@
 """The shipped eval corpora and their ``eval-gate.json`` mappings.
 
-Every tool corpus that holds a runner case (a ``case.yaml``) must load clean through
-the real ``portage.eval_gate`` loader, map every one of its runner cases, and select
-exactly the cases that measure a prose file when that file changes. The expected
+Every tool corpus that holds a runner case (a ``case.yaml``) must select exactly the cases
+that measure a prose file when that file changes. The expected
 selection is derived from each case's ``expected.md`` "Under test" section, never from
 the mapping under test.
 """
@@ -20,8 +19,7 @@ import _portage_cli  # noqa: F401  (prepends the plugin root onto sys.path)
 from _portage_cli import contained_tempdir  # noqa: F401  (autouse fixture)
 
 from portage.cli import dispatch
-from portage.eval_gate import unmapped_runner_cases
-from portage.eval_gate.mapping import load_mapping
+from portage.eval_core.mapping import load_mapping
 from portage.eval_gate.run import MAX_TIMEOUT_SECONDS
 from test_portage_eval_gate_plan import _git
 
@@ -85,19 +83,6 @@ def _measured_by_expected(corpus: Path) -> dict[str, set[str]]:
         for f in named:
             by_file.setdefault(f, set()).add(case)
     return by_file
-
-
-@pytest.mark.parametrize("corpus", CORPORA, ids=IDS)
-class TestMappingLoads:
-    def test_loads_clean_against_the_real_tree_and_maps_every_runner_case(self, corpus):
-        mapping_file = corpus / "eval-gate.json"
-        assert mapping_file.is_file(), f"{mapping_file} is missing"
-        mapping = load_mapping(
-            mapping_file.read_text(), str(mapping_file),
-            plugin_root=_plugin_root(corpus), evals_dir=corpus,
-        )
-        assert unmapped_runner_cases(corpus) == []
-        assert sorted(mapping.cases) == _runner_cases(corpus)
 
 
 @pytest.fixture(scope="module", params=CORPORA, ids=IDS)

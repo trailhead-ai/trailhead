@@ -321,7 +321,7 @@ def resolve_eval_runner(env: dict[str, str], *, euid: int | None = None) -> Path
     whose path holds a character that would break out of the shim's quoted context, whose link or
     resolved target is owned by another user, or whose target is not an executable file or is
     writable by group or others. These are the rules ``PORTAGE_EVAL_RUNNER`` is held to, but not at
-    the same place: the request-time check (``eval_gate.run._runner_override``) validates only the
+    the same place: the request-time check (``eval_core.run.runner_override``) validates only the
     path as given, resolved to its target, so the link's own owner is checked here and nowhere
     later. A link's own mode bits carry no permission, so only its owner is checked. *euid* is the
     user whose ownership is trusted besides root (the process's effective user by default).

@@ -24,7 +24,7 @@ from _portage_cli import contained_tempdir  # noqa: F401  (autouse fixture)
 from portage.eval_command import local, request
 from portage.eval_gate import cache
 from test_portage_eval_command import _short_home
-from test_portage_eval_gate_run import ERR, FAIL, PASS, RUNNER, Env, _result
+from _eval_runner_fake import ERR, FAIL, PASS, RUNNER, Env, _result
 
 
 @pytest.fixture

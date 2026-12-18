@@ -5,7 +5,7 @@ git diff into the cases to run and writes the plan. ``portage eval-gate plan`` i
 the CLI over ``select.plan``.
 """
 
-from .mapping import Case, Mapping, MappingError, load_mapping
-from .select import plan, unmapped_runner_cases
+from portage.eval_core.mapping import Case, Mapping, MappingError, load_mapping, unmapped_runner_cases
+from .select import plan
 
 __all__ = ["Case", "Mapping", "MappingError", "load_mapping", "plan", "unmapped_runner_cases"]

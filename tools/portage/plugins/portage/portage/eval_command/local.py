@@ -32,7 +32,7 @@ report ``could-not-sign-in`` itself, before it returns.
 
 ``wait`` polls until ``result.json`` is a whole, valid file or the bound passes. A worker that is gone
 with no valid ``result.json`` leaves its unfinished cases ``interrupted`` (exit 3, never 4). The
-runner binary is validated by the gate's own ``PORTAGE_EVAL_RUNNER`` rules.
+runner binary is validated by the eval core's ``PORTAGE_EVAL_RUNNER`` rules (``run.runner_override``).
 """
 
 from __future__ import annotations
@@ -48,9 +48,8 @@ from pathlib import Path
 
 import trailhead
 
-from portage.eval_core.run import NOT_SIGNED_IN, RUNNER_MISSING, read_json
+from portage.eval_core.run import NOT_SIGNED_IN, RUNNER_MISSING, pin, read_json, runner_override
 from portage.eval_core import TmpBaseRefused, TmpPathTooLong, decide_case, execute, run_canary
-from portage.eval_gate.run import _pin, _runner_override
 
 from . import request as req
 
@@ -150,7 +149,7 @@ def run_worker(request_path: Path, *, env: dict[str, str] | None = None, execute
 
 
 def _run_cases(request_path, doc, results, env, execute_fn, done) -> None:
-    common = dict(execute=execute_fn, resolve_runner=_runner_override, pin=_pin, env=env,
+    common = dict(execute=execute_fn, resolve_runner=runner_override, pin=pin, env=env,
                   strict_tmp=True)
     plugin_dir = Path(doc["repo"]) / doc["plugin_root"]
 

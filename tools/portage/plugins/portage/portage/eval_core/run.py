@@ -1,9 +1,8 @@
 """Run one eval case through a harness's eval runner and decide it.
 
-The request-driven part of ``portage eval-gate run``: a runner call in its own process group,
-batched deciding over ``runs`` and ``pass_at``, the cost and wall-clock budget between batches, the
-sandbox-write canary, and a private temp directory per call. The eval gate's gate-only checks live
-in ``portage.eval_gate.run``, which calls this.
+A runner call in its own process group, batched deciding over ``runs`` and ``pass_at``, the cost and
+wall-clock budget between batches, the sandbox-write canary, and a private temp directory per call. The
+``portage eval`` worker (``portage.eval_command.local``) runs every case through this.
 
 ``decide_case`` returns, for one case::
 
@@ -29,6 +28,10 @@ The process executor and the runner resolution are injected, so a caller keeps i
 - ``resolve_runner(env)`` returns the validated runner-binary override, ``None`` when there is none,
   ``False`` when it is unusable (the case is then not-run ``runner-missing`` and nothing starts).
 - ``pin(runner, override)`` returns the runner pointed at the override.
+
+``runner_override`` and ``pin`` here are the ones the worker passes. ``runner_override`` reads
+``PORTAGE_EVAL_RUNNER``: an absolute path to an executable file that only the caller or root owns and that
+is not writable by group or world, else ``False``.
 
 Each runner call gets a private temp directory under ``$XDG_CACHE_HOME/pegt`` (``$HOME/.cache/pegt``),
 removed when the call ends. A per-call path over 51 characters raises ``TmpPathTooLong``; with
@@ -65,6 +68,7 @@ import math
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -72,8 +76,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from portage.eval_gate import canary
-from portage.eval_gate.cache import ensure_private_dir
+from . import canary
+from .files import ensure_private_dir
 
 NO_RUNNER = "harness-has-no-eval-runner"
 RUNNER_MISSING = "runner-missing"
@@ -88,6 +92,30 @@ RUNNER_OVERRIDE_ENV = "PORTAGE_EVAL_RUNNER"
 MAX_TMPDIR_CHARS = 51
 _CALL_DIR_CHARS = 8
 _TMP_ROOTS = ("/tmp", "/private/tmp")
+
+
+def _trusted_uids() -> set[int]:
+    return {0, os.geteuid()}
+
+
+def runner_override(env: dict[str, str]) -> str | None | bool:
+    """The validated ``PORTAGE_EVAL_RUNNER`` path, ``None`` when unset, ``False`` when unusable."""
+    value = env.get(RUNNER_OVERRIDE_ENV)
+    if value is None:
+        return None
+    if not (os.path.isabs(value) and os.path.isfile(value) and os.access(value, os.X_OK)):
+        return False
+    st = os.stat(value)
+    if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH) or st.st_uid not in _trusted_uids():
+        return False
+    return value
+
+
+def pin(runner, override: str | None):
+    """``runner`` pointed at the validated override binary; unchanged when there is none."""
+    if runner is None or override is None:
+        return runner
+    return type(runner)(argv=[override, *runner.argv[1:]], env=runner.env)
 
 
 class TmpBaseRefused(Exception):

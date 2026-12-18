@@ -40,8 +40,10 @@ from pathlib import Path
 
 from trailhead import paths
 
-from .cache import APP, SUBDIR, ensure_private_dir
-from .mapping import MODEL_ID
+from portage.eval_core.files import ensure_private_dir
+from portage.eval_core.mapping import MODEL_ID
+
+from .cache import APP, SUBDIR
 
 HISTORY_NAME = "history.jsonl"
 ROTATED_NAME = "history.1.jsonl"

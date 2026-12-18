@@ -134,7 +134,6 @@ import os
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -150,9 +149,12 @@ from portage.eval_core.run import (
     not_run,
 )
 
+from portage.eval_core import canary
+from portage.eval_core.files import atomic_write
+from portage.eval_core.mapping import CASE_NAME
+
 from . import cache as pass_cache
-from . import canary, history
-from .mapping import CASE_NAME
+from . import history
 
 DEFAULT_TIMEOUT_SECONDS = 540
 MAX_TIMEOUT_SECONDS = 540
@@ -222,15 +224,19 @@ def _at_planned_head(plan: dict) -> bool:
             and now.stdout.strip() == head and not dirty.stdout.strip())
 
 
-def atomic_write(path: Path, text: str) -> None:
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+CANARY_CACHE_NAME = "canary.json"
+_VERDICTS = {"pass", "fail", "not-run"}
+
+
+def read_cached_canary(state: Path) -> dict | None:
+    """The canary result cached in ``state``, or ``None`` when there is none or it is malformed."""
     try:
-        with os.fdopen(fd, "w") as f:
-            f.write(text)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+        doc = json.loads((state / CANARY_CACHE_NAME).read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict) or doc.get("case") != canary.CASE or doc.get("verdict") not in _VERDICTS:
+        return None
+    return doc
 
 
 def _write_json(path: Path, doc: dict) -> None:
@@ -331,7 +337,7 @@ def _run_planned(state, case, n, pass_at, plugin_dir, runner_cfg, timeout_second
 
     def cached_canary(run_canary, timeout):
         nonlocal canary_seconds, in_canary
-        cached = canary.read_cached(state)
+        cached = read_cached_canary(state)
         if cached is not None:
             return cached
         began, in_canary = clock(), True
@@ -340,14 +346,14 @@ def _run_planned(state, case, n, pass_at, plugin_dir, runner_cfg, timeout_second
         finally:
             in_canary = False
             canary_seconds = clock() - began
-        _write_json(state / canary.CACHE_NAME, fresh)
+        _write_json(state / CANARY_CACHE_NAME, fresh)
         return fresh
 
     began = clock()
     result = core.decide_case(
         plugin_dir=plugin_dir, case=case, runs=n, pass_at=pass_at, runner=runner_cfg,
         output_dir=state / "runs", timeout_seconds=timeout_seconds, work_dir=state,
-        execute=execute, resolve_runner=_runner_override, pin=_pin,
+        execute=execute, resolve_runner=core.runner_override, pin=core.pin,
         env=env, harnesses=harnesses, clock=clock, canary=cached_canary, label="eval-gate run")
     elapsed = clock() - began - canary_seconds
     recorded = _record(state, case, result)
@@ -405,24 +411,4 @@ def _record(state: Path, case: str, result: dict) -> dict:
     return ordered
 
 
-def _trusted_uids() -> set[int]:
-    return {0, os.geteuid()}
 
-
-def _runner_override(env: dict[str, str]) -> str | None | bool:
-    """The validated ``PORTAGE_EVAL_RUNNER`` path, ``None`` when unset, ``False`` when unusable."""
-    value = env.get(RUNNER_OVERRIDE_ENV)
-    if value is None:
-        return None
-    if not (os.path.isabs(value) and os.path.isfile(value) and os.access(value, os.X_OK)):
-        return False
-    st = os.stat(value)
-    if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH) or st.st_uid not in _trusted_uids():
-        return False
-    return value
-
-
-def _pin(runner, override: str | None):
-    if runner is None or override is None:
-        return runner
-    return type(runner)(argv=[override, *runner.argv[1:]], env=runner.env)

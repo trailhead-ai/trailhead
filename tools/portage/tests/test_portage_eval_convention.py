@@ -16,8 +16,8 @@ from pathlib import Path
 import pytest
 
 import _portage_cli  # noqa: F401  (prepends the plugin root onto sys.path)
-from portage.eval_gate.convention import check_plugin
-from portage.eval_gate.mapping import MAX_BLOB_BYTES
+from portage.eval_core.convention import check_plugin
+from portage.eval_core.mapping import MAX_BLOB_BYTES
 
 FULL = "Read `{p}` now and follow it in full.\n"
 BRANCH = "When the run is unattended, read `{p}` now and follow it in full.\n"
@@ -536,7 +536,7 @@ class TestCommandLine:
     def run(self, root: Path) -> subprocess.CompletedProcess:
         plugin_root = Path(_portage_cli.PLUGIN_ROOT)
         env = {**os.environ, "PYTHONPATH": str(plugin_root)}
-        return subprocess.run([sys.executable, "-m", "portage.eval_gate.convention", str(root)],
+        return subprocess.run([sys.executable, "-m", "portage.eval_core.convention", str(root)],
                               capture_output=True, text=True, env=env, cwd=str(root.parent))
 
     def test_a_clean_tree_exits_zero_and_a_dirty_one_exits_one_with_a_fault_per_line(self, tmp_path):

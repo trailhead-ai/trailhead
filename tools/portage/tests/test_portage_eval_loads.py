@@ -14,12 +14,12 @@ from pathlib import Path
 import pytest
 
 import _portage_cli  # noqa: F401  (prepends the plugin root onto sys.path)
-from portage.eval_gate import loads
-from portage.eval_gate.loads import (
+from portage.eval_core import loads
+from portage.eval_core.loads import (
     LoadError, NotRegularFile, cached, derive, is_branch, missing_loads, tree_reader,
 )
-from portage.eval_gate.mapping import MAX_BLOB_BYTES, MAX_PROCEDURE_FILES
-from portage.eval_gate.loads import parse_declared_mentions, parse_directives, read_declared_mentions
+from portage.eval_core.mapping import MAX_BLOB_BYTES, MAX_PROCEDURE_FILES
+from portage.eval_core.loads import parse_declared_mentions, parse_directives, read_declared_mentions
 
 REPO_TOOLS = Path(__file__).resolve().parents[2]
 

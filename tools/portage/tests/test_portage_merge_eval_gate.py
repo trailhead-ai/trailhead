@@ -29,7 +29,7 @@ from portage.eval_gate.run import run_case
 from trailhead.tests._git_support import hermetic_git_env  # noqa: F401  (fixture)
 from trailhead.vcs.github import GitHubProvider
 
-from test_portage_eval_gate_run import PASS, Env, _result
+from _eval_runner_fake import PASS, Env, _result
 
 pytestmark = pytest.mark.usefixtures("hermetic_git_env")
 

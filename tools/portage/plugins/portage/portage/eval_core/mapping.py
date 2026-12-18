@@ -63,6 +63,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+MAPPING_NAME = "eval-gate.json"
 SCHEMA_VERSION = 1
 DEFAULT_RUNS = 3
 DEFAULT_PASS_AT = 2
@@ -360,3 +361,28 @@ def load_mapping(
     if not isinstance(paused, bool):
         raise MappingError(file, "paused must be a boolean")
     return Mapping(runner, cases, paused)
+
+
+def resolve_runner(runner: dict, tier: str, needs_merge_model: str | None) -> dict:
+    """The runner block a case runs under at ``tier``: ``runner`` is the base mapping's block and
+    ``needs_merge_model`` the base's mark for the case. The merge tier runs ``model``; the push tier
+    runs ``push_model`` unless the case is marked or the block has none, then ``model``. The result
+    never carries ``push_model``."""
+    model = runner["model"]
+    if tier == "push" and needs_merge_model is None:
+        model = runner.get("push_model") or model
+    return {"model": model, "allow_tools": runner["allow_tools"], "max_cost_usd": runner["max_cost_usd"]}
+
+
+def unmapped_runner_cases(corpus: Path) -> list[str]:
+    """Case directories under ``corpus`` (an ``evals`` dir) holding a ``case.yaml``
+    with no entry in its ``eval-gate.json``. Raises ``MappingError`` on a bad mapping."""
+    corpus = Path(corpus)
+    mapping_file = corpus / MAPPING_NAME
+    mapped: set[str] = set()
+    if mapping_file.is_file():
+        mapped = set(load_mapping(mapping_file.read_text(), str(mapping_file)).cases)
+    return sorted(
+        d.name for d in corpus.iterdir()
+        if d.is_dir() and (d / "case.yaml").is_file() and d.name not in mapped
+    )
