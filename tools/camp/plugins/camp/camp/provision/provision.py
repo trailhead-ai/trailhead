@@ -1,6 +1,6 @@
 """Async workspace provisioning for camp.
 
-camp ai brings a workspace up in two phases:
+camp new brings a workspace up in two phases:
 
   1. Synchronous seed (seed_pending_workspace): create the workspace dir and
      write a manifest listing every member with provision_state="pending". This
@@ -135,7 +135,7 @@ def seed_pending_workspace(
 
     Synchronous and fast — no git fetch, no worktree add. Returns the manifest path.
     Idempotent: a member already listed keeps its existing provision_state so a
-    re-run of camp ai does not reset a ready member back to pending. Same
+    re-run of camp new does not reset a ready member back to pending. Same
     posture for the workspace-level "owner" key: a manifest that already
     carries one keeps it unchanged; only a workspace whose ownership was
     never recorded gets stamped. A member's "work_state" is carried forward
@@ -262,7 +262,7 @@ def bring_up_workspace(
     env: dict[str, str] | None = None,
     profile: Any | None = None,
 ) -> Path:
-    """camp ai bring-up: seed pending members + write workspace docs + spawn provisioner.
+    """camp new bring-up: seed pending members + write workspace docs + spawn provisioner.
 
     Synchronous steps (fast, before harness launch):
       1. Seed the manifest with every member pending.

@@ -226,7 +226,6 @@ WORKS = {
     "new re-entering an existing workspace": ["new", "s1", "--group", "g", "--no-session", "--json"],
     "sync": ["sync", "--group", "g"],
     "rebase": ["rebase", "--name", "s1", "--group", "g"],
-    "env status": ["env", "status"],
     "group re-wiring an existing group": ["group", "g"],
     "groups": ["groups"],
     "remove --dry-run": ["remove", "--dry-run", "--force", "--name", "s1", "--group", "g"],

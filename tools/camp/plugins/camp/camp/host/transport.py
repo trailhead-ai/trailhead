@@ -72,15 +72,6 @@ by the producer's exit code. The wait on the producer once the ssh child has
 completed is itself bounded, as a backstop against a producer that keeps
 running after its output is fully drained.
 
-A fourth channel, :func:`run_remote_command`, runs a fixed command that is not a
-camp verb — the caller's own plain string, sent as is with no ``camp_bin`` in it —
-through the same :func:`_ssh_argv` with ``hardened=True``, classified by the same
-:func:`_classify`. It reads at most a caller-chosen number of stdout bytes
-(:func:`bounded_runner` stops one byte past the cap and ends the child), so a far
-side that never stops printing is :class:`TooLarge` rather than held whole in
-memory. It decides nothing from the exit code; that is the caller's reading of the
-reply.
-
 Security: the assembled remote command carries slugs, group names, session
 references, and the host's camp location. Nothing in this module logs it —
 readable by other local users on a multi-user machine.
@@ -319,44 +310,6 @@ def _fixed_ssh_options(connect_timeout: float) -> list[str]:
     ]
 
 
-def local_forward_argv(
-    host: Host,
-    links: Sequence[tuple[int, int]],
-    tag: str,
-    connect_timeout: float,
-) -> list[str]:
-    """The ``ssh`` argv for an attachment's background forward.
-
-    *links* are ``(standard, published)`` pairs: each becomes one
-    ``-L 127.0.0.1:<standard>:127.0.0.1:<published>``. Built from
-    :func:`_fixed_ssh_options` plus ``-f -N``, ``ExitOnForwardFailure=yes``, the
-    keep-alive defaults, the no-forwarding/no-tty options, and connection sharing
-    turned off (``ControlMaster=no``, ``ControlPath=none``) so a shared connection
-    from the user's ssh config cannot take the forward over. ``ClearAllForwardings``
-    is deliberately absent: it would cancel the ``-L``. *tag* rides as ``-o Tag=``,
-    which is how the process table finds the forward again.
-    """
-    argv: list[str] = [
-        "ssh",
-        *_fixed_ssh_options(connect_timeout),
-        "-f", "-N",
-        "-o", "ExitOnForwardFailure=yes",
-        "-o", f"ServerAliveInterval={DEFAULT_SERVER_ALIVE_INTERVAL_SECONDS:g}",
-        "-o", f"ServerAliveCountMax={DEFAULT_SERVER_ALIVE_COUNT_MAX}",
-        "-o", "ForwardAgent=no",
-        "-o", "ForwardX11=no",
-        "-o", "PermitLocalCommand=no",
-        "-o", "RequestTTY=no",
-        "-o", "ControlMaster=no",
-        "-o", "ControlPath=none",
-        "-o", f"Tag={tag}",
-    ]
-    for standard, published in links:
-        argv += ["-L", f"127.0.0.1:{standard}:127.0.0.1:{published}"]
-    argv += ["--", host.ssh]
-    return argv
-
-
 #: Extra ``-o`` pairs only the raw-bytes fetch carries: it needs no tty, no
 #: forwarding of any kind, and no local command, so none is left available.
 _FETCH_HARDENING_OPTIONS = (
@@ -458,120 +411,6 @@ def _classify(raw: RawResult) -> TransportOutcome:
 #: ``subprocess.TimeoutExpired`` when the bound passes. A program that cannot be
 #: started raises ``FileNotFoundError`` / ``OSError`` as ``Popen`` does.
 BoundedRunner = Callable[[Sequence[str], float, Mapping[str, str], int], RawResult]
-
-
-def bounded_runner(
-    argv: Sequence[str],
-    execution_timeout: float,
-    env: Mapping[str, str],
-    max_stdout_bytes: int,
-    *,
-    on_start: Callable[[subprocess.Popen], None] | None = None,
-) -> RawResult:
-    """Run ``argv`` with no stdin, stopping once stdout passes ``max_stdout_bytes``
-    or ``execution_timeout`` elapses; never holds more than one chunk past the cap.
-
-    ``on_start``, when given, is called with the child right after it has started, so a caller
-    on another thread can end it (a killed child ends the run as any exited child does).
-
-    ``argv[0]`` is resolved through ``env``'s ``PATH`` when the call is made. Past
-    the cap the child is killed and the stdout returned is the first
-    ``max_stdout_bytes + 1`` bytes. On timeout the child is killed and
-    ``subprocess.TimeoutExpired`` raised.
-    """
-    process = subprocess.Popen(
-        list(argv),
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env=dict(env),
-    )
-    if on_start is not None:
-        on_start(process)
-    timed_out = threading.Event()
-
-    def _expire() -> None:
-        timed_out.set()
-        process.kill()
-
-    stderr_chunks: list[bytes] = []
-
-    def _drain_stderr() -> None:
-        kept = 0
-        while True:
-            chunk = process.stderr.read1(_FETCH_CHUNK_BYTES)
-            if not chunk:
-                return
-            if kept < _FETCH_STDERR_LIMIT_BYTES:
-                stderr_chunks.append(chunk[: _FETCH_STDERR_LIMIT_BYTES - kept])
-                kept += len(chunk)
-
-    timer = threading.Timer(execution_timeout, _expire)
-    stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
-    stdout_chunks: list[bytes] = []
-    read = 0
-    try:
-        timer.start()
-        stderr_thread.start()
-        while read <= max_stdout_bytes:
-            chunk = process.stdout.read1(min(_FETCH_CHUNK_BYTES, max_stdout_bytes + 1 - read))
-            if not chunk:
-                break
-            stdout_chunks.append(chunk)
-            read += len(chunk)
-        if read > max_stdout_bytes:
-            process.kill()
-        returncode = process.wait()
-        stderr_thread.join(timeout=5)
-    except BaseException:
-        _kill(process)
-        raise
-    finally:
-        timer.cancel()
-        if process.poll() is None:
-            _kill(process)
-
-    if timed_out.is_set():
-        raise subprocess.TimeoutExpired(list(argv), execution_timeout)
-    return RawResult(
-        stdout=b"".join(stdout_chunks).decode("utf-8", errors="surrogateescape"),
-        stderr=b"".join(stderr_chunks).decode("utf-8", errors="surrogateescape"),
-        exit_code=returncode,
-    )
-
-
-def run_remote_command(
-    host: Host,
-    remote_command: str,
-    *,
-    connect_timeout: float,
-    execution_timeout: float,
-    max_stdout_bytes: int,
-    runner: BoundedRunner = bounded_runner,
-) -> TransportOutcome:
-    """Run ``remote_command`` — one plain string the far side's login shell runs —
-    on ``host`` and classify the outcome.
-
-    Unlike :func:`run_camp` nothing is prefixed with the host's ``camp_bin``: the
-    command is whatever the caller passes, sent as is. The ssh argv is the
-    hardened one (``-T``, no forwarding, ``--`` before the destination).
-    Outcomes: :class:`TooLarge` when stdout passes ``max_stdout_bytes`` (measured
-    in encoded bytes; the reply is never read past one byte over the cap),
-    :class:`StoppedResponding` when ``execution_timeout`` elapses, and otherwise
-    :func:`_classify`'s — the same classification every camp verb gets. The
-    ``max_stdout_bytes`` value is the caller's to choose; this function reads
-    success from no exit code. An ``ssh`` that cannot start raises the ``OSError``
-    from the runner; the caller classifies it.
-    """
-    ssh_argv = _ssh_argv(host, remote_command, connect_timeout, hardened=True)
-    env = {**os.environ, "LC_ALL": "C"}
-    try:
-        raw = runner(ssh_argv, execution_timeout, env, max_stdout_bytes)
-    except subprocess.TimeoutExpired:
-        return StoppedResponding(execution_timeout=execution_timeout)
-    if len(raw.stdout.encode("utf-8", errors="surrogateescape")) > max_stdout_bytes:
-        return TooLarge(max_bytes=max_stdout_bytes)
-    return _classify(raw)
 
 
 # -----------------------------------------------------------------------

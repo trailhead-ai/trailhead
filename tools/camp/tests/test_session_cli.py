@@ -30,10 +30,6 @@ Test contract:
 - Bare `camp new` output is the workspace path on stdout, with the door's
   outcome line on stderr.
 
-`camp sessions` and `camp kill` redirect to `camp list` and `camp stop`
-(`tools/camp/tests/test_verb_aliases.py`, `test_cli_surface.py`) — their live
-dispatch is no longer reachable through this binary, so their coverage moved
-there.
 """
 
 from __future__ import annotations
@@ -211,8 +207,8 @@ _TMUX_STUB = '''#!/usr/bin/env python3
 """tmux stand-in: a tiny session table backed by two files.
 
 `new-session` registers the session id for harness enumeration AND records the
-pane's start command under the tmux name, so the ownership check `camp kill`
-performs reads a command a real launch actually composed. `has-session`,
+pane's start command under the tmux name, so an ownership check
+reads a command a real launch actually composed. `has-session`,
 `list-panes`, and `kill-session` answer from that same table, which is what
 lets a launch/kill pair be exercised end to end without a real tmux.
 

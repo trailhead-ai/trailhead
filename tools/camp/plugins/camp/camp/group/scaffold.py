@@ -4,7 +4,7 @@ Owns three responsibilities:
 - render_group_toml: hand-render a deterministic TOML string for [group] /
   [[members]] / [branch]; re-parsed by load_group for round-trip validation.
 - build_stub_toml: emit a commented placeholder template the user edits before
-  running `camp init <group> --member ...`.
+  running `camp group <group> --member ...`.
 - validate_scaffold: run group-name confinement, repo-root existence/git check,
   and no-overlap across groups before any file is written.
 
@@ -330,7 +330,7 @@ def build_stub_toml(group_name: str) -> str:
     """
     lines: list[str] = [
         "# camp group config — edit repo_root values then run:",
-        f"# camp init {group_name} --member NAME=PATH [...]",
+        f"# camp group {group_name} --member NAME=PATH [...]",
         "",
         "[group]",
         f"name = {_toml_string(group_name)}",

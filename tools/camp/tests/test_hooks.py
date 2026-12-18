@@ -1,4 +1,4 @@
-"""Tests for camp init + SessionStart hook wiring.
+"""Tests for camp group + SessionStart hook wiring.
 
 The WorktreeRemove hook wiring is dropped (camp owns teardown via `camp rm`);
 only the SessionStart hook is written into each member's .claude/settings.json.
@@ -41,7 +41,7 @@ Test contract (all must RED before implementation, GREEN after):
 
 Fixtures use synthetic git repos + tmp .claude/settings.json (tmp_path).
 The resolver's env= injection is used for all state paths.
-Do NOT run camp init against the real ~/code/trailhead repo.
+Do NOT run camp group against the real ~/code/trailhead repo.
 """
 
 from __future__ import annotations
@@ -312,7 +312,7 @@ class TestHooksWriter:
 
 class TestInitCmd:
     def test_init_writes_hooks_for_all_members(self, two_member_group):
-        """camp init <group> writes hook entries to each member's .claude/settings.json."""
+        """camp group <group> writes hook entries to each member's .claude/settings.json."""
         from camp.workspace.init import run_init
 
         g = two_member_group

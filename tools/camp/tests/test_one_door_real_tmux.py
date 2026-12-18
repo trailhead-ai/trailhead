@@ -1,6 +1,5 @@
 """Real-tmux end-to-end proof — `camp attach` brings up a workspace
-session whose every pane starts on the group's account, `camp launch` is a
-dead redirect, and a group's stale `[launch] roots` key is tolerated with a
+session whose every pane starts on the group's account, and a group's stale `[launch] roots` key is tolerated with a
 notice on every `camp` invocation that reads it.
 
 Drives a REAL tmux 3.7c server on a throwaway `-L` socket, the same
@@ -285,36 +284,6 @@ def test_a_group_declaring_no_account_starts_every_pane_on_the_default_account(
 
     assert "CLAUDE_CONFIG_DIR" not in env, "the inherited account must not leak into the pane"
     assert "CLAUDECODE" not in env
-
-
-# ---------------------------------------------------------------------------
-# `camp launch` is a dead redirect that never touches tmux.
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.skipif(_REAL_TMUX is None, reason="no tmux binary on PATH (captured at import time)")
-def test_camp_launch_redirects_and_leaves_the_socket_untouched(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, make_server
-) -> None:
-    server = make_server()
-    _sock_run(server.sock, "new-session", "-d", "-s", "plainsess", "-x", "80", "-y", "24")
-    before_sessions = _sock_run(server.sock, "list-sessions").stdout.splitlines()
-    before_windows = _sock_run(server.sock, "list-windows", "-t", "plainsess").stdout.splitlines()
-
-    code = _run(["launch", "camp-cli"], monkeypatch)
-    captured = capsys.readouterr()
-
-    assert code == 1
-    assert (
-        captured.err.strip()
-        == "camp launch: this command has been replaced — use 'camp attach' instead."
-    )
-    assert captured.out == ""
-
-    after_sessions = _sock_run(server.sock, "list-sessions").stdout.splitlines()
-    after_windows = _sock_run(server.sock, "list-windows", "-t", "plainsess").stdout.splitlines()
-    assert after_sessions == before_sessions
-    assert after_windows == before_windows
 
 
 # ---------------------------------------------------------------------------

@@ -1909,8 +1909,7 @@ class TestRemoveGuardRefusesOnADroppedStore:
     """The ``on_drop`` wiring `camp transfer`'s pool gather uses: a group whose
     harness resolves but whose store cannot be bound must REFUSE outright,
     the same fail-closed posture `gather_pool` takes on a store it cannot
-    read — never degrade to a notice-and-continue the way the fail-open
-    listing verbs (`camp sessions`, `camp kill`) do.
+    read — never degrade to a notice-and-continue.
     """
 
     def test_a_dropped_store_reaches_the_removal_guards_refusal(self, monkeypatch):

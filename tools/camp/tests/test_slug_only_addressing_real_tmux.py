@@ -53,45 +53,6 @@ pytestmark = pytest.mark.real_home  # this test intentionally talks to a real tm
 
 
 # ---------------------------------------------------------------------------
-# `camp sessions` and `camp kill <ref>` redirect and leave the socket
-# untouched.
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.skipif(_REAL_TMUX is None, reason="no tmux binary on PATH (captured at import time)")
-@pytest.mark.parametrize(
-    "argv,replacement",
-    [(["sessions"], "list"), (["kill", "deadbeef"], "stop")],
-    ids=["sessions", "kill"],
-)
-def test_retired_session_verb_redirects_and_leaves_the_socket_untouched(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture,
-    make_server,
-    argv: list[str],
-    replacement: str,
-) -> None:
-    server = make_server()
-    _sock_run(server.sock, "new-session", "-d", "-s", "plainsess", "-x", "80", "-y", "24")
-    before_sessions = _sock_run(server.sock, "list-sessions").stdout.splitlines()
-    before_windows = _sock_run(server.sock, "list-windows", "-t", "plainsess").stdout.splitlines()
-
-    code = _run(argv, monkeypatch)
-    captured = capsys.readouterr()
-
-    assert code == 1
-    assert captured.err.strip() == (
-        f"camp {argv[0]}: this command has been replaced — use 'camp {replacement}' instead."
-    )
-    assert captured.out == ""
-
-    after_sessions = _sock_run(server.sock, "list-sessions").stdout.splitlines()
-    after_windows = _sock_run(server.sock, "list-windows", "-t", "plainsess").stdout.splitlines()
-    assert after_sessions == before_sessions
-    assert after_windows == before_windows
-
-
-# ---------------------------------------------------------------------------
 # `camp attach` reads its argument as a slug in one resolved group, and
 # nothing else — a ref-shaped argument refuses as an unknown slug.
 # ---------------------------------------------------------------------------

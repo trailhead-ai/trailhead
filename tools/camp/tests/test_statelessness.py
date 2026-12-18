@@ -32,13 +32,6 @@ second, separately-maintained copy of the scaffolding could drift into
 driving something else and the cross-cutting guarantee would quietly stop
 covering the real flow.
 
-`camp sessions` and `camp kill` are retired verbs (`LEGACY_REDIRECTS`:
-`sessions` -> `list`, `kill` -> `stop`), so this module does not walk them
-alongside the transfer preflight: a retired verb's entire body is
-`cmd_legacy_redirect`, one `print` to stderr and `sys.exit(1)`, so their
-statelessness is structural rather than a property a shared helper could
-quietly start violating.
-
 **The mutating move path is deliberately excluded, not silently omitted.**
 `camp transfer` WITHOUT `--dry-run`, once every preflight check has passed,
 drives `camp.transfer.move.move_workspace` — it force-updates git refs,
@@ -158,12 +151,6 @@ def test_transfer_preflight_writes_nothing_under_the_state_dir(cli_env) -> None:
     """`camp transfer-probe` and `camp transfer --dry-run` — the transfer
     preflight's two read-only surfaces (`camp.cli.transfer`'s module
     docstring) — against one snapshot, success and refusal alike.
-
-    `camp sessions` and `camp kill` are retired verbs (LEGACY_REDIRECTS:
-    sessions -> list, kill -> stop) not walked here: a retired verb's entire
-    body is `cmd_legacy_redirect` — one print to stderr and `sys.exit(1)` —
-    so their statelessness is structural, not a property a guard like this
-    one needs to hold.
     """
     tmp_path: Path = cli_env["tmp_path"]
     state_dir: Path = Path(cli_env["state_dir"])

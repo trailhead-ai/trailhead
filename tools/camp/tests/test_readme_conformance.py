@@ -35,7 +35,6 @@ from camp.group.config import _parse_launch  # noqa: E402
 from camp.host.config import load_hosts  # noqa: E402
 from camp.launch.eligibility import CREDENTIAL_DENY_ENTRIES  # noqa: E402
 from camp.spine import cmd_help  # noqa: E402
-from camp.workspace.verb_taxonomy import LEGACY_REDIRECTS  # noqa: E402
 
 README = Path(__file__).resolve().parents[1] / "README.md"
 
@@ -45,8 +44,7 @@ _TOML_BLOCK = re.compile(r"```toml\n(.*?)```", re.DOTALL)
 def _live_host_verbs(table: frozenset[str]) -> list[str]:
     """The verbs from *table* (`_HOST_VERBS` or `_ALL_HOSTS_VERBS`) that still
     document a `camp <verb> --host <name> [--json]`-shaped invocation — the
-    group-listing family `_ALL_GROUPS_VERBS` names — with every retired verb
-    (`LEGACY_REDIRECTS`) excluded.
+    group-listing family `_ALL_GROUPS_VERBS` names.
 
     Structural, not a hardcoded name list: `attach`/`kill`/`doctor` are
     excluded because none of them is in `_ALL_GROUPS_VERBS` (`attach`'s
@@ -54,15 +52,15 @@ def _live_host_verbs(table: frozenset[str]) -> list[str]:
     entirely, each covered by its own conformance check), not because this
     function names them.
     """
-    return sorted((table & _ALL_GROUPS_VERBS) - LEGACY_REDIRECTS.keys())
+    return sorted(table & _ALL_GROUPS_VERBS)
 
 
 def _verb_alternation(table: frozenset[str]) -> str:
     """A regex alternation over every verb in *table*, sorted for a
     deterministic pattern. Deliberately the WHOLE table, not the narrower
     `_live_host_verbs` answer — so a help text or README line that (wrongly)
-    still documents a retired verb's `--host`/`--all-hosts` form is still
-    matched, and the mismatch against `_live_host_verbs` is what catches it."""
+    documents a non-listing verb in the listing `--host`/`--all-hosts` form is
+    still matched, and the mismatch against `_live_host_verbs` is what catches it."""
     return "|".join(re.escape(verb) for verb in sorted(table))
 
 
@@ -98,12 +96,11 @@ def _documented_host_verbs(text: str, table: frozenset[str]) -> list[str]:
 
 def test_documented_host_verbs_tracks_the_dispatch_tables_not_a_hardcoded_pair() -> None:
     """`_live_host_verbs` answers from the dispatch tables, not a fixed
-    `["list", "sessions"]` literal — proven by feeding two different help
-    texts through the real `_documented_host_verbs` extraction. A text
-    that (wrongly) still documents the retired `sessions --host` form
-    disagrees with the derived answer; one documenting only the live `list
-    --host` form agrees."""
-    stale = _documented_host_verbs("camp sessions --host <name> [--json]\n", _HOST_VERBS)
+    literal — proven by feeding two different help texts through the real
+    `_documented_host_verbs` extraction. A text that (wrongly) documents
+    `stop` in the listing `--host` form disagrees with the derived answer;
+    one documenting only the `list --host` form agrees."""
+    stale = _documented_host_verbs("camp stop --host <name> [--json]\n", _HOST_VERBS)
     assert stale != _live_host_verbs(_HOST_VERBS)
 
     live = _documented_host_verbs("camp list --host <name> [--json]\n", _HOST_VERBS)
@@ -221,8 +218,7 @@ def test_help_documents_host_option_that_the_dispatcher_actually_treats_as_recog
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
     """`camp --help` must document `--host` for exactly the verbs
-    `_HOST_VERBS` still lives for — today just `list`, since `sessions` is
-    retired — proven by contrast against a genuinely unrecognized flag, which
+    `_HOST_VERBS` still lives for — today just `list` — proven by contrast against a genuinely unrecognized flag, which
     this dispatcher silently ignores rather than refusing."""
     buf = io.StringIO()
     with redirect_stdout(buf):
@@ -269,7 +265,7 @@ def test_help_documents_host_option_that_the_dispatcher_actually_treats_as_recog
 def test_documented_host_invocation_forms_produce_an_answer_against_a_stub_transport(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
-    """Every `camp list --host <name>` / `camp sessions --host <name>` form
+    """Every `camp list --host <name>` form
     the README documents must actually run and answer — not refuse — when
     the named host resolves and the transport answers."""
     lines = _host_invocation_lines()
@@ -313,7 +309,7 @@ def test_help_documents_all_hosts_option_that_the_dispatcher_actually_treats_as_
 ) -> None:
     """`camp --help` must document `--all-hosts` for exactly the verbs
     `_ALL_HOSTS_VERBS` still lives for in the group-listing shape — today
-    just `list`, since `sessions` is retired — proven by contrast against a
+    just `list` — proven by contrast against a
     genuinely unrecognized flag."""
     buf = io.StringIO()
     with redirect_stdout(buf):
@@ -749,50 +745,3 @@ def test_every_documented_teardown_host_form_hands_the_far_side_an_argv_its_pars
             )
     assert stopped == [(_DOC_GROUP, "ws1")]
     assert checked == [(_DOC_GROUP, "ws1")]
-
-
-# ---------------------------------------------------------------------------
-# The retired-verb table — the README's one place a retired verb is named,
-# checked against LEGACY_REDIRECTS itself rather than a copy of it.
-# ---------------------------------------------------------------------------
-
-_RETIRED_ROW = re.compile(r"^\| `camp (\S+)` \| `camp (\S+)` \|$", re.MULTILINE)
-
-
-def _retired_rows(text: str) -> list[tuple[str, str]]:
-    return _RETIRED_ROW.findall(text)
-
-
-def _check_retired_verb_table(text: str) -> None:
-    """Every row *text*'s retired-verb table lists must name a verb
-    `LEGACY_REDIRECTS` actually retires, mapped to the exact target the
-    module holds for it — read from the module, not retyped here. Raises
-    `AssertionError` on the first row that disagrees, so a caller can run
-    this against both the real README and a deliberately wrong fixture."""
-    rows = _retired_rows(text)
-    assert rows, "no retired-verb table found"
-    for old, new in rows:
-        assert old in LEGACY_REDIRECTS, f"{old!r} is not a retired verb"
-        assert new == LEGACY_REDIRECTS[old], (
-            f"table maps {old!r} to {new!r}, but LEGACY_REDIRECTS holds "
-            f"{LEGACY_REDIRECTS[old]!r}"
-        )
-
-
-def test_readme_retired_verb_table_matches_legacy_redirects() -> None:
-    """The README's own retired-verb table passes the real check."""
-    _check_retired_verb_table(README.read_text())
-
-
-def test_readme_retired_verb_table_check_catches_a_wrong_target() -> None:
-    """The real check above must fail against a table whose `kill` row names
-    `attach` instead of `stop` — run through `_check_retired_verb_table`
-    itself, not a re-derivation of its logic, so a break in that function
-    (not just a bad README) turns this red too."""
-    fixture = "| Retired | Replacement |\n|---|---|\n| `camp kill` | `camp attach` |\n"
-    assert LEGACY_REDIRECTS.get("kill") != "attach", (
-        "fixture's wrong target must disagree with LEGACY_REDIRECTS for the "
-        "real check to catch it"
-    )
-    with pytest.raises(AssertionError):
-        _check_retired_verb_table(fixture)

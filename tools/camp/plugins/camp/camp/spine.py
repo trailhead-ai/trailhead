@@ -28,13 +28,11 @@ from typing import IO, Any, NoReturn
 
 from .gitutil import _git_is_dirty, _git_out, _git_repo_status
 from .workspace.verb_taxonomy import (
-    DISABLED_VERBS,
-    LEGACY_REDIRECTS,
     NEEDS_GROUP_VERBS,
     VERB_ALIASES,
     bare_slug_message,
+    canonical_verb,
     needs_group_message,
-    resolve_verb,
 )
 from .cli.parser import CampParser
 
@@ -49,15 +47,13 @@ _NORMALIZE_RE = re.compile(r"[^a-z0-9-]+")
 
 # RESERVED — every token that must NOT be dispatched as a bare slug. It is a
 # SUPERSET of the verb taxonomy: the taxonomy-OWNED tokens are
-# DERIVED from verb_taxonomy so adding/renaming an alias, legacy redirect, disabled
-# verb, or needs-group verb is a single-place edit (no drift vs. the dispatchers).
+# DERIVED from verb_taxonomy so adding/renaming an alias or needs-group verb is a
+# single-place edit (no drift vs. the dispatchers).
 # The remainder — verbs the taxonomy tables do not model — stays an explicit
 # literal. The membership-parity test (test_verb_aliases) pins the full union, so
 # drift in EITHER half fails loudly rather than silently changing slug validation.
 _TAXONOMY_RESERVED = (
     set(VERB_ALIASES)  # alias keys: rm, ls
-    | set(LEGACY_REDIRECTS)  # open, break, init, ai, enter, launch, resume, bookmark, sessions, kill
-    | set(DISABLED_VERBS)  # restock, sweep, code, fire
     | set(NEEDS_GROUP_VERBS)  # new, remove, pwd, activate, setup
 )
 
@@ -74,9 +70,6 @@ _STATIC_RESERVED = frozenset(
         #
         # Read-only group listing.
         "groups",
-        # Dev environments on this machine and on opted-in hosts (dispatched
-        # pre-group-resolve in cli/dispatch.py).
-        "env",
         # What this host answers about itself, for the transfer preflight's
         # sending side.
         "transfer-probe",
@@ -517,17 +510,6 @@ def cmd_help(args: list[str]) -> None:
         "Setup:\n"
         "  camp group <name> [options]       Wire hooks and author a group config\n"
         "  camp groups [--json]              List every configured group (any cwd)\n"
-        "  camp env ls [HOST]                List dev environments on this machine and\n"
-        "                                    on the hosts env_hosts names, or only on\n"
-        "                                    HOST: a declared host (whether or not\n"
-        "                                    env_hosts opts it in) or this machine\n"
-        "                                    (local or its self_name) (any cwd)\n"
-        "  camp env attach TARGET            Put an environment on this machine's\n"
-        "                                    localhost at its standard ports: a background\n"
-        "                                    ssh forward for one on a declared host, a\n"
-        "                                    local relay for one on this machine (any cwd)\n"
-        "  camp env status                   Show what is attached on this machine\n"
-        "  camp env detach                   End what is attached and free its ports\n"
         "\n"
         "Workspace commands:\n"
         "  camp list [--json]                List all worktrees (alias: ls)\n"
@@ -606,18 +588,6 @@ def cmd_help(args: list[str]) -> None:
         "\n"
         "Health:\n"
         "  camp doctor [--json]              Read-only workspace health check\n"
-        "\n"
-        "Retired (prints its replacement and exits nonzero):\n"
-        "  camp open       → camp new\n"
-        "  camp break      → camp remove\n"
-        "  camp init       → camp group\n"
-        "  camp ai         → camp new\n"
-        "  camp enter      → camp activate\n"
-        "  camp launch     → camp attach\n"
-        "  camp resume     → camp attach\n"
-        "  camp bookmark   → camp attach\n"
-        "  camp sessions   → camp list\n"
-        "  camp kill       → camp stop\n"
         "\n"
         "Exit codes (camp transfer):\n"
         "  0                Every check passed — a clean verdict, or (without\n"
@@ -1151,7 +1121,7 @@ def cmd_status(args: list[str], dry_run: bool = False) -> None:
 
 
 # ---------------------------------------------------------------------------
-# camp break
+# camp remove
 # ---------------------------------------------------------------------------
 
 
@@ -1514,12 +1484,6 @@ def cmd_doctor(
 # Canonical verb handlers
 # ---------------------------------------------------------------------------
 
-_DISABLED_MESSAGE = (
-    "temporarily disabled while the worktree flow stabilizes.\n"
-    "  Use 'camp new <slug>' to work with worktrees."
-)
-
-
 def cmd_needs_group(verb: str) -> None:
     """Spine fallback for a NEEDS_GROUP verb (new/remove/pwd/activate/setup).
 
@@ -1530,30 +1494,6 @@ def cmd_needs_group(verb: str) -> None:
     source for every per-verb "needs a group" message.
     """
     _die(needs_group_message(verb))
-
-
-def cmd_disabled(verb: str) -> None:
-    """Print the standard disabled message and exit non-zero."""
-    print(
-        f"camp {verb}: {_DISABLED_MESSAGE}",
-        file=sys.stderr,
-    )
-    sys.exit(1)
-
-
-def cmd_legacy_redirect(old_verb: str, new_verb: str) -> None:
-    """Print a redirect message for a retired verb and exit non-zero.
-
-    "Replaced" rather than "renamed": this message is shared by verbs that
-    were literally renamed (open, break, init, ai, enter) and verbs whose job
-    moved to a different verb entirely (launch, resume, bookmark → attach).
-    "Replaced" is true of both; "renamed" is not.
-    """
-    print(
-        f"camp {old_verb}: this command has been replaced — use 'camp {new_verb}' instead.",
-        file=sys.stderr,
-    )
-    sys.exit(1)
 
 
 # ---------------------------------------------------------------------------
@@ -1573,7 +1513,7 @@ def main() -> None:
     from .cli.dispatch import _OPAQUE_PAYLOAD_VERBS
 
     verb = argv[0] if argv else None
-    if verb is not None and resolve_verb(verb)[0] in _OPAQUE_PAYLOAD_VERBS:
+    if verb is not None and canonical_verb(verb) in _OPAQUE_PAYLOAD_VERBS:
         # Only the ARGV read is excluded. `CAMP_DRY_RUN` is documented as
         # equivalent to `--dry-run` and names no token in the payload, so it
         # still applies — and applies most here, since this is the verb that
@@ -1587,19 +1527,8 @@ def main() -> None:
         cmd_help([])
         return
 
-    # One resolver classifies alias→disabled→legacy in a single
-    # defined order, shared with cli/camp's group-aware router, so a token resolves
-    # identically at both entry points. Disabled/legacy are handled here up front;
-    # a "live" kind falls through to the verb dispatch on the canonical name.
-    first, kind = resolve_verb(argv[0])
+    first = canonical_verb(argv[0])
     rest = argv[1:]
-
-    if kind == "disabled":
-        cmd_disabled(first)
-        return
-    if kind == "legacy":
-        cmd_legacy_redirect(first, LEGACY_REDIRECTS[first])
-        return
 
     if first == "list":
         cmd_ls(rest)

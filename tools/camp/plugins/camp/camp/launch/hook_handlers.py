@@ -12,7 +12,7 @@ worktree-cleanup.
 
 session-bootstrap is silent-exit-0 in all no-op cases (cold start, not a member,
 malformed config, slug=None) because it fires at EVERY SessionStart in EVERY repo
-— including ones that never ran camp init. All no-op cases exit 0 with empty
+— including ones that never ran camp group. All no-op cases exit 0 with empty
 stderr so they don't pollute session start for the common case of a non-camp repo.
 
 session-bootstrap calls reconcile_worktree synchronously, which bounds each

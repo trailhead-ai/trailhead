@@ -20,7 +20,7 @@ Schema (v1):
                 #   central_state_dir(group)/worktrees/<slug>/<name>
                 "worktree_path": "/abs/.../worktrees/<slug>/<name>",
                 # Async provisioning state: "pending" | "ready" | "failed".
-                # Seeded "pending" by camp ai; flipped by the (foreground or
+                # Seeded "pending" by camp new; flipped by the (foreground or
                 # background) provisioner. Boot-readiness ONLY — whether the
                 # worktree is materialized and cheap provision-phase work is
                 # done. A "failed" member also carries "reason".

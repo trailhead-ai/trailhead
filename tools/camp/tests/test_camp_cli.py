@@ -129,7 +129,7 @@ def test_capabilities_toml_loads_and_validates() -> None:
 
 
 # ---------------------------------------------------------------------------
-# camp init authoring (--member / --scaffold / --force)
+# camp group authoring (--member / --scaffold / --force)
 # ---------------------------------------------------------------------------
 
 
@@ -678,7 +678,7 @@ def test_scaffold_writes_stub_no_hooks(author_env):
 
 
 def test_bare_init_unknown_group_errors(author_env):
-    """Bare `camp init <unknown>` (no flags) → non-zero exit (no silent stub)."""
+    """Bare `camp group <unknown>` (no flags) → non-zero exit (no silent stub)."""
     g = author_env
     result = _run_init(
         ["nope"],
@@ -690,7 +690,7 @@ def test_bare_init_unknown_group_errors(author_env):
 
 
 def test_bare_init_known_group_wires_hooks(author_env):
-    """Bare `camp init <known>` → hooks wired (regression: existing behavior)."""
+    """Bare `camp group <known>` → hooks wired (regression: existing behavior)."""
     g = author_env
     repos = g["repos"]
     # First author the group via flags
