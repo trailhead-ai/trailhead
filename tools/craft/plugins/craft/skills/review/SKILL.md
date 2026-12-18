@@ -171,14 +171,22 @@ and never replaced by a guessed or placeholder id.
 A review with no linked spec (an ad-hoc review, or a standalone task) has no handoff to print; end
 with the review verdict alone.
 
-Once the reviewed diff is merged and the id has passed the check, read the spec record
-(`lore record show spec/<id>`) and end with one fully-formed handoff, the real spec id, never a
+Once the reviewed diff is merged and the id has passed the check, close the task the change built,
+when the review was of one: its name passes the same shape check, and
+`lore record update task/<name> --status done < /dev/null` marks it `done`. Nothing else marks a
+built task done, and the stage counts as built only from its tasks' statuses. Then read the spec
+record (`lore record show spec/<id>`) and end with one fully-formed handoff, the real spec id, never a
 `<placeholder>`. Which one depends on whether the spec's current stage is built — it is when
 every task linked to the spec (`lore search "kind:task related-spec:<id>"`) is `done` or `dropped`
 and at least one is `done`, or when the spec's status is `complete`.
 
-**The stage is still being built** (a linked task is still open, in progress or blocked, or none is
-linked, and the status is not `complete`): hand back into `/craft:map-stage` for the spec's next stage. A `ready` spec is the
+**The stage still has tasks to build** (a linked task is `ready`, `open`, `in-progress` or
+`blocked`): hand off `/craft:build task/<name>` for one of them whose dependencies are all `done`,
+bare and fenced on its own line. When every remaining task waits on another, name them in prose and
+print no command.
+
+**No task is linked yet** (and the status is not `complete`): hand back into `/craft:map-stage` for
+the spec's next stage. A `ready` spec is the
 usual case. `/craft:map-stage` refuses a spec that is not `ready`, so for any other status name its
 remedy in prose (a `draft` goes to `/craft:spec-review` first) instead of printing the fenced
 command:

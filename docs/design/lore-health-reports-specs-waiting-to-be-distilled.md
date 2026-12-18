@@ -58,8 +58,7 @@ A finding line names the spec, its last update, its status, and why it is waitin
 | `ready`, stage built | `stage built, not yet distilled` |
 | `ready`, stage built, annotated, new work since | `stage built, new work since it was distilled` |
 
-The label's value is printed only when it is `complete` or `stopped`; any other value is never
-echoed. A spec kept waiting despite a `related adr` edge says why, after the reason: `; its ADR is
+A spec kept waiting despite a `related adr` edge says why, after the reason: `; its ADR is
 still draft`, `; its ADR has no recognised status`, `; its ADR could not be found`, or `; its ADR
 could not be read`.
 

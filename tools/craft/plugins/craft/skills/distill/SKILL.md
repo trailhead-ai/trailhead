@@ -7,7 +7,7 @@ description: >
   has dispositioned every draft.
   TRIGGER when: the user says "distill", "run a distill sweep", "distill this spec", "turn this into
   an ADR", "what did we decide across these specs", "close out the spec lifecycle", or invokes
-  /craft:distill explicitly; also as the handoff review prints once a spec's build has ended.
+  /craft:distill explicitly; also as the handoff review prints once a spec's stage is built.
   DO NOT TRIGGER when: the work is still in flight (distillation is a post-hoc reading of finished
   work — the deferral rule would defer it anyway), the user wants to author a design decision BEFORE
   the work, or wants to record a single in-flight finding (both are lore's `decision` / `lesson`
@@ -436,6 +436,13 @@ way to undo either.
 Report, per cluster: the members, the ADRs written (with their record ids), the decisions absorbed,
 the ADRs superseded, the area profiles re-synthesized, and the terminal outcome. Report deferrals
 separately with their reason — an in-flight member, or the zero-task-edges message.
+
+For each member left `ready` because a later stage is still to come, end with its next-stage
+handoff, bare and fenced on its own line, so the spec's next stage gets mapped:
+
+```
+/craft:map-stage spec/streaming-export
+```
 
 End with the read command for each ADR written, **fully formed** — the real record id, never a
 placeholder — so the reader can paste it into a fresh session as-is:
