@@ -451,59 +451,6 @@ class Harness(ABC):
         """
         return None
 
-    # -- session transcript destination ---------------------------------------
-    #
-    # A transcript DESTINATION is where an arriving conversation's transcript
-    # must be WRITTEN on this machine, computed for a target directory whether
-    # or not any transcript is there yet — the write-side sibling of
-    # ``session_transcript_path`` above, which only ever resolves a file already
-    # on disk. Same asymmetry as the two seams above it: CONCRETE with a safe
-    # default, so a harness with no transcript concept doesn't have to implement
-    # composition either. Everything about how a destination is derived (the
-    # projects-directory layout, the munging rule) is that harness's own
-    # knowledge and stays in its module.
-    #
-    # The default degrades to ``None`` — "this harness cannot tell you where an
-    # arriving transcript belongs". Callers must treat ``None`` as an
-    # unresolvable hard refusal and must never synthesize a destination path of
-    # their own; a harness that DOES implement this may also raise
-    # ``HarnessError`` for a refusal a caller cannot safely treat as "just
-    # unresolvable" (for example, a computed destination that collides with
-    # another workspace's existing transcript) — a caller must treat that raise
-    # the same way it treats ``None``: a hard stop, never a path of its own.
-
-
-    # -- transcript workspace rewrite ------------------------------------------
-    #
-    # A transcript's recorded root travels with it verbatim when a conversation
-    # crosses hosts — left alone, an arrived transcript would point at the
-    # SENDING host's directory forever. This harness's own transcript discovery
-    # (``session_transcripts`` above) does not need the correction: it discovers
-    # a conversation by its projects-key directory alone and treats the live
-    # invocation directory as ground truth, announcing a correction when the
-    # stored value differs. Camp DOES need it: its resume recovers the launch
-    # root from the transcript's recorded root and refuses when that path does
-    # not exist, and its workspace-scoped listing filters on the recorded root
-    # being relative to the workspace. Un-rewritten, an arrived conversation
-    # would neither be listed nor resumable on the receiving host.
-    #
-    # A pure, streaming, per-file transform: given a transcript and an old/new
-    # root, it rewrites the recorded root and nothing else, one line at a time,
-    # so a transcript hundreds of megabytes wide is never held in memory whole.
-    # Only the field(s) a harness structurally records a root in are touched —
-    # a field that only ever carries a root as free-form prose (a user-message
-    # body, say) is deliberately left alone: rewriting free text would corrupt
-    # the record rather than relocate it.
-    #
-    # Same degrading default as the seams above: ``False`` means "this harness
-    # has no transcript-rewrite concept", so ``destination`` is left untouched.
-    # A harness that DOES implement this may raise ``HarnessError`` to refuse
-    # the WHOLE transcript outright — a recorded root that is not under
-    # ``old_root`` at all, which this seam must never pass through unrewritten.
-    # A caller must treat that raise as a hard, fail-closed stop: nothing is
-    # written to ``destination``.
-
-
     # -- session retention setting -----------------------------------------
     #
     # Harnesses delete their own session transcripts on a schedule, on a

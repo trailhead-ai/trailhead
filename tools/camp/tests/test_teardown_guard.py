@@ -339,39 +339,29 @@ def test_unenumerable_transcripts_are_an_error_not_a_zero_count(tmp_path: Path) 
 
 
 # ---------------------------------------------------------------------------
-# The pool gatherer's tri-state live probe
+# Gathering transcripts across harnesses
 # ---------------------------------------------------------------------------
 
 
 class _Harness:
-    """A harness stand-in whose two seams are scripted per test."""
+    """A harness stand-in whose transcript store is scripted per test."""
 
-    def __init__(self, *, transcripts=(), enumerate_argv=("probe",), records=()):
+    def __init__(self, *, transcripts=()):
         self._transcripts = transcripts
-        self._enumerate_argv = enumerate_argv
-        self._records = records
 
     def session_transcripts(self, workspace=None, *, env=None):
         if self._transcripts is None:
             raise RuntimeError("unreadable store")
         return list(self._transcripts)
 
-    def session_enumerate(self, workspace=None):
-        return list(self._enumerate_argv) if self._enumerate_argv else []
 
-    def parse_session_list(self, output):
-        return list(self._records)
-
-
-def test_gather_transcripts_returns_every_harnesss_transcripts_without_probing_live(
+def test_gather_transcripts_returns_every_harnesss_transcripts_in_order(
     tmp_path: Path,
 ) -> None:
-    """Transcripts are read without any live listing, so a harness with no
-    enumeration concept does not stop the count."""
     import camp.launch.teardown_guard as guard
 
     ws = _workspace(tmp_path, "g", "ws")
-    one = _Harness(transcripts=[_transcript(_UUID_A, ws)], enumerate_argv=())
+    one = _Harness(transcripts=[_transcript(_UUID_A, ws)])
     two = _Harness(transcripts=[_transcript(_UUID_B, ws)])
 
     transcripts = guard.gather_transcripts([one, two], env=_env(tmp_path))

@@ -480,13 +480,6 @@ def _lift(entries: Sequence[Entry], keys: set[pipeline.Key]) -> tuple[list[Entry
     return [e for e in entries if e.key in keys], [e for e in entries if e.key not in keys]
 
 
-def place_top(entries: Sequence[Entry], unfinished: set[pipeline.Key], moved: pipeline.Key) -> ranking.Placement:
-    """Where `top` puts `moved` in `entries` once the rule is kept: lifted to the top, then settled with it as the
-    entry asked for, judged against the list as read."""
-    lifted, rest = _lift(entries, {moved})
-    return ranking.settle([*lifted, *rest], unfinished, moved, read=entries)
-
-
 def _top(lists: Lists, p: argparse.Namespace) -> Result:
     out = dict(lists)
     wanted: dict[str, set[pipeline.Key]] = {}

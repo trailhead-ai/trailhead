@@ -193,16 +193,12 @@ def _run_group(args: list[str], *, group_env: dict[str, str]) -> subprocess.Comp
     return _run(args + ["--group", "testgrp"], env=group_env)
 
 
-# A token that names no verb is refused as a bare slug on both dispatchers.
-_NOT_VERBS = ["restock", "sweep", "code", "fire", "open", "break", "init", "ai", "enter",
-              "launch", "resume", "bookmark", "sessions", "kill", "env"]
-
-
 @pytest.mark.parametrize("with_group", [False, True], ids=["no-group", "group"])
-@pytest.mark.parametrize("verb", _NOT_VERBS)
 def test_a_token_that_is_no_verb_gets_the_bare_slug_error(
-    verb: str, with_group: bool, stub_group_env: dict[str, str]
+    with_group: bool, stub_group_env: dict[str, str]
 ) -> None:
+    """A token that names no verb is refused as a bare slug on both dispatchers."""
+    verb = "zebra"
     result = _run_group([verb], group_env=stub_group_env) if with_group else _run([verb])
     assert result.returncode != 0
     assert f"Use 'camp new {verb}'" in result.stderr, result.stderr

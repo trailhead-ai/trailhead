@@ -1136,42 +1136,6 @@ class ClaudeCodeHarness(Harness):
         value = env.get("CLAUDE_CODE_SESSION_ID")
         return value or None
 
-    # -- session transcript destination ----------------------------------------
-    #
-    # Composes the same ``<claude-dir>/projects/<munged>/<session-id>.jsonl``
-    # layout as ``session_transcript_path`` above, but for a destination that may
-    # not exist yet — the write side of an incoming transfer. The munge is
-    # LOSSY (both '/' and '.' collapse to '-'), so two distinct workspaces can
-    # legitimately compose to the same projects key (e.g. ``repo.a`` and
-    # ``repo/a``). That collision is undetectable from a single call in
-    # isolation, so this checks whatever is ALREADY at the computed key: if a
-    # transcript is there recording a DIFFERENT cwd than ``workspace``, writing
-    # to the composed path would silently mix two sessions' history, so this
-    # raises rather than handing back that path.
-
-
-    # -- transcript workspace rewrite -------------------------------------------
-    #
-    # Claude Code's transcript structurally records a root in exactly ONE
-    # top-level field per line: ``cwd``.  A user-message body or a summary's
-    # ``lastPrompt`` can also contain an absolute path, but only as free prose —
-    # rewriting those would corrupt the conversation record rather than relocate
-    # it, so this transform touches ``cwd`` and nothing else.  The historical
-    # prose in already-recorded turns therefore keeps the sending host's path; a
-    # cosmetic residue, accepted knowingly.
-    #
-    # Streams line by line under the same byte discipline as the reader above
-    # (``_CWD_SCAN_MAX_LINE_BYTES``): a transcript can run to hundreds of
-    # megabytes and a single malformed line can be unbounded, so no single read
-    # or write ever exceeds the cap.  Unlike the reader, this has no line-count
-    # bound at all — a recorded root a thousand lines in is still rewritten.
-    #
-    # Writes to a temp file beside ``destination`` and only renames it into
-    # place once the whole source has been read without a refusal, so a raised
-    # ``HarnessError`` leaves ``destination`` exactly as it was — fail closed,
-    # never a partial or unrewritten file left where a caller might read it.
-
-
     # -- session resume -------------------------------------------------------
     #
     # ``claude --resume <session-id>`` re-enters a session.  (``-r`` is the
