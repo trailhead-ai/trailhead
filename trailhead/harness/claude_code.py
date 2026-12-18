@@ -439,12 +439,12 @@ _TOOL_DESCRIPTIONS: dict[str, str] = {
     ),
     "camp": (
         "Portable worktree-orchestration plugin: group config, "
-        "dev-env orchestration, and worktree management."
+        "workspaces, and worktree management."
     ),
     "craft": (
         "Portable software-development plugin: general-purpose dev agents and dev-ritual skills."
     ),
-    "portage": ("Get the PR merged: PR lifecycle, CI watch, and merge ordering for a camp group."),
+    "portage": ("Get the PR merged: merge ordering for a camp group, and plugin eval runs."),
     "docket": ("The docket tool: keep a project's docket from the terminal in any session."),
 }
 

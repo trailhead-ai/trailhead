@@ -23,7 +23,7 @@
     {
       "name": "portage",
       "source": "./tools/portage/plugins/portage",
-      "description": "Get the PR merged: PR lifecycle, CI watch, and merge ordering for a camp group, on the trailhead.vcs provider library."
+      "description": "Get the PR merged: merge ordering for a camp group and plugin eval runs, on the trailhead.vcs provider library."
     },
     {
       "name": "outpost",

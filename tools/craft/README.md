@@ -12,7 +12,7 @@ codebase they're in.
 ## What craft covers
 
 craft's agents and skills organize into seven areas. craft owns the
-`(brainstorm → spec-review → map-stage → build → review)*` development loop; shipping (PR lifecycle) lives in
+`(brainstorm → spec-review → map-stage → build → review)*` development loop; merging lives in
 the sibling [portage](../portage) plugin. (These are conceptual areas, not
 install units — `trailhead install` selects individual subagents and skills,
 named below, by name; the default installs them all.)
@@ -82,9 +82,9 @@ and re-synthesize the area profiles they touch, the backward-distillation
 ritual that closes out a spec's lifecycle. Review hands a spec to it once the
 spec's build has ended.
 
-## Related plugin — PR lifecycle
+## Related plugin — merging
 
-PR lifecycle lives in the sibling [portage](../portage) (get it merged) plugin:
+Merging lives in the sibling [portage](../portage) (get it merged) plugin:
 
 | Task | Command |
 |---|---|
