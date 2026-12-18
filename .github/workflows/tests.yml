@@ -90,14 +90,16 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install tmux
+      - name: Install tmux and fzf
         # tmux is not on the ubuntu-latest runner image. camp's real-tmux
         # tests (tools/camp/tests/test_*_real_tmux.py) drive a
         # real tmux server on a throwaway -L socket rather than substituting a
         # fake for the behavioural proof; without this step they'd silently
         # skip in CI (the tests carry their own skip guard for contributors
         # without tmux locally, resolved by absolute PATH at import time).
-        run: sudo apt-get update && sudo apt-get install -y tmux
+        # fzf is the picker's matcher: camp pick's list tests (needs_fzf)
+        # rank sessions with the real fzf.
+        run: sudo apt-get update && sudo apt-get install -y tmux fzf
 
       - name: Install pytest
         # trailhead has zero third-party runtime deps (stdlib only); pytest and

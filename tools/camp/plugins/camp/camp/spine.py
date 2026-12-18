@@ -88,6 +88,9 @@ _STATIC_RESERVED = frozenset(
         # The local half of a site fetch (dispatched pre-group-resolve in
         # cli/camp): pulls one remote site into a fresh local directory.
         "site-fetch",
+        # The cmux picker over every session on every host (dispatched
+        # pre-group-resolve in cli/dispatch.py).
+        "pick",
         # The operator-facing dry-run verb. Needs a resolved group (self host,
         # workspace ownership, peer declaration) — unlike "transfer-probe" and
         # "groups" above, it is NOT intercepted before group resolution;
@@ -508,6 +511,8 @@ def cmd_help(args: list[str]) -> None:
         "                                    tasks in the background, first waiting\n"
         "                                    for boot-readiness unless --no-wait\n"
         "  camp pwd <slug>                   Print workspace path\n"
+        "  camp pick                         Fuzzy-pick a session on any host in cmux\n"
+        "                                    and open it, or create one (needs fzf)\n"
         "\n"
         "Setup:\n"
         "  camp group <name> [options]       Wire hooks and author a group config\n"

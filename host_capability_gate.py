@@ -10,6 +10,8 @@ carries the marker of the capability it needs:
 - `needs_cmux`: the test drives a real cmux server, from cmux installed where camp looks for it by
   default (the cmux NIGHTLY app on a Mac, `~/.local/bin/cmux-tui` on Linux). Hosts without it,
   which CI is, leave these tests out.
+- `needs_fzf`: the test runs the real fzf (its fuzzy matcher is the subject), found on PATH. CI installs
+  it; a host without it leaves these tests out.
 - `needs_linux_proc`: the subject, or a fixture the test cannot do without, reads Linux's `/proc` by
   design. Hosts without it (macOS, sandboxed or not) leave these tests out; Linux, which CI is, runs them.
 
@@ -54,6 +56,7 @@ WHERE_THEY_RUN = {
     "local_ssh": _SANDBOX_DENIED,
     "linux_proc": "run on Linux (CI runs them)",
     "cmux": "run on a host with cmux installed (CI has none)",
+    "fzf": "run on a host with fzf installed (CI has it)",
 }
 _MARKER_PREFIX = "needs_"
 _COUNTS_KEY = "host_capability_left_out"
@@ -191,6 +194,11 @@ def probe_cmux(*, candidates: list[Path] | None = None) -> bool:
     return any(path.is_file() and os.access(path, os.X_OK) for path in paths)
 
 
+def probe_fzf(*, which: Callable[[str], str | None] = shutil.which) -> bool:
+    """True when fzf is on PATH."""
+    return which("fzf") is not None
+
+
 PROBES: dict[str, Callable[[], bool]] = {
     "unix_socket": probe_unix_socket,
     "process_table": probe_process_table,
@@ -198,6 +206,7 @@ PROBES: dict[str, Callable[[], bool]] = {
     "local_ssh": probe_local_ssh,
     "linux_proc": probe_linux_proc,
     "cmux": probe_cmux,
+    "fzf": probe_fzf,
 }
 _RESULTS: dict[str, bool] = {}
 

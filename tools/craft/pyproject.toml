@@ -29,4 +29,5 @@ markers = [
     "needs_local_ssh: drives the real ssh client to a listener on the loopback address; left out of a run on a host that denies it (the Claude Code sandbox), see host_capability_gate.py",
     "needs_linux_proc: reads Linux's /proc, which the subject needs by design; left out of a run on a host without it (macOS), see host_capability_gate.py",
     "needs_cmux: drives a real cmux server; left out of a run on a host without cmux installed (CI), see host_capability_gate.py",
+    "needs_fzf: runs the real fzf; left out of a run on a host without fzf on PATH, see host_capability_gate.py",
 ]

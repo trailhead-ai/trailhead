@@ -578,6 +578,16 @@ def main() -> None:
         _cmd_groups_cli(argv[1:])
         return
 
+    # 'pick' is the cmux picker over every session on every host. It reads the
+    # cross-host listing itself and opens what is chosen through camp's own
+    # attach and new, so it needs no resolved group, and --host has no meaning
+    # for it: it always runs on this machine.
+    if first == "pick":
+        _refuse_host_flag_if_present(first, argv[1:])
+        from ..attach.cmux_picker import run_cli as _pick_cli
+        _pick_cli(argv[1:])
+        return
+
     # 'env' lists dev environments; like 'groups' it is dispatched before group
     # resolution, never needs a resolved group, and --host has no meaning for it
     # (opted-in machines come from env_hosts, not a flag).

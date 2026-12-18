@@ -260,6 +260,23 @@ class Cmux:
         except (ValueError, AttributeError, TypeError, KeyError) as exc:
             return None, f"cmux answered something camp cannot read — {exc}"
 
+    def row_holding(self, terminal_id: str) -> tuple[str | None, str | None]:
+        """The id of the row whose tabs show the terminal *terminal_id*, or
+        ``(None, why)`` when cmux did not answer or no row shows it."""
+        done, why = self._ask(["workspace", "list", "--tree", "--json"])
+        if done is None:
+            return None, why
+        if done.returncode != 0:
+            return None, self.failure_text(done)
+        try:
+            for row in json.loads(done.stdout or "[]"):
+                for pane in row.get("panes", []):
+                    for tab in pane.get("tabs", []):
+                        if tab.get("content_id") == terminal_id:
+                            return str(row["id"]), None
+        except (ValueError, AttributeError, TypeError, KeyError) as exc:
+            return None, f"cmux answered something camp cannot read — {exc}"
+        return None, f"no cmux row shows the terminal {terminal_id}"
 
     def close_row(
         self, row_id: str, terminals: Sequence[str], *, last: str | None = None
