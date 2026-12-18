@@ -123,18 +123,19 @@ by content (see "Cost and limits"), so a case already passed on the same content
 
 ## Running a case
 
-Eval runs from a host terminal, never from a session: the sandbox hides Outpost's credentials from eval. `plan`
-and `run` called from a sandboxed session print `eval-gate: sandboxed` and exit 3 without running anything;
-the sandbox is detected from what it does to Outpost's credential folders, never from an environment variable
-or argument. A session stops and tells the operator to run the same command from a terminal.
+Eval runs from a host terminal, never from a session: a session's sandbox hides the operator's sign-in from the
+eval runner. Where the runner cannot sign in, the canary fails before any case starts and every case is not-run
+`could-not-sign-in`; `verdict` then stops the push or merge (exit 1) with a `could-not-sign-in: <cases>` report
+line, whatever the tier, and says to run the gate from a terminal on this host. A session stops and tells the
+operator to run the same commands from a terminal.
 
 `portage eval-gate run --state <dir> --case <name>` runs one planned case in the foreground (up to 540 s per
 call, counting every batch, so give the tool call a 600000 ms timeout) and records a verdict in the state directory:
 
 - **pass**: at least `pass_at` runs scored 1.0.
 - **fail**: so many scored runs failed that `pass_at` is out of reach.
-- **not-run**, with a reason: the runner errored, timed out, hit its cost cap, was missing, or cannot write
-  (below), or the branch removes the case (`case-removed-on-branch`: the case was selected but its
+- **not-run**, with a reason: the runner errored, timed out, hit its cost cap, was missing, could not sign in
+  (`could-not-sign-in`, above), or cannot write (below), or the branch removes the case (`case-removed-on-branch`: the case was selected but its
   `case.yaml` is gone, so nothing ran), or its corpus is new on the branch (`corpus-new-on-branch`: this
   corpus is new on the branch, so its runner grants are unreviewed and its cases were not run — review the
   grants), or the repo's `HEAD` is no longer the plan's `head`, or a tracked file differs from it
@@ -230,7 +231,8 @@ operator whether to add a mark.
   verdicts, and the output lists the ways forward (fix the prose or the case, or re-run; there is no
   override).
 - Exit 0 on a `gate-off` plan: `eval-gate: off`, nothing was run, and the push goes ahead.
-- Exit 0 with a not-run case: the push goes ahead and the section lists each case with its reason.
+- Exit 0 with a not-run case: the push goes ahead and the section lists each case with its reason, unless a
+  case is not-run `could-not-sign-in`, which stops the push (exit 1).
 - `persistent:` names the reasons nothing about the branch will change (the same machine will skip on every
   push), and `base-unresolved` when the base ref cannot be resolved. The build session reports that line with its push.
 
@@ -243,7 +245,8 @@ The build session then pushes anyway. `portage eval-gate splice --body-file <f> 
 Cases mapped `merge_only` do not run on push; they run at the merge tier, and `portage merge` will not merge
 a change that touches one, or a split-procedure case, without a current verdict.
 
-Run these from a host terminal; from a sandboxed session each exits 3 with `eval-gate: sandboxed`.
+Run these from a host terminal; from a sandboxed session the runner cannot sign in, and `verdict` stops the merge
+with `could-not-sign-in`.
 
 1. `portage eval-gate plan --repo <repo> --tier merge` selects every touched case, `merge_only` included, and
    records the tier, the repo and `HEAD` in `plan.json`.
@@ -258,7 +261,8 @@ Run these from a host terminal; from a sandboxed session each exits 3 with `eval
    means re-plan at the current head, any other reason means merge by hand. A `merge_only` case
    that can never run, because the branch removes it (`case-removed-on-branch`) or its corpus is new on the
    branch (`corpus-new-on-branch`), is reported as on push and does not stop the change. A not-run core case
-   still lets the change through, as on push.
+   still lets the change through, as on push, except one not-run `could-not-sign-in`: any case that could not
+   sign in stops the change at either tier (run the gate from a terminal).
 4. `portage merge --manifest <m> [--toml <t>] --eval-state <repo>=<dir> <repo>:<pr>:<member>` (repeatable,
    one per repo).
 

@@ -357,10 +357,26 @@ class TestRunnerFailures:
         r = env.result()
         assert (r["verdict"], r["reason"], r["errored"]) == ("not-run", "cost-cap", 2)
 
-    def test_auth_failed_partial_is_runner_error(self, env):
+    def test_a_runner_that_cannot_sign_in_is_not_run_could_not_sign_in(self, env):
         env.fake(_fixture("partial_auth_failed"), code=2)
         assert env.run() == 0
-        assert env.result()["reason"] == "runner-error"
+        r = env.result()
+        assert (r["verdict"], r["reason"]) == ("not-run", "could-not-sign-in")
+
+    def test_a_canary_that_cannot_sign_in_leaves_the_case_not_run_and_the_push_stopped(self, env, capsys):
+        env.fake(_result([PASS] * 3), canary=_fixture("partial_auth_failed"), canary_code=2)
+        env.plan(tier="push", merge_base="abc", base="main", changed_files=[], mapping_invalid=None,
+                 new_runner_grants=False, total_max_cost_usd=2.0)
+        assert not (env.home / ".local" / "state" / "outpost").exists()
+        assert env.run() == 0
+        r = env.result()
+        assert (r["verdict"], r["reason"]) == ("not-run", "could-not-sign-in")
+        assert env.case_calls == []
+        capsys.readouterr()
+        code = dispatch.main(["eval-gate", "verdict", "--state", str(env.state)])
+        out = capsys.readouterr().out
+        assert code == 1, out
+        assert "could-not-sign-in: c1" in out.splitlines()
 
     def test_nonzero_exit_without_json_is_runner_error(self, env):
         env.fake(None, code=1)

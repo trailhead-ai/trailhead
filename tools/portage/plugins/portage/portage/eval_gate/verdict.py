@@ -72,6 +72,11 @@ case that can never run (``case-removed-on-branch``, ``corpus-new-on-branch``, `
 reported as on push and does not stop the change. A not-run core case
 still lets the change through, as on push.
 
+At every tier a case not-run ``could-not-sign-in`` (the eval runner could not authenticate, as inside an agent
+session's sandbox, which hides the operator's sign-in) stops the change: exit 1, the report line
+``could-not-sign-in: <cases>`` with one line per case saying to run the gate from a terminal on this host, repeated
+in the section. Such a case is named under that line only, never also as merge-only or split-procedure.
+
 Exit codes: 0 push, 1 stop, 2 usage, unusable state directory/plan, an OS error reading or writing, or a marker fault.
 A fault writing the section file never turns a decided stop into 2: with a stop decided the
 fault goes to stderr, the section is still printed and the exit code stays 1.
@@ -94,7 +99,7 @@ from pathlib import Path
 
 from .mapping import CASE_NAME, MODEL_ID, NEEDS_MERGE_MODEL, derived_names, valid_corpus_path
 from .select import TIERS
-from portage.eval_core.run import NO_RUNNER, RUNNER_MISSING
+from portage.eval_core.run import NO_RUNNER, NOT_SIGNED_IN, RUNNER_MISSING
 
 from .run import (
     CASE_REMOVED,
@@ -113,7 +118,9 @@ SECTION_FILE = "eval-gate-section.md"
 NO_RESULT = "no-result-recorded"
 MERGE_ONLY_NOT_RUN = "merge-only-not-run"
 SPLIT_NOT_RUN = "split-procedure-not-run"
-STOP_LINES = (MERGE_ONLY_NOT_RUN, SPLIT_NOT_RUN)
+STOP_LINES = (MERGE_ONLY_NOT_RUN, SPLIT_NOT_RUN, NOT_SIGNED_IN)
+SIGN_IN_RECOVERY = ("run the eval gate from a terminal on this host (outside any agent session), "
+                    "then push or merge again")
 
 UNRUNNABLE = (CASE_REMOVED, CORPUS_NEW, CORPUS_PAUSED)
 
@@ -124,7 +131,9 @@ REASONS = {
     "runner-missing": "the eval runner binary was not found on this machine",
     "timeout": "the runner was killed at its time limit before scoring enough runs",
     "cost-cap": "the runner stopped at its cost ceiling before scoring enough runs",
-    "runner-error": "the runner failed or its authentication failed",
+    "runner-error": "the runner failed",
+    NOT_SIGNED_IN: ("the eval runner could not sign in, so no run was scored; run the gate from a "
+                    "terminal on this host, outside any agent session"),
     "runs-errored": "too many runs errored to reach a verdict",
     SANDBOX_UNWRITABLE: (
         "the eval runner on this machine cannot write inside its sandbox, so no case was "
@@ -401,6 +410,8 @@ def _stop_recovery(reason: str) -> str:
         return "the runs split and the budget ran out; re-run the merge-tier gate"
     if reason == "cost-cap":
         return "the case hit its own cost ceiling; raise its `max_cost_usd` or merge by hand"
+    if reason == NOT_SIGNED_IN:
+        return SIGN_IN_RECOVERY
     if reason in ("runner-error", "runs-errored"):
         return "re-run after the usage limit resets, or merge by hand"
     if reason == HEAD_MOVED:
@@ -487,10 +498,11 @@ def verdict(state: Path) -> tuple[int, list[str], str]:
     notrun = [r for r in rows if r["result"]["verdict"] == "not-run"]
     persistent = persistent_reasons(r["result"]["reason"] for r in notrun)
     merge_tier = plan.get("tier") == "merge"
-    unrun_split = ([r for r in notrun if r["split"] and r["result"]["reason"] not in (CASE_REMOVED, CORPUS_PAUSED)]
-                   if merge_tier else [])
+    unsigned = [r for r in notrun if r["result"]["reason"] == NOT_SIGNED_IN]
+    unrun_split = ([r for r in notrun if r["split"] and r["result"]["reason"] not in (CASE_REMOVED, CORPUS_PAUSED)
+                    and r not in unsigned] if merge_tier else [])
     unrun_merge_only = ([r for r in notrun if r["merge_only"] and not r["split"]
-                         and r["result"]["reason"] not in UNRUNNABLE] if merge_tier else [])
+                         and r["result"]["reason"] not in UNRUNNABLE and r not in unsigned] if merge_tier else [])
     outcome = "failed" if failed else "not-run" if notrun else "passed"
     report = [f"eval-gate: {outcome}", f"persistent: {','.join(persistent) or 'none'}"]
     if ignored:
@@ -501,7 +513,8 @@ def verdict(state: Path) -> tuple[int, list[str], str]:
     report += marks
     if failed:
         report += _failure_details(rows, state, plan.get("tier") == "push")
-    stops = [stop for stop in ((MERGE_ONLY_NOT_RUN, "merge-only", unrun_merge_only),
+    stops = [stop for stop in ((NOT_SIGNED_IN, None, unsigned),
+                               (MERGE_ONLY_NOT_RUN, "merge-only", unrun_merge_only),
                                (SPLIT_NOT_RUN, "split-procedure", unrun_split)) if stop[2]]
     for line, _, unrun in stops:
         report.append(f"{line}: " + ", ".join(r["case"] for r in unrun))
@@ -525,8 +538,10 @@ def verdict(state: Path) -> tuple[int, list[str], str]:
         body += ["", "Did not run:", ""] if body else ["Did not run — no verdict was reached for:", ""]
         body += _bullets(_not_run_items(rows))
     for line, kind, unrun in stops:
-        body += ["", f"Stopped — `{line}`: a {kind} case must run before merge, and "
-                     "did not: " + ", ".join(f"`{r['case']}`" for r in unrun) + ".", ""]
+        names = ", ".join(f"`{r['case']}`" for r in unrun)
+        body += ["", (f"Stopped — `{line}`: the eval runner could not sign in, so these cases did not "
+                      f"run: {names}." if kind is None else
+                      f"Stopped — `{line}`: a {kind} case must run before merge, and did not: {names}."), ""]
         body += _bullets(_stop_lines(unrun))
     tier = _tier_lines(plan)
     if tier:

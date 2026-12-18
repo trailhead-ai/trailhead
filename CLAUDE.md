@@ -166,14 +166,13 @@ fallback, no GNU `readlink -f`, macOS-safe).
 - **An agent runs evals itself, through the `portage-eval` shim.** A session's sandbox hides
   the operator's Claude Code sign-in, so `claude plugin eval` cannot run inside it; the shim
   runs outside it because the operator's settings exclude it. Put its absolute path, unquoted,
-  first in the command, with nothing chained to it, and read the verdict from `wait` (see
-  `docs/eval-protocol.md`, the agent route). This works from the plain Bash tool and from a
-  Code Mode REPL script, where the exclusion has not held on every call. From a REPL script,
-  pass the command as one plain string (`Bash({command})` or `$` with a string), never by
-  interpolating the shim path into a `$` template, which quotes it and misses the exclusion.
-  Probe with `--case no-such-case` first; when `start` stops with `could-not-leave-sandbox`,
-  run the same command once more. Only when it stops again, report the case as not run and
-  give the operator the command it printed, to run bare as `! <command>` or from a terminal.
+  first in the command, with nothing chained to it, from the plain Bash tool, and read the
+  verdict from `wait` (see `docs/eval-protocol.md`, the agent route). From a Code Mode REPL
+  script the exclusion has not been seen to hold in any calling form. Inside the sandbox `start`
+  stops before any case runs: `runner-broken` when it cannot create its request (the sandbox
+  makes the eval state read-only), or `could-not-sign-in` when its worker cannot sign in. Either
+  way, report the case as not run and give the operator the `run from a host terminal:` command
+  it printed, to run bare as `! <command>` or from a terminal.
 - **A test needs an input it can vary.** Running the subject is the floor; the bar is
   showing its answer changes with what it was given. An assertion whose subject has one
   possible output — a default value, a shipped inventory, a byte-for-byte snapshot, a
