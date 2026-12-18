@@ -1,7 +1,6 @@
 """The eval core, as the ``portage eval`` worker drives it: scoring and batched deciding, runner
 failures, the child's environment, argv and temp dir, the sandbox-write canary and the
-``PORTAGE_EVAL_RUNNER`` override, all against the fake ``claude`` of ``_eval_runner_fake``; and the
-gate's result files staying score-free and within the gate's reason vocabulary."""
+``PORTAGE_EVAL_RUNNER`` override, all against the fake ``claude`` of ``_eval_runner_fake``."""
 
 from __future__ import annotations
 
@@ -296,80 +295,6 @@ class TestStrictTmp:
             run_canary(work_dir=env.state, timeout_seconds=60, execute=execute,
                        resolve_runner=_no_override, pin=_no_pin, env=long_base)
         assert not env.started
-
-
-class TestGateTempDirOrder:
-    def _long_cache(self, env):
-        cache = env.root / ("c" * 40)
-        env.mp.setenv("XDG_CACHE_HOME", str(cache))
-        return cache
-
-    def test_a_group_writable_base_that_is_also_too_long_is_a_runner_error(self, env):
-        base = self._long_cache(env) / "pegt"
-        base.mkdir(parents=True, mode=0o700)
-        base.chmod(0o770)
-        env.fake(_result([PASS] * 3))
-        assert env.run() == 0
-        r = env.result()
-        assert (r["verdict"], r["reason"]) == ("not-run", "runner-error")
-        assert not env.started
-
-    def test_a_symlinked_base_that_is_also_too_long_is_a_runner_error(self, env):
-        base = self._long_cache(env) / "pegt"
-        base.parent.mkdir(parents=True)
-        real = env.root / "real"
-        real.mkdir(mode=0o700)
-        base.symlink_to(real)
-        env.fake(_result([PASS] * 3))
-        assert env.run() == 0
-        r = env.result()
-        assert (r["verdict"], r["reason"]) == ("not-run", "runner-error")
-        assert not env.started
-
-    def test_a_valid_base_that_is_too_long_is_still_sandbox_unwritable(self, env):
-        self._long_cache(env)
-        env.fake(_result([PASS] * 3))
-        assert env.run() == 0
-        r = env.result()
-        assert (r["verdict"], r["reason"]) == ("not-run", "runner-sandbox-unwritable")
-        assert not env.started
-
-
-class TestGateResultFiles:
-    def test_a_gate_run_writes_no_score_but_the_three_timing_fields_into_the_result_file(self, env):
-        env.fake(pool=_result([PASS, HALF, PASS], costUsd=0.1))
-        assert env.run() == 0
-        runs = env.result()["runs"]
-        assert len(runs) == 3
-        assert all(set(r) == {"passed", "errored", "graders", "duration_seconds", "cost_usd",
-                              "judge_cost_usd"} for r in runs)
-
-    def test_the_cached_canary_carries_no_score_either(self, env):
-        env.fake(pool=_result([PASS, PASS, PASS], costUsd=0.1))
-        env.run()
-        canary = json.loads((env.state / "canary.json").read_text())
-        assert canary["runs"] and all("score" not in r for r in canary["runs"])
-
-    @pytest.mark.parametrize("name,kw", [
-        ("pass", dict(pool=_result([PASS] * 3))),
-        ("fail", dict(pool=_result([HALF] * 3), code=1)),
-        ("errored", dict(pool=_result([PASS, ERR, ERR]), code=1)),
-        ("garbage", dict(doc="garbage", code=1)),
-        ("timeout", dict(pool=_result([PASS]), sleep=30)),
-        ("cost-cap", dict(pool=_result([PASS, HALF, PASS], partial=True, partialReason="cost_ceiling"),
-                          code=2)),
-        ("sandbox", dict(canary=_result([HALF]))),
-        ("missing", dict(doc=None, code=1)),
-    ])
-    def test_every_failure_mode_reports_only_the_gates_reason_codes(self, env, name, kw):
-        codes = {"harness-has-no-eval-runner", "runner-missing", "timeout", "cost-cap", "runner-error",
-                 "runs-errored", "runner-sandbox-unwritable", "case-removed-on-branch",
-                 "corpus-new-on-branch", "head-moved"}
-        env.fake(**kw)
-        argv = [] if name != "timeout" else ["--timeout-seconds", "1"]
-        assert env.run("c1", *argv) == 0
-        assert env.result()["reason"] in codes | {None}
-        assert env.result()["verdict"] in {"pass", "fail", "not-run"}
 
 
 def _verdict(env, runs, code=1, **top):

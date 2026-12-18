@@ -17,7 +17,7 @@ import pytest
 import _portage_cli  # noqa: F401  (prepends the plugin root onto sys.path)
 from _portage_cli import contained_tempdir  # noqa: F401  (autouse fixture)
 
-from _eval_runner_fake import PASS, Env, _result
+from _eval_runner_fake import ERR, FAIL, PASS, Env, _result
 from portage.cli import dispatch
 from portage.eval_gate.run import RunRefused, check_state
 
@@ -28,18 +28,6 @@ def env(tmp_path, monkeypatch):
     e.plan()
     yield e
     shutil.rmtree(e.root, ignore_errors=True)
-
-
-def _verdict(env, runs, code=1, **top):
-    top.setdefault("costUsd", 0.1)
-    env.fake(pool=_result(runs, **top), code=code)
-    assert env.run() == 0
-    r = env.result()
-    return r["verdict"], r["reason"], (r["passed"], r["failed"], r["errored"])
-
-
-
-
 
 
 class TestRefusals:
@@ -87,20 +75,6 @@ class TestRefusals:
         env.fake(_result([PASS] * 3))
         assert env.run("c1", "--timeout-seconds", "601") == 2
         assert not env.started
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 class TestCorpusNewOnBranch:
@@ -156,16 +130,6 @@ class TestUnexpectedErrors:
     def test_a_refusal_is_still_exit_2_and_records_nothing(self, env):
         assert env.run("nope") == 2
         assert not (env.state / "results").exists()
-
-
-
-
-
-
-
-
-
-
 
 
 class TestCheckState:
@@ -263,3 +227,91 @@ class TestEnvIsolation:
             assert not (tmp_path / "operators-real-cache").exists()
         finally:
             shutil.rmtree(e.root, ignore_errors=True)
+
+
+HALF = dict(FAIL, score=0.5)
+
+
+class TestCaseRemovedOnBranch:
+    def test_a_removed_case_starts_no_runner(self, env):
+        env.cases[0]["case_removed"] = True
+        env.plan()
+        env.fake(_result([PASS] * 3))
+        assert env.run() == 0
+        r = env.result()
+        assert (r["verdict"], r["reason"], r["errored"]) == ("not-run", "case-removed-on-branch", 3)
+        assert env.calls == []
+
+
+class TestGateTempDirOrder:
+    def _long_cache(self, env):
+        cache = env.root / ("c" * 40)
+        env.mp.setenv("XDG_CACHE_HOME", str(cache))
+        return cache
+
+    def test_a_group_writable_base_that_is_also_too_long_is_a_runner_error(self, env):
+        base = self._long_cache(env) / "pegt"
+        base.mkdir(parents=True, mode=0o700)
+        base.chmod(0o770)
+        env.fake(_result([PASS] * 3))
+        assert env.run() == 0
+        r = env.result()
+        assert (r["verdict"], r["reason"]) == ("not-run", "runner-error")
+        assert not env.started
+
+    def test_a_symlinked_base_that_is_also_too_long_is_a_runner_error(self, env):
+        base = self._long_cache(env) / "pegt"
+        base.parent.mkdir(parents=True)
+        real = env.root / "real"
+        real.mkdir(mode=0o700)
+        base.symlink_to(real)
+        env.fake(_result([PASS] * 3))
+        assert env.run() == 0
+        r = env.result()
+        assert (r["verdict"], r["reason"]) == ("not-run", "runner-error")
+        assert not env.started
+
+    def test_a_valid_base_that_is_too_long_is_still_sandbox_unwritable(self, env):
+        self._long_cache(env)
+        env.fake(_result([PASS] * 3))
+        assert env.run() == 0
+        r = env.result()
+        assert (r["verdict"], r["reason"]) == ("not-run", "runner-sandbox-unwritable")
+        assert not env.started
+
+
+class TestGateResultFiles:
+    def test_a_gate_run_writes_no_score_but_the_three_timing_fields_into_the_result_file(self, env):
+        env.fake(pool=_result([PASS, HALF, PASS], costUsd=0.1))
+        assert env.run() == 0
+        runs = env.result()["runs"]
+        assert len(runs) == 3
+        assert all(set(r) == {"passed", "errored", "graders", "duration_seconds", "cost_usd",
+                              "judge_cost_usd"} for r in runs)
+
+    def test_the_cached_canary_carries_no_score_either(self, env):
+        env.fake(pool=_result([PASS, PASS, PASS], costUsd=0.1))
+        env.run()
+        canary = json.loads((env.state / "canary.json").read_text())
+        assert canary["runs"] and all("score" not in r for r in canary["runs"])
+
+    @pytest.mark.parametrize("name,kw", [
+        ("pass", dict(pool=_result([PASS] * 3))),
+        ("fail", dict(pool=_result([HALF] * 3), code=1)),
+        ("errored", dict(pool=_result([PASS, ERR, ERR]), code=1)),
+        ("garbage", dict(doc="garbage", code=1)),
+        ("timeout", dict(pool=_result([PASS]), sleep=30)),
+        ("cost-cap", dict(pool=_result([PASS, HALF, PASS], partial=True, partialReason="cost_ceiling"),
+                          code=2)),
+        ("sandbox", dict(canary=_result([HALF]))),
+        ("missing", dict(doc=None, code=1)),
+    ])
+    def test_every_failure_mode_reports_only_the_gates_reason_codes(self, env, name, kw):
+        codes = {"harness-has-no-eval-runner", "runner-missing", "timeout", "cost-cap", "runner-error",
+                 "runs-errored", "runner-sandbox-unwritable", "case-removed-on-branch",
+                 "corpus-new-on-branch", "head-moved"}
+        env.fake(**kw)
+        argv = [] if name != "timeout" else ["--timeout-seconds", "1"]
+        assert env.run("c1", *argv) == 0
+        assert env.result()["reason"] in codes | {None}
+        assert env.result()["verdict"] in {"pass", "fail", "not-run"}

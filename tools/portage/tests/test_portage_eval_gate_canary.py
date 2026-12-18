@@ -71,8 +71,6 @@ class TestCanaryIsCached:
         assert json.loads((env.state / "canary.json").read_text())["verdict"] == "pass"
 
 
-
-
 class TestCanaryIsNeverAGatedCase:
     def _repo_with_canary(self, tmp_path):
         repo = tmp_path / "repo"

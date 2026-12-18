@@ -63,8 +63,8 @@ change to a decision point.
    See [Retained discipline](#retained-discipline).
 4. **Map the case to the prose it measures.** Add an entry to the corpus's
    `eval-gate.json` listing the plugin-relative paths `expected.md` names under
-   test. A case with no entry fails the portage eval-gate corpus test
-   (`tools/portage/tests/test_portage_eval_gate_corpora.py`). On a file that many
+   test. A case with no entry fails the portage eval mapping test
+   (`tools/portage/tests/test_portage_eval_mapping.py`). On a file that many
    cases measure, say whether the new case is core (runs on every push) or
    `"merge_only": true` (runs before merge): keep core the case that detects a
    behaviour the file decides, and mark the rest merge-only. A `merge_only`

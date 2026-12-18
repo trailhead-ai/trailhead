@@ -185,10 +185,6 @@ class Env:
         f = Path(self.log + ".calls")
         return [json.loads(line) for line in f.read_text().splitlines()] if f.exists() else []
 
-    def seed_canary(self, verdict="pass") -> None:
-        (self.state / "canary.json").write_text(json.dumps(
-            {"case": "sandbox-write", "verdict": verdict, "passed": 1, "failed": 0, "errored": 0,
-             "reason": None, "runs": []}))
 
     def decide(self, *, timeout: float = 540, skip_canary: bool = False, **over) -> dict:
         """Decide ``self.cases[0]`` through the eval core as the ``portage eval`` worker does: the real

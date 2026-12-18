@@ -93,7 +93,8 @@ import subprocess
 import tempfile
 from pathlib import Path, PurePosixPath
 
-from portage.eval_core.loads import LoadError, NotRegularFile, cached, derive, is_branch_file, missing_loads, reaches_branch
+from portage.eval_core.loads import (LoadError, NotRegularFile, cached, derive, is_branch_file, missing_loads,
+                                     reaches_branch)
 from portage.eval_core.mapping import (MAPPING_NAME, MAX_BLOB_BYTES, MAX_MAPPING_FILES, MAX_PROCEDURE_FILES, Mapping,
                                        MappingError, _q, is_procedure_path, load_mapping, resolve_runner,
                                        valid_corpus_path)

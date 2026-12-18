@@ -1,6 +1,7 @@
 """The ``eval-gate.json`` mapping loader (``portage.eval_core.mapping.load_mapping``): the runner block,
 case declarations, defaults, caps, pauses and the faults it reports, read straight from mapping text
-and, where paths and ``case.yaml`` files are checked, a plugin tree under ``tmp_path``.
+and, where paths and ``case.yaml`` files are checked, a plugin tree under ``tmp_path``; and every
+shipped corpus loading clean and mapping each of its runner cases.
 """
 
 from __future__ import annotations
@@ -479,3 +480,18 @@ class TestUnmappedRunnerCases:
     def test_changes_with_the_mapping(self, tmp_path):
         evals = self._corpus(tmp_path, {"alpha": M["alpha"], "orphan": M["alpha"]})
         assert unmapped_runner_cases(evals) == []
+
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+CORPORA = sorted(p for p in (REPO_ROOT / "tools").glob("*/plugins/*/evals") if any(p.glob("*/case.yaml")))
+
+
+@pytest.mark.parametrize("corpus", CORPORA, ids=[p.parent.parent.parent.name for p in CORPORA])
+class TestShippedCorporaLoad:
+    def test_loads_clean_against_the_real_tree_and_maps_every_runner_case(self, corpus):
+        mapping_file = corpus / "eval-gate.json"
+        assert mapping_file.is_file(), f"{mapping_file} is missing"
+        mapping = load_mapping(mapping_file.read_text(), str(mapping_file), plugin_root=corpus.parent,
+                               evals_dir=corpus)
+        assert unmapped_runner_cases(corpus) == []
+        assert sorted(mapping.cases) == sorted(c.parent.name for c in corpus.glob("*/case.yaml"))
