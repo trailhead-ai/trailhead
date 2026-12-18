@@ -1,4 +1,4 @@
-"""The eval gate's load reader: which files a declared case depends on, derived from the loads in its prose.
+"""The eval runner's load reader: which files a declared case depends on, derived from the loads in its prose.
 
 Every test runs ``loads`` against an injected in-memory reader or a real tree under ``tmp_path`` and asserts
 on what came back, including the exact fault text for each refusal.

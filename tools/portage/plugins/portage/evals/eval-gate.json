@@ -17,7 +17,7 @@
     "max_cost_usd": 12
   },
   "cases": {
-    "merge-runs-the-merge-tier-gate": {
+    "merge-runs-no-eval-before-merging": {
       "measures": [
         "skills/merge/SKILL.md"
       ]

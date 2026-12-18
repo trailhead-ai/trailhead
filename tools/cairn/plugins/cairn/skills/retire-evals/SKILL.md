@@ -99,7 +99,7 @@ selection. It prints `retired: <plugin>/<case> | <reason>` per case.
 Then run the corpus tests:
 
 ```bash
-.venv/bin/python -m pytest trailhead/tests/test_eval_corpus.py tools/portage/tests/test_portage_eval_gate_corpora.py
+.venv/bin/python -m pytest trailhead/tests/test_eval_corpus.py tools/portage/tests/test_portage_eval_mapping.py
 ```
 
 A failure that names a retired case means a test pins it; restore that case from git and report it

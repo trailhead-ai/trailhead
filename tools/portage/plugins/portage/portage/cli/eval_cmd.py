@@ -37,8 +37,7 @@ authenticate, as from inside an agent session's sandbox, which hides the operato
 ``could-not-sign-in``: exit 3, and the block is followed by the command to run from a host terminal. Any other
 failed check is the worker's own not-run block, exit 3. The local backend, the only one, is the default.
 
-The entry points the shim dispatches to are ``cmd_start`` and ``cmd_wait``. The gate's pass cache
-and state directories are never read or written.
+The entry points the shim dispatches to are ``cmd_start`` and ``cmd_wait``.
 """
 
 from __future__ import annotations

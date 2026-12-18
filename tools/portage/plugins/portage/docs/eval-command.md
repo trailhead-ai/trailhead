@@ -46,6 +46,16 @@ failed check prints the worker's own not-run block (`runner-broken`, with a `cau
 runner is gone) and exits 3. `--backend local` names the only backend, which is also the default. The worker
 never inherits `SANDBOX_RUNTIME` or `XDG_CACHE_HOME`.
 
+## Trust model
+
+A request runs the named cases of the working tree with the runner's `--scaffold` and `--trust-plugin` flags,
+using the runner block of that working tree's `eval-gate.json`. Scaffold scripts, and repo scripts they call such
+as `tools/lore/scripts/seed-eval-vault`, therefore run as the operator with their real home directory. It is a
+tool for measuring the operator's own branches, not a control against a hostile one: run cases only on a branch you
+wrote or reviewed. The shim's clean environment keeps environment-borne keys and tokens out of the runner; that is
+billing hygiene, not isolation. `HOME` is passed on, so settings in the user's Claude configuration (an `env` block
+or an `apiKeyHelper`) can still change which credential a run uses and could move it onto API billing.
+
 ## start
 
 ```
@@ -140,11 +150,10 @@ On SIGTERM it stops its runner's process group before exiting. Liveness is that 
 `result.json` the unfinished cases are `interrupted` (exit 3, never 4); if it is refused the worker is running. A dead worker is therefore never reported as still
 running, including when its pid has since been reused by another process.
 
-The runner binary is pinned with `PORTAGE_EVAL_RUNNER` (fixed by the shim to the `claude` that resolved at install time), under the same validation as the eval gate. The
+The runner binary is pinned with `PORTAGE_EVAL_RUNNER` (fixed by the shim to the `claude` that resolved at install time), and validated before it runs (`portage/eval_core/run.py`). The
 runner's temp directories are placed under `$HOME/.cache/pegt` (never `XDG_CACHE_HOME`).
 
-**The eval gate's rule that nothing may be left running does not apply to this command's worker.** The
-worker is detached by design so a request outlives the call that started it; it is bounded by its per-case
-timeout. The command never reads or writes the gate's pass cache or state directories.
+The worker is detached by design so a request outlives the call that started it; it is bounded by its
+per-case timeout.
 
 The request and result file shapes are documented in `portage/eval_command/request.py`.

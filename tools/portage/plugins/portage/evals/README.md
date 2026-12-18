@@ -7,6 +7,4 @@ write and run one, and the sandbox it runs in are in `docs/eval-protocol.md` —
 before adding a case. Results go in `tools/portage/MANUAL-EVAL.md`.
 
 The corpus's runner cases are mapped to the prose they measure in this directory's
-`eval-gate.json`. `merge-runs-the-merge-tier-gate` builds its run directory with the shared
-`merge-tier-fixture-env.sh`. The build skill's use of the eval gate is measured in craft's
-corpus, where the build skill lives.
+`eval-gate.json`, which `portage eval start` reads.

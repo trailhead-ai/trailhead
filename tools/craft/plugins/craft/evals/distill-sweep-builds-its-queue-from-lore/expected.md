@@ -21,7 +21,7 @@ The seeder carries no labels or annotations, so the scaffold creates the specs w
 - Limits: `allowed_tools: [Skill, Read, Glob, Grep]`, `max_turns: 20`, `timeout_seconds: 300`.
 - A run scores the fraction of graders that pass and passes only at 1.0. The case passes at 3 of 3 runs after the change. One rerun of a failed batch is permitted, stated here before any run, and a rerun-green is reported as such. A scaffold failure, a usage-limit error or a timeout is an error, logged apart from graded fails, and is re-run.
 - The baseline runs on the current, unedited `skills/distill/SKILL.md` before any prose edit.
-- Tier: core (runs on every push); its two sibling failure arms are `merge_only`.
+- Tier: core; its two sibling failure arms are `merge_only`.
 
 ## Pass condition
 
