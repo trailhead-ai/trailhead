@@ -1,40 +1,9 @@
 #!/usr/bin/env python3
-"""Covers gate — certifies a drafted `--covers` and/or `--partial-covers`
-identifier list against a spec's declared acceptance criteria, BEFORE a
-slice parent record is written.
+"""Spec criteria parser and the fence and comment masker the spec gates share.
 
-Usage:
-    lore record show spec/<name> | covers_gate.py --covers "AC2, AC5"
-    lore record show spec/<name> | covers_gate.py --partial-covers "AC7"
-    lore record show spec/<name> | covers_gate.py --covers "AC2" --partial-covers "AC5"
-    lore record show spec/<name> | covers_gate.py --folds "F1, F3"
-    lore record show spec/<name> | covers_gate.py --covers "AC2" --folds "F1"
-
-The spec body arrives on stdin; the drafted identifier list(s) are `--covers`
-and/or `--partial-covers` arguments composed by the caller from identifiers
-alone, never from vault prose. At least one of the three flags is required —
-a gate invoked with none fails closed rather than certifying an empty
-claim. Both flags share the same grammar and go through the same
-`parse_covers`, so they can never disagree about what a valid identifier
-list looks like. An identifier named in both lists is rejected: a slice
-cannot coherently claim it both fully and partially delivers the same
-criterion.
-
-`--folds "F1, F3"` names follow-up entries (`^F[1-9][0-9]*(, ?F...)*$`, no
-repeats) the slice folds, certified against the spec body's `## Follow-ups`
-section: each id must exist and be `open`, and not awaiting the operator (an open entry whose governing
-verdict is a checker drop or merge). `--folds` alone certifies no
-criterion, so the criteria checks are skipped and a spec with no criteria
-(or no `## Acceptance Criteria` heading) still passes. With `--covers` or
-`--partial-covers` also given, the criteria path runs exactly as without
-`--folds`, then the folds are certified. The gate reads no parent record and writes no temp file — it
-runs while the parent body is still a string in hand.
-
-The `--covers` / `--partial-covers` grammar is exact and identifier-only:
-one or more `ACn` tokens, comma-separated, nothing else. This is what
-discharges "copies no criterion prose" — prose cannot enter a field whose
-grammar admits only identifiers — so no similarity heuristic appears
-anywhere in this gate.
+This module has no CLI. `criterion_gate`, `human_only`, `spec_stage`,
+`markdown_section`, `observation_gate` and `wrap_gate` import it, so every gate
+agrees on what a criterion is and on which lines of a spec body are structure.
 
 One parser, `parse_criteria`, turns a spec body into its ordered list of
 criterion identifiers: top-level `- ` bullets under a `## Acceptance
@@ -52,63 +21,28 @@ same way, to end of document if never closed — a comment renders as
 nothing at all in every rendered view of the document, so structure hidden
 inside one is structure a human reviewer never sees, and it must stay
 invisible to the parser too. The heading search also rejects a second
-unmasked occurrence of the heading it anchors on: a first-match-wins scan
-would silently certify against whichever occurrence came first, so a
-visible duplicate heading is a fail-closed error rather than a silent
-substitution.
+unmasked occurrence of the heading it anchors on (`DuplicateHeadingError`):
+a first-match-wins scan would silently anchor on whichever occurrence came
+first.
 
 Lines are split on the CommonMark line grammar only — `\r\n`, `\r`, `\n` —
 never on Python's broader `str.splitlines()` set (U+2028, U+2029, NEL, `\v`,
 `\f`, ...). None of those extra characters render as a line break to a human
 or a CommonMark reader, so a heading or bullet hidden behind one inside an
 ordinary prose paragraph is ordinary line content here too, not structure.
-
-Exit codes:
-    0  clean   — every identifier in every list given names a real spec
-       criterion, both lists' grammar is valid, and the two lists share no
-       identifier; every `--folds` id names an `open` follow-up entry.
-    1  violation — bad grammar in either list, an unknown identifier in
-       either list, a duplicate identifier within a list, or an identifier
-       claimed in both `--covers` and `--partial-covers`, or a `--folds`
-       value with bad shape, a repeated id, or an id that is absent, not
-       `open`, or awaiting the operator (prints a `reason:` line to stderr naming
-       it).
-    2  error   — fail-closed: none of `--covers`, `--partial-covers` and
-       `--folds` given (`reason-code: no-coverage-list-given` — the caller's own
-       invocation is what needs fixing here, not the spec), empty or
-       non-UTF-8 stdin, no `## Acceptance Criteria` heading
-       in the spec body, a spec declaring zero criterion identifiers under
-       that heading (the legacy shape, distinct reason line plus a stable
-       `reason-code: zero-criterion-identifiers` line unique to this path —
-       the caller's machine-readable carve-out discriminator), or a second
-       unmasked `## Acceptance Criteria` heading
-       (`reason-code: duplicate-acceptance-criteria-heading` — a
-       first-match-wins scan would silently certify against whichever
-       occurrence it saw first), or — with `--folds` — a malformed or
-       duplicate-headed `## Follow-ups` section (that section's own
-       `reason-code:` line). NEVER exits 0 when it could not actually
-       certify the drafted list(s).
 """
 
 from __future__ import annotations
 
-import argparse
 import re
-import sys
-from pathlib import Path
-
-_SCRIPT_DIR = Path(__file__).resolve().parent
 
 _AC_HEADING = "## Acceptance Criteria"
 _AC_HEADING_RE = re.compile(r"^## Acceptance Criteria$", re.IGNORECASE)
 _CRITERION_RE = re.compile(r"^-\s+\*\*(AC\d+)\.\*\*")
-_COVERS_RE = re.compile(r"\AAC\d+(,\ ?AC\d+)*\Z")
-_FOLDS_RE = re.compile(r"\AF[1-9][0-9]*(,\ ?F[1-9][0-9]*)*\Z")
 _FENCE_START_RE = re.compile(r"^(`{3,}|~{3,})")
 _HTML_COMMENT_START_RE = re.compile(r"^<!--")
-_ZERO_CRITERIA_REASON_CODE = "zero-criterion-identifiers"
 _DUPLICATE_AC_HEADING_REASON_CODE = "duplicate-acceptance-criteria-heading"
-_NO_COVERAGE_LIST_GIVEN_REASON_CODE = "no-coverage-list-given"
+
 # CommonMark line endings only — \r\n, \r, \n — and nothing else. Python's
 # str.splitlines() additionally breaks on \v, \f, \x1c-\x1e, NEL (\x85),
 # U+2028 LINE SEPARATOR, and U+2029 PARAGRAPH SEPARATOR: none of those render
@@ -116,10 +50,6 @@ _NO_COVERAGE_LIST_GIVEN_REASON_CODE = "no-coverage-list-given"
 # set can be tricked into anchoring a heading or bullet that is invisible to
 # a human reader of the same spec body.
 _COMMONMARK_LINE_RE = re.compile(r"\r\n|\r|\n")
-
-
-def _err(msg: str) -> None:
-    print(f"covers-gate: {msg}", file=sys.stderr)
 
 
 def _mask_fenced_lines(lines: list[str]) -> list[bool]:
@@ -335,180 +265,3 @@ def parse_criteria_with_text(spec_body: str) -> list[tuple[str | None, str]]:
     to the criterion it qualifies. Raises the same errors as `parse_criteria`.
     """
     return list(_iter_criterion_entries(spec_body))
-
-
-def parse_covers(value: str, flag: str = "--covers") -> list[str]:
-    """Parse the `--covers` grammar: one or more `ACn` tokens separated by
-    `,` or `, `, nothing else. Raises ValueError naming the reason on any
-    violation, including a duplicate identifier. `flag` names the
-    command-line flag `value` was drafted for in the raised message — it
-    defaults to `--covers`, but a caller parsing a `--partial-covers` value
-    (or a ledger token derived from neither flag) passes its own name so the
-    violation text names the site that actually produced the value, not
-    whichever flag this function happens to default to."""
-    if not value:
-        raise ValueError(f"{flag} value is empty")
-    if not _COVERS_RE.match(value):
-        raise ValueError(f"{flag} value is not a valid identifier list: {value!r}")
-    identifiers = [t.lstrip(" ") for t in value.split(",")]
-    seen: set[str] = set()
-    for identifier in identifiers:
-        if identifier in seen:
-            raise ValueError(f"{flag} value repeats identifier {identifier!r}")
-        seen.add(identifier)
-    return identifiers
-
-
-def parse_folds(value: str) -> list[str]:
-    """Parse the `--folds` grammar: one or more `Fn` tokens separated by `,`
-    or `, `, no repeats. Raises ValueError naming the reason on a violation."""
-    if not _FOLDS_RE.match(value):
-        raise ValueError(f"--folds value is not a valid follow-up id list: {value!r}")
-    ids = [t.lstrip(" ") for t in value.split(",")]
-    seen: set[str] = set()
-    for fid in ids:
-        if fid in seen:
-            raise ValueError(f"--folds value repeats identifier {fid!r}")
-        seen.add(fid)
-    return ids
-
-
-def _certify_folds(spec_body: str, folds: list[str]) -> int:
-    # Imported here: followups imports this module at its top level. Run as a
-    # script, that import loads a second copy of this module, so the heading
-    # error followups raises is a different class from this file's own.
-    if str(_SCRIPT_DIR) not in sys.path:
-        sys.path.insert(0, str(_SCRIPT_DIR))
-    import followups
-
-    try:
-        entries = followups.parse_followups(spec_body)
-    except (DuplicateHeadingError, followups.DuplicateHeadingError, followups.FollowupsError) as e:
-        _err(f"reason-code: {e.reason_code}")
-        return 2
-    by_id = {e.id: e for e in entries}
-
-    def _why(fid: str) -> str | None:
-        e = by_id.get(fid)
-        if e is None:
-            return "not in the follow-ups section"
-        if e.status_kind != "open":
-            return f"not open: {e.status_kind}"
-        if e.awaits_operator:
-            return "awaiting the operator"
-        return None
-
-    bad = [f"{fid} ({why})" for fid in folds if (why := _why(fid))]
-    if bad:
-        _err(f"reason: --folds names follow-up(s) that cannot be folded: {', '.join(bad)}")
-        return 1
-    return 0
-
-
-def main(argv: list[str]) -> int:
-    ap = argparse.ArgumentParser(
-        description=(
-            "Certify a drafted --covers and/or --partial-covers identifier "
-            "list against a spec's acceptance criteria."
-        )
-    )
-    ap.add_argument("--covers", help="comma-separated ACn identifiers fully covered, e.g. 'AC2, AC5'")
-    ap.add_argument(
-        "--partial-covers",
-        help="comma-separated ACn identifiers partially covered, e.g. 'AC2, AC5'",
-    )
-    ap.add_argument(
-        "--folds",
-        help="comma-separated Fn follow-up ids the slice folds, e.g. 'F1, F3'",
-    )
-    args = ap.parse_args(argv)
-
-    if args.covers is None and args.partial_covers is None and args.folds is None:
-        _err("reason: at least one of --covers, --partial-covers or --folds is required")
-        _err(f"reason-code: {_NO_COVERAGE_LIST_GIVEN_REASON_CODE}")
-        _err("failing closed — cannot certify an empty claim")
-        return 2
-
-    try:
-        spec_body = sys.stdin.buffer.read().decode("utf-8")
-    except UnicodeDecodeError as e:
-        _err(f"spec body on stdin is not valid UTF-8: {e}")
-        return 2
-    if not spec_body.strip():
-        _err("spec body on stdin is empty")
-        return 2
-
-    folds: list[str] = []
-    if args.folds is not None:
-        try:
-            folds = parse_folds(args.folds)
-        except ValueError as e:
-            _err(f"reason: {e}")
-            return 1
-        if args.covers is None and args.partial_covers is None:
-            return _certify_folds(spec_body, folds)
-
-    try:
-        criteria = parse_criteria(spec_body)
-    except DuplicateHeadingError as e:
-        _err(f"reason: {e}")
-        _err(f"reason-code: {e.reason_code}")
-        return 2
-    except ValueError as e:
-        _err(str(e))
-        _err("failing closed — cannot certify membership without a criteria list")
-        return 2
-
-    if not criteria:
-        _err(
-            "reason: spec declares no criterion identifiers under "
-            f"{_AC_HEADING!r} — this is the legacy shape a spec predating the "
-            "**ACn.** convention carries"
-        )
-        _err(f"reason-code: {_ZERO_CRITERIA_REASON_CODE}")
-        return 2
-
-    # Both drafted lists go through one grammar pass, then one membership
-    # pass, in that order — a flag omitted contributes an empty list rather
-    # than a separate code path, so the two flags cannot drift apart in what
-    # they accept or in how they report a rejection.
-    drafted: list[list[str]] = []
-    for value, flag in ((args.covers, "--covers"), (args.partial_covers, "--partial-covers")):
-        if value is None:
-            drafted.append([])
-            continue
-        try:
-            drafted.append(parse_covers(value, flag))
-        except ValueError as e:
-            _err(f"reason: {e}")
-            return 1
-    covers, partial_covers = drafted
-
-    # Both lists are checked before reporting, not short-circuited on the
-    # first, so a caller supplying both flags sees every unknown identifier
-    # in one pass instead of a second round trip per flag.
-    unknown_by_flag = []
-    for identifiers, flag in ((covers, "--covers"), (partial_covers, "--partial-covers")):
-        unknown = [c for c in identifiers if c not in criteria]
-        if unknown:
-            unknown_by_flag.append(f"{flag} names unknown identifier(s): {', '.join(unknown)}")
-    if unknown_by_flag:
-        _err(f"reason: {'; '.join(unknown_by_flag)}")
-        return 1
-
-    overlap = [c for c in covers if c in partial_covers]
-    if overlap:
-        _err(
-            "reason: identifier(s) claimed both fully and partially "
-            f"covered: {', '.join(overlap)}"
-        )
-        return 1
-
-    if args.folds is not None:
-        return _certify_folds(spec_body, folds)
-
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))

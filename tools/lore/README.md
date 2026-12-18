@@ -97,9 +97,9 @@ is frozen is judged on the record's status **before** the write:
 | Kind | Frozen statuses | Plain update still allowed |
 |---|---|---|
 | `adr` | `active`, `superseded`, `dropped` | metadata only |
-| `spec` | `ready`, `planned`, `complete`, `superseded`, `dropped` | metadata, and changes confined to `## Slices` |
+| `spec` | `ready`, `planned`, `complete`, `superseded`, `dropped` | metadata, and changes confined to `## Follow-ups` |
 | `decision` | every status | metadata only |
-| `task` | `done`, `dropped`, `superseded` | metadata, and changes confined to `## Driver run` blocks |
+| `task` | `done`, `dropped`, `superseded` | metadata only |
 
 `lesson`, `area`, `collaboration`, `blob` and `session` are never frozen. Authored
 content is the body minus the kind's pipeline-maintained sections, so the slice
@@ -152,8 +152,8 @@ identical to the stored one, a missing record, and any `session` record.
   writing nothing; re-read, reapply, retry the update. `--base` is **required** when the
   update creates, edits or removes the `## Follow-ups` section of a spec at a frozen
   status (ready, planned, complete, superseded, dropped), because a body composed from an
-  earlier read would erase another writer's entry. Other updates (a `## Slices` append
-  that leaves `## Follow-ups` unchanged, a draft spec) need no `--base`.
+  earlier read would erase another writer's entry. Other updates (one that leaves
+  `## Follow-ups` unchanged, a draft spec) need no `--base`.
   `update` and `delete` never seed scopes from a camp group; only an explicit scope flag
   re-routes a record.
 - **`--initiated-by`** says who asked for the edit. `operator` means a human

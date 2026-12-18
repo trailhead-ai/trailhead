@@ -28,9 +28,8 @@ for every kind, ahead of the kind-specific policy, so a refused write never pays
 for a graph load. It judges the record's PRIOR status against the per-kind table
 :data:`FROZEN_STATUSES` (adr ``active``/``superseded``/``dropped``; spec
 ``ready`` and later; every decision status; task ``done``/``dropped``/``superseded``)
-and compares authored content — the body minus a spec's ``## Slices`` and
-``## Follow-ups`` and a task's ``## Driver run`` — so only those sections pass a
-plain update. Refusals are ``[frozen-body]`` and ``[frozen-status]`` and name
+and compares authored content — the body minus a spec's ``## Follow-ups`` — so
+only that section passes a plain update. Refusals are ``[frozen-body]`` and ``[frozen-status]`` and name
 ``lore record amend``, the one write that may change a frozen body, and
 ``lore record supersede`` for a change of scope.
 
@@ -713,8 +712,7 @@ def check_frozen_body(
     is refused. (A flip into ``superseded`` is refused by
     :func:`check_superseded_status`, not here.) Authored content is the body minus
     the kind's pipeline-maintained sections (:func:`sections.authored_content`),
-    so a change confined to ``## Slices``, ``## Follow-ups`` or ``## Waiting`` (spec), or
-    ``## Driver run`` (task) passes a plain update.
+    so a change confined to a spec's ``## Follow-ups`` passes a plain update.
 
     Returns a formatted ``graph-guard`` message, or ``None`` when the write may
     proceed. A ``None`` *prior_body* is the no-enforcement default: the caller is

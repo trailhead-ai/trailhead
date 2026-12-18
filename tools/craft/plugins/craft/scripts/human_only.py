@@ -30,7 +30,7 @@ the fingerprint being `criterion_gate.fingerprint` of the criterion's current bu
 `--criteria` carried), so rewording the criterion voids it. A stale line for the criterion is replaced
 in place; a current one leaves the spec unwritten. Before the write the drafted body is run through the ready gate
 (`criterion_gate.certify_ready`) and every named criterion must come out `human-only`: a
-criterion that is undeclared, set aside, machine-verified, or states a stopgap or no class is
+criterion that is undeclared, machine-verified, or states no class is
 `not-human-only`.
 
 The spec is read fresh (`spec_write.read_record`, personal layer only: a shared-layer `show`
@@ -45,7 +45,7 @@ Exit codes: 0 done; 1 refused (stable `reason-code:` on stderr: `invalid-argumen
 `reply-names-no-criterion`, `spec-not-draft`, `not-human-only`, `stale-criterion`,
 `unknown-criterion`, plus `spec_write`'s); 2 could not complete (`unreadable-reply`, `stale-spec`,
 `spec-write-failed`, `lore-too-old`, `duplicate-human-only-approvals-heading`,
-`ready-approvals-unreadable`, `waiting-unreadable`, and lore's own).
+`ready-approvals-unreadable`, and lore's own).
 """
 
 from __future__ import annotations
@@ -64,7 +64,6 @@ import criterion_gate  # noqa: E402
 import lore_read  # noqa: E402
 import markdown_section  # noqa: E402
 import spec_write as sw  # noqa: E402
-import waiting  # noqa: E402
 from gate_plumbing import Refusal, emit_refusal  # noqa: E402
 
 PROG = "human-only"
@@ -166,8 +165,6 @@ def _draft(body: str, named: list[str], shown: dict[str, str]) -> str:
         result = criterion_gate.certify_ready(drafted)
     except covers_gate.DuplicateHeadingError as e:
         raise Refusal(str(e), _DUPLICATE, 2)
-    except waiting.WaitingParseError:
-        raise Refusal("the spec's '## Waiting' section does not parse", "waiting-unreadable", 2)
     if any(r.code == criterion_gate.READY_APPROVAL_MALFORMED for r in result.refusals):
         raise Refusal(
             "the spec's '## Human-only approvals' section is unreadable — repair it with a direct edit",

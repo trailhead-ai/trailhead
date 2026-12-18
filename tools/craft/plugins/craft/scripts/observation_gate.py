@@ -3,10 +3,7 @@
 verification-method vocabulary, the "carries visible content" bar, and the
 end-of-document masked-region probe.
 
-`criterion_gate` reads the method vocabulary and the content bar; `criterion_gate`,
-`followups_gate` and `waiting_gate` read the probe. Each gate imports them from here
-rather than redeclaring them, so two gates naming the same three methods, or deciding
-whether a document ends inside an open fence, cannot disagree.
+`criterion_gate` reads all three, importing them from here rather than redeclaring them.
 
 The sanctioned methods are exactly `automated-assertion`, `design-doc-review` and
 `manual-check`.

@@ -2,20 +2,17 @@
 
 The freeze refuses a plain body update to a frozen record, so each writer the
 inventory found must complete through a route the freeze admits: a section the
-pipeline maintains (``## Slices``, ``## Driver run``), a body write that rides a
+pipeline maintains (``## Follow-ups``), a body write that rides a
 status flip off a non-frozen status, a status-only reopen, or ``amend`` with a
 reason. One test per writer, each against a tmp-vault record in the status that
 writer meets; a writer with no test below is a writer nothing pins.
 
 Writer inventory (the parent's Given Axioms):
 
-1. drive checkpoints          -> ``--diff`` append of ``## Driver run`` on a ``done`` task
 2. execute close              -> one ``--status done --diff`` carrying tick + run-total row + measurement tally
 3. execute INVALIDATED note   -> note rides ``--status dropped`` on the child
 4. drive / slice drop remedy  -> note rides ``--status dropped`` on the slice parent
 5. execute blocked note       -> on a ``done`` parent: status-only reopen, then the note
-6. slice ledger append        -> full-body ``## Slices`` append on a ``ready`` spec
-7. slice coverage backfill    -> full-body ``## Slices`` token edit on a ``ready`` spec
 8. slice early-stop note      -> full-body ``amend`` with ``--base`` on a ``ready`` spec
 9. consolidate repoint        -> ``amend --diff`` on a ``done`` task and on a ``decision``
 10. lore record skill         -> a frozen record's whole-body correction goes through ``amend``
@@ -32,7 +29,6 @@ from pathlib import Path
 
 from conftest import make_vault as _make_vault, run_cli as _run
 
-DRIVER_RUN = "\n## Driver run\n\n- built, pushed\n"
 
 
 def _create(vault, state, kind, status, body, title, extra=()):
@@ -86,17 +82,6 @@ PARENT_CLOSED = (
 MEASUREMENT_TALLY = "\n## Measurement tally\n\n- correctness Important: 1, local-to-one-task (task 2)\n"
 CLOSE_FLAGS = ["--status", "done", "--diff", "--label", "craft/branch=feature",
                "--label", "craft/phase-boundary=abc1234"]
-
-
-def test_drive_driver_run_checkpoint_diff_append_on_a_done_task_lands(tmp_path):
-    """drive step 4/build checkpoints and slice close: ``--diff`` append of ``## Driver run``."""
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "task", "done", TASK, "Done slice")
-
-    r = _update(vault, state, rid, _diff(TASK, TASK + DRIVER_RUN), "--diff")
-
-    assert r.returncode == 0, r.stderr
-    assert _md(vault, rid) == TASK + DRIVER_RUN
 
 
 def test_execute_close_carries_the_last_tick_and_run_total_in_the_done_write(tmp_path):
@@ -260,31 +245,6 @@ def test_blocked_note_with_the_flip_in_one_write_on_a_done_parent_is_refused(tmp
 
 
 SPEC = "# Spec\n\nintro text\n\n## Acceptance Criteria\n\n- AC1 first\n- AC2 second\n"
-LEDGER_1 = "\n## Slices\n\n- [slice one](task/one) — covers AC1\n"
-
-
-def test_slice_ledger_append_as_a_full_body_write_on_a_ready_spec_lands(tmp_path):
-    """slice step 4: the ``## Slices`` append, a full-body read-modify-write."""
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "spec", "ready", SPEC, "Loop spec")
-    grown = _md(vault, rid) + LEDGER_1
-
-    r = _update(vault, state, rid, grown)
-
-    assert r.returncode == 0, r.stderr
-    assert _md(vault, rid) == grown
-
-
-def test_slice_coverage_token_backfill_inside_slices_on_a_ready_spec_lands(tmp_path):
-    """slice step 4 reconcile: the coverage-token backfill edits only a ``## Slices`` line."""
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "spec", "ready", SPEC + LEDGER_1, "Loop spec")
-    backfilled = _md(vault, rid).replace("covers AC1", "covers AC1 (covers: AC1)")
-
-    r = _update(vault, state, rid, backfilled)
-
-    assert r.returncode == 0, r.stderr
-    assert "(covers: AC1)" in _md(vault, rid)
 
 
 def test_slice_early_stop_note_via_full_body_amend_with_base_lands_with_history(tmp_path):

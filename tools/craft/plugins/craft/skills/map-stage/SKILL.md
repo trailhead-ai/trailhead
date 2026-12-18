@@ -2,7 +2,7 @@
 name: map-stage
 description: >
   Map the current stage of a ready spec into self-contained tasks, each sized to one session, with
-  the dependencies between them, so workers can pull whatever is free. Use for /craft:map-stage,
+  the dependencies between them. Use for /craft:map-stage,
   "map this spec's stage", "map the Prove stage", "turn this stage into tasks", or to re-map a stage
   after its spec changed. Not for a draft spec (review it first with /craft:spec-review), not for
   building a task (use /craft:build), and not for a spec with no Stage section (add one with

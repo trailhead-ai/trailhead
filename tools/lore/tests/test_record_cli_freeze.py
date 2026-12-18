@@ -17,9 +17,7 @@ from conftest import make_vault as _make_vault, run_cli as _run
 PLAIN = "# Title\n\nline one\nline two\nline three\n"
 EDITED = "# Title\n\nline one\nline TWO\nline three\n"
 
-SPEC_LEDGER = "## Slices\n\n- [ ] first slice\n"
-SPEC = "# Spec\n\nintro text\n\n" + SPEC_LEDGER
-TASK_RUN = "## Driver run\n\n- built\n"
+SPEC = "# Spec\n\nintro text\n"
 TASK = "# Task\n\nintro text\n"
 
 
@@ -189,9 +187,9 @@ def test_ac9_non_task_refusal_does_not_offer_a_reopen_route(tmp_path):
 
 
 @pytest.mark.parametrize("kind,status,passes,not_passes", [
-    ("spec", "ready", ["## Slices", "## Follow-ups", "## Waiting"], ["## Driver run"]),
-    ("task", "done", ["## Driver run"], ["## Slices", "## Follow-ups", "## Waiting"]),
-    ("decision", "active", [], ["## Slices", "## Follow-ups", "## Waiting", "## Driver run"]),
+    ("spec", "ready", ["## Follow-ups"], []),
+    ("task", "done", [], ["## Follow-ups"]),
+    ("decision", "active", [], ["## Follow-ups"]),
 ])
 def test_ac9_refusal_names_only_the_kinds_own_plain_update_section(
     tmp_path, kind, status, passes, not_passes
@@ -315,17 +313,6 @@ def test_ac10_task_may_leave_a_frozen_status_for_in_progress(tmp_path, status):
 # --- AC11: pipeline sections pass a plain update ----------------------------
 
 
-def test_ac11_ready_spec_full_body_that_only_appends_to_slices_is_allowed(tmp_path):
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "spec", "ready", body=SPEC)
-    grown = SPEC + "- [ ] second slice\n"
-
-    r = _update(vault, state, rid, grown)
-
-    assert r.returncode == 0, r.stderr
-    assert _paths(vault, rid)[0].read_text(encoding="utf-8") == grown
-
-
 def test_ready_spec_that_only_creates_followups_is_allowed(tmp_path):
     vault, state = _make_vault(tmp_path)
     rid = _create(vault, state, "spec", "ready", body=SPEC)
@@ -347,32 +334,8 @@ def test_ready_spec_followups_plus_authored_change_is_refused_naming_both_sectio
 
     assert r.returncode != 0
     assert "[frozen-body]" in r.stderr
-    assert "## Slices" in r.stderr and "## Follow-ups" in r.stderr
+    assert "## Follow-ups" in r.stderr
     assert "may change" in r.stderr
-    assert _snapshot(vault) == before
-
-
-def test_ac11_done_task_diff_that_only_appends_a_driver_run_block_is_allowed(tmp_path):
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "task", "done", body=TASK)
-    diff = "--- a\n+++ b\n@@ -1,3 +1,6 @@\n # Task\n \n intro text\n+\n+## Driver run\n+\n+- built\n"
-
-    r = _update(vault, state, rid, diff, ["--diff"])
-
-    assert r.returncode == 0, r.stderr
-    assert "## Driver run" in _paths(vault, rid)[0].read_text(encoding="utf-8")
-
-
-def test_ac11_one_character_changed_above_slices_is_refused(tmp_path):
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "spec", "ready", body=SPEC)
-    before = _snapshot(vault)
-    changed = SPEC.replace("intro text", "intro texT") + "- [ ] second slice\n"
-
-    r = _update(vault, state, rid, changed)
-
-    assert r.returncode != 0
-    assert "[frozen-body]" in r.stderr
     assert _snapshot(vault) == before
 
 
@@ -457,7 +420,7 @@ def test_amend_still_lands_on_every_frozen_kind_and_records_history(tmp_path, ki
     ("adr", "active", PLAIN),
     ("spec", "ready", SPEC),
     ("decision", "active", PLAIN),
-    ("task", "done", TASK + "\n" + TASK_RUN),
+    ("task", "done", TASK),
 ])
 def test_round_trip_current_body_back_is_allowed_as_full_body_and_empty_diff(tmp_path, kind, status, body):
     vault, state = _make_vault(tmp_path)
@@ -622,17 +585,3 @@ def test_terminator_only_difference_names_the_terminator(tmp_path):
     rid = _create(vault, state, "decision", "active", body="# T\n\nline one\n")
     r = _update(vault, state, rid, body="# T\n\nline one")
     assert "authored-content line 3 differs only in its line terminator" in r.stderr
-
-
-def test_ready_spec_waiting_plus_authored_change_is_refused_naming_every_pipeline_section(tmp_path):
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "spec", "ready", body=SPEC)
-    before = _snapshot(vault)
-    mixed = SPEC.replace("intro text", "intro TEXT") + "\n## Waiting\n\n- entry\n"
-
-    r = _update(vault, state, rid, mixed, ["--base", _revision(vault, state, rid)])
-
-    assert r.returncode != 0
-    assert "[frozen-body]" in r.stderr
-    assert "## Slices" in r.stderr and "## Follow-ups" in r.stderr and "## Waiting" in r.stderr
-    assert _snapshot(vault) == before

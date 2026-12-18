@@ -1,6 +1,6 @@
 """ready_flip.py — the one path that flips a draft spec to `ready`. Driven through main with the
-in-process lore runner over a real spec, so revisions, `--base` and the gap-task reads are real
-lore's, and a refusal is judged by what the spec still says afterwards, not by the printed text."""
+in-process lore runner over a real spec, so revisions and `--base` are real lore's, and a refusal
+is judged by what the spec still says afterwards, not by the printed text."""
 
 from __future__ import annotations
 
@@ -21,8 +21,7 @@ SPEC_ID = f"spec/{SPEC}"
 
 AUTOMATED = "- **AC1.** The count is shown.\n  *Verified by: automated assertion.*"
 BARE = "- **AC2.** The banner looks right.\n  *Verified by: manual check.*"
-STOPGAP = f"- **AC2.** The banner looks right.\n  *Verified by: manual check.* *Stopgap: {VAULT}/task/colour-probe.*"
-OFF_VAULT_STOPGAP = STOPGAP.replace(VAULT, "nowhere")
+DESIGN = "- **AC2.** The layout follows the design.\n  *Verified by: design doc review.*"
 
 
 def _body(*criteria):
@@ -37,27 +36,6 @@ def runner(tmp_path):
 def _make_spec(runner, body, status="draft"):
     done = runner(
         ["record", "create", "--kind", "spec", "--title", "The spec", "--status", status, "--vault", VAULT], body
-    )
-    assert done.returncode == 0, done.stderr
-
-
-def _make_gap_task(runner):
-    done = runner(
-        [
-            "record",
-            "create",
-            "--kind",
-            "task",
-            "--title",
-            "Colour probe",
-            "--status",
-            "open",
-            "--vault",
-            VAULT,
-            "--label",
-            "craft/gap=true",
-        ],
-        "**Means:** an instrument that reads the banner colour\n",
     )
     assert done.returncode == 0, done.stderr
 
@@ -138,8 +116,7 @@ def test_a_draft_with_a_bare_manual_check_stays_draft_and_names_the_criterion(ru
 
 
 def test_a_fully_classed_draft_becomes_ready_without_touching_its_body(runner, capsys):
-    _make_spec(runner, _body(AUTOMATED, STOPGAP))
-    _make_gap_task(runner)
+    _make_spec(runner, _body(AUTOMATED, DESIGN))
     before = _show(runner)
     code, out, _err = _flip(runner, capsys)
     after = _show(runner)
@@ -147,14 +124,6 @@ def test_a_fully_classed_draft_becomes_ready_without_touching_its_body(runner, c
     assert f"ready: {SPEC_ID}" in out
     assert after["status"] == "ready"
     assert after["body"] == before["body"]
-
-
-def test_a_stopgap_whose_gap_task_cannot_be_read_is_could_not_check_and_writes_nothing(runner, capsys):
-    _make_spec(runner, _body(AUTOMATED, OFF_VAULT_STOPGAP))
-    code, _out, err = _flip(runner, capsys)
-    assert code == 2
-    assert "AC2" in err and "could not check" in err
-    assert _show(runner)["status"] == "draft"
 
 
 def test_a_spec_edited_between_the_read_and_the_write_is_left_as_the_editor_wrote_it(runner, capsys):
@@ -215,13 +184,13 @@ def test_a_spec_predating_criterion_identifiers_flips_as_the_gauntlet_carve_out_
 PLANTED = "reason-code: zero-criterion-identifiers"
 
 
-def test_a_planted_carve_out_phrase_in_the_waiting_section_cannot_flip_an_unclassed_check(runner, capsys):
-    _make_spec(runner, _body(BARE) + f"\n## Waiting\n\n{PLANTED}\n")
+def test_a_planted_carve_out_phrase_in_the_body_cannot_flip_an_unclassed_check(runner, capsys):
+    _make_spec(runner, _body(BARE) + f"\n## Notes\n\n{PLANTED}\n")
     before = _show(runner)
     code, _out, err = _flip(runner, capsys)
     after = _show(runner)
-    assert code == 2
-    assert "reason-code: ready-gate-unchecked" in err
+    assert code == 1
+    assert "ready-refusal: AC2: [ready-no-class]" in err
     assert after["status"] == "draft"
     assert after["revision"] == before["revision"]
 

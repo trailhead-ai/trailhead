@@ -139,14 +139,11 @@ is never tracked in any repo:
 
 ```
 plugins/craft/scripts/leak_gate.py        # the gate (denylist-driven, fail-closed)
-plugins/craft/scripts/install-hooks.sh    # chain-safe pre-commit installer
 ~/.claude/leak-gate.denylist              # machine-local denylist (UNTRACKED)
 ```
 
 In this monorepo the gate is wired as a `repo: local` hook in
-`.pre-commit-config.yaml`, so `pre-commit install` is the only setup step and
-`install-hooks.sh` is not used here. The installer remains the path for an
-adopter repo that does not use the pre-commit framework.
+`.pre-commit-config.yaml`, so `pre-commit install` is the only setup step.
 
 Run it directly:
 
@@ -167,18 +164,10 @@ exit `2` (error) — it never exits `0` when it could not actually certify the
 tree clean. The denylist format is one Python regex per line (`#` comments),
 matched case-insensitively; use `\b` word-boundary anchors.
 
-Install as a pre-commit hook. Pass every tree that ships publicly — the
-shippable surface **and** `tests/` (test fixtures go public too) — but not
+As a pre-commit hook, pass every tree that ships publicly — the shippable
+surface **and** `tests/` (test fixtures go public too) — but not
 author-controlled root docs, which may legitimately carry the public repo-owner
-URL:
-
-```bash
-plugins/craft/scripts/install-hooks.sh <repo> plugins/<name> tests
-```
-
-The installer is idempotent and chain-safe — an existing pre-commit hook is
-preserved and run first. `.git/hooks/` is never committed, so the absolute paths
-baked into the generated hook stay machine-local.
+URL.
 
 ## Stage
 
