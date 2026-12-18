@@ -128,8 +128,8 @@ lore record create --kind spec --title "<topic>" --status draft < <body file>
 ```
 
 A spec that replaces an earlier one carries `--label craft/supersedes=spec/<predecessor>`; leave the
-predecessor as it is. When the brainstorm started from a task that refine routed here (it carries
-the `route=brainstorm` label), close it once the spec exists:
+predecessor as it is. When the brainstorm started from a task carrying the `route=brainstorm`
+label, close it once the spec exists:
 `lore record supersede task/<source> --by spec/<spec>`, then
 `lore record update task/<source> --unset-label route`.
 

@@ -84,9 +84,10 @@ later, so it has to stay where it is. Don't clone into a temp directory.
    |---|---|
    | `lore` | Project memory: decisions, lessons, tasks, and session logs in git-backed vaults |
    | `camp` | Worktree workspaces that span several repos, each with its own tmux session |
-   | `craft` | Development rituals: brainstorm, plan, test-first execute, review |
-   | `portage` | PR lifecycle: open, update, watch CI, merge |
+   | `craft` | Development loop: brainstorm, spec review, map a stage into tasks, build to a pull request, review |
+   | `portage` | Merge a group's pull requests in dependency order; run plugin eval cases |
    | `outpost` | Agent-side skills for the Outpost dashboard (for example, publishing a static site into a vault) |
+   | `docket` | The user's ordered list of specs, tasks and notes to work on next |
    | `trailhead` | A session-start notice when the install is behind its source |
 
    **Caveat on subsets:** `trailhead update` re-wires using
