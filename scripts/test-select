@@ -9,8 +9,8 @@ in pyproject.toml: `trailhead/tests` is the area of everything under `trailhead/
 The change is every file that differs between --base (default: the merge base of HEAD and
 origin/main) and the working tree, a rename counting as both its paths, plus untracked files inside
 an area. A changed file under no area (the root config, `scripts/`, `conftest.py`, `.github/`,
-`docs/`) selects every area, since any test may read it. An untracked file under no area is left
-out: the sandbox leaves empty placeholder files (`.bashrc`, `.mcp.json`) at a session's root.
+`docs/`) selects every area, since any test may read it. An empty untracked file under no area is
+left out: that is what the sandbox's placeholders (`.bashrc`, `.mcp.json`) at a session's root are.
 
 Two kinds of reader are selected beside the changed areas:
 
@@ -18,10 +18,11 @@ Two kinds of reader are selected beside the changed areas:
   (`from lore.x import y`, `import camp`; `trailhead` is the package of `trailhead/`) or names its
   directory (`tools/lore`, `"tools" / "lore"`, `TOOLS / "lore" / "plugins"`). The whole area is
   selected.
-- **A test file that names the tools directory itself** (`ROOT / "tools"`, `"tools/*/plugins"`), not
-  followed by one tool's name, is taken to read every tool, and is selected, that file alone, for a
-  change to any tool outside its `tests/` directory. A helper in a tests directory (`conftest.py`,
-  `_support.py`) that does so selects its whole test path.
+- **A file that names the tools directory itself** (`ROOT / "tools"`, `"tools/*/plugins"`), not
+  followed by one tool's name, is taken to read every tool, and is selected for a change to any tool
+  outside that tool's `tests/` directory: a test file alone; any other file (a `conftest.py`, a test
+  helper, the area's own code, such as `trailhead/wire.py` reading every tool's manifest) its whole
+  area.
 
 References are followed one step, not transitively: every area imports `trailhead`, so following
 them through it would select the whole suite for any change. What the scan cannot see is left to
@@ -78,7 +79,7 @@ def _tools_root_pattern(areas: dict[str, tuple[str, str]]) -> re.Pattern[str] | 
     root = re.escape(parents.pop())
     names = "|".join(re.escape(package) for source, (_, package) in areas.items() if source.startswith(root))
     return re.compile(
-        rf"""["']{root}["'](?!\s*[/,]\s*["'](?:{names})["'])|["']{root}/(?!(?:{names})\b)"""
+        rf"""["']{root}["'](?!\s*[/,]\s*["'](?:{names})["'])|["']{root}/(?!(?:{names})\b)[^"'\s]"""
     )
 
 
@@ -106,8 +107,9 @@ def dependencies(root: Path, areas: dict[str, tuple[str, str]]) -> Deps:
                 continue
             names |= {other for other, pattern in refs.items() if other != source and pattern.search(text)}
             rel = py.relative_to(root).as_posix()
-            if tools_root and rel.startswith(test_path + "/") and tools_root.search(text):
-                readers.append(rel if py.name.startswith("test_") else test_path)
+            if tools_root and tools_root.search(text):
+                is_test = rel.startswith(test_path + "/") and py.name.startswith("test_")
+                readers.append(rel if is_test else test_path)
         deps[source] = (names, readers)
     return deps
 
@@ -157,7 +159,10 @@ def changed_files(root: Path, base: str | None, areas: dict[str, tuple[str, str]
         base = git("merge-base", "HEAD", "origin/main").strip()
     tracked = git("diff", "--name-only", "--no-renames", base, "--").splitlines()
     untracked = git("ls-files", "--others", "--exclude-standard").splitlines()
-    return sorted({p for p in tracked if p} | {p for p in untracked if area_of(p, areas)})
+    def counts(path: str) -> bool:
+        return area_of(path, areas) is not None or (root / path).stat().st_size > 0
+
+    return sorted({p for p in tracked if p} | {p for p in untracked if p and counts(p)})
 
 
 def main(argv: list[str]) -> int:

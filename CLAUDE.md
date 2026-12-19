@@ -88,10 +88,12 @@ serial escape hatch is `-n 0`, e.g.
 **Before a pull request, run what the change touches, not the whole suite.** CI runs every area
 and every tier on every pull request, so the local run before one is
 `.venv/bin/python -m pytest -c pyproject.toml $(scripts/test-select)`: the areas (entries of
-`testpaths`) holding a changed file, plus the areas whose Python files import or name one of them
-or glob across the tools in a way that matches a changed file. A changed file under no area (the
-root config, `scripts/`, `docs/`) selects every area. References are followed one step only, so a
-break that reaches an area through a second area's code shows up in CI, not locally. This replaces,
+`testpaths`) holding a changed file, plus the areas whose Python files import or name one of them,
+plus, when a tool's own files change (not its tests), every test file that names the tools directory
+itself (`ROOT / "tools"`) and so reads every tool. A changed file under no area (the root config,
+`scripts/`, `docs/`) selects every area. References are followed one step only, and a test that
+reaches the tools directory without naming it (`Path(__file__).parents[2]`) is not seen, so those
+breaks show up in CI, not locally. This replaces,
 in this repository, the craft rule's full-suite run before handing work back; the full suite and
 every tier still run in CI before a merge.
 
