@@ -76,7 +76,11 @@ def one_run(pytest_args: list[str], concurrency: int, cold: bool) -> dict:
     for t in threads:
         t.join()
     for i, proc in enumerate(procs):
-        copies.append({"wall": round(ended[i] - started, 1), "exit": proc.returncode, **counts(outputs[i])})
+        copy = {"wall": round(ended[i] - started, 1), "exit": proc.returncode, **counts(outputs[i])}
+        failures = [line.split(" ", 1)[1] for line in outputs[i].splitlines() if line.startswith(("FAILED ", "ERROR "))]
+        if failures:
+            copy["failures"] = failures
+        copies.append(copy)
     return {"cold": cold, "concurrency": concurrency, "copies": copies}
 
 
