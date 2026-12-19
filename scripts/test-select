@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""test-select — the test paths a change touches, for the run a worker makes before a pull request.
+
+CI runs the whole suite on every pull request, so the local run before one covers only the areas
+the change touches and the areas whose code depends on them. An area is one entry of `testpaths`
+in pyproject.toml: `trailhead/tests` is the area of everything under `trailhead/`, and
+`tools/<name>/tests` the area of everything under `tools/<name>/`.
+
+The change is every file that differs between --base (default: the merge base of HEAD and
+origin/main) and the working tree, untracked files included. A changed file under no area (the
+root config, `scripts/`, `conftest.py`, `.github/`, `docs/`) selects every area, since any test
+may read it.
+
+An area's tests run when the change touches the area, or touches an area that one of its Python
+files names: imports its package (`from lore.x import y`, `import camp`; `trailhead` is the package
+of `trailhead/`) or names its directory as a path (`tools/lore`, `"tools" / "lore"`). A file that
+globs across the tools (`root.glob("tools/*/plugins/*/evals")`, `(root / "tools").glob("*/x.toml")`)
+selects its area for a changed file that glob matches, or one under a directory it matches.
+
+References are followed one step, not transitively: every area imports `trailhead`, so following
+them through it would select the whole suite for any change. A break that reaches an area only
+through a second area's code is left to CI, which runs every area.
+
+Prints the selected test paths space-separated, in `testpaths` order, for
+`.venv/bin/python -m pytest -c pyproject.toml $(scripts/test-select)`, and says on stderr which
+areas it chose and why. An empty change prints every area: the run is then the full suite.
+Exits 2 with `test-select: <message>` when the config or git cannot be read.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+PROG = "test-select"
+DEFAULT_CONFIG = Path(__file__).resolve().parents[1] / "pyproject.toml"
+# A glob call over the tools: `.glob("tools/...")` from the root, or `("tools").glob("...")` /
+# `/ "tools").glob("...")` from the tools directory; group 1 is set in the second form. An f-string's
+# replacement fields read as `*`.
+_TOOLS_GLOB = re.compile(r"""(["']tools["']\s*\)\s*)?\.r?glob\(\s*f?["']([^"']+)["']""")
+
+
+class SelectError(Exception):
+    pass
+
+
+def areas_of(testpaths: list[str]) -> dict[str, tuple[str, str]]:
+    """Map each area's source directory to (its test path, its package name)."""
+    areas: dict[str, tuple[str, str]] = {}
+    for test_path in testpaths:
+        source = str(Path(test_path).parent)
+        areas[source] = (test_path, Path(source).name)
+    return areas
+
+
+def area_of(path: str, areas: dict[str, tuple[str, str]]) -> str | None:
+    for source in areas:
+        if path == source or path.startswith(source + "/"):
+            return source
+    return None
+
+
+def _glob_regex(pattern: str) -> re.Pattern[str]:
+    """A changed path matching *pattern*, or lying under a directory it matches."""
+    pattern = re.sub(r"\{[^}]*\}", "*", pattern)
+    out = []
+    for part in re.split(r"(\*\*|\*|\?)", pattern):
+        out.append({"**": ".*", "*": "[^/]*", "?": "[^/]"}.get(part, re.escape(part)))
+    return re.compile("".join(out) + "(?:/.*)?$")
+
+
+def dependencies(root: Path, areas: dict[str, tuple[str, str]]) -> dict[str, tuple[set[str], list[re.Pattern[str]]]]:
+    """For each area, the other areas its Python files name and the tool globs they read."""
+    refs: dict[str, re.Pattern[str]] = {}
+    for source, (_, package) in areas.items():
+        pkg = re.escape(package)
+        quoted_path = r"""["']""" + re.escape(str(Path(source).parent)) + r"""["']\s*/\s*["']""" + pkg + r"""["']"""
+        refs[source] = re.compile(
+            rf"^\s*(?:from|import)\s+{pkg}\b|{re.escape(source)}\b|{quoted_path}", re.MULTILINE
+        )
+    deps: dict[str, tuple[set[str], list[re.Pattern[str]]]] = {}
+    for source in areas:
+        names: set[str] = set()
+        globs: list[re.Pattern[str]] = []
+        for py in (root / source).rglob("*.py"):
+            if ".venv" in py.parts:
+                continue
+            try:
+                text = py.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            names |= {other for other, pattern in refs.items() if other != source and pattern.search(text)}
+            for from_tools, pattern in _TOOLS_GLOB.findall(text):
+                if from_tools:
+                    globs.append(_glob_regex("tools/" + pattern))
+                elif pattern.startswith("tools/"):
+                    globs.append(_glob_regex(pattern))
+        deps[source] = (names, globs)
+    return deps
+
+
+def select(
+    changed: list[str], testpaths: list[str], deps: dict[str, tuple[set[str], list[re.Pattern[str]]]]
+) -> tuple[list[str], str]:
+    """The test paths to run for *changed*, and one line saying why."""
+    areas = areas_of(testpaths)
+    if not changed:
+        return list(testpaths), "no change found: every area"
+    touched: set[str] = set()
+    for path in changed:
+        source = area_of(path, areas)
+        if source is None:
+            return list(testpaths), f"{path} is under no area: every area"
+        touched.add(source)
+    reached = {
+        source
+        for source, (names, globs) in deps.items()
+        if source not in touched
+        and (names & touched or any(g.match(path) for g in globs for path in changed))
+    }
+    why = f"changed: {', '.join(sorted(touched))}"
+    if reached:
+        why += f"; reading them: {', '.join(sorted(reached))}"
+    chosen = touched | reached
+    return [areas[s][0] for s in areas if s in chosen], why
+
+
+def changed_files(root: Path, base: str | None) -> list[str]:
+    def git(*args: str) -> str:
+        result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+        if result.returncode != 0:
+            raise SelectError(f"git {' '.join(args)}: {result.stderr.strip()}")
+        return result.stdout
+
+    if base is None:
+        base = git("merge-base", "HEAD", "origin/main").strip()
+    tracked = git("diff", "--name-only", base, "--").splitlines()
+    untracked = git("ls-files", "--others", "--exclude-standard").splitlines()
+    return sorted({p for p in tracked + untracked if p})
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog=PROG, description=__doc__.splitlines()[0])
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="pyproject.toml to read")
+    parser.add_argument("--base", help="commit to diff against (default: merge base with origin/main)")
+    args = parser.parse_args(argv)
+    root = args.config.resolve().parent
+    try:
+        testpaths = tomllib.loads(args.config.read_text())["tool"]["pytest"]["ini_options"]["testpaths"]
+        changed = changed_files(root, args.base)
+    except (OSError, KeyError, tomllib.TOMLDecodeError, SelectError) as exc:
+        print(f"{PROG}: {exc}", file=sys.stderr)
+        return 2
+    paths, why = select(changed, testpaths, dependencies(root, areas_of(testpaths)))
+    print(f"{PROG}: {why}", file=sys.stderr)
+    print(" ".join(paths))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

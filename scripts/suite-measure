@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""suite-measure — time one pytest selection while several copies of it run at once.
+
+Several workers share one machine and run their suites at the same time, so a run's time to a
+result is measured under that load: each run starts --concurrency copies of the same pytest
+command together and records every copy's wall time. --cold first deletes the repository's
+`__pycache__` directories (outside `.venv`), the state of a fresh checkout. Prints one JSON
+object per run, then a summary line with the median copy wall time over every run.
+
+    scripts/suite-measure --concurrency 3 --runs 2 --label craft -- tools/craft/tests
+
+The pytest arguments after `--` are passed after `-c pyproject.toml`, so the root config, and
+with it `-n auto`, applies whatever paths are named: the same way CI and a worker run a selection.
+Exits 1 when any copy's pytest exit code is not 0 (the times are still printed).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+PYTHON = REPO / ".venv" / "bin" / "python"
+_COUNT = re.compile(r"(\d+) (passed|failed|skipped|deselected|errors?)")
+
+
+def clear_bytecode(root: Path) -> int:
+    venv = root / ".venv"
+    removed = 0
+    for cache in root.rglob("__pycache__"):
+        if venv in cache.parents:
+            continue
+        shutil.rmtree(cache, ignore_errors=True)
+        removed += 1
+    return removed
+
+
+def counts(output: str) -> dict[str, int]:
+    """The outcome counts on pytest's closing summary line (the last line naming any)."""
+    for line in reversed(output.splitlines()):
+        found = _COUNT.findall(line)
+        if found:
+            return {kind.rstrip("s") if kind.startswith("error") else kind: int(n) for n, kind in found}
+    return {}
+
+
+def one_run(pytest_args: list[str], concurrency: int, cold: bool) -> dict:
+    if cold:
+        clear_bytecode(REPO)
+    command = [str(PYTHON), "-m", "pytest", "-c", "pyproject.toml", "-q", *pytest_args]
+    started = time.monotonic()
+    procs = [
+        subprocess.Popen(command, cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        for _ in range(concurrency)
+    ]
+    copies = []
+    # One reader thread per copy drains its pipe and stamps the moment that copy ended, so each
+    # copy's wall time is its own and not the order the pipes are read in.
+    ended: dict[int, float] = {}
+    outputs: dict[int, str] = {}
+    def drain(i: int, proc: subprocess.Popen) -> None:
+        outputs[i] = proc.communicate()[0]
+        ended[i] = time.monotonic()
+
+    threads = [threading.Thread(target=drain, args=(i, p)) for i, p in enumerate(procs)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    for i, proc in enumerate(procs):
+        copies.append({"wall": round(ended[i] - started, 1), "exit": proc.returncode, **counts(outputs[i])})
+    return {"cold": cold, "concurrency": concurrency, "copies": copies}
+
+
+def main(argv: list[str]) -> int:
+    if "--" in argv:
+        split = argv.index("--")
+        own, pytest_args = argv[:split], argv[split + 1 :]
+    else:
+        own, pytest_args = argv, []
+    parser = argparse.ArgumentParser(prog="suite-measure", description=__doc__.splitlines()[0])
+    parser.add_argument("--concurrency", type=int, default=3, help="copies run at once (default 3)")
+    parser.add_argument("--runs", type=int, default=2, help="runs to take (default 2)")
+    parser.add_argument("--cold", action="store_true", help="make the first run cold; the rest stay warm")
+    parser.add_argument("--label", default="", help="a name carried on every output line")
+    args = parser.parse_args(own)
+    if not PYTHON.exists():
+        print(f"suite-measure: {PYTHON} is missing; run scripts/bootstrap-venv", file=sys.stderr)
+        return 2
+    walls: list[float] = []
+    failed = False
+    for n in range(args.runs):
+        run = one_run(pytest_args, args.concurrency, cold=args.cold and n == 0)
+        run["label"] = args.label
+        print(json.dumps(run), flush=True)
+        walls.extend(c["wall"] for c in run["copies"])
+        failed = failed or any(c["exit"] != 0 for c in run["copies"])
+    summary = {"label": args.label, "median_wall": round(statistics.median(walls), 1), "runs": args.runs}
+    print(json.dumps({"summary": summary}), flush=True)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

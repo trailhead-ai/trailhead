@@ -61,6 +61,7 @@ scripts/bootstrap-venv            # create/converge .venv (idempotent, cheap to 
 pip install -e .                  # editable install (optional; bin/trailhead works without it)
 .venv/bin/python -m pytest        # default run: everything except the opt-in tiers below
 .venv/bin/python -m pytest -m "not benchmark"   # ALL tiers: the default run plus every tier
+.venv/bin/python -m pytest -c pyproject.toml $(scripts/test-select)   # before a pull request: the areas this change touches
 .venv/bin/python -m pytest -m seam_real $(.venv/bin/python scripts/test-area-args --tier seam_real)   # one tier, over the paths its CI job collects
 .venv/bin/python -m pytest trailhead/tests/test_compose.py             # one CLI test file
 .venv/bin/python -m pytest trailhead/tests/test_paths.py::TestMacosBranch  # one class/test
@@ -83,6 +84,21 @@ Wherever `-n auto` IS in effect, `--pdb` does not work, and `-p no:xdist` is
 **not** a valid way to go serial — xdist stays registered either way. The only
 serial escape hatch is `-n 0`, e.g.
 `.venv/bin/python -m pytest -n 0 --pdb trailhead/tests/test_paths.py::TestMacosBranch`.
+
+**Before a pull request, run what the change touches, not the whole suite.** CI runs every area
+and every tier on every pull request, so the local run before one is
+`.venv/bin/python -m pytest -c pyproject.toml $(scripts/test-select)`: the areas (entries of
+`testpaths`) holding a changed file, plus the areas whose Python files import or name one of them
+or glob across the tools in a way that matches a changed file. A changed file under no area (the
+root config, `scripts/`, `docs/`) selects every area. References are followed one step only, so a
+break that reaches an area through a second area's code shows up in CI, not locally. This replaces,
+in this repository, the craft rule's full-suite run before handing work back; the full suite and
+every tier still run in CI before a merge.
+
+**Measuring test time.** `scripts/suite-measure --concurrency 3 --runs 2 --cold --label <name> -- <paths>`
+times a selection while three copies of it run at once, the load several workers on one machine put
+on it, with the first run cold (no `__pycache__`). Compare a change's before and after with the same
+command on the same machine.
 
 **Worker count: keep `-n auto`.** Measured on the default selection in a 4-CPU Linux
 container (relative times, not CI's): two workers took 1.7x as long as four; 11 workers
