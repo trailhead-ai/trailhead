@@ -92,6 +92,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--cold", action="store_true", help="make the first run cold; the rest stay warm")
     parser.add_argument("--label", default="", help="a name carried on every output line")
     args = parser.parse_args(own)
+    if args.runs < 1 or args.concurrency < 1:
+        parser.error("--runs and --concurrency must be at least 1")
     if not PYTHON.exists():
         print(f"suite-measure: {PYTHON} is missing; run scripts/bootstrap-venv", file=sys.stderr)
         return 2
