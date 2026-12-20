@@ -1027,7 +1027,7 @@ class TestWait:
         assert rc == 4
         assert 100 <= now[0] - 1000.0 <= 110
 
-    @pytest.mark.parametrize("seconds", ["541", "0"])
+    @pytest.mark.parametrize("seconds", ["541", "0", "-5"])
     def test_a_timeout_outside_1_to_540_is_refused(self, ws, seconds):
         request_id = ws.started("c1")
         rc, out, err = ws.main("eval", "wait", request_id, "--timeout-seconds", seconds)
@@ -1283,7 +1283,7 @@ class TestSignIn:
         _, out, _ = ws.main(*self._argv(ws))
         assert "'/home/a b/bin/portage-eval' start --plugin plugins/p" in out
 
-    @pytest.mark.parametrize("bad", ["relative/portage-eval", "/x/y\nz", ""])
+    @pytest.mark.parametrize("bad", ["portage-eval", "relative/portage-eval", "/x/y\nz", ""])
     def test_a_shim_path_that_is_not_absolute_or_has_a_control_character_is_not_named(
             self, ws, monkeypatch, bad):
         _cannot_sign_in(ws)
@@ -1361,7 +1361,7 @@ class TestRequireVersion:
         rc, out, _ = ws.wait(request_id)
         assert rc == 0 and "case c1: pass" in out
 
-    @pytest.mark.parametrize("value", ["abc", "-1", "+2", " 2", "2\n", "", "1" * 30, "\u0662"])
+    @pytest.mark.parametrize("value", ["abc", "-1", "+2", " 2", "2 ", "2\n", "", "1" * 30, "\u0662"])
     def test_a_value_that_is_not_plain_ascii_digits_is_refused_naming_it_and_creates_nothing(self, ws, value):
         rc, out, err = ws.main(*self._argv(ws, value, "--backend", "local"))
         assert rc == 2, (out, err)

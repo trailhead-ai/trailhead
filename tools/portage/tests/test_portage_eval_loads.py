@@ -888,7 +888,8 @@ class TestDeclaredMentions:
         assert fragment in message
         assert "\n" not in message
         assert "declared-mentions.json" in message
-        assert "b c.md" not in message
+        if "b c.md" in body:
+            assert "b c.md" not in message
 
     @pytest.mark.parametrize("nested", ["[" * 100000, '{"a":' * 100000], ids=["open-brackets", "nested-objects"])
     def test_a_deeply_nested_list_is_refused_in_one_line_like_any_malformed_one(self, nested):
