@@ -225,6 +225,19 @@
         "skills/build/SKILL.md"
       ],
       "paused": false
+    },
+    "runs-only-the-touched-tests-before-a-pull-request-where-ci-runs-the-full-suite": {
+      "measures": [
+        "rules.md"
+      ],
+      "paused": false
+    },
+    "runs-the-full-suite-before-a-pull-request-where-no-ci-runs-it": {
+      "measures": [
+        "rules.md"
+      ],
+      "merge_only": true,
+      "paused": false
     }
   }
 }
