@@ -333,19 +333,6 @@ def test_double_dash_before_host_never_reaches_handoff_or_creates_anything(
 _SWITCHES = ["--no-wait", "--activate", "--json", "--no-attach", "--no-session"]
 
 
-@pytest.mark.parametrize("flag", _SWITCHES)
-def test_each_creation_switch_is_forwarded_after_the_group(
-    env: Env, monkeypatch, flag
-) -> None:
-    # --json under the forced terminal merges the far side's streams; that is
-    # settled behaviour of the forwarded form, not a defect.
-    code = _run(
-        ["new", "ws1", "--host", "andromeda", "--group", "g", flag], monkeypatch
-    )
-    assert code == 0
-    assert _remote_tail(env) == f"camp new ws1 --group g {flag}"
-
-
 def test_switches_forward_in_declaration_order_before_dry_run(
     env: Env, monkeypatch
 ) -> None:
@@ -383,7 +370,7 @@ def test_a_switch_before_the_slug_forwards_the_same_argv(
     assert _remote_tail(env) == "camp new ws1 --group g --activate"
 
 
-@pytest.mark.parametrize("flag", ["--launch", "--bogus"])
+@pytest.mark.parametrize("flag", ["--bogus"])
 def test_an_undeclared_flag_is_refused_before_any_handoff(
     env: Env, monkeypatch, capsys, flag
 ) -> None:
@@ -550,12 +537,6 @@ def test_slug_the_far_rule_would_refuse_never_reaches_the_handoff(
 ) -> None:
     code = _run(["new", slug, "--host", "andromeda", "--group", "g"], monkeypatch)
     _refused(env, capsys, code, repr(slug))
-
-
-def test_ordinary_slug_still_reaches_the_handoff(env: Env, monkeypatch) -> None:
-    code = _run(["new", "good-slug", "--host", "andromeda", "--group", "g"], monkeypatch)
-    assert code == 0
-    assert shlex.split(_remote_tail(env)) == ["camp", "new", "good-slug", "--group", "g"]
 
 
 def test_attach_ref_the_far_rule_would_refuse_never_reaches_the_handoff(

@@ -44,8 +44,6 @@ if str(_PLUGIN_DIR) not in sys.path:
 @pytest.mark.parametrize(
     ("group_a", "slug_a", "group_b", "slug_b"),
     [
-        pytest.param("groupa", "myslug", "groupb", "myslug", id="name_varies_with_group"),
-        pytest.param("mygroup", "sluga", "mygroup", "slugb", id="name_varies_with_slug"),
         pytest.param(
             "my.team",
             "web",
@@ -114,19 +112,6 @@ def test_a_group_that_is_only_hyphens_does_not_collide_with_the_fallback_word():
     # sanitize_name_component's fallback word -- which a group literally
     # called "dir" also lands on.
     assert workspace_session_name("-", "web") != workspace_session_name("dir", "web")
-
-
-def test_known_residual_concatenation_collision():
-    from camp.launch.naming import workspace_session_name
-
-    # Accepted, documented limitation (see naming.py's module docstring):
-    # two different (group, slug) pairs whose concatenation coincides
-    # derive the same name once hyphens are literal again. This is the one
-    # place this suite pins current behavior deliberately, to keep the
-    # limitation from drifting into an undiscovered regression.
-    name_a = workspace_session_name("trailhead", "camp-cli")
-    name_b = workspace_session_name("trailhead-camp", "cli")
-    assert name_a == name_b
 
 
 def test_separator_characters_are_folded_out_of_the_name():

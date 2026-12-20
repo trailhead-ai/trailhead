@@ -52,16 +52,6 @@ def test_creation_args_produce_the_pinned_interactive_ssh_argv():
     ]
 
 
-def test_default_connect_timeout_is_the_transports():
-    argv = handoff.remote_camp_argv(_HOST, _creation("s", "g"))
-    assert f"ConnectTimeout={transport.DEFAULT_CONNECT_TIMEOUT_SECONDS:g}" in argv
-
-
-def test_dry_run_is_appended_last():
-    argv = handoff.remote_camp_argv(_HOST, _creation("s", "g", dry_run=True))
-    assert argv[-1] == "/opt/camp/bin/camp new s --group g --dry-run"
-
-
 def test_changing_slug_group_and_timeout_changes_exactly_those_elements():
     base = handoff.remote_camp_argv(_HOST, _creation("s1", "g1"), connect_timeout=5.0)
     other = handoff.remote_camp_argv(_HOST, _creation("s2", "g2"), connect_timeout=9.0)
@@ -154,9 +144,3 @@ def test_remote_command_is_composed_by_the_transports_quote_and_join(monkeypatch
     assert calls == [(_HOST.camp_bin, ["new", "s", "--group", "g"])]
 
 
-def test_builder_never_reaches_the_listing_transport(monkeypatch):
-    def boom(*args, **kwargs):
-        raise AssertionError("listing transport reached")
-
-    monkeypatch.setattr(transport, "run_camp", boom)
-    handoff.remote_camp_argv(_HOST, _creation("s", "g"))

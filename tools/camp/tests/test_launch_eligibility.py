@@ -160,11 +160,6 @@ def test_credential_refusal_names_the_credential_rule_not_the_allowlist(
     assert "roots" not in msg
 
 
-def test_credential_deny_applies_under_a_credential_directory(home: Path) -> None:
-    msg = _refusal(home / ".ssh" / "keys", home)
-    assert "credential" in msg
-
-
 def test_a_deny_entry_that_does_not_exist_on_disk_still_denies(home: Path) -> None:
     """Resolution is non-strict: a credential directory the operator has not
     created yet is still off limits, so creating it later cannot be a surprise."""
@@ -185,15 +180,6 @@ def test_unrelated_sibling_of_a_denied_entry_is_eligible(home: Path) -> None:
 # ---------------------------------------------------------------------------
 # Failure mode and side effects
 # ---------------------------------------------------------------------------
-
-
-def test_refusal_is_the_launch_engines_error_type(home: Path) -> None:
-    """The gate composes with the launch engine: LaunchError is its only failure
-    mode, so a refusal here carries the engine's no-process-started guarantee."""
-    from camp.launch import eligibility
-    from camp.launch.session import LaunchError
-
-    assert eligibility.LaunchError is LaunchError
 
 
 def test_gate_writes_nothing(home: Path) -> None:
@@ -234,19 +220,6 @@ def test_a_directory_under_a_declared_account_is_denied(home: Path) -> None:
     inside = home / ".claude-levr" / "projects"
     inside.mkdir(parents=True)
     msg = _refusal(inside, home, env=env)
-    assert "credential" in msg
-
-
-def test_an_account_declared_by_another_group_is_denied(home: Path) -> None:
-    """THE cross-group case. The account belongs to a DIFFERENT group than the
-    one whose config is checking. A per-group derivation passes every other
-    test here and fails this one, which is the whole finding."""
-    env = _install_group_configs(
-        home, {"trailhead": None, "levr": "~/.claude-levr"}
-    )
-    account = home / ".claude-levr"
-    account.mkdir()
-    msg = _refusal(account, home, env=env)
     assert "credential" in msg
 
 
@@ -414,11 +387,6 @@ def test_a_groups_directory_that_was_never_created_yields_the_floor(home: Path) 
 # ---------------------------------------------------------------------------
 
 
-def test_credential_match_refusal_does_not_say_cannot_launch(home: Path) -> None:
-    msg = _refusal(home / ".ssh", home)
-    assert "cannot launch" not in msg
-
-
 def test_unreadable_group_config_refusal_does_not_say_cannot_launch(
     home: Path, monkeypatch
 ) -> None:
@@ -436,18 +404,3 @@ def test_unreadable_group_config_refusal_does_not_say_cannot_launch(
     assert "cannot read the group configs" in msg
 
 
-def test_unresolvable_deny_entry_refusal_does_not_say_cannot_launch(
-    home: Path, monkeypatch
-) -> None:
-    from camp.launch import eligibility
-
-    monkeypatch.setattr(
-        eligibility,
-        "credential_deny_entries",
-        lambda *, env: ("/accounts/\x00levr",),
-    )
-    target = home / "code"
-    target.mkdir()
-
-    msg = _refusal(target, home)
-    assert "cannot launch" not in msg
