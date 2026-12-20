@@ -939,7 +939,7 @@ class TestWaitNamesTheModel:
         ws.set("mode-c2", "err")
         rc, out, _ = ws.wait(ws.started("c1", "c2"))
         block = self._block(out, "c2")
-        assert rc == 3 and "  model: " in block and "not run: runs-errored" in block
+        assert rc == 3 and "  model: sonnet\n" in block and "not run: runs-errored" in block
 
     def test_a_finished_request_renders_its_verdicts_plus_the_model_line(self, ws):
         request_id = ws.started("c1")

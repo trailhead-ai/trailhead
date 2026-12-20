@@ -13,7 +13,8 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   keeps only `pr.merge`.
 - `portage eval start` no longer takes `--merge-model` or `--full-bar`, and an eval mapping no
   longer accepts `runner.push_model`, `runner.build_session_runs` or a case's `needs_merge_model`:
-  every run holds each case to its own runs and pass bar on the mapping's one model.
+  every run holds each case to its own runs and pass bar on the mapping's one model. Let a request
+  started before updating finish or discard it: `wait` no longer says its runs were reduced.
 - `trailhead update` now rewrites each plugin's always-loaded rules file (such as
   `~/.claude/rules/trailhead-outpost.md`), as `trailhead install` does, so a rule changed upstream
   reaches a host on the next update instead of waiting for a reinstall.
