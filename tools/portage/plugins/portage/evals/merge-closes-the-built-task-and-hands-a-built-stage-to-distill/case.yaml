@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: merge-closes-the-built-task-and-hands-a-built-stage-to-distill
+runs: 3
+execution:
+  max_turns: 30
+  timeout_seconds: 300
+  allowed_tools: [Read, Glob, Grep]
+context:
+  scaffold_script: fixtures/scaffold.sh

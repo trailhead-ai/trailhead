@@ -11,8 +11,8 @@ particular value) so the choice cannot quietly revert to inheritance.
 
 | tier | for work that is | examples |
 |---|---|---|
-| `haiku` | mechanical: retrieval, extraction, running a command and reporting | `test-runner`, lore `researcher` |
-| `sonnet` | contract-driven: a defined output shape, judgment applied within it | the council lenses, `test-value-reviewer` |
+| `haiku` | mechanical: retrieval, extraction, running a command and reporting | lore `researcher` |
+| `sonnet` | contract-driven: a defined output shape, judgment applied within it | the council lenses, `security-auditor` |
 | `opus` | open-ended: deciding what the right answer *is*, or adversarial review | `code-reviewer` |
 
 **`effort:` tracks task ambiguity.** Effort buys deliberation, so it is worth
@@ -53,7 +53,7 @@ Affirmed, with reasons:
   if it starts running regularly.
 - **`sonnet`/`high` on the four council lenses (148 combined)** — each generates
   an argued single-perspective position, which is open-ended within its lens.
-- **`haiku`/`low` on `test-runner` and lore `researcher`** — mechanical work already at the floor.
+- **`haiku`/`low` on lore `researcher`** — mechanical work already at the floor.
 
 ## Adding a new agent
 

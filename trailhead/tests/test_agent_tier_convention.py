@@ -65,10 +65,11 @@ def test_the_gate_scans_a_non_empty_set():
         [sys.executable, str(_GATE), "--list"], capture_output=True, text=True, timeout=60
     )
     assert result.returncode == 0, result.stderr
-    listed = [ln for ln in result.stdout.splitlines() if ln.strip()]
-    assert len(listed) >= 10, (
-        f"the gate enumerates only {len(listed)} agents; expected the full shipped set"
+    listed = sorted(ln for ln in result.stdout.splitlines() if ln.strip())
+    shipped = sorted(
+        str(p.relative_to(_REPO_ROOT)) for p in _REPO_ROOT.glob("tools/*/plugins/*/agents/*.md")
     )
+    assert shipped and listed == shipped, "the gate must enumerate every shipped agent"
 
 
 def test_a_conforming_agent_passes(tmp_path):

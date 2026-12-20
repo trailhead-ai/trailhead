@@ -525,6 +525,38 @@ def test_supersedes_query_returns_only_the_record_naming_the_target(tmp_path):
     assert unrelated_name not in search.stdout
 
 
+def test_related_urls_query_finds_the_task_its_pull_request_link_was_added_to(tmp_path):
+    """``related-urls:"<url>"`` returns the task whose record carries that link and
+    not one carrying another — how a merged pull request finds the task it built.
+    The link is added by ``record update --related-url``, as a build adds it."""
+    vault, state = make_vault(tmp_path)
+    names = {}
+    for title in ("Built Here", "Built Elsewhere"):
+        r = run_cli(
+            ["record", "create", "--kind", "task", "--title", title],
+            vault=vault, state_dir=state, stdin_text="body\n",
+        )
+        assert r.returncode == 0, r.stderr
+        names[title] = r.stdout.strip()
+    for title, url in (
+        ("Built Here", "https://github.com/o/r/pull/7"),
+        ("Built Elsewhere", "https://github.com/o/r/pull/8"),
+    ):
+        r = run_cli(
+            ["record", "update", names[title], "--related-url", url],
+            vault=vault, state_dir=state, stdin_text="",
+        )
+        assert r.returncode == 0, r.stderr
+
+    search = run_cli(
+        ["search", 'kind:task related-urls:"https://github.com/o/r/pull/7"'],
+        vault=vault, state_dir=state,
+    )
+    assert search.returncode == 0, search.stderr
+    assert names["Built Here"].split("/", 1)[1] in search.stdout
+    assert names["Built Elsewhere"].split("/", 1)[1] not in search.stdout
+
+
 def test_superseded_by_query_returns_only_what_the_target_supersedes(tmp_path):
     """``superseded-by:"<id>"`` returns the records ``<id>`` supersedes — the
     reverse direction, materialized only by ``lore reindex`` pass 2. End to

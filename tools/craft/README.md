@@ -12,8 +12,8 @@ codebase they're in.
 ## What craft covers
 
 craft's agents and skills organize into seven areas. craft owns the
-`(brainstorm → spec-review → map-stage → build → review)*` development loop; merging lives in
-the sibling [portage](../portage) plugin. (These are conceptual areas, not
+`(brainstorm → spec-review → map-stage → build)*` development loop; merging, and closing the
+task a merged pull request built, live in the sibling [portage](../portage) plugin. (These are conceptual areas, not
 install units — `trailhead install` selects individual subagents and skills,
 named below, by name; the default installs them all.)
 
@@ -21,16 +21,16 @@ named below, by name; the default installs them all.)
 |---|---|
 | Planning | Turn fuzzy ideas into specs, and a spec's current stage into tasks |
 | Build | TDD implementation of one task in a plain session, to a pull request with CI green |
-| Review | Whole-change/PR adversarial review, dispatched standalone before merge |
+| Review | Whole-change/PR adversarial review, which the build runs before it opens the pull request |
 | Council | Four-lens review panel (builder / reliability / security / advocate) |
 | Spec review | An adversarial read of a draft spec before it advances |
 | Design | Design-doc authoring and structured spec artifacts |
-| Helpers | Cheap specialist subagents for tests and security |
+| Helpers | A specialist subagent for security |
 
 ## Agents
 
-**Review:** `craft:code-reviewer` — whole-change/PR reviewer, dispatched via `/craft:review` before
-merge against the full `base..HEAD` diff.
+**Review:** `craft:code-reviewer` — whole-change/PR reviewer, dispatched by `/craft:build` before it
+opens the pull request, against the full `base..HEAD` diff.
 
 **Council** — four-lens review panel dispatched as a parallel quartet by `/craft:consult`, and each
 member is also dispatchable standalone:
@@ -42,7 +42,7 @@ member is also dispatchable standalone:
 **Spec review** — `craft:spec-reader`, the one adversarial reader `/craft:spec-review` starts on a
 spec (with `craft:attacker` and `craft:breaker` beside it on a Sensitive one).
 
-**Helpers:** `craft:test-runner`, `craft:security-auditor`. For research, craft's
+**Helpers:** `craft:security-auditor`. For research, craft's
 skills and agents use lore's `investigator` and `researcher`.
 
 Nothing app-specific belongs in craft; per-project automation stays in that
@@ -75,12 +75,10 @@ and reliability lenses for a Sensitive one. The session settles each finding as 
 dropped, asks the operator only about direction, and flips the spec to `ready` through the ready
 gate.
 
-**Review:** `/craft:review`
-
 **Distill:** `/craft:distill` — condense completed spec/task work into ADRs
 and re-synthesize the area profiles they touch, the backward-distillation
-ritual that closes out a spec's lifecycle. Review hands a spec to it once the
-spec's build has ended.
+ritual that closes out a spec's lifecycle. `/portage:merge` hands a spec to it once
+the merge closes the last task of the spec's stage.
 
 ## Related plugin — merging
 

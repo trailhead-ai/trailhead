@@ -62,7 +62,7 @@ jobs:
           # already reached 91.8 s. A leg over its budget is a warning, not a failure: the
           # signal to look for a cause before raising the number.
           - area: craft
-            baseline: 912
+            baseline: 554
             max_skipped: 2
             budget: 200
           - area: lore-camp
@@ -174,7 +174,7 @@ jobs:
           # `workers` is the xdist worker count.
           - tier: seam_real
             workers: auto
-            baseline: 405
+            baseline: 404
             max_skipped: 0
             budget: 120
     steps:

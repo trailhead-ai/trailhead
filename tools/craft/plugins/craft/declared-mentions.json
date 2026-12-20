@@ -1,8 +1,7 @@
 {
   "skills/_shared/security.md": [
     "skills/brainstorm/SKILL.md",
-    "skills/distill/SKILL.md",
-    "skills/review/SKILL.md"
+    "skills/distill/SKILL.md"
   ],
   "skills/brainstorm/SKILL.md": [
     "skills/_shared/security.md"

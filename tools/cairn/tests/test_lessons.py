@@ -14,14 +14,12 @@ import pytest
 
 _SCRIPTS = Path(__file__).resolve().parents[1] / "plugins" / "cairn" / "scripts"
 _CRAFT_TESTS = Path(__file__).resolve().parents[2] / "craft" / "tests"
-_CRAFT_SCRIPTS = _CRAFT_TESTS.parent / "plugins" / "craft" / "scripts"
-for _p in (_SCRIPTS, _CRAFT_TESTS, _CRAFT_SCRIPTS):
+for _p in (_SCRIPTS, _CRAFT_TESTS):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
 import _lore_runner  # noqa: E402
 import lessons  # noqa: E402
-import test_value  # noqa: E402
 from _lore_runner import LoreRunner  # noqa: E402
 
 lore_runner = _lore_runner.lore_runner  # fixture, bound under its own name so tests can request it
@@ -143,9 +141,3 @@ def test_repos_reports_lore_failed_and_prints_no_repo_when_lore_fails(capsys, lo
     lore_runner.inject(failing, returncode=1, stderr="boom")
     rc, out, err = repos(capsys, lore_runner)
     assert (rc, out, reason_codes(err)) == (2, "", ["lore-failed"])
-
-
-@pytest.mark.parametrize("repo", [THIS_REPO, "acme/other"])
-def test_the_test_value_corpus_is_the_one_review_loads_lessons_from(repo):
-    """Consolidation walks the lessons craft's review loads, so its query is review's without the tier term."""
-    assert lessons.lesson_query("test-value", repo) == test_value.lesson_query(repo)

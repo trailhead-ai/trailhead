@@ -2,7 +2,7 @@
 
 A dispatch instruction naming an agent nobody installs reads fine and resolves
 to nothing at runtime — a silent failure. The names are extracted from the prose
-("dispatch `craft:test-runner`") and looked up through ``load_manifest``, the
+("dispatch `craft:security-auditor`") and looked up through ``load_manifest``, the
 same discovery the harness uses, so the check is against what is really installed
 rather than a denylist of the phantoms someone happened to notice. A name written
 with its ``<tool>:`` namespace must be shipped by that tool; a bare name must be
@@ -25,7 +25,7 @@ _TOOLS_DIR = _REPO_ROOT / "tools"
 _PORTAGE_PLUGIN_ROOT = _REPO_ROOT / "tools" / "portage" / "plugins" / "portage"
 
 # Prose naming a dispatch target, with or without its namespace:
-# "dispatch `updater`", "Dispatch `craft:test-runner`".
+# "dispatch `updater`", "Dispatch `craft:security-auditor`".
 _PROSE_DISPATCH = re.compile(
     r"[Dd]ispatch(?:es|ing|ed)?\s+`((?:[a-z][a-z0-9-]*:)?[a-z][a-z0-9-]*)`"
 )

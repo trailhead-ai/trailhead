@@ -170,16 +170,6 @@ ref = "skills/search"
 source = "lore"
 
 # ---------------------------------------------------------------------------
-# craft tool README anchors — skills (kind=skill)
-# ---------------------------------------------------------------------------
-
-[[claim]]
-kind = "skill"
-tool = "craft"
-ref = "skills/review"
-source = "craft"
-
-# ---------------------------------------------------------------------------
 # craft tool README anchors — agents (kind=agent)
 # ---------------------------------------------------------------------------
 
@@ -187,12 +177,6 @@ source = "craft"
 kind = "agent"
 tool = "craft"
 ref = "agents/code-reviewer.md"
-source = "craft"
-
-[[claim]]
-kind = "agent"
-tool = "craft"
-ref = "agents/test-runner.md"
 source = "craft"
 
 [[claim]]

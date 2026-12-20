@@ -70,12 +70,12 @@ Restart Claude Code or start a new session so the plugin's agents are picked up.
 
 ### 4. Confirm a craft agent dispatches as a subagent_type
 
-Dispatch a cheap craft helper via the `Agent` tool with
-`subagent_type: "craft:test-runner"` (or ask Claude to "dispatch the craft
-test-runner agent") on a trivial command such as `true`.
+Dispatch a craft helper via the `Agent` tool with
+`subagent_type: "craft:security-auditor"` (or ask Claude to "dispatch the craft
+security-auditor agent") on a trivial one-line file.
 
 Pass criteria: the agent is found and dispatched (it appears in the available
-subagent types as `craft:test-runner`) and returns a result.
+subagent types as `craft:security-auditor`) and returns a result.
 **Record the result in the agent-registration table above.**
 
 ---
@@ -86,5 +86,5 @@ subagent types as `craft:test-runner`) and returns a result.
 |---|---|
 | `/plugin marketplace add` fails | Wrong path; verify the repo root has `.claude-plugin/marketplace.json` |
 | `craft@trailhead-local` not found | Marketplace not added, or `marketplace.json` `name`/`plugins[0].name` mismatch |
-| `craft:test-runner` not a known subagent_type | Plugin not installed, session not restarted, or agent missing valid frontmatter at `plugins/craft/agents/test-runner.md` |
+| `craft:security-auditor` not a known subagent_type | Plugin not installed, session not restarted, or agent missing valid frontmatter at `plugins/craft/agents/security-auditor.md` |
 | Agent dispatches but errors | Frontmatter `tools:`/`model:` invalid — check against `investigator` |
