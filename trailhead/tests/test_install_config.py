@@ -206,11 +206,11 @@ class TestPluginExpansion:
             tmp_path,
             '[[harness]]\nname="claude_code"\n'
             '  [[harness.plugins]]\n  name="craft"\n'
-            '  subagents=["advocate","breaker"]\n  skills=["build"]\n',
+            '  subagents=["attacker","breaker"]\n  skills=["build"]\n',
         )
         cfg = resolve_config(config_path=path, detected_harnesses=[])
         craft = cfg.harnesses[0].plugins[0]
-        assert set(craft.subagents) == {"advocate", "breaker"}
+        assert set(craft.subagents) == {"attacker", "breaker"}
         assert set(craft.skills) == {"build"}
 
     def test_map_form_missing_keys_means_all(self, tmp_path):
@@ -307,7 +307,7 @@ class TestSelectionBridge:
 
 class TestDocstringExample:
     def test_documented_craft_subagents_example_resolves_to_real_subagents(self):
-        """The module docstring's map-form example (`subagents=["advocate", "breaker"]`)
+        """The module docstring's map-form example (`subagents=["attacker", "breaker"]`)
         must name subagents craft actually ships, so the doc can't drift ahead of
         (or behind) the real, convention-discovered inventory."""
         match = re.search(r'subagents\s*=\s*\[([^\]]*)\]', install_config.__doc__)

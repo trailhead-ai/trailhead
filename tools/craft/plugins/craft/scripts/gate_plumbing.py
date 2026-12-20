@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plumbing shared by the spec write commands (`human_only`, `ready_flip`).
+"""Plumbing shared by the spec write commands (`ready_flip`).
 
     Refusal         an exception carrying a stable reason code and an exit code
     safe(text)      control-character neutralizer, then credential scrub

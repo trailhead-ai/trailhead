@@ -14,7 +14,7 @@ When you capture or start new work, write the feature's stage and the change's t
 
 A test is worth writing when the bug it would catch is likely enough, and costly enough, to outweigh what the test costs to write, run and keep; good enough beats perfect, and thoroughness goes where a wrong answer is costly and nothing else catches it cheaply. Before writing a test, ask whether an existing test already catches the break you are guarding against; if one does, name it and write nothing.
 
-How much testing a change gets follows its tier. Take the tier from the advisor when one is given; otherwise judge it the same way, from what a mistake would cost:
+How much testing a change gets follows its tier. Take the tier from the task when it names one; otherwise judge it the same way, from what a mistake would cost:
 
 - **Trivial** (no behaviour changes, or one obvious change that is cheap to undo: a rename, a move, a rewrite that behaves the same, a reworded message): no new test, or one if a behaviour changed. Existing tests that already pin the behaviour are the evidence; say which.
 - **Normal** (new or changed behaviour that is reversible and caught by tests): one contract test per behaviour, through the public entry point. Add a boundary or failure-path test only where a mistake there is costly and no existing test catches it.
@@ -26,7 +26,7 @@ trailhead core show adr/tests-are-weighed-by-the-cost-of-the-bug-they-catch
 
 ## Test first, for behaviour worth a test
 
-Test-first is how a test you have decided to write gets written, never a reason to write one: write it, run it and see it fail for its stated reason (not an import error or a typo), then write the minimum implementation that passes, and report the red state. Run the tests the change touches while building: the repo's own selection command where it has one, else the blast radius (the changed files' tests and their callers' suites). Before handing work back, opening a PR or calling the change done, run them once more. Run the full suite locally only where CI does not run it on every pull request, once at the end; where CI does run it, a local full run repeats CI's work and is the slowest step a change takes. A dispatch to an executor or subagent that is to write a test says to make it fail first and to report that failure. A test written after the code is repair: derive it from the contract, not the implementation, and break the behaviour once to see it fail.
+Test-first is how a test you have decided to write gets written, never a reason to write one: write it, run it and see it fail for its stated reason (not an import error or a typo), then write the minimum implementation that passes, and report the red state. Run the tests the change touches while building: the repo's own selection command where it has one, else the blast radius (the changed files' tests and their callers' suites). Before handing work back, opening a PR or calling the change done, run them once more. Run the full suite locally only where CI does not run it on every pull request, once at the end; where CI does run it, a local full run repeats CI's work and is the slowest step a change takes. A dispatch to a subagent that is to write a test says to make it fail first and to report that failure. A test written after the code is repair: derive it from the contract, not the implementation, and break the behaviour once to see it fail.
 
 trailhead core show adr/tests-are-written-red-first-for-behaviour-worth-a-test
 

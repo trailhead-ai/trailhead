@@ -41,4 +41,4 @@ wrote or reviewed. See `plugins/portage/docs/eval-command.md` and `docs/eval-pro
 
 portage ships inside the trailhead install layout. It sits alongside its
 sibling plugins — [lore](../lore) (knowledge management), [craft](../craft)
-(plan / execute / review), and [camp](../camp) (group worktrees) — and craft's build skill runs eval cases through it.
+(specs, building and review), and [camp](../camp) (group worktrees) — and craft's build skill runs eval cases through it.

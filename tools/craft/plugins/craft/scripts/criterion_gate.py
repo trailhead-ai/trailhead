@@ -2,10 +2,10 @@
 """Criterion content gate — certifies that every criterion under a spec's
 `## Acceptance Criteria` heading names no implementation identifier (AC3)
 and declares exactly one sanctioned verification method (AC4), BEFORE the
-spec advances past the gauntlet.
+spec moves to ready.
 
 Usage:
-    lore record show spec/<name> | criterion_gate.py [--ready]
+    lore record show spec/<name> | criterion_gate.py
 
 The spec body arrives on stdin; there is no flag — this gate derives its
 answer from the document alone, the same convention `covers_gate.py` uses.
@@ -49,22 +49,6 @@ first — and an offending span that looks credential-shaped (the same
 pattern family `_shared/security.md`'s credential-pattern scrub guards)
 is redacted before it is echoed into the refusal text.
 
-Ready mode (`--ready`): the gate additionally certifies, from the document
-alone and with no lore call, that every manual check states its class. A
-manual check states one qualifier beside its one trailer:
-
-    *Human-only: <sense or act> — <why no instrument can stand in>.*
-
-Automated assertion and design doc review (an eval-pinned criterion is an
-automated assertion) are machine-verified and need no qualifier. A
-human-only criterion needs a line `- **ACn** — approved — <fingerprint>` in
-`## Human-only approvals`, the fingerprint being `fingerprint()` of the
-criterion's current bullet text, so rewording the criterion or its sense
-voids the approval. Each refusal is one `ready-refusal:` line per criterion
-naming the criterion, a bracketed `READY_*` reason code and what would clear
-it; an approval line for a criterion the spec does not declare is flagged too.
-A duplicate approvals heading exits 2. Default mode is unaffected by every one
-of these.
 
 Exit codes:
     0  certified — every criterion carries no refused span and exactly one
@@ -91,11 +75,9 @@ Exit codes:
 
 from __future__ import annotations
 
-import hashlib
 import re
 import sys
 import unicodedata
-from dataclasses import dataclass
 from pathlib import Path
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
@@ -103,7 +85,6 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 import covers_gate  # noqa: E402
-import markdown_section  # noqa: E402
 from observation_gate import (  # noqa: E402
     _SANCTIONED_METHODS,
     _ends_inside_masked_region,
@@ -117,26 +98,6 @@ _EMPTY_STDIN_REASON_CODE = "empty-stdin"
 _NON_UTF8_STDIN_REASON_CODE = "non-utf8-stdin"
 _STDIN_TOO_LARGE_REASON_CODE = "stdin-too-large"
 
-READY_FLAG = "--ready"
-READY_NO_CLASS = "ready-no-class"
-READY_TWO_CLASSES = "ready-two-classes"
-READY_HUMAN_ONLY_NO_SENSE = "ready-human-only-no-sense"
-READY_HUMAN_ONLY_UNAPPROVED = "ready-human-only-unapproved"
-READY_HUMAN_ONLY_STALE = "ready-human-only-stale-approval"
-READY_APPROVAL_UNDECLARED = "ready-approval-for-undeclared-criterion"
-READY_APPROVAL_MALFORMED = "ready-approvals-unreadable"
-READY_REASON_CODES = frozenset(
-    {
-        READY_NO_CLASS,
-        READY_TWO_CLASSES,
-        READY_HUMAN_ONLY_NO_SENSE,
-        READY_HUMAN_ONLY_UNAPPROVED,
-        READY_HUMAN_ONLY_STALE,
-        READY_APPROVAL_UNDECLARED,
-        READY_APPROVAL_MALFORMED,
-    }
-)
-READY_DUPLICATE_APPROVALS_HEADING = "duplicate-human-only-approvals-heading"
 
 # Fail-closed backstop against a pathologically large vault record, ahead of
 # an eight-agent dispatch that runs this gate first. A real spec body is
@@ -309,7 +270,7 @@ scrub_credential_shaped = _scrub_credential_shaped
 # restriction on part of their match, so a vault-sourced span carrying a raw
 # ESC byte (or any other non-printable code point) is legal input. Echoing it
 # unneutralized is terminal-escape injection into a human's terminal and, per
-# the gauntlet skill's contract to re-quote a refused span verbatim,
+# the spec-review skill's practice of re-quoting a refused span,
 # prompt injection into the operator agent reading this gate's own output.
 # Every non-printable code point (C0 controls except tab/newline/CR, and the
 # C1 range) is escaped to a visible `\xNN` form — legible as evidence, inert
@@ -415,172 +376,18 @@ def _snippet(text: str, limit: int = 48) -> str:
     return flat if len(flat) <= limit else flat[:limit] + "…"
 
 
-# ---------------------------------------------------------------------------
-# Ready mode — class grammar and approvals
-# ---------------------------------------------------------------------------
-
-APPROVALS_HEADING = "## Human-only approvals"
-_APPROVAL_RE = re.compile(r"^- \*\*(AC[1-9][0-9]{0,8})\*\* — approved — ([0-9a-f]{64})$")
-_HUMAN_ONLY_RE = re.compile(r"\*\s*Human-only:([^*]*)\*", re.IGNORECASE)
-_SENSE_SEPARATOR = "—"
-
-
-def fingerprint(criterion_text: str) -> str:
-    """SHA-256 hex of a criterion's bullet text after NFKC normalization and
-    whitespace collapse, so a reflow or a non-breaking space leaves it
-    unchanged and any changed word (the sense and the why-clause included)
-    changes it."""
-    normalized = " ".join(unicodedata.normalize("NFKC", criterion_text).split())
-    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
-
-
-@dataclass(frozen=True)
-class Refusal:
-    identifier: str
-    code: str
-    message: str
-
-
-@dataclass(frozen=True)
-class ReadyResult:
-    refusals: tuple[Refusal, ...]
-    classes: tuple[tuple[str, str], ...]
-
-
-def _flat(text: str) -> str:
-    return " ".join(text.split())
-
-
-def _clean(text: str, limit: int = 120) -> str:
-    cleaned = _scrub_credential_shaped(_neutralize_control_chars(_flat(text)))
-    return cleaned if len(cleaned) <= limit else cleaned[:limit] + "…"
-
-
-clean_text = _clean
-"""Public name for `_clean`, for callers outside this module."""
-
-
-def _parse_approvals(spec_body: str) -> tuple[dict[str, str], list[Refusal]]:
-    lines, masked = markdown_section.split_body(spec_body)
-    located = markdown_section.section_range(
-        lines, masked, APPROVALS_HEADING, READY_DUPLICATE_APPROVALS_HEADING
-    )
-    approvals: dict[str, str] = {}
-    problems: list[Refusal] = []
-    if located is None:
-        return approvals, problems
-    start, end = located
-    for line, is_masked in zip(lines[start + 1 : end], masked[start + 1 : end]):
-        if is_masked or not line.strip():
-            continue
-        m = _APPROVAL_RE.match(line.rstrip())
-        if m is None:
-            problems.append(
-                Refusal(
-                    "approvals",
-                    READY_APPROVAL_MALFORMED,
-                    f"unreadable line {_clean(line, 60)!r} — write it as "
-                    "'- **ACn** — approved — <fingerprint>' or remove it",
-                )
-            )
-        elif m.group(1) in approvals:
-            problems.append(
-                Refusal(
-                    m.group(1),
-                    READY_APPROVAL_MALFORMED,
-                    "approved twice — keep one approval line",
-                )
-            )
-        else:
-            approvals[m.group(1)] = m.group(2)
-    return approvals, problems
-
-
-def certify_ready(spec_body: str) -> ReadyResult:
-    """Certify the class of every criterion from the document alone. Raises
-    `covers_gate.DuplicateHeadingError` when a section it must read cannot be read."""
-    entries = covers_gate.parse_criteria_with_text(spec_body)
-    approvals, malformed = _parse_approvals(spec_body)
-    refusals: list[Refusal] = list(malformed)
-    classes: list[tuple[str, str]] = []
-    declared = {identifier for identifier, _ in entries if identifier is not None}
-
-    for identifier, text in entries:
-        if identifier is None:
-            continue
-        _problem, method = _check_trailer(text)
-        if method is None:
-            continue  # the default checks already report the trailer
-        if method != "manual-check":
-            classes.append((identifier, "machine-verified"))
-            continue
-        flat = _flat(text)
-        human_found = _HUMAN_ONLY_RE.findall(flat)
-
-        def refuse(code: str, message: str, identifier: str = identifier) -> None:
-            refusals.append(Refusal(identifier, code, message))
-
-        if len(human_found) > 1:
-            refuse(
-                READY_TWO_CLASSES,
-                "states more than one Human-only qualifier — keep exactly one",
-            )
-        elif human_found:
-            body = human_found[0].strip()
-            sense = body.partition(_SENSE_SEPARATOR)[0].strip().rstrip(".").strip()
-            if not _is_meaningfully_nonempty(sense):
-                refuse(
-                    READY_HUMAN_ONLY_NO_SENSE,
-                    "Human-only names no sense or act — write "
-                    "*Human-only: <sense or act> — <why no instrument can stand in>.*",
-                )
-            elif identifier not in approvals:
-                refuse(
-                    READY_HUMAN_ONLY_UNAPPROVED,
-                    f"Human-only ({_clean(sense, 80)}) has no line in {APPROVALS_HEADING} — "
-                    "put it to the operator for approval",
-                )
-            elif approvals[identifier] != fingerprint(text):
-                refuse(
-                    READY_HUMAN_ONLY_STALE,
-                    f"Human-only ({_clean(sense, 80)}) was reworded since it was approved — "
-                    "put it to the operator for approval again",
-                )
-            else:
-                classes.append((identifier, "human-only"))
-        else:
-            refuse(
-                READY_NO_CLASS,
-                "manual check states no class — add *Human-only: <sense or act> — <why no "
-                "instrument can stand in>.* for the operator to approve, or make it an "
-                "automated assertion",
-            )
-
-    for identifier in approvals:
-        if identifier not in declared:
-            refusals.append(
-                Refusal(
-                    identifier,
-                    READY_APPROVAL_UNDECLARED,
-                    "has an approval line but the spec declares no such criterion — "
-                    f"remove the line from {APPROVALS_HEADING}",
-                )
-            )
-    return ReadyResult(tuple(refusals), tuple(classes))
-
-
 def _err(msg: str) -> None:
     print(f"criterion-gate: {msg}", file=sys.stderr)
 
 
 def main(argv: list[str]) -> int:
     if "--help" in argv or "-h" in argv:
-        print(f"usage: criterion_gate.py [{READY_FLAG}]  (spec body on stdin)")
+        print("usage: criterion_gate.py  (spec body on stdin)")
         return 0
-    return certify(READY_FLAG in argv, sys.stdin.buffer.read(_MAX_STDIN_BYTES + 1))
+    return certify(sys.stdin.buffer.read(_MAX_STDIN_BYTES + 1))
 
 
-def certify_outcome(ready: bool, raw: bytes) -> tuple[int, str | None]:
+def certify_outcome(raw: bytes) -> tuple[int, str | None]:
     """The gate's whole run over `raw`, the spec body as read from stdin (at most one byte
     over the cap, so an oversized body is still refused): prints to stdout and stderr and
     returns the exit code and, for the one refusal a caller may decide on, its reason code: only a spec
@@ -635,15 +442,6 @@ def certify_outcome(ready: bool, raw: bytes) -> tuple[int, str | None]:
         _err(f"reason-code: {_ZERO_CRITERIA_REASON_CODE}")
         return 2, _ZERO_CRITERIA_REASON_CODE
 
-    ready_result: ReadyResult | None = None
-    if ready:
-        try:
-            ready_result = certify_ready(spec_body)
-        except covers_gate.DuplicateHeadingError as e:
-            _err(f"reason: {e}")
-            _err(f"reason-code: {READY_DUPLICATE_APPROVALS_HEADING}")
-            return 2, None
-
     violations: list[str] = []
     certified: list[tuple[str, str]] = []
     for identifier, text in entries:
@@ -681,28 +479,17 @@ def certify_outcome(ready: bool, raw: bytes) -> tuple[int, str | None]:
         joined = _neutralize_control_chars("; ".join(violations))
         _err(f"reason: {_scrub_credential_shaped(joined)}")
 
-    if ready_result is not None:
-        for refusal in ready_result.refusals:
-            line = f"{refusal.identifier}: [{refusal.code}] {refusal.message}"
-            _err(f"ready-refusal: {_scrub_credential_shaped(_neutralize_control_chars(line))}")
-
-    if violations or (ready_result is not None and ready_result.refusals):
+    if violations:
         return 1, None
 
-    if ready_result is None:
-        for identifier, method in certified:
-            print(f"{identifier}: {method}")
-        return 0, None
-
-    classes = dict(ready_result.classes)
     for identifier, method in certified:
-        print(f"{identifier}: {method} [{classes[identifier]}]")
+        print(f"{identifier}: {method}")
     return 0, None
 
 
-def certify(ready: bool, raw: bytes) -> int:
+def certify(raw: bytes) -> int:
     """`certify_outcome`'s exit code alone."""
-    return certify_outcome(ready, raw)[0]
+    return certify_outcome(raw)[0]
 
 
 if __name__ == "__main__":

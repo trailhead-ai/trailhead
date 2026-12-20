@@ -500,7 +500,7 @@ class TestWholeSetAfterReflow:
         # `description:` fields already exceed 400 characters on the
         # unreflowed tree today (confirmed via
         # test_craft_prose_wrap_contract.py::test_no_prose_line_over_400_characters,
-        # e.g. agents/code-reviewer.md, agents/builder.md) — a real,
+        # e.g. agents/code-reviewer.md, agents/breaker.md) — a real,
         # pre-existing, unrelated defect, out of this task's Files and fix
         # surface, so it is excluded here rather than folded in silently.
         targets = self._reflow_into_scratch(tmp_path)

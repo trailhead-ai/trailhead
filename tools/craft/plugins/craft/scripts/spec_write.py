@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The record read and write primitives shared by the spec writers (`ready_flip.py`,
-`human_only.py`). A module, not a command.
+"""The record read and write primitives the spec writer (`ready_flip.py`) uses. A module, not a
+command.
 
     check_names(*names)               refuses a spec, parent or vault name with an unusable shape
                                       (`invalid-name`) before any lore call

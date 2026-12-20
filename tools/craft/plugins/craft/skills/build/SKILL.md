@@ -19,14 +19,6 @@ If the task looks too big for one session (you expect to fill your context befor
 stop and propose a split into tasks that each ship and can be checked on their own, before writing
 code.
 
-## A task with child tasks
-
-When the task is a parent whose child tasks are already written, build the children yourself, in
-dependency order, on one branch. Commit each child before starting the next. If your context is
-running short, stop at a boundary between children: say which are done and that a new session picks
-up with `/craft:build` on the same parent. Finish as one change: one review of the whole diff
-against the parent's Done when, then one pull request.
-
 **You write the code.** The task is sized to fit one session. Handing the build to a subagent
 doesn't make it cheaper: the builder runs on the same model, has to re-read what you've already
 learned, and leaves you judging a summary instead of code you wrote. Use subagents only for work

@@ -8,7 +8,6 @@
       "Bash(./lore *)",
       "Bash(mktemp)",
       "Bash(mktemp *)",
-      "Bash(*/scripts/human_only.py *)",
       "Bash(printf *)",
       "Bash(*/scripts/ready_flip.py *)",
       "Bash(*/scripts/spec_stage.py *)",
@@ -40,12 +39,6 @@
     "max_cost_usd": 10
   },
   "cases": {
-    "consult-lists-a-sibling-correction-without-writing-it": {
-      "measures": [
-        "skills/_shared/council.md",
-        "skills/consult/SKILL.md"
-      ]
-    },
     "distill-sweep-builds-its-queue-from-lore": {
       "measures": [
         "skills/distill/SKILL.md"

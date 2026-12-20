@@ -181,7 +181,7 @@ class TestMinimalPresetGating:
 # unselected entries stay out of the composed tree.
 #
 # NOTE: the selection dicts below are HAND-BUILT, not resolve("standard"). They
-# deliberately omit the council four (advocate/builder/breaker/attacker) to
+# deliberately omit the lens agents (attacker/breaker) to
 # exercise the "unselected ⇒ its agents absent" path. Do not treat these dicts as preset truth.
 # ---------------------------------------------------------------------------
 
@@ -195,7 +195,7 @@ class TestCraftSubsetWiring:
             "camp": ({}, {}),
             "craft": (
                 {"spec-reader": None, "security-auditor": None, "code-reviewer": None},
-                {"consult": None, "map-stage": None},
+                {"distill": None, "map-stage": None},
             ),
         }
         wire(
@@ -216,11 +216,11 @@ class TestCraftSubsetWiring:
         self._wire_standard(tmp_path)
         assert _live_dest(tmp_path, tool).exists()
 
-    def test_unselected_council_agents_absent(self, tmp_path):
-        """The council four are absent when craft is wired with a subset that excludes them.
+    def test_unselected_lens_agents_absent(self, tmp_path):
+        """The lens agents are absent when craft is wired with a subset that excludes them.
 
-        craft has 4 council agents (advocate/builder/breaker/attacker) — assert
-        none appear in the dest when not selected.
+        craft has 2 lens agents (attacker/breaker) — assert neither appears in
+        the dest when not selected.
         """
         from trailhead.capabilities import load_manifest
         from trailhead.wire import wire
@@ -230,7 +230,7 @@ class TestCraftSubsetWiring:
             "camp": ({}, {}),
             "craft": (
                 {"spec-reader": None, "security-auditor": None, "code-reviewer": None},
-                {"consult": None, "map-stage": None},
+                {"distill": None, "map-stage": None},
             ),
         }
         wire(
@@ -242,11 +242,10 @@ class TestCraftSubsetWiring:
         )
         craft_manifest = load_manifest(_FORGE_MANIFEST)
         craft_dest = _live_dest(tmp_path, "craft")
-        council = ("advocate", "builder", "breaker", "attacker")
-        for name in council:
+        for name in ("breaker", "attacker"):
             rel = craft_manifest.subagents[name]
             assert not (craft_dest / rel).exists(), (
-                f"council agent {name!r} present in craft dest despite council not selected"
+                f"lens agent {name!r} present in craft dest despite not being selected"
             )
 
 
@@ -298,7 +297,7 @@ class TestConsolidatedMarketplace:
 
         selection = {
             "lore": ({"investigator": None}, {"flush": None}),
-            "craft": ({"spec-reader": None}, {"consult": None}),
+            "craft": ({"spec-reader": None}, {"distill": None}),
         }
         wire(
             selection,
@@ -539,7 +538,7 @@ class TestRegistrySequencing:
 
         selection = {
             "lore": ({}, {"flush": None}),
-            "craft": ({"spec-reader": None}, {"consult": None}),
+            "craft": ({"spec-reader": None}, {"distill": None}),
         }
         calls = []
 
@@ -689,7 +688,7 @@ class TestWireErrorIsolation:
                 wire(
                     {
                         "lore": ({}, {"flush": None}),
-                        "craft": ({"spec-reader": None}, {"consult": None}),
+                        "craft": ({"spec-reader": None}, {"distill": None}),
                     },
                     harness=_harness(),
                     manifest_paths=_manifest_paths(),
@@ -716,7 +715,7 @@ class TestWireErrorIsolation:
 
         selection = {
             "lore": ({}, {"flush": None}),
-            "craft": ({"spec-reader": None}, {"consult": None}),
+            "craft": ({"spec-reader": None}, {"distill": None}),
         }
         with patch.object(wire_mod, "compose_plan", side_effect=craft_failing_plan):
             with pytest.raises(WireError):
@@ -749,7 +748,7 @@ class TestWireErrorIsolation:
                 wire(
                     {
                         "lore": ({}, {"flush": None}),
-                        "craft": ({"spec-reader": None}, {"consult": None}),
+                        "craft": ({"spec-reader": None}, {"distill": None}),
                     },
                     harness=_harness(),
                     manifest_paths=_manifest_paths(),
@@ -783,7 +782,7 @@ class TestWireErrorIsolation:
         # lore is processed before craft (ordered dict).
         selection = {
             "lore": ({}, {"flush": None}),
-            "craft": ({"spec-reader": None}, {"consult": None}),
+            "craft": ({"spec-reader": None}, {"distill": None}),
         }
         with patch.object(wire_mod, "compose_plan", side_effect=craft_failing_plan):
             with pytest.raises(WireError):

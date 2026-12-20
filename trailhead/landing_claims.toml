@@ -58,27 +58,9 @@ source = "lore"
 # craft skills (kind=skill)
 # ---------------------------------------------------------------------------
 
-[[claim]]
-kind = "skill"
-tool = "craft"
-ref = "skills/consult"
-source = "craft"
-
 # ---------------------------------------------------------------------------
 # craft agents (kind=agent)
 # ---------------------------------------------------------------------------
-
-[[claim]]
-kind = "agent"
-tool = "craft"
-ref = "agents/advocate.md"
-source = "craft"
-
-[[claim]]
-kind = "agent"
-tool = "craft"
-ref = "agents/builder.md"
-source = "craft"
 
 [[claim]]
 kind = "agent"

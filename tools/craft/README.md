@@ -11,7 +11,7 @@ codebase they're in.
 
 ## What craft covers
 
-craft's agents and skills organize into seven areas. craft owns the
+craft's agents and skills organize into six areas. craft owns the
 `(brainstorm → spec-review → map-stage → build)*` development loop; merging, and closing the
 task a merged pull request built, live in the sibling [portage](../portage) plugin. (These are conceptual areas, not
 install units — `trailhead install` selects individual subagents and skills,
@@ -22,7 +22,6 @@ named below, by name; the default installs them all.)
 | Planning | Turn fuzzy ideas into specs, and a spec's current stage into tasks |
 | Build | TDD implementation of one task in a plain session, to a pull request with CI green |
 | Review | Whole-change/PR adversarial review, which the build runs before it opens the pull request |
-| Council | Four-lens review panel (builder / reliability / security / advocate) |
 | Spec review | An adversarial read of a draft spec before it advances |
 | Design | Design-doc authoring and structured spec artifacts |
 | Helpers | A specialist subagent for security |
@@ -32,15 +31,9 @@ named below, by name; the default installs them all.)
 **Review:** `craft:code-reviewer` — whole-change/PR reviewer, dispatched by `/craft:build` before it
 opens the pull request, against the full `base..HEAD` diff.
 
-**Council** — four-lens review panel dispatched as a parallel quartet by `/craft:consult`, and each
-member is also dispatchable standalone:
-- `craft:builder` (architecture)
-- `craft:breaker` (tests/failure modes)
-- `craft:attacker` (threat model)
-- `craft:advocate` (UX/user perspective)
-
 **Spec review** — `craft:spec-reader`, the one adversarial reader `/craft:spec-review` starts on a
-spec (with `craft:attacker` and `craft:breaker` beside it on a Sensitive one).
+spec, with `craft:attacker` (threat model) and `craft:breaker` (failure modes) beside it on a
+Sensitive one. Each can also be dispatched on its own.
 
 **Helpers:** `craft:security-auditor`. For research, craft's
 skills and agents use lore's `investigator` and `researcher`.
@@ -55,8 +48,7 @@ from its goal and Done when to a pull request with CI green, not merged. How
 much to test follows the task's tier and its feature's stage; one fresh-context
 review of the finished work follows. A Sensitive task is built here too: its
 pull request carries the security audit's findings, each fixed or answered, and
-the break-the-code proof for each test guarding the costly outcome. A parent with
-child tasks is built the same way. The session
+the break-the-code proof for each test guarding the costly outcome. The session
 asks the operator only for access it lacks, anything touching production or
 customers, a costly call it cannot test or undo, or a Done when that cannot be
 met as written.
@@ -66,9 +58,6 @@ interrogating requirements, details, and gaps; the spec is settled via
 `/craft:spec-review`. `/craft:map-stage spec/<id>` turns a ready spec's current
 stage into self-contained tasks with the dependencies between them, for
 `/craft:build` to pick up.
-
-**Council:** `/craft:consult` — convene the four-lens panel on a question and
-synthesize; membership is single-sourced from `skills/_shared/council.md`.
 
 **Spec review:** `/craft:spec-review` — one adversarial reader for a Normal spec, plus the security
 and reliability lenses for a Sensitive one. The session settles each finding as fixed, accepted or

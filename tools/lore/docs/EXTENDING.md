@@ -12,9 +12,7 @@ craft.
 > lore and craft are published plugins, and the "app layer" pattern is a thin
 > project-scoped `.claude/` directory you write. This guide describes the
 > shipped state, not a roadmap. The extension points named here are sourced from
-> the actual `extension point — X` seams in the shipped skills and agents; the
-> craft `plugins/craft/docs/DEGRADATION.md` is the canonical re-add reference and
-> the source of truth if this guide and it ever disagree.
+> the actual `extension point — X` seams in the shipped skills and agents.
 
 ---
 
@@ -28,8 +26,8 @@ Adoption is a stack of three layers with a strict, one-directional dependency:
 │                    skills,hooks} + a thin config + any    │
 │                    app-specific tail                      │
 ├─────────────────────────────────────────────────────────┤
-│  craft           — portable dev agents (planning, review, │
-│                    build, spec review, the council, …)   │
+│  craft           — portable dev agents (brainstorm, spec  │
+│                    review, build, code review, …)        │
 ├─────────────────────────────────────────────────────────┤
 │  lore            — portable PKM (capture, session notes,  │
 │                    search, status guard, the `lore` CLI)  │
@@ -41,10 +39,10 @@ session notes, on-demand lookup (`lore areas` / `lore search`), and a vault
 with a status guard. It has **no** dependency on craft and no knowledge of
 your app.
 
-**craft** is the dev-agent layer: planning, code review, subagent-driven
-development, and the helper agents (`security-auditor`, the council). craft **may** use lore — several of
+**craft** is the dev-agent layer: specs, building, code review, and the helper
+agents (`security-auditor`, the `attacker` and `breaker` lenses). craft **may** use lore — several of
 its skills and agents write durable notes to the vault through the `lore` CLI,
-and the council agents will consult lore's `investigator` if lore is
+and the lens agents will consult lore's `investigator` if lore is
 installed. This dependency only ever points
 **down**.
 
@@ -143,10 +141,6 @@ notice (it announces the omission rather than silently dropping the step) and
 continues. You fill a seam by adding a project skill/agent in your `.claude/`
 layer and wiring it at the named step.
 
-**The re-add paths below are summarized — the canonical, never-stale source of
-truth is craft's `plugins/craft/docs/DEGRADATION.md`**, the formal table for
-craft's seams, with the exact visible-skip phrase and re-add path for each.
-
 ### 3.1 The shipped extension points
 
 craft ships no extension point today: the build skill runs the test commands your repo's own
@@ -194,8 +188,7 @@ the providers your team uses and write the thin skills that bridge to them.
 3. Create a project `.claude/` with `settings.json` registering any hooks via
    **`$CLAUDE_PROJECT_DIR`-anchored** command paths (never relative).
 4. For each extension point your workflow needs, add a project skill in
-   `.claude/skills/` and wire it at the named step. Follow craft's
-   `plugins/craft/docs/DEGRADATION.md` re-add path as the source of truth.
+   `.claude/skills/` and wire it at the named step.
 5. Leave the seams you don't need unconfigured — they degrade with a
    visible-skip, not a failure.
 
