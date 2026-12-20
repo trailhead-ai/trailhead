@@ -57,7 +57,8 @@ Invariants:
   single line) and ``diff`` (string; the unified diff from the prior body, as
   produced by ``record.store.make_unified_diff``; ``""`` only when the entry's
   ``criteria`` carries a ``reopened`` or ``closed`` mark, which lore accepts in
-  stored history and never writes; such an entry left the body untouched), plus an optional ``criteria`` object whose shape
+  stored history and never writes; such an entry left the body untouched), plus an
+  optional ``criteria`` object whose shape
   :func:`lore.record.criteria.criteria_problem` defines. A malformed entry is refused
   naming ``change-history`` and the entry's index. An unsupported key is refused
   naming the key and pointing at a newer lore as the likely cause.
