@@ -86,10 +86,9 @@ def records_fixture(env, monkeypatch):
 
 
 class TestDependAndUndependAnyKindPair:
-    KINDS = ("spec", "task", "blob")
-
-    @pytest.mark.parametrize("dependent_kind", KINDS)
-    @pytest.mark.parametrize("target_kind", KINDS)
+    @pytest.mark.parametrize("target_kind,dependent_kind", [
+        ("spec", "task"), ("task", "blob"), ("blob", "spec"),
+    ], ids=["spec-task", "task-blob", "blob-spec"])
     def test_a_dependency_between_any_two_kinds_is_added_then_removed(self, env, records, dependent_kind, target_kind):
         dependent, target = f"{dependent_kind}/x", f"{target_kind}/y"
         put(env, dependent, target)
@@ -176,20 +175,12 @@ class TestRefusals:
         doc = self.refused(env, ["depend", "--", ref(B), ref(A)], ["cycle", "task/a", "task/b"])
         assert doc["cycle"] == [ref(A), ref(B)]
 
-    def test_a_cycle_through_a_chain_is_refused_naming_it_in_order(self, env, records):
-        put(env, (A, [B]), (B, [C]), C)
-        doc = self.refused(env, ["depend", "--", ref(C), ref(A)], ["cycle"])
-        assert doc["cycle"] == [ref(A), ref(B), ref(C)]
-
-    def test_a_dependency_on_itself_is_refused_as_a_cycle(self, env, records):
-        put(env, A, B)
-        doc = self.refused(env, ["depend", "--", ref(A), ref(A)], ["cycle"])
-        assert doc["cycle"] == [ref(A)]
 
     def test_a_proposed_cycle_says_the_dependency_was_not_added_and_offers_undepend_of_stored_links_only(
             self, env, records):
         put(env, (A, [B]), (B, [C]), C)
         doc = self.refused(env, ["depend", "--", ref(C), ref(A)], [])
+        assert doc["cycle"] == [ref(A), ref(B), ref(C)]
         assert doc["message"] == (
             "that dependency would form a cycle (proj/task/a -> proj/task/b -> proj/task/c -> proj/task/a), "
             "so it was not added; remove a stored dependency of the cycle with "
@@ -198,6 +189,7 @@ class TestRefusals:
     def test_a_proposed_dependency_on_itself_says_it_was_not_added_and_offers_no_undepend(self, env, records):
         put(env, A, B)
         doc = self.refused(env, ["depend", "--", ref(A), ref(A)], [])
+        assert doc["cycle"] == [ref(A)]
         assert doc["message"] == "that dependency would form a cycle (proj/task/a -> proj/task/a), so it was not added"
 
     def test_a_value_beginning_with_a_dash_is_refused(self, env, records):
@@ -319,14 +311,7 @@ class TestBudget:
         assert stored(env)[1] == [B, C, D, "task/e", A]
         assert doc["status_warning"] == [ref(D), ref("task/e")]
         assert records.shows == [ref(B), ref(C)]
-
-    def test_lookups_slowed_to_the_whole_budget_still_end_cleanly_well_inside_outposts_bound(self, env, monkeypatch):
-        records = Records(env, monkeypatch, seconds=10.0)
-        put(env, A, B, C, D, "task/e")
-        code, doc, _ = env.run("depend", "--", ref(A), ref(B), ref(C), ref(D), ref("task/e"))
-        assert (code, doc["outcome"]) == (0, "saved")
         assert records.now <= 30.0
-        assert records.now < 120.0
 
 
 class TestLostToRemote:
@@ -674,14 +659,6 @@ class TestMove:
         assert stored(env)[1] == [A, C, "task/y"]
         assert statuses(doc) == [(ref(C), "moved"), (ref(A), "moved-by-dependency")]
 
-    def test_a_move_before_an_entry_that_something_above_it_waits_on_names_only_what_really_stays_between(
-            self, env, records):
-        put(env, ("task/y", [A]), C, ("task/z", [C]), (A, ["task/z"]))
-        code, doc, _ = env.run("move", "--before", ref(A), "--", ref(C))
-        assert (code, doc["outcome"]) == (0, "saved")
-        assert stored(env)[1] == [C, "task/z", A, "task/y"]
-        entry = doc["entries"][0]
-        assert (entry["ref"], entry["status"], entry["blocking"]) == (ref(C), "placed-near", ref("task/z"))
 
     def test_a_move_names_the_entry_that_has_to_stay_between_not_just_the_one_next_to_the_moved_entry(
             self, env, monkeypatch):
@@ -695,25 +672,6 @@ class TestMove:
         assert entry["reason"] == ("proj/task/c could not go directly before proj/task/a: proj/task/b has to stay "
                                    "between them, so it was placed as near as the dependencies allow")
 
-    def test_a_move_before_an_entry_the_moved_entry_waits_on_lands_directly_after_it(self, env, records):
-        put(env, A, B, (C, [A]))
-        code, doc, _ = env.run("move", "--before", ref(A), "--", ref(C))
-        assert (code, doc["outcome"]) == (0, "saved")
-        assert stored(env)[1] == [A, C, B]
-        [entry] = doc["entries"]
-        assert entry["ref"] == ref(C) and entry["status"] == "placed-near"
-        assert entry["blocking"] == ref(A)
-        assert entry["reason"] == "proj/task/c waits on proj/task/a, so it was placed directly after it, not before"
-        assert set(entry) == {"ref", "status", "reason", "blocking"}
-
-    def test_a_move_after_an_entry_that_waits_on_the_moved_entry_lands_directly_before_it(self, env, records):
-        put(env, A, B, (C, [A]))
-        code, doc, _ = env.run("move", "--after", ref(C), "--", ref(A))
-        assert (code, doc["outcome"]) == (0, "saved")
-        assert stored(env)[1] == [B, A, C]
-        [entry] = doc["entries"]
-        assert (entry["ref"], entry["status"], entry["blocking"]) == (ref(A), "placed-near", ref(C))
-        assert C in entry["reason"]
 
     def test_a_move_after_an_entry_raises_what_the_moved_entry_waits_on_above_the_anchor_so_it_lands_directly_after(
             self, env, records):

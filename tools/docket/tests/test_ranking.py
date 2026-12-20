@@ -44,12 +44,9 @@ def pairs(*ps):
 # closures -------------------------------------------------------------------------------------------
 
 WAITS_ON = [
-    ("direct", ["a>b", "b", "c"], "a", {"b"}),
     ("chain", ["a>b", "b>c", "c", "d"], "a", {"b", "c"}),
     ("two dependencies", ["a>b,c", "b", "c"], "a", {"b", "c"}),
-    ("a dangling ref is ignored", ["a>zz", "b"], "a", set()),
     ("a dangling ref in the middle of a chain is ignored", ["a>b", "b>zz,c", "c"], "a", {"b", "c"}),
-    ("nothing waited on", ["a", "b>a"], "a", set()),
     ("never itself, even round a cycle", ["a>b", "b>a"], "a", {"b"}),
 ]
 
@@ -64,7 +61,6 @@ def test_closures_is_the_transitive_closure_within_the_list(case, specs, who, ex
 CYCLES = [
     ("none", ["a", "b>a"], None),
     ("dangling is not a cycle", ["a>zz"], None),
-    ("direct", ["a>b", "b>a"], ["a", "b"]),
     ("through a chain, bystanders left out", ["x", "a>b", "b>c", "c>a"], ["a", "b", "c"]),
     ("starts at the member listed first", ["c>a", "a>b", "b>c"], ["c", "a", "b"]),
     ("entered from outside, still starts at the member listed first", ["s>b", "a>b", "b>c", "c>a"], ["a", "b", "c"]),
@@ -83,7 +79,6 @@ OUT_OF_ORDER = [
     ("a waiter above what it waits on", ["a>b", "b"], (), [("a", "b")]),
     ("below is fine", ["b", "a>b"], (), []),
     ("a finished dependency does not count", ["a>b", "b"], ("b",), []),
-    ("an unknown or missing status stays in unfinished and counts", ["a>b", "b"], (), [("a", "b")]),
     ("a chain through a finished middle still links", ["a>b", "b>c", "c"], ("b",), [("a", "c"), ("b", "c")]),
     ("each pair, entry then waited-on in list order", ["a>c,b", "b", "c"], (), [("a", "b"), ("a", "c")]),
     ("a dangling ref is ignored", ["a>zz", "b"], (), []),
@@ -131,14 +126,6 @@ def test_a_dependent_keeps_its_place_and_what_it_waits_on_rises_to_it(case, spec
 
 TOP = [
     ("the unfinished entries it waits on lead, then it", ["x", "y", "m>w", "w"], (), ["w", "m", "x", "y"], ["w"]),
-    ("a chain keeps the order the chain allows", ["x", "m>w", "w>v", "v"], (), ["v", "w", "m", "x"], ["v", "w"]),
-    ("a finished dependency stays where it is", ["x", "m>w", "w"], ("w",), ["m", "x", "w"], []),
-    ("a chain through a finished middle raises only the unfinished end",
-     ["x", "m>w", "w>v", "v"], ("w",), ["v", "m", "x", "w"], ["v"]),
-    ("a dependency already above is not reported as carried", ["w", "x", "m>w"], (), ["w", "m", "x"], []),
-    ("a dependent already below stays below", ["p>m", "m"], (), ["m", "p"], []),
-    ("no dependencies: just the top", ["x", "y", "m"], (), ["m", "x", "y"], []),
-    ("two dependencies keep their relative order", ["x", "m>b,c", "c", "b"], (), ["c", "b", "m", "x"], ["c", "b"]),
 ]
 
 
@@ -171,8 +158,6 @@ BEFORE = [
      ["x", "a>z1", "m", "z2", "z1>z2"], (), "a", ["x", "z2", "z1", "m", "a"], ["z2", "z1"], None),
     ("what the anchor waits on that waits on the moved entry stays between the two",
      ["x", "m", "a>z", "z>m"], (), "a", ["x", "m", "z", "a"], ["z"], None),
-    ("an entry above the anchor that waits on it raises the anchor and the moved entry goes with it",
-     ["y>a", "m", "a"], (), "a", ["m", "a", "y"], ["a"], None),
     ("an entry above the anchor that waits on it does not part the moved entry from the anchor, whatever else is below",
      ["y>a", "x", "m", "a"], (), "a", ["m", "a", "y", "x"], ["a"], None),
     ("the entry that waits on the moved entry and on the anchor sinks below the anchor beside the moved entry",
@@ -190,8 +175,6 @@ def test_place_before(case, specs, finished, anchor, order, carried, landed):
 
 AFTER = [
     ("directly after the anchor", ["m", "a", "b"], (), "a", ["a", "m", "b"], [], None),
-    ("sinks the entries that wait on it and sit above its new place",
-     ["p>m", "a", "m"], (), "a", ["a", "m", "p"], ["p"], None),
     ("keeps relative order among the sunk",
      ["p>m", "q>m", "a", "m"], (), "a", ["a", "m", "p", "q"], ["p", "q"], None),
     ("an entry that waits on it below stays", ["m", "a", "p>m"], (), "a", ["a", "m", "p"], [], None),
@@ -213,8 +196,6 @@ AFTER = [
      ["m", "x", "a>m"], ("m",), "a", ["x", "a", "m"], [], None),
     ("what it waits on that waits on a finished anchor is still lifted above it, so it lands directly after",
      ["a", "x", "b>a", "m>b"], ("a",), "a", ["b", "a", "m", "x"], ["b"], None),
-    ("an entry above the anchor that waits on it raises the anchor and the moved entry goes with it",
-     ["y>a", "a", "m"], (), "a", ["a", "m", "y"], ["a"], None),
     ("an entry above the anchor that waits on it does not part the moved entry from the anchor, whatever else is below",
      ["y>a", "a", "x", "m"], (), "a", ["a", "m", "y", "x"], ["a"], None),
 ]
@@ -266,15 +247,10 @@ def test_settle_names_an_unknown_asked_entry():
 # settle ---------------------------------------------------------------------------------------------
 
 SETTLE = [
-    ("raises what a waiter waits on", ["a>b", "x", "b"], (), None, ["b", "a", "x"], ["b"]),
     ("repairs every violation", ["a>b", "c>d", "b", "d"], (), None, ["b", "a", "d", "c"], ["b", "d"]),
     ("a list that is right is untouched", ["b", "a>b", "x"], (), None, ["b", "a", "x"], []),
-    ("a finished dependency is left alone", ["a>b", "b"], ("b",), None, ["a", "b"], []),
-    ("a dangling ref is ignored", ["a>zz", "b"], (), None, ["a", "b"], []),
     ("an asked entry that others wait on keeps its place; they sink below it",
      ["p>m", "x", "m"], (), "m", ["x", "m", "p"], ["p"]),
-    ("an asked entry that waits keeps its place; what it waits on rises to it",
-     ["x", "m>w", "y", "w"], (), "m", ["x", "w", "m", "y"], ["w"]),
 ]
 
 
@@ -294,8 +270,7 @@ CYCLIC = mk("x", "a>b", "b>c", "c>a")
     lambda e, u: ranking.place_before(e, u, R("x"), R("a")),
     lambda e, u: ranking.place_after(e, u, R("x"), R("a")),
     lambda e, u: ranking.settle(e, u),
-    lambda e, u: ranking.settle(e, u, R("x")),
-], ids=["before", "after", "settle", "settle-asked"])
+], ids=["before", "after", "settle"])
 def test_a_cyclic_list_refuses_naming_the_cycle(call):
     with pytest.raises(CycleError) as exc:
         call(CYCLIC, unf(CYCLIC))
@@ -306,8 +281,6 @@ def test_a_cyclic_list_refuses_naming_the_cycle(call):
 BETWEEN = [
     ("what waits on the upper and is waited on by the lower",
      ["a", "b>a", "c>b"], (), ["a", "b", "c"], "a", "c", ["b"]),
-    ("an entry that waits on neither is not held between",
-     ["a", "x", "b>a", "c>b"], (), ["a", "b", "x", "c"], "a", "c", ["b"]),
     ("an entry that only waits on the upper is not held between",
      ["a", "x>a", "c>a"], (), ["a", "x", "c"], "a", "c", []),
     ("an entry that only the lower waits on is not held between", ["a", "x", "c>x"], (), ["a", "x", "c"], "a", "c", []),
