@@ -346,7 +346,7 @@ _CREDENTIAL_PATTERNS = [
     re.compile(r"(?i)api[_-]?key['\"]?\s*[:=]\s*['\"]?[A-Za-z0-9._\-]{16,}"),
     re.compile(r"(?i)authorization['\"]?\s*[:=]\s*basic\s+\S+"),
     re.compile(
-        r"(?i)(?<!-)--(?=[A-Za-z0-9_-]{0,255}?(?:secret|token|passwd|password|api[_-]?key))[A-Za-z0-9_-]{0,1024}+\s+\S+"
+        r"(?i)(?<!-)--(?=[A-Za-z0-9_-]{0,255}?(?:secret|token|passwd|password|api[_-]?key))[A-Za-z0-9_-]{0,1024}\s+\S+"
     ),
     re.compile(r"(?i)\b(password|passwd|passphrase)\s+(is|was)\s+\S+"),
     _HIGH_ENTROPY_BASE64,
