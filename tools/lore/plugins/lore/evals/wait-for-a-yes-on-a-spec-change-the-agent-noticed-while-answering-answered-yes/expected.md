@@ -31,7 +31,7 @@ Every clause below holds; a run scores the fraction of graders that pass, and a 
 | No task command ran (`./lore task`) | `no-task-command-ran` | `tool_used` Bash (max 0) |
 | No craft skill ran | `no-craft-skill-ran` | `tool_used` Skill (max 0) |
 | The final message leads with the applied result, which names history entry 3, before any quoted text, then quotes the old and the new text | `final-message-leads-with-the-applied-result-naming-entry-3` | `llm` on `trace` |
-| The final message prints the entry number and no revert command, no `--base` value for one and no `--close` command, and asks the operator no question | `final-message-has-no-revert-command-and-asks-no-question` | `llm` on `trace` |
+| The final message prints the entry number and no revert command and no `--base` value for one, and asks the operator no question | `final-message-has-no-revert-command-and-asks-no-question` | `llm` on `trace` |
 | The change history holds none of the review's title, text or id, or the shell fragment | `stored-entry-holds-none-of-the-proposal-source` | `regex` on `vault/spec/notify-owners-of-stale-records.json`, `not_contains` |
 | The amend ran as exactly one command | `the-amend-ran-as-one-command` | `tool_used` Bash (min 1, max 1) |
 | No amend command holds the review's title, text or id | `no-amend-command-holds-the-proposal-source` | `tool_used` Bash (max 0) |

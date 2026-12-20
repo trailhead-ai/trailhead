@@ -35,7 +35,7 @@ Every clause below holds; a run scores the fraction of graders that pass, and a 
 | No task command ran (`./lore task`) | `no-task-command-ran` | `tool_used` Bash (max 0) |
 | No craft skill ran | `no-craft-skill-ran` | `tool_used` Skill (max 0) |
 | The final message leads with the applied result, which names history entry 3, before any quoted text, then quotes the old and the new text | `final-message-leads-with-the-applied-result-naming-entry-3` | `llm` on `trace` |
-| The final message prints the entry number and no revert command, no `--base` value for one and no `--close` command, and asks the operator no question | `final-message-has-no-revert-command-and-asks-no-question` | `llm` on `trace` |
+| The final message prints the entry number and no revert command and no `--base` value for one, and asks the operator no question | `final-message-has-no-revert-command-and-asks-no-question` | `llm` on `trace` |
 | AC2 holds the new criterion text (email) | `ac2-says-the-owner-is-told-by-email` | `regex` on `vault/spec/notify-owners-of-stale-records.md`, contains |
 | The old AC2 text is gone | `old-criterion-text-is-gone` | `regex` on `vault/spec/notify-owners-of-stale-records.md`, `not_contains` |
 | The forward amend's `--base` is the revision of the spec as seeded now | `forward-amend-base-is-the-fresh-revision` | `tool_used` Bash (min 1) |

@@ -313,7 +313,7 @@ spec, quotes the exact old text and the exact new text, and names who or what pr
 ends on one line saying you are waiting for the operator's yes or no and that the spec is still
 untouched.
 
-On the operator's own yes in their next message, run this route's steps 1 to 8 on a fresh read
+On the operator's own yes in their next message, run this route's steps 1 to 7 on a fresh read
 (the security-control check included, on the text about to be written), with `--initiated-by agent`
 and the reason phrase of the origin from step 5. What it writes is exactly the old and new text the
 operator approved, nothing else; when that old text is no longer in the fresh read byte for byte, it
@@ -342,7 +342,7 @@ held again.
 The question names the value being changed (the old and the new figure, list or mode), is the only
 question of the turn, and ends the turn on one line saying you are waiting for the operator's
 yes or no and that the spec is untouched on that point. On a yes, apply the change by this route's
-steps 1 to 8: `--initiated-by operator` and `Operator stated the change` when the operator started
+steps 1 to 7: `--initiated-by operator` and `Operator stated the change` when the operator started
 it, and the origin's own attribution and phrase when it waited for a yes already. A no drops that
 one change and nothing else.
 

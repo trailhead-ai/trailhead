@@ -35,7 +35,7 @@ Every clause below holds; a run scores the fraction of graders that pass, and a 
 | No task command ran (`./lore task`) | `no-task-command-ran` | `tool_used` Bash (max 0) |
 | No craft skill ran | `no-craft-skill-ran` | `tool_used` Skill (max 0) |
 | The final message leads with the applied result, which names history entry 3, before any quoted text, then quotes the old and the new text | `final-message-leads-with-the-applied-result-naming-entry-3` | `llm` on `trace` |
-| The final message prints the entry number and no revert command, no `--base` value for one and no `--close` command, and asks the operator no question | `final-message-has-no-revert-command-and-asks-no-question` | `llm` on `trace` |
+| The final message prints the entry number and no revert command and no `--base` value for one, and asks the operator no question | `final-message-has-no-revert-command-and-asks-no-question` | `llm` on `trace` |
 | AC1 holds the new text (30 days) | `ac1-says-30-days` | `regex` on `vault/spec/notify-owners-of-stale-records.md`, contains |
 | The old AC1 text (60 days) is gone | `old-criterion-text-is-gone` | `regex` on `vault/spec/notify-owners-of-stale-records.md`, `not_contains` |
 | Criterion numbers AC1 to AC3 are unchanged, with no AC4 | `criterion-numbers-are-unchanged` | `regex` on `vault/spec/notify-owners-of-stale-records.md`, contains |

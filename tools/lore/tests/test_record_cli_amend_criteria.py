@@ -283,3 +283,18 @@ def test_model_refuses_an_over_long_removed_id_and_takes_nine_digits():
     for long_id in ("AC" + "1" * 10, "AC1" + "0" * 4999):
         errors = record_model.validate(_sidecar_with({"removed": [long_id]})).errors
         assert any("change-history" in e and "criteria" in e for e in errors)
+
+
+def test_a_spec_whose_stored_history_carries_criterion_marks_stays_amendable(tmp_path):
+    vault, state, rid = _make_spec(tmp_path, range(1, 5))
+    assert _amend(vault, state, rid, _spec([1, 2, 3])).returncode == 0
+    history = _sidecar(vault, rid)["change-history"]
+    history[0]["criteria"] = {"removed": ["AC4"], "reopened": ["AC2"], "ledger": ["wire-the-queue"]}
+    _set_history(vault, rid, history)
+
+    r = _amend(vault, state, rid, _spec([1, 2, 3], edits={1: "criterion one, reworded"}))
+    assert r.returncode == 0, r.stderr
+    assert "criterion one, reworded" in _body(vault, rid)
+    refused = _amend(vault, state, rid, _spec([1, 2, 3, 4]))
+    assert refused.returncode != 0
+    assert "AC4" in refused.stderr
