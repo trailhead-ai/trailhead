@@ -3080,11 +3080,6 @@ class TestMergeLoopSeriesRead:
         assert RESOLUTION_REASON_PREFIXES["auto_series_not_dominated"] in disclosure
         assert "merge_method" not in disclosure
 
-        # Distinguishable from the transient/ordinary cases above: this is
-        # the one category where the reader is told to go inspect and
-        # repair their own configuration, not merely informed of an
-        # automatic outcome.
-
 
 # ---------------------------------------------------------------------------
 # ci.wait (ports wait_for_actionable)

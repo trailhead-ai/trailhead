@@ -5,7 +5,6 @@ TDD: these tests are written BEFORE the implementation. All must pass after
 trailhead/paths.py is implemented.
 """
 
-import os
 import stat
 from pathlib import Path
 

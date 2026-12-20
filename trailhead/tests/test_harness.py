@@ -12,7 +12,6 @@ from trailhead.harness import (
     ClaudeCodeHarness,
     Harness,
     HarnessError,
-    SessionTranscript,
     canonical_name,
     detect_harnesses,
     get_harness,
@@ -22,7 +21,6 @@ from trailhead.harness.base import (
     UNSUPPORTED_RULESET_NOTICE,
     AccountAuthentication,
     AccountIdentity,
-    SessionRecord,
 )
 
 
@@ -559,7 +557,7 @@ class TestClaudeCodeSessionStartHookSessionId:
 
     @pytest.mark.parametrize(
         "payload",
-        ["", "not json", "[]", "{}", '{"session_id": null}'],
+        ["", "not json", "[]", "{}", '{"session_id": null}', '{"session_id": 7}'],
     )
     def test_answers_none_for_a_payload_naming_no_session(self, payload):
         assert ClaudeCodeHarness().session_start_hook_session_id(payload) is None
@@ -1117,7 +1115,7 @@ class TestClaudeCodeSessionTranscripts:
         assert by_id["lead"].resumable is True
         assert by_id["mate"].resumable is False
 
-    @pytest.mark.parametrize("team_name", ["", None])
+    @pytest.mark.parametrize("team_name", ["", None, 7, ["squad"]])
     def test_an_empty_or_non_string_team_name_stays_resumable(self, tmp_path, team_name):
         claude_dir = tmp_path / ".claude"
         self._write(

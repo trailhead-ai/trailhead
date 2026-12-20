@@ -32,7 +32,6 @@ import pytest
 
 from trailhead.tests.fixtures.update_check_schema import (
     BEHIND_EXAMPLE,
-    BEHIND_REFUSED_EXAMPLE,
     OK_EXAMPLE,
     OUTPOST_BEHIND_EXAMPLE,
     OUTPOST_BEHIND_REFUSED_EXAMPLE,

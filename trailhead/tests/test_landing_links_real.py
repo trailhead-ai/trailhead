@@ -776,7 +776,6 @@ class TestLoreRecallHonestyGuards:
 # Root README honesty + structural guards
 # ---------------------------------------------------------------------------
 
-_ROOT_README = _REPO_ROOT / "README.md"
 
 
 class TestRootReadmeNoPypiLine:

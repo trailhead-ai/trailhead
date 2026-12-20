@@ -21,7 +21,6 @@ import pytest
 
 from trailhead.capabilities import (
     ConfineError,
-    Manifest,
     ManifestError,
     load_manifest,
     ruleset_bearing_manifests,
@@ -31,9 +30,6 @@ _REPO_ROOT = Path(__file__).parent.parent.parent
 _LORE_MANIFEST = _REPO_ROOT / "tools" / "lore" / "capabilities.toml"
 _CRAFT_MANIFEST = _REPO_ROOT / "tools" / "craft" / "capabilities.toml"
 _CRAFT_PLUGIN = _REPO_ROOT / "tools" / "craft" / "plugins" / "craft"
-_CAMP_MANIFEST = _REPO_ROOT / "tools" / "camp" / "capabilities.toml"
-_PORTAGE_MANIFEST = _REPO_ROOT / "tools" / "portage" / "capabilities.toml"
-_DOCKET_MANIFEST = _REPO_ROOT / "tools" / "docket" / "capabilities.toml"
 _OUTPOST_MANIFEST = _REPO_ROOT / "tools" / "outpost" / "capabilities.toml"
 
 

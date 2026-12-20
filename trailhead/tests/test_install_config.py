@@ -16,7 +16,6 @@ from trailhead.install_config import (
 )
 from trailhead.wire import default_manifest_paths
 
-_REPO_ROOT = Path(__file__).parent.parent.parent
 _MANIFESTS = default_manifest_paths()
 
 

@@ -96,6 +96,18 @@ class TestRunnerProduction:
 
 
 class TestShellSafety:
+    def test_metachar_in_pr_number_passed_literally(self) -> None:
+        calls: list[list[str]] = []
+
+        def stub(cmd: list[str], **kwargs):
+            calls.append(list(cmd))
+            return subprocess.CompletedProcess(cmd, returncode=0, stdout="{}", stderr="")
+
+        rp.run(["gh", "pr", "view", "42; echo PWNED", "--json", "state"], runner=stub)
+        assert calls[0][3] == "42; echo PWNED", (
+            "shell metachar must be a literal arg, not interpreted"
+        )
+
     def test_metachar_branch_name_passed_literally(self) -> None:
         calls: list[list[str]] = []
 
