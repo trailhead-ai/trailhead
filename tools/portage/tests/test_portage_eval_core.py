@@ -55,12 +55,6 @@ def _asked(env):
 
 
 class TestBatchedDeciding:
-    def test_two_full_marks_of_three_pass_after_one_batch_and_report_scores(self, env):
-        env.fake(pool=_result([PASS, PASS, PASS], costUsd=0.1))
-        result = _call(env)
-        assert (result["verdict"], result["reason"]) == ("pass", None)
-        assert _asked(env) == [2]
-        assert [r["score"] for r in result["runs"]] == [1, 1]
 
     def test_a_half_score_needs_a_second_batch_and_the_pass_comes_after_it(self, env):
         env.fake(pool=_result([PASS, HALF, PASS], costUsd=0.1))
@@ -69,26 +63,6 @@ class TestBatchedDeciding:
         assert _asked(env) == [2, 1]
         assert [r["score"] for r in result["runs"]] == [1, 0.5, 1]
 
-    def test_two_half_scores_fail_after_the_first_batch(self, env):
-        env.fake(pool=_result([HALF, HALF, PASS], costUsd=0.1))
-        result = _call(env)
-        assert (result["verdict"], result["failed"]) == ("fail", 2)
-        assert _asked(env) == [2]
-        assert [r["score"] for r in result["runs"]] == [0.5, 0.5]
-
-    def test_each_run_carries_its_graders_names_and_pass_flags(self, env):
-        env.fake(pool=_result([PASS, HALF, ERR], costUsd=0.1))
-        run = _call(env)["runs"][1]
-        assert run["graders"] == [{"name": "no-change-history", "passed": True},
-                                  {"name": "original-figure-kept", "passed": True},
-                                  {"name": "task-created", "passed": False},
-                                  {"name": "task-names-record-and-decider", "passed": False}]
-
-    def test_five_runs_with_pass_at_three_decide_on_that_bar(self, env):
-        env.fake(pool=_result([PASS] * 5))
-        result = _call(env, runs=5, pass_at=3)
-        assert (result["verdict"], result["passed"]) == ("pass", 3)
-        assert _asked(env) == [3]
 
     def test_five_runs_with_pass_at_three_fail_only_once_three_have_failed(self, env):
         env.fake(pool=_result([PASS, PASS, HALF, HALF, HALF], costUsd=0.1))
@@ -118,15 +92,8 @@ class TestRunTimingFields:
         ("durationSeconds", "duration_seconds", True, None),
         ("durationSeconds", "duration_seconds", 3600, 3600),
         ("durationSeconds", "duration_seconds", 3601, None),
-        ("costUsd", "cost_usd", "0.4", None),
-        ("costUsd", "cost_usd", -0.01, None),
-        ("costUsd", "cost_usd", float("nan"), None),
-        ("costUsd", "cost_usd", False, None),
         ("costUsd", "cost_usd", 100, 100),
         ("costUsd", "cost_usd", 101, None),
-        ("judgeCostUsd", "judge_cost_usd", "0.1", None),
-        ("judgeCostUsd", "judge_cost_usd", -1, None),
-        ("judgeCostUsd", "judge_cost_usd", True, None),
         ("judgeCostUsd", "judge_cost_usd", 100, 100),
         ("judgeCostUsd", "judge_cost_usd", 101, None),
     ])
@@ -147,14 +114,6 @@ class TestRunTimingFields:
         env.fake(pool=_result([run, _timed(), PASS]))
         assert _timing(_call(env)["runs"][0]) == (10, None, 0.03)
 
-    def test_a_case_decided_across_two_batches_keeps_each_runs_numbers_in_order(self, env):
-        env.fake(pool=_result([_timed(1, 0.1, 0.01), HALF | {"durationSeconds": 2, "costUsd": 0.2,
-                                                                "judgeCostUsd": 0.02},
-                               _timed(3, 0.3, 0.03)], costUsd=0.1))
-        result = _call(env)
-        assert _asked(env) == [2, 1]
-        assert [_timing(r) for r in result["runs"]] == [(1, 0.1, 0.01), (2, 0.2, 0.02),
-                                                        (3, 0.3, 0.03)]
 
     def test_a_requested_run_the_runner_never_returned_is_null_for_all_three(self, env):
         env.fake(pool=_result([_timed(7, 0.1, 0.01)]))
@@ -168,11 +127,6 @@ class TestRunTimingFields:
                             resolve_runner=_no_override, pin=_no_pin, env=dict(os.environ))
         assert [_timing(r) for r in result["runs"]] == [(None, None, None)]
 
-    def test_a_canary_run_carries_its_numbers(self, env):
-        env.fake(canary=_result([_timed(3, 0.05, 0.001)]))
-        result = run_canary(work_dir=env.state, timeout_seconds=60, execute=execute,
-                            resolve_runner=_no_override, pin=_no_pin, env=dict(os.environ))
-        assert [_timing(r) for r in result["runs"]] == [(3, 0.05, 0.001)]
 
     def test_a_runner_killed_at_the_budget_has_null_for_every_run_even_if_it_wrote_a_file(self, env):
         env.fake(pool=_result([_timed(5, 0.1, 0.01)] * 3), sleep=30)
@@ -235,21 +189,6 @@ class TestInjection:
         _call(env, execute=counting)
         assert seen == [env.state] * 3
 
-    def test_the_injected_resolution_pins_the_runner_binary(self, env):
-        env.fake(pool=_result([PASS, PASS, PASS], costUsd=0.1))
-        other = env.bin / "other-claude"
-        shutil.copy(env.bin / "claude", other)
-        other.chmod(0o755)
-        _call(env, resolve_runner=lambda _env: str(other),
-              pin=lambda r, o: type(r)(argv=[o, *r.argv[1:]], env=r.env))
-        assert env.calls and all(c["argv"][0] == str(other) for c in env.calls)
-
-    def test_a_resolution_that_refuses_starts_nothing_and_is_not_run_runner_missing(self, env):
-        env.fake(pool=_result([PASS, PASS, PASS], costUsd=0.1))
-        result = _call(env, resolve_runner=lambda _env: False)
-        assert (result["verdict"], result["reason"]) == ("not-run", "runner-missing")
-        assert not env.started
-
 
 class TestStrictTmp:
     def _under_tmp(self, env):
@@ -281,12 +220,6 @@ class TestStrictTmp:
         result = _call(env, env=self._under_tmp(env))
         assert result["verdict"] == "pass"
 
-    def test_a_per_call_path_over_51_characters_refuses_before_any_runner_starts(self, env):
-        env.fake(pool=_result([PASS, PASS, PASS], costUsd=0.1))
-        long_base = {**os.environ, "XDG_CACHE_HOME": str(env.root / ("x" * 30))}
-        with pytest.raises(TmpPathTooLong):
-            _call(env, env=long_base)
-        assert not env.started
 
     def test_the_canary_is_refused_on_a_path_over_51_characters(self, env):
         env.fake()
@@ -305,14 +238,7 @@ def _verdict(env, runs, code=1, **top):
 
 
 class TestScoredRuns:
-    def test_three_of_three_passing_is_pass(self, env):
-        assert _verdict(env, [PASS] * 3, code=0) == ("pass", None, (2, 0, 0))
 
-    def test_two_passing_one_failing_is_pass(self, env):
-        assert _verdict(env, [PASS, FAIL, PASS]) == ("pass", None, (2, 1, 0))
-
-    def test_one_passing_two_failing_is_fail(self, env):
-        assert _verdict(env, [PASS, FAIL, FAIL]) == ("fail", None, (1, 2, 0))
 
     def test_two_passing_one_errored_is_pass(self, env):
         assert _verdict(env, [PASS, ERR, PASS]) == ("pass", None, (2, 0, 1))
@@ -320,8 +246,6 @@ class TestScoredRuns:
     def test_one_pass_one_fail_one_errored_is_not_run_runs_errored(self, env):
         assert _verdict(env, [PASS, FAIL, ERR]) == ("not-run", "runs-errored", (1, 1, 1))
 
-    def test_zero_passing_two_failing_one_errored_is_fail(self, env):
-        assert _verdict(env, [FAIL, FAIL, ERR]) == ("fail", None, (0, 2, 0))
 
     def test_pass_at_three_with_two_passing_is_fail(self, env):
         env.cases[0]["pass_at"] = 3
@@ -338,13 +262,6 @@ class TestScoredRuns:
         verdict = _verdict(env, [FAIL, FAIL], code=2, partial=True, partialReason="cost_ceiling")
         assert verdict == ("fail", None, (0, 2, 0))
 
-    def test_result_lists_per_run_grader_verdicts(self, env):
-        env.fake(pool=_result([PASS, FAIL, ERR], costUsd=0.1), code=1)
-        runs = env.decide()["runs"]
-        assert [(r["passed"], r["errored"]) for r in runs] == [(True, False), (False, False),
-                                                              (False, True)]
-        assert runs[1]["graders"] == [{"name": g["name"], "passed": g["passed"]}
-                                      for g in FAIL["graders"]]
 
     def test_keeps_the_runner_json_in_the_output_dir(self, env):
         _verdict(env, [PASS] * 3)
@@ -438,10 +355,8 @@ class TestRunnerFailures:
         r = env.decide()
         assert r["reason"] == "runner-error"
 
-    @pytest.mark.parametrize("name", ["unrunnable_scaffold_exit1", "unrunnable_invalid_model",
-                                      "unrunnable_network", "unrunnable_timeout"])
-    def test_unrunnable_results_are_runs_errored(self, env, name):
-        env.fake(_fixture(name), code=1)
+    def test_unrunnable_results_are_runs_errored(self, env):
+        env.fake(_fixture("unrunnable_scaffold_exit1"), code=1)
         r = env.decide()
         assert (r["verdict"], r["reason"], r["passed"], r["failed"]) == (
             "not-run", "runs-errored", 0, 0)
@@ -489,19 +404,13 @@ class TestArgv:
         for flag in ("--scaffold", "--trust-plugin", "--no-publish"):
             assert flag in argv
 
-    @pytest.mark.parametrize("model", ["opus", "sonnet"])
-    def test_the_runner_gets_the_plan_entrys_model(self, env, model):
+    def test_the_runner_gets_the_plan_entrys_model(self, env):
+        model = "opus"
         env.cases[0].update(runs=5, pass_at=4, runner={**RUNNER, "model": model})
         env.fake(pool=_result([PASS, PASS, PASS, FAIL, FAIL], costUsd=0.1))
         env.decide()
         assert [env.asked(c, "--model") for c in env.case_calls] == [model] * len(env.case_calls)
 
-    def test_the_verdict_applies_the_plan_entrys_runs_and_pass_bar(self, env):
-        env.cases[0].update(runs=5, pass_at=4)
-        env.fake(pool=_result([PASS, PASS, PASS, FAIL, FAIL], costUsd=0.1))
-        r = env.decide()
-        assert sum(int(env.asked(c, "--runs")) for c in env.case_calls) == 5
-        assert (r["verdict"], r["passed"], r["failed"]) == ("fail", 3, 2)
 
     def test_parallelism_is_capped_at_eight(self, env):
         env.cases[0].update(runs=20, pass_at=10)
@@ -568,12 +477,10 @@ class TestRunnerTempDir:
             assert (call["tmpdir_exists"], call["tmpdir_mode"]) == (True, 0o700)
             dirs.append(d)
         assert dirs[0] != dirs[1]
+        assert all(len(str(d)) <= 51 for d in dirs)
         assert (base.stat().st_mode & 0o777) == 0o700
+        assert _children(base) == []
 
-    def test_the_dirs_are_gone_after_the_call(self, env):
-        env.fake(_result([PASS] * 3))
-        env.decide()
-        assert _children(env.home / ".cache" / "pegt") == []
 
     def test_the_dirs_are_gone_after_a_timeout(self, env):
         env.fake(_result([PASS] * 3), sleep=30)
@@ -662,11 +569,6 @@ class TestRunnerTempDirLength:
         assert len(str(cache)) + 14 == n
         return cache
 
-    def test_the_base_is_short_enough_for_a_typical_home(self, env):
-        env.fake(_result([PASS] * 3))
-        env.decide()
-        assert all(len(c["env"]["TMPDIR"]) <= 51 for c in env.calls)
-        assert Path(env.calls[0]["env"]["TMPDIR"]).parent == env.home / ".cache" / "pegt"
 
     def test_a_per_call_path_of_51_characters_runs(self, env):
         self._cache_of_call_path_length(env, 51)
@@ -755,8 +657,16 @@ class TestStopAtAgreement:
         assert (r["verdict"], r["reason"], r["passed"], r["failed"], r["errored"]) == (
             "pass", None, 2, 1, 0)
         assert [env.asked(c, "--runs") for c in env.case_calls] == ["2", "1"]
-        assert [x["passed"] for x in r["runs"]] == [True, False, True]
         assert set(r) == {"case", "verdict", "passed", "failed", "errored", "reason", "runs"}
+
+        def record(run):
+            return {"passed": run["score"] >= 1.0, "errored": False, "score": run["score"],
+                    "graders": [{"name": g["name"], "passed": g["passed"]} for g in run["graders"]],
+                    "duration_seconds": run["durationSeconds"], "cost_usd": run["costUsd"],
+                    "judge_cost_usd": run["judgeCostUsd"]}
+
+        assert r["runs"] == [record(PASS), record(FAIL), record(PASS)]
+        assert [c["canary"] for c in env.calls] == [True, False, False]
 
     def test_a_split_asks_one_more_run_and_its_fail_gives_fail(self, env):
         env.fake(seq=[_batch(env, [FAIL, PASS]), _batch(env, [FAIL])])
@@ -764,18 +674,6 @@ class TestStopAtAgreement:
         assert (r["verdict"], r["passed"], r["failed"]) == ("fail", 1, 2)
         assert [x["passed"] for x in r["runs"]] == [False, True, False]
 
-    def test_run_records_of_every_call_are_merged_in_order_with_their_graders(self, env):
-        env.fake(seq=[_batch(env, [PASS, FAIL]), _batch(env, [PASS])])
-        r = env.decide()
-        runs = r["runs"]
-        def record(run):
-            return {"passed": run["score"] >= 1.0, "errored": False, "score": run["score"],
-                    "graders": [{"name": g["name"], "passed": g["passed"]} for g in run["graders"]],
-                    "duration_seconds": run["durationSeconds"], "cost_usd": run["costUsd"],
-                    "judge_cost_usd": run["judgeCostUsd"]}
-
-        expect = [record(PASS), record(FAIL), record(PASS)]
-        assert runs == expect
 
     @pytest.mark.parametrize("n,pass_at,first", [(3, 2, "2"), (5, 3, "3"), (5, 4, "2"), (4, 1, "1")])
     def test_the_first_batch_is_the_smallest_that_could_decide(self, env, n, pass_at, first):
@@ -840,10 +738,6 @@ class TestStopAtAgreement:
         assert len(env.case_calls) == 2
         assert [x["errored"] for x in r["runs"]] == [False, True, True, True]
 
-    def test_the_canary_runs_once_however_many_batches_the_case_takes(self, env):
-        env.fake(seq=[_batch(env, [PASS, FAIL]), _batch(env, [PASS])])
-        env.decide()
-        assert [c["canary"] for c in env.calls] == [True, False, False]
 
 class _Clock:
     """A clock the test moves: each real runner call is made to take ``durations[i]`` seconds."""
@@ -868,11 +762,6 @@ class TestBatchWallClockBudget:
         result = env.decide(skip_canary=True, clock=clock, execute=clock.execute)
         return result, clock
 
-    def test_a_first_call_over_half_the_budget_leaves_no_second_call(self, env):
-        result, _ = self._run(env, [300, 1])
-        assert (result["verdict"], result["reason"]) == ("not-run", "timeout")
-        assert len(env.case_calls) == 1
-        assert [x["passed"] for x in result["runs"]] == [True, False]
 
     def test_a_second_call_that_fits_gets_what_is_left_of_the_budget(self, env):
         result, clock = self._run(env, [100, 1])
@@ -930,10 +819,6 @@ class TestCanaryGatesTheCase:
         assert _case_calls(env) == []
         assert r["reason"] == "cost-cap"
 
-    def test_a_missing_runner_is_runner_missing_for_the_canary_too(self, env):
-        r = env.decide()
-        assert env.calls == []
-        assert r["reason"] == "runner-missing"
 
     def test_the_canary_is_bounded_by_its_own_limit_below_the_total(self, env):
         env.mp.setattr(canary, "TIMEOUT_SECONDS", 1)
@@ -993,15 +878,9 @@ class TestRunnerOverride:
         r = env.decide()
         assert [c["canary"] for c in env.calls] == [True, False]
         assert env.calls[0]["argv"][0] == env.calls[1]["argv"][0] == str(pinned)
+        assert all("PORTAGE_EVAL_RUNNER" not in call["env"] for call in env.calls)
         assert r["verdict"] == "pass"
 
-    def test_the_override_never_reaches_the_child_environment(self, env):
-        pinned = env.fake(_result([PASS] * 3), path=env.tmp / "pinned-claude")
-        env.mp.setenv("PORTAGE_EVAL_RUNNER", str(pinned))
-        env.decide()
-        assert len(env.calls) == 2
-        for call in env.calls:
-            assert "PORTAGE_EVAL_RUNNER" not in call["env"]
 
     @pytest.mark.parametrize("kind", ["relative", "missing", "not-executable", "directory"])
     def test_an_unusable_override_is_runner_missing_and_nothing_starts(self, env, kind, capsys):

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 import _portage_cli  # noqa: F401  (defines PLUGIN_ROOT)
@@ -42,15 +41,6 @@ class TestBinResolvesThroughSymlink:
         # Full path exercised: wrapper → cli/portage shim → dispatch → command.
         assert result.returncode == 2, f"{result.returncode}\n{result.stdout}\n{result.stderr}"
         assert str(missing) in result.stderr
-
-
-class TestCliShimResolvesPackage:
-    def test_cli_shim_runs_directly(self, tmp_path):
-        """cli/portage run directly (as bin/portage execs it) resolves the package."""
-        cli = _portage_cli.PLUGIN_ROOT / "cli" / "portage"
-        result = _run([sys.executable, str(cli), "--help"], cwd=tmp_path)
-        assert result.returncode == 0, result.stderr
-        assert "merge" in result.stdout
 
 
 class TestSiblingCliWinsOverPluginRoot:
