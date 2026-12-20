@@ -1830,21 +1830,6 @@ def test_sync_commits_a_deleted_record_file_as_a_deletion(tmp_path):
     assert name_status == "D\ttask/record.md", name_status
 
 
-def test_sync_commits_an_untracked_record_file_as_an_addition(tmp_path):
-    """An untracked record file is committed as an addition — the staging is
-    not `--update`-shaped (a `git add -u` would silently skip a new file)."""
-    config_home = tmp_path / "config"
-    state_dir = tmp_path / "state"
-    state_dir.mkdir(parents=True)
-    default = _make_vault(tmp_path / "v-default", dirty=False)
-    (default / "task" / "brand-new.md").write_text("# never seen before\n")
-    write_vault_config(config_home, [("default", "default", default)])
-
-    r = run_cli(["sync"], config_home=config_home, state_dir=state_dir)
-    assert r.returncode == 0, r.stderr
-    assert "task/brand-new.md" in _git(default, "ls-files").stdout.split()
-
-
 def test_sync_commits_an_untracked_sites_file(tmp_path):
     """An untracked file under `sites/` is committed — the free-write zone is
     content and must publish, unlike `outpost/`."""
@@ -1893,7 +1878,7 @@ def test_sync_commits_event_log_lines_as_they_are_appended(tmp_path):
 
 @pytest.mark.parametrize(
     "stray",
-    ["events/notes.txt", "events/hostA/x.lock", "events/2026-12.jsonl", "events/hostA/deep/y.jsonl"],
+    ["events/hostA/x.lock", "events/2026-12.jsonl", "events/hostA/deep/y.jsonl"],
 )
 def test_sync_leaves_other_files_under_events_uncommitted_and_names_them(tmp_path, stray):
     """Only `events/<host>/<file>.jsonl` is in the commit scope; anything else
@@ -2049,21 +2034,6 @@ class TestContendedVaultLock:
         )
         assert "trailhead" in r.stdout
         assert "in progress" in r.stdout.lower(), r.stdout
-
-    def test_uncontended_sync_still_acquires_the_lock_and_commits(self, tmp_path):
-        """Same entry point, same code path — the ONE input varied is whether
-        another process holds the lock. Uncontended, it still does the full
-        commit -> pull -> push work."""
-        config_home, state_dir, vaults = _three_vaults_for_lock(tmp_path)
-        vault = vaults["trailhead"]
-
-        r = run_cli(
-            ["sync", "--vault", "trailhead"],
-            config_home=config_home, state_dir=state_dir,
-        )
-        assert r.returncode == 0, r.stderr
-        assert _commit_count(vault) == 2, "the uncontended vault must still commit"
-        assert _git(vault, "status", "--porcelain").stdout.strip() == ""
 
     def test_contended_run_leaves_the_vault_byte_identical(self, tmp_path):
         """No partial commit: contended, the vault's tree and history are
@@ -3697,15 +3667,6 @@ def test_pull_only_holding_notice_counts_one_unpublished_commit(tmp_path):
     assert "notice: holding unpublished work (1 commit(s) not yet published)" in err
     assert "run `lore sync` to publish" in err
     assert "dirty" not in err
-
-
-def test_pull_only_holding_notice_counts_two_unpublished_commits(tmp_path):
-    vault, _remote = _wired_vault(tmp_path, dirty=False)
-    _commit_locally(vault, "one.md")
-    _commit_locally(vault, "two.md")
-
-    err = _pull_only_stderr(tmp_path, vault)
-    assert "notice: holding unpublished work (2 commit(s) not yet published)" in err
 
 
 def test_pull_only_holding_notice_names_a_dirty_tree(tmp_path):

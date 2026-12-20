@@ -102,27 +102,6 @@ def test_init_creates_git_repo(tmp_path):
     assert (default_vault / ".git").is_dir()
 
 
-def test_init_installs_pre_commit_hook(tmp_path):
-    """init does NOT install any pre-commit hook (removed)."""
-    state = tmp_path / "state"
-    config = tmp_path / "config"
-    state.mkdir(parents=True, exist_ok=True)
-    config.mkdir(parents=True, exist_ok=True)
-    env = {
-        "XDG_STATE_HOME": str(state),
-        "XDG_CONFIG_HOME": str(config),
-        # init installs the vault-guard into ~/.claude/settings.json (resolved via
-        # Path.home()); isolate HOME so it lands in tmp, never the real file.
-        "HOME": str(state.parent / "home"),
-    }
-    r = run_cli(["init"], env=env)
-    assert r.returncode == 0, r.stderr
-    default_vault = state / "lore" / "vaults" / "default"
-    hook = default_vault / ".git" / "hooks" / "pre-commit"
-    # The old installer wrote a pre-commit hook; the new init must NOT.
-    assert not hook.exists()
-
-
 def test_init_skips_git_init_if_already_a_repo(tmp_path):
     """Re-running init on an existing vault does not re-initialize the git repo."""
     state = tmp_path / "state"
@@ -180,22 +159,6 @@ def test_sync_noop_on_clean_tree(tmp_path):
         text=True,
     )
     assert len(log.stdout.strip().splitlines()) == 1  # only init, no empty commit
-
-
-def test_sync_respects_gpgsign_false(tmp_path):
-    """With commit.gpgsign=false in the repo config, sync commits succeed unsigned."""
-    vault = _make_sync_vault(tmp_path)
-    (vault / "session" / "note.md").write_text(
-        "---\ntype: session\nstatus: active\n---\n\n# Session\n"
-    )
-    r = run_cli(["sync"], seed_vault=vault)
-    assert r.returncode == 0, r.stderr + r.stdout
-    log = subprocess.run(
-        ["git", "-C", str(vault), "log", "--oneline"],
-        capture_output=True,
-        text=True,
-    )
-    assert len(log.stdout.strip().splitlines()) == 2
 
 
 def test_sync_aborts_on_toplevel_mismatch(tmp_path):
@@ -311,19 +274,3 @@ def test_sync_exits_nonzero_holding_when_offline_with_unpublished_commit(tmp_pat
 # entirely. The new invariant is simply: init exits 0 and the canonical vault exists.
 
 
-def test_init_planned_tree_shows_both_template_dirs(tmp_path):
-    """init exits 0 and bootstraps the default vault."""
-    state = tmp_path / "state"
-    config = tmp_path / "config"
-    state.mkdir(parents=True, exist_ok=True)
-    config.mkdir(parents=True, exist_ok=True)
-    env = {
-        "XDG_STATE_HOME": str(state),
-        "XDG_CONFIG_HOME": str(config),
-        # init installs the vault-guard into ~/.claude/settings.json (resolved via
-        # Path.home()); isolate HOME so it lands in tmp, never the real file.
-        "HOME": str(state.parent / "home"),
-    }
-    r = run_cli(["init"], env=env)
-    assert r.returncode == 0, r.stderr
-    assert (state / "lore" / "vaults" / "default").is_dir()

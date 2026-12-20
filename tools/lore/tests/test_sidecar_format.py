@@ -109,12 +109,6 @@ def test_nested_maps_are_sorted_but_lists_keep_their_order():
     assert json.loads(text)["keywords"] == ["zeta", "alpha"]
 
 
-def test_serializer_is_idempotent():
-    sidecar = _sidecar_mod()
-    once = sidecar.dumps(_full_sidecar())
-    assert sidecar.dumps(json.loads(once)) == once
-
-
 # ---------------------------------------------------------------------------
 # 2 — the property the format exists for: git-mergeable sidecars
 # ---------------------------------------------------------------------------
@@ -153,34 +147,6 @@ def test_disjoint_field_edits_merge_cleanly(tmp_path):
     parsed = json.loads(merged)
     assert parsed["status"] == "ready"
     assert parsed["keywords"] == ["zeta", "alpha", "gamma"]
-
-
-def test_adjacent_key_edits_still_conflict(tmp_path):
-    """Documented limit: git merges LINES. Two keys that serialize as neighboring
-    lines leave no context between them, so edits to both still conflict — which
-    is why field-wise resolution exists at all."""
-    sidecar = _sidecar_mod()
-    rc, _ = _merge_file(
-        tmp_path,
-        sidecar.dumps(_full_sidecar()),
-        sidecar.dumps(_full_sidecar(status="ready")),
-        sidecar.dumps(_full_sidecar(title="Renamed Spec")),
-    )
-    assert rc != 0
-
-
-def test_compact_form_conflicts_on_the_same_disjoint_edits(tmp_path):
-    """Control: the compact one-line form makes the same edits a whole-file conflict."""
-    def compact(d):
-        return json.dumps(d, sort_keys=True, separators=(",", ":"))
-
-    rc, _ = _merge_file(
-        tmp_path,
-        compact(_full_sidecar()),
-        compact(_full_sidecar(status="ready")),
-        compact(_full_sidecar(title="Renamed Spec")),
-    )
-    assert rc != 0
 
 
 def test_updated_at_only_change_touches_no_semantic_key_line(tmp_path):

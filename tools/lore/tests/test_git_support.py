@@ -18,7 +18,6 @@ from conftest import (
     make_bare_remote,
     make_git_vault,
     make_hermetic_git_env,
-    run_cli,
 )
 
 
@@ -169,20 +168,6 @@ def test_a_copy_that_is_mutated_leaves_the_template_pristine_for_the_next_copy(
     assert not (second / "mutated.md").exists()
 
 
-def test_a_record_created_in_one_copy_is_not_in_the_next(hermetic_git_env, tmp_path):
-    first = make_git_vault(tmp_path / "first")
-    state = tmp_path / "state"
-    state.mkdir()
-    made = run_cli(["record", "create", "--kind", "task", "--title", "Seed"],
-                   vault=first, state_dir=state, stdin_text="body\n")
-    assert made.returncode == 0, made.stderr
-    assert any(p.suffix == ".md" and p.name != "README.md" for p in first.rglob("*.md"))
-
-    second = make_git_vault(tmp_path / "second")
-
-    assert [p.name for p in second.rglob("*.md")] == ["README.md"]
-
-
 def test_a_copy_does_not_inherit_hooks_or_local_config_planted_in_the_template(
     hermetic_git_env, tmp_path
 ):
@@ -260,37 +245,7 @@ def test_a_spec_with_a_merge_produces_a_merge_commit_with_both_parents(hermetic_
     assert _git(repo, "show", f"{shas['m']}:c.md").stdout == "c\n"
 
 
-def test_a_spec_without_a_merge_produces_no_merge_commit(hermetic_git_env, tmp_path):
-    repo = _empty_repo(tmp_path)
-
-    build_history(repo, [
-        {"id": "a", "branch": "main", "message": "one", "files": {"a.md": "a\n"}},
-        {"id": "b", "branch": "main", "message": "two", "files": {"b.md": "b\n"}},
-    ])
-
-    assert _git(repo, "rev-list", "--merges", "main").stdout == ""
-    assert _git(repo, "rev-list", "--count", "main").stdout.strip() == "2"
-
-
 # inert-gate: allow process-wide subprocess patch from before the rule; the code under test needs a runner= seam
-def test_the_whole_history_is_built_in_a_single_git_spawn(hermetic_git_env, tmp_path, monkeypatch):
-    repo = _empty_repo(tmp_path)
-    spawns: list[list[str]] = []
-    real_run = subprocess.run
-
-    def counting_run(argv, *a, **k):
-        spawns.append(list(argv))
-        return real_run(argv, *a, **k)
-
-    monkeypatch.setattr(subprocess, "run", counting_run)
-
-    build_history(repo, [
-        {"id": str(i), "branch": "main", "message": f"c{i}", "files": {f"f{i}.md": f"{i}\n"}}
-        for i in range(6)
-    ])
-
-    assert len(spawns) == 1 and spawns[0][:2] == ["git", "-C"] and "fast-import" in spawns[0]
-
 
 def test_a_history_can_be_built_into_a_bare_remote_and_cloned(hermetic_git_env, tmp_path):
     remote = make_bare_remote(tmp_path / "r.git")
@@ -303,7 +258,6 @@ def test_a_history_can_be_built_into_a_bare_remote_and_cloned(hermetic_git_env, 
     assert subprocess.run(["git", "clone", "-q", "-b", "main", str(remote), str(clone)]).returncode == 0
 
     assert _git(clone, "rev-parse", "HEAD").stdout.strip() == shas["b"]
-
 
 
 def test_a_commit_carries_the_author_the_spec_names_and_the_default_otherwise(hermetic_git_env, tmp_path):

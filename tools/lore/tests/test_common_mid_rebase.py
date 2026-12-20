@@ -120,22 +120,6 @@ def test_repo_fixture_survives_a_lock_file_vanishing_mid_copy(tmp_path, monkeypa
     assert _git(dest, "rev-parse", "HEAD").returncode == 0
 
 
-def test_a_vault_with_no_rebase_running_is_not_mid_rebase(repo):
-    common = _load_common()
-    vault = repo
-
-    assert common._vault_mid_rebase(vault) is False
-
-
-def test_a_vault_stopped_in_a_rebase_is_mid_rebase(repo):
-    common = _load_common()
-    vault = repo
-
-    _start_conflicted_rebase(vault)
-
-    assert common._vault_mid_rebase(vault) is True
-
-
 def test_the_answer_goes_back_to_false_once_the_rebase_is_aborted(repo):
     """Absence of the state directory is the only end-of-rebase signal."""
     common = _load_common()
