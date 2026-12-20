@@ -11,7 +11,6 @@ import argparse
 import pytest
 
 from lore.argparse_util import _leaf_parsers
-from lore.cli.dispatch import build_parser
 
 
 def test_leaf_parsers_raises_when_top_level_leaf_missing():
