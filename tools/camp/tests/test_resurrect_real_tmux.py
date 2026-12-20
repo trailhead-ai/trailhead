@@ -70,8 +70,7 @@ class _FakeHarness:
     (`session_transcript_path`, `session_resume`, `session_launch_env_unset`,
     per the task's scope), plus the small surface `camp attach`'s own
     session-pool build reads on every invocation before it ever reaches the
-    door (`session_enumerate`/`parse_session_list`/`session_transcripts`/
-    `session_launch_env_set`) — real production code that runs whether or
+    door (`session_transcripts`/`session_launch_env_set`) — real production code that runs whether or
     not resurrection is in play, so it must not die on a harness that only
     implements the three methods the design doc names.
     """
@@ -95,12 +94,6 @@ class _FakeHarness:
         return self._resumes.get(session_id)
 
     # -- what `camp attach`'s pool build reads on every call ----------------
-
-    def session_enumerate(self, workspace):
-        return [sys.executable, "-c", "pass"]
-
-    def parse_session_list(self, stdout):
-        return []
 
     def session_transcripts(self, workspace=None, *, env=None):
         return []

@@ -29,10 +29,8 @@ resolved, so a symlink cannot make a workspace look like an unrelated directory
 (or the reverse).
 
 THE ADDRESSABLE POOL. :func:`session_candidates` maps the harness's on-disk
-transcripts, and any live records a caller hands it, to one pool keyed by
-session id — a session present in both yields exactly ONE candidate, marked
-live. The teardown guard, its one caller, passes transcripts only: it counts
-the conversations parked on disk, so it hands in no live records.
+transcripts to one pool keyed by session id. The teardown guard, its one
+caller, counts the conversations parked on disk.
 """
 
 from __future__ import annotations
@@ -189,7 +187,7 @@ def printable_path(path) -> str:
 
 @dataclass(frozen=True)
 class SessionCandidate:
-    """One addressable session, from a transcript, a live record, or both.
+    """One addressable session, from its on-disk transcript.
 
     ``derived_name`` is the tmux-shaped name `camp-<component>-<uuid8>`, and is
     the second thing a ref is matched against. Its component is folded by
@@ -199,8 +197,7 @@ class SessionCandidate:
     component to put in it and it degrades to `camp-<uuid8>` — a name that is
     still addressable and still true, rather than a guessed location.
 
-    ``root`` is where the session was started, taken from the transcript, or
-    from the live record when there is no transcript. ``None`` means the harness
+    ``root`` is where the session was started, taken from the transcript. ``None`` means the harness
     could not tell camp where the session ran, which is exactly ``unreadable``;
     such a session must never be reported as being anywhere in particular.
 
@@ -210,23 +207,16 @@ class SessionCandidate:
     not. A missing root is not a reason to hide the row — a session the operator
     cannot resume is still one they may want to know about.
 
-    ``age_seconds`` is the time since the transcript was last written, and is
-    ``None`` for a candidate that has no transcript yet (a session that started
-    so recently, or whose harness stores transcripts so lazily, that only the
-    live enumeration knows about it). It is never derived from a live record's
-    start time, which measures something else.
+    ``age_seconds`` is the time since the transcript was last written.
 
     ``resumable`` is the harness's own answer to "would you offer this
-    transcript for resuming?", carried through from the transcript. It is
-    independent of ``live``. A candidate with no transcript has no such answer
-    to give and is ``True``.
+    transcript for resuming?", carried through from the transcript.
     """
 
     session_id: str
     derived_name: str
     root: Path | None
-    age_seconds: float | None
-    live: bool
+    age_seconds: float
     root_missing: bool
     unreadable: bool
     resumable: bool = True
@@ -235,14 +225,11 @@ class SessionCandidate:
 def _build_candidate(
     session_id: str,
     transcript,
-    record,
     *,
     containers: Sequence[Path],
     now: datetime,
 ) -> SessionCandidate:
-    root = transcript.cwd if transcript is not None and transcript.cwd is not None else None
-    if root is None and record is not None:
-        root = record.cwd
+    root = transcript.cwd
 
     # Both halves are folded, and by the same rule the launch engine composes the
     # tmux name with. The id half is not a formality: an id reaches camp as a
@@ -256,53 +243,38 @@ def _build_candidate(
         component = sanitize_name_component(_name_component(root.resolve(), containers))
         derived_name = f"camp-{component}-{short_id}"
 
-    age_seconds = None
-    if transcript is not None:
-        age_seconds = (now - transcript.modified_at).total_seconds()
-
     return SessionCandidate(
         session_id=session_id,
         derived_name=derived_name,
         root=root,
-        age_seconds=age_seconds,
-        live=record is not None,
+        age_seconds=(now - transcript.modified_at).total_seconds(),
         root_missing=root is not None and not root.exists(),
         unreadable=root is None,
-        resumable=transcript.resumable if transcript is not None else True,
+        resumable=transcript.resumable,
     )
 
 
 def session_candidates(
     *,
     transcripts: Iterable[Any],
-    live_records: Iterable[Any],
     groups: Iterable[dict[str, Any]],
     env: Mapping[str, str],
     now: datetime | None = None,
 ) -> tuple[SessionCandidate, ...]:
-    """The addressable pool: enumerated *transcripts* UNION the live *live_records*.
+    """The addressable pool: one candidate per enumerated transcript, keyed by session id.
 
-    Keyed by session id and by nothing else, so a session present in both halves
-    yields exactly ONE candidate, marked live.
-
-    Ordering is FRESHEST FIRST, with the age-less (live-only) candidates after
-    them, so a caller listing candidates gets a stable order it did not impose.
+    Ordering is FRESHEST FIRST, so a caller listing candidates gets a stable
+    order it did not impose.
     """
     now = now if now is not None else datetime.now(timezone.utc)
     containers = _workspace_containers(groups, env)
 
-    merged: dict[str, tuple[Any, Any]] = {}
-    for transcript in transcripts:
-        merged[transcript.session_id] = (transcript, None)
-    for record in live_records:
-        transcript, _ = merged.get(record.session_id, (None, None))
-        merged[record.session_id] = (transcript, record)
-
+    by_id = {transcript.session_id: transcript for transcript in transcripts}
     candidates = [
-        _build_candidate(session_id, transcript, record, containers=containers, now=now)
-        for session_id, (transcript, record) in merged.items()
+        _build_candidate(session_id, transcript, containers=containers, now=now)
+        for session_id, transcript in by_id.items()
     ]
-    candidates.sort(key=lambda c: (c.age_seconds is None, c.age_seconds or 0.0, c.session_id))
+    candidates.sort(key=lambda c: (c.age_seconds, c.session_id))
     return tuple(candidates)
 
 

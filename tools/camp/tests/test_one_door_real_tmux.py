@@ -27,10 +27,7 @@ The account tests deliberately do NOT fake the harness. A group's
 resolving the REAL `ClaudeCodeHarness` (the group's `[harness]` block is
 omitted, so `resolve_harness_profile` defaults `binary` to `"claude"`,
 which `trailhead.harness.get_harness` resolves unconditionally — a pure
-registry lookup, no filesystem check). A tiny `claude` stub on `PATH`
-answers `ClaudeCodeHarness.session_enumerate`'s `claude agents --json …`
-call with an empty list, since `camp attach` builds its addressable pool
-before it reaches the door. What each test asserts on is the pane's OWN
+registry lookup, no filesystem check). What each test asserts on is the pane's OWN
 environment, dumped by the pane itself — never what camp reports it set.
 """
 
@@ -76,11 +73,8 @@ pytestmark = pytest.mark.real_home  # this test intentionally talks to a real tm
 
 _CLAUDE_STUB = (
     "#!/usr/bin/env python3\n"
-    "import sys, time\n"
-    "if 'agents' in sys.argv:\n"
-    "    print('[]')\n"
-    "else:\n"
-    "    time.sleep(30)\n"
+    "import time\n"
+    "time.sleep(30)\n"
 )
 
 

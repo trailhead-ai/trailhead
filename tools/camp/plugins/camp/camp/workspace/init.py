@@ -1,8 +1,7 @@
 """camp group <group> — idempotent hook wiring.
 
 For each member repo in the group config, calls hooks_writer to wire
-SessionStart (session-bootstrap) and WorktreeRemove (worktree-cleanup)
-into the member's .claude/settings.json.
+SessionStart (session-bootstrap) into the member's .claude/settings.json.
 
 Also surfaces the eager config-overlap validation before writing.
 """

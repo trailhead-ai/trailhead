@@ -283,68 +283,8 @@ def test_all_groups_has_no_meaning_for_a_verb_that_does_not_read_it(
     assert "config error" not in (result.stdout + result.stderr)
 
 
-def test_camp_foreach_passes_a_payload_flag_named_like_all_groups_through_unchanged(
-    tmp_path: Path,
-) -> None:
-    """`camp foreach <cmd…>` forwards EVERYTHING after the verb (and its own
-    `--name`/`--fail-fast`/`--json` flags) to the wrapped command verbatim —
-    `-g`/`--all-groups` there belongs to that command, not to camp. The
-    pinned regression: `--all-groups`/`-g` used to be scanned for across the
-    WHOLE of argv before the verb was even classified, so `camp foreach git
-    log -g` died with "--all-groups has no meaning here" instead of ever
-    reaching `git log`.
-    """
-    worktree = tmp_path / "trailhead" / ".claude" / "worktrees" / "myslug"
-    worktree.mkdir(parents=True)
-    (worktree / ".workspace-manifest.json").write_text(
-        '{"name": "myslug", "repos": [{"name": "repo-a"}]}', encoding="utf-8"
-    )
-    env = {
-        "WORKSPACE_ROOT": str(tmp_path),
-        "CAMP_CONFIG_DIR": str(tmp_path / "config"),
-        "CAMP_STATE_DIR": str(tmp_path / "state"),
-    }
-
-    result = _run(
-        ["foreach", "--name", "myslug", "echo", "-g", "--all-groups"], env=env
-    )
-
-    assert "has no meaning here" not in result.stderr
-    assert result.returncode == 0, result.stderr
-    assert "-g --all-groups" in result.stdout
 
 
-@pytest.mark.parametrize("flag", ["--json", "--fail-fast", "--dry-run", "--dry-run=x"])
-def test_camp_foreach_passes_a_payload_flag_it_declares_itself_through_unchanged(
-    tmp_path: Path, flag: str
-) -> None:
-    """The three flags `camp foreach` DECLARES are the ones most likely to be
-    eaten out of its payload, because camp has a use for each.
-
-    Past the wrapped command they are the command's. `--json` is the pinned
-    regression: camp used to filter its own flag names out of the payload, so
-    `camp foreach git status --json` reached git without it. `--dry-run` was
-    read even earlier, before the verb was classified, which both stripped the
-    token and silently put camp into dry-run.
-    """
-    worktree = tmp_path / "trailhead" / ".claude" / "worktrees" / "myslug"
-    worktree.mkdir(parents=True)
-    (worktree / ".workspace-manifest.json").write_text(
-        '{"name": "myslug", "repos": [{"name": "repo-a"}]}', encoding="utf-8"
-    )
-    env = {
-        "WORKSPACE_ROOT": str(tmp_path),
-        "CAMP_CONFIG_DIR": str(tmp_path / "config"),
-        "CAMP_STATE_DIR": str(tmp_path / "state"),
-    }
-
-    result = _run(["foreach", "--name", "myslug", "echo", "hello", flag], env=env)
-
-    assert result.returncode == 0, result.stderr
-    # The command ran for real and received the token.
-    assert f"hello {flag}" in result.stdout, result.stdout
-    # ...and camp did not act on it itself.
-    assert "[dry-run]" not in result.stdout, result.stdout
 
 
 def _assert_clean_refusal(result, *, needle: str, verb: str) -> None:
@@ -465,8 +405,8 @@ def test_host_has_no_meaning_for_a_verb_that_does_not_read_it(
 ) -> None:
     """`--host` is rejected outright on a verb it has no meaning for, before
     the hosts file or any group config is ever loaded."""
-    result = _run(["sync", "--host", "andromeda"], env=corrupt_sibling_env_with_hosts)
-    _assert_clean_refusal(result, needle="has no meaning here", verb="sync")
+    result = _run(["setup", "--host", "andromeda"], env=corrupt_sibling_env_with_hosts)
+    _assert_clean_refusal(result, needle="has no meaning here", verb="setup")
     combined = result.stdout + result.stderr
     assert "config error" not in combined
     # Distinguishes this refusal from a *resolved* --host reaching the
@@ -637,27 +577,3 @@ def test_host_parses_a_real_name_and_consumes_exactly_its_two_tokens() -> None:
     assert rest == ["--json"]
 
 
-def test_camp_foreach_passes_a_payload_flag_named_like_host_through_unchanged(
-    tmp_path: Path,
-) -> None:
-    """`camp foreach <cmd…>` forwards `--host x` in the wrapped command's own
-    argv verbatim — it never belongs to camp's own option there."""
-    worktree = tmp_path / "trailhead" / ".claude" / "worktrees" / "myslug"
-    worktree.mkdir(parents=True)
-    (worktree / ".workspace-manifest.json").write_text(
-        '{"name": "myslug", "repos": [{"name": "repo-a"}]}', encoding="utf-8"
-    )
-    env = {
-        "WORKSPACE_ROOT": str(tmp_path),
-        "CAMP_CONFIG_DIR": str(tmp_path / "config"),
-        "CAMP_STATE_DIR": str(tmp_path / "state"),
-    }
-
-    result = _run(
-        ["foreach", "--name", "myslug", "echo", "--host", "x"], env=env
-    )
-
-    assert "has no meaning here" not in result.stderr
-    assert "is declared" not in result.stderr
-    assert result.returncode == 0, result.stderr
-    assert "--host x" in result.stdout

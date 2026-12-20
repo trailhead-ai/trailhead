@@ -16,11 +16,9 @@ from trailhead.harness import (
     detect_harnesses,
     get_harness,
 )
-from trailhead.harness.claude_code import _ERROR_EXCERPT_LIMIT
 from trailhead.harness.base import (
     UNSUPPORTED_RULESET_NOTICE,
     AccountAuthentication,
-    AccountIdentity,
 )
 
 
@@ -273,11 +271,6 @@ class TestUserRulesetBaseDefault:
         assert h.install_user_ruleset("trailhead-outpost", "body", env=env) is None
         assert capsys.readouterr().out.strip() == UNSUPPORTED_RULESET_NOTICE
         assert not (tmp_path / "claude").exists()  # nothing written anywhere
-
-
-class TestCurrentSessionIdBaseDefault:
-    def test_current_session_id_is_unknown(self):
-        assert _BareHarness().current_session_id({"CLAUDE_CODE_SESSION_ID": "sess-1"}) is None
 
 
 class TestClaudeConfigDirRelocation:
@@ -589,41 +582,18 @@ class TestClaudeCodeSessionLaunchEnvUnset:
             assert var in unset
 
 
-class TestSessionRetentionSetting:
-    """The remedy a retention warning names is harness knowledge: the base seam
-    reports no setting, Claude Code names its own key."""
+class TestLaunchEnvBaseDefaults:
+    """The launch-environment seam is CONCRETE with degrading defaults: a
+    harness with no launch concept answers None for both, never raises, and
+    never requires implementing anything to instantiate."""
 
-    def test_base_default_is_none(self):
-        assert _BareHarness().session_retention_setting() is None
-
-class TestLaunchEnumerationBaseDefaults:
-    """The launch-environment/enumeration seam is CONCRETE with degrading
-    defaults: a harness with no launch or enumeration concept answers None
-    for all four, never raises, and never requires implementing anything to
-    instantiate."""
-
-    def test_bare_harness_instantiates_without_implementing_any_of_the_four(self, tmp_path):
-        """All four are non-abstract: subclassing Harness without overriding them
+    def test_bare_harness_instantiates_without_implementing_either(self):
+        """Both are non-abstract: subclassing Harness without overriding them
         must not raise TypeError at instantiation."""
         h = _BareHarness()
         assert h.session_launch_env_unset() is None
         assert h.session_launch_env_set(None) is None
         assert h.session_launch_env_set("/somewhere") is None
-        assert h.session_enumerate(tmp_path) is None
-        assert h.session_enumerate() is None
-        assert h.parse_session_list("x") is None
-
-
-class TestAccountIdentityBaseDefault:
-    """The base class answers None for account-identity — varied across both
-    the declared-account and no-declaration inputs, since a harness with no
-    identity concept has nothing to say about either."""
-
-    def test_none_for_a_declared_account(self, tmp_path):
-        assert _BareHarness().session_launch_account_identity("/somewhere") is None
-
-    def test_none_for_no_declaration(self):
-        assert _BareHarness().session_launch_account_identity(None) is None
 
 
 class TestAccountAuthenticationBaseDefault:
@@ -641,23 +611,6 @@ class TestAccountAuthenticationBaseDefault:
     def test_cannot_tell_for_no_declaration(self):
         result = _BareHarness().session_launch_account_authentication(None)
         assert result is AccountAuthentication.CANNOT_TELL
-
-
-class TestAccountIdentityForbidsControlCharacters:
-    """Pinned at the BASE class: the label is printed verbatim to a terminal
-    by a caller of this seam, so no harness implementation can construct an
-    AccountIdentity whose label carries a control or escape sequence — this
-    holds even for a harness this suite never runs against."""
-
-    def test_a_control_character_in_the_label_raises_at_construction(self):
-        with pytest.raises(HarnessError) as exc_info:
-            AccountIdentity(label="/home/user\x1b[31mevil", has_config=True)
-        assert "\\x1b" in str(exc_info.value)
-
-    def test_a_clean_label_constructs_without_raising(self):
-        identity = AccountIdentity(label="/home/user/.claude", has_config=False)
-        assert identity.label == "/home/user/.claude"
-        assert identity.has_config is False
 
 
 class _EnvUnsetOnlyBrokenHarness(_BareHarness):
@@ -701,25 +654,11 @@ class _NoLaunchEnvSetHarness(_BareHarness):
         return None
 
 
-class _EnumerateOnlyBrokenHarness(_BareHarness):
-    """Implements session_enumerate but not parse_session_list — the base
-    default leaves parse_session_list at None, breaking the pair."""
-
-    name = "enumerate-only-broken"
-
-    def session_enumerate(self, workspace=None):
-        return ["fake"]
-
-
 class TestBothOrNeitherInvariants:
-    """Both-or-neither contracts on the launch-env pair and the enumeration pair.
+    """Both-or-neither contract on the launch-env pair: session_launch_env_unset
+    and session_launch_env_set must be non-None together or None together.
 
-    (a) session_launch_env_unset / session_launch_env_set must be non-None
-    together or None together.
-    (b) session_enumerate and parse_session_list must likewise be non-None
-    together or None together.
-
-    ``test_every_registered_harness_satisfies_both_invariants`` iterates the
+    ``test_every_registered_harness_satisfies_the_invariant`` iterates the
     real registry (``_HARNESSES``), which holds exactly ONE entry
     (ClaudeCodeHarness) today. Passing that test proves the invariant holds for
     that one harness — it is the CONTRACT every future harness added to the
@@ -761,23 +700,6 @@ class TestBothOrNeitherInvariants:
                 f"'launch unsupported'"
             )
 
-    @staticmethod
-    def _assert_enumeration_pair(harness: Harness) -> None:
-        # Override detection only — the value half of this pair is NOT enforced
-        # here: parse_session_list needs harness-specific input to call, and
-        # base.py's contract (a concrete override must never return None) is
-        # therefore left to each harness's own tests. Residual gap, stated so it
-        # is not mistaken for enforced.
-        cls = type(harness)
-        overrides = (
-            cls.session_enumerate is not Harness.session_enumerate,
-            cls.parse_session_list is not Harness.parse_session_list,
-        )
-        assert overrides[0] == overrides[1], (
-            f"{type(harness).__name__}: session_enumerate/parse_session_list "
-            f"must be overridden together or not at all, got {overrides!r}"
-        )
-
     def test_env_unset_only_broken_harness_fails_the_pair_invariant(self):
         with pytest.raises(AssertionError):
             self._assert_launch_env_pair(_EnvUnsetOnlyBrokenHarness())
@@ -794,261 +716,14 @@ class TestBothOrNeitherInvariants:
         with pytest.raises(AssertionError):
             self._assert_launch_env_pair(_NoLaunchEnvSetHarness())
 
-    def test_enumerate_only_broken_harness_fails_the_pair_invariant(self):
-        with pytest.raises(AssertionError):
-            self._assert_enumeration_pair(_EnumerateOnlyBrokenHarness())
-
-    def test_bare_harness_with_neither_concept_passes_both_invariants(self):
+    def test_bare_harness_with_neither_concept_passes_the_invariant(self):
         self._assert_launch_env_pair(_BareHarness())
-        self._assert_enumeration_pair(_BareHarness())
 
-    def test_every_registered_harness_satisfies_both_invariants(self, tmp_path):
+    def test_every_registered_harness_satisfies_the_invariant(self, tmp_path):
         assert len(_HARNESSES) >= 1
         for cls in _HARNESSES.values():
             harness = cls()
             self._assert_launch_env_pair(harness, env={"HOME": str(tmp_path)})
-            self._assert_enumeration_pair(harness)
-
-
-class TestClaudeCodeSessionEnumerate:
-    """``session_enumerate`` returns the raw ``claude agents --json`` argv; the
-    seam OWNS the argv the same way ``session_resume`` does."""
-
-    def test_returns_bare_argv_with_no_workspace(self):
-        assert ClaudeCodeHarness().session_enumerate() == ["claude", "agents", "--json"]
-
-    def test_appends_cwd_flag_with_workspace(self, tmp_path):
-        assert ClaudeCodeHarness().session_enumerate(tmp_path) == [
-            "claude",
-            "agents",
-            "--json",
-            "--cwd",
-            str(tmp_path),
-        ]
-
-    def test_rejects_a_flag_shaped_workspace(self):
-        """A workspace beginning with '-' occupies --cwd's value slot and reads
-        as a flag: enumeration silently unscopes, or the CLI parses it as a real
-        flag."""
-        for bad in ("--dangerously-skip-permissions", "-x", "--cwd"):
-            with pytest.raises(HarnessError):
-                ClaudeCodeHarness().session_enumerate(Path(bad))
-
-    def test_no_filesystem_validation_of_workspace(self, tmp_path):
-        """The guard above is argv safety, NOT existence checking — a missing
-        workspace still yields argv."""
-        missing = tmp_path / "does-not-exist"
-        assert ClaudeCodeHarness().session_enumerate(missing)[-1] == str(missing)
-
-
-class TestClaudeCodeParseSessionListRoundTrip:
-    """A captured real ``claude agents --json`` payload (live 2026-08-14 shape)
-    parses into fully-typed SessionRecords."""
-
-    def test_round_trip_parses_every_field(self, tmp_path):
-        real = tmp_path / "real"
-        real.mkdir()
-        link = tmp_path / "link"
-        link.symlink_to(real)
-
-        payload = json.dumps(
-            [
-                {
-                    "sessionId": "sess-1",
-                    "cwd": str(link),
-                    "kind": "interactive",
-                    "name": "my session",
-                    "pid": 4242,
-                    "startedAt": 1755100800123,
-                }
-            ]
-        )
-
-        records = ClaudeCodeHarness().parse_session_list(payload)
-
-        assert len(records) == 1
-        rec = records[0]
-        assert rec.session_id == "sess-1"
-        assert rec.cwd == real.resolve()
-        assert rec.kind == "interactive"
-        assert rec.controllable is True
-        assert rec.name == "my session"
-        assert rec.pid == 4242
-        assert rec.started_at.tzinfo is not None
-        assert rec.started_at == datetime(2025, 8, 13, 16, 0, 0, 123000, tzinfo=timezone.utc)
-        assert rec.started_at.microsecond == 123000
-
-
-class TestClaudeCodeParseSessionListControllable:
-    def test_interactive_is_controllable(self, tmp_path):
-        payload = f'[{{"sessionId": "s1", "cwd": "{tmp_path}", "kind": "interactive"}}]'
-        records = ClaudeCodeHarness().parse_session_list(payload)
-        assert records[0].controllable is True
-
-    def test_unknown_kind_is_kept_with_controllable_false(self, tmp_path):
-        payload = f'[{{"sessionId": "s1", "cwd": "{tmp_path}", "kind": "sdk"}}]'
-        records = ClaudeCodeHarness().parse_session_list(payload)
-        assert len(records) == 1
-        assert records[0].kind == "sdk"
-        assert records[0].controllable is False
-
-
-@pytest.mark.real_home  # the error excerpt redacts the real home, so it must resolve it
-class TestClaudeCodeParseSessionListFailures:
-    @pytest.mark.parametrize(
-        ("stdout", "match"),
-        [
-            pytest.param("not json at all", "decode", id="non_json_stdout_raises_with_offending_field_named"),
-            pytest.param("", "decode", id="empty_stdout_raises"),
-            pytest.param("[1, 2]", "object", id="non_dict_element_raises"),
-        ],
-    )
-    def test_unparseable_session_list_raises(self, stdout, match):
-        with pytest.raises(HarnessError, match=match):
-            ClaudeCodeHarness().parse_session_list(stdout)
-
-    def test_json_object_instead_of_array_raises(self):
-        with pytest.raises(HarnessError):
-            ClaudeCodeHarness().parse_session_list('{"sessionId": "s1"}')
-
-    @pytest.mark.parametrize(
-        ("record", "field"),
-        [
-            pytest.param({"cwd": "{cwd}", "kind": "interactive"}, "sessionId",
-                         id="missing_session_id_names_the_field"),
-            pytest.param({"sessionId": "../evil", "cwd": "{cwd}", "kind": "interactive"},
-                         "sessionId", id="invalid_session_id"),
-            pytest.param({"sessionId": "s1", "kind": "interactive"}, "cwd",
-                         id="missing_cwd_names_the_field"),
-            pytest.param({"sessionId": "s1", "cwd": "{cwd}"}, "kind",
-                         id="missing_kind_names_the_field"),
-        ],
-    )
-    def test_a_record_with_a_bad_required_field_raises_naming_it(self, tmp_path, record, field):
-        payload = json.dumps([{k: v.replace("{cwd}", str(tmp_path)) for k, v in record.items()}])
-        with pytest.raises(HarnessError, match=field):
-            ClaudeCodeHarness().parse_session_list(payload)
-
-    def _assert_started_at_degrades_keeping_the_record(self, payload):
-        """``startedAt`` is OPTIONAL: an unusable value maps to None and the
-        record SURVIVES. Asserting the record is present is the point — raising
-        here would discard every well-formed session in the same payload over
-        one unreadable timestamp, turning anticipated schema drift into a total
-        enumeration outage."""
-        records = ClaudeCodeHarness().parse_session_list(payload)
-        assert len(records) == 1
-        assert records[0].session_id == "s1"
-        assert records[0].started_at is None
-
-    @pytest.mark.parametrize(
-        "started_at",
-        [
-            # A CLI that switched millis -> MICROS is the drift the spec anticipates.
-            pytest.param("1755100800123000", id="epoch_micros"),
-            # ``json.loads`` accepts bare ``Infinity`` and ``NaN``, so they reach the parser.
-            pytest.param("Infinity", id="infinity"),
-            pytest.param("NaN", id="nan"),
-        ],
-    )
-    def test_an_unusable_started_at_degrades_to_none(self, tmp_path, started_at):
-        self._assert_started_at_degrades_keeping_the_record(
-            '[{"sessionId": "s1", "cwd": "%s", "kind": "interactive", "startedAt": %s}]'
-            % (tmp_path, started_at)
-        )
-
-    def test_one_unreadable_started_at_does_not_lose_its_sibling_records(self, tmp_path):
-        """The regression this degrade path exists to prevent: a single bad
-        timestamp must not take the whole listing down with it."""
-        payload = json.dumps(
-            [
-                {
-                    "sessionId": "s1",
-                    "cwd": str(tmp_path),
-                    "kind": "interactive",
-                    "startedAt": 1755100800123000000,
-                },
-                {
-                    "sessionId": "s2",
-                    "cwd": str(tmp_path),
-                    "kind": "interactive",
-                    "startedAt": 1755100800123,
-                },
-            ]
-        )
-        records = ClaudeCodeHarness().parse_session_list(payload)
-        assert [r.session_id for r in records] == ["s1", "s2"]
-        assert records[0].started_at is None
-        assert records[1].started_at is not None
-
-
-class TestClaudeCodeParseSessionListEmpty:
-    def test_empty_array_yields_empty_list_not_none(self):
-        result = ClaudeCodeHarness().parse_session_list("[]")
-        assert result == []
-        assert result is not None
-
-
-class TestClaudeCodeParseSessionListOptionalFields:
-    @pytest.mark.parametrize(
-        "optional_fields",
-        [
-            pytest.param("", id="absent"),
-            pytest.param(', "name": null, "pid": null, "startedAt": null', id="null"),
-            pytest.param(', "name": 5, "pid": "not-an-int", "startedAt": "not-a-number"',
-                         id="wrongly_typed"),
-        ],
-    )
-    def test_unusable_optional_fields_map_to_none(self, tmp_path, optional_fields):
-        payload = f'[{{"sessionId": "s1", "cwd": "{tmp_path}", "kind": "interactive"{optional_fields}}}]'
-        rec = ClaudeCodeHarness().parse_session_list(payload)[0]
-        assert rec.name is None
-        assert rec.pid is None
-        assert rec.started_at is None
-
-
-@pytest.mark.real_home  # the error excerpt redacts the real home, so it must resolve it
-class TestClaudeCodeParseSessionListErrorExcerpt:
-    def test_error_message_is_bounded_and_truncates_path_bearing_fields(self, tmp_path):
-        long_cwd = str(tmp_path / ("x" * 5000))
-        payload = f'[{{"cwd": "{long_cwd}", "kind": "interactive"}}]'
-        with pytest.raises(HarnessError) as exc_info:
-            ClaudeCodeHarness().parse_session_list(payload)
-        message = str(exc_info.value)
-        # Against the ACTUAL limit, not merely against the payload: a
-        # "< len(payload)" bound on a 5000-char payload would still pass if
-        # _ERROR_EXCERPT_LIMIT crept up to 4000, which is exactly the
-        # regression this test exists to catch.
-        assert len(message) < _ERROR_EXCERPT_LIMIT + 200
-        assert len(message) < len(payload)
-        assert long_cwd not in message
-
-    def test_home_path_is_redacted_not_merely_bounded(self):
-        """The realistic leak is an ORDINARY path, which fits inside the bound
-        intact: a benign `kind` drift raises, and the user pastes the message
-        into a bug report carrying their username. Length bounding cannot catch
-        that — redaction is what does."""
-        home = str(Path.home())
-        payload = f'[{{"sessionId": "s1", "cwd": "{home}/secretproject", "kind": null}}]'
-        with pytest.raises(HarnessError) as exc_info:
-            ClaudeCodeHarness().parse_session_list(payload)
-        message = str(exc_info.value)
-        assert len(message) < _ERROR_EXCERPT_LIMIT + 200  # bound alone would pass
-        assert home not in message
-        assert "~/secretproject" in message
-
-
-class TestClaudeCodeParseSessionListDuplicateIds:
-    def test_duplicate_session_ids_are_both_kept_in_output_order(self, tmp_path):
-        payload = (
-            f'[{{"sessionId": "dup", "cwd": "{tmp_path}", "kind": "interactive", "pid": 1}}, '
-            f'{{"sessionId": "dup", "cwd": "{tmp_path}", "kind": "background", "pid": 2}}]'
-        )
-        records = ClaudeCodeHarness().parse_session_list(payload)
-        assert len(records) == 2
-        assert records[0].session_id == "dup"
-        assert records[1].session_id == "dup"
-        assert records[0].pid == 1
-        assert records[1].pid == 2
 
 
 class TestClaudeCodeSessionTranscripts:

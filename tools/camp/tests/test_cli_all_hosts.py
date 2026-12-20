@@ -243,35 +243,6 @@ def test_no_malformed_bundle_ever_silently_succeeds(
     assert "unknown flag" in capsys.readouterr().err
 
 
-def test_foreachs_opaque_payload_is_never_read_for_camps_own_options(
-    hosts_and_group_env, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`camp foreach` forwards its payload verbatim, so tokens inside it that
-    happen to spell camp's own options must never be read as camp's.
-
-    `-ag` and `-g` here belong to the wrapped command. If the router read
-    either, the invocation would dispatch as a widened answer instead of
-    running the command — so the assertion is that neither widening dispatch
-    is ever reached.
-    """
-    dispatch = _dispatch_module()
-
-    def _boom(*args, **kwargs):
-        raise AssertionError("foreach's payload must never be read as a widening option")
-
-    monkeypatch.setattr(dispatch, "_dispatch_all_hosts_command", _boom)
-    monkeypatch.setattr(dispatch, "_dispatch_all_groups_command", _boom)
-    # foreach falls through to the standalone no-group registry when no
-    # workspace resolves, which reads $WORKSPACE_ROOT (default $HOME/code)
-    # — a real HOME must never be touched by a test (see conftest.py's
-    # Path.home() guard).
-    monkeypatch.setenv("WORKSPACE_ROOT", str(tmp_path / "workspace"))
-    monkeypatch.setattr(sys, "argv", ["camp", "foreach", "-ag", "git", "log", "-g"])
-
-    try:
-        dispatch.main()
-    except SystemExit:
-        pass
 
 
 # ---------------------------------------------------------------------------
@@ -880,7 +851,6 @@ def _doctor_hosts_env(
     monkeypatch.setenv("CAMP_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("WORKSPACE_ROOT", str(tmp_path / "workspace"))
-    monkeypatch.setenv("CAMP_CANONICAL_ROOT", str(tmp_path / "canonical"))
     monkeypatch.setenv("CAMP_TEST_ASDF_PRESENT", "1")
     (tmp_path / "workspace").mkdir(exist_ok=True)
     (tmp_path / "canonical").mkdir(exist_ok=True)
@@ -1154,7 +1124,6 @@ def test_doctor_all_hosts_reachable_through_real_cli_short_and_long_form(
             "CAMP_CONFIG_DIR": str(tmp_path),
             "CAMP_STATE_DIR": str(tmp_path / "state"),
             "WORKSPACE_ROOT": str(tmp_path / "workspace"),
-            "CAMP_CANONICAL_ROOT": str(tmp_path / "canonical"),
             "CAMP_TEST_ASDF_PRESENT": "1",
             "CAMP_TEST_TMUX_PRESENT": "1",
         }

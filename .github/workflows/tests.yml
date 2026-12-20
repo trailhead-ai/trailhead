@@ -66,13 +66,13 @@ jobs:
             max_skipped: 2
             budget: 200
           - area: lore-camp
-            baseline: 6233
+            baseline: 6200
             max_skipped: 8
             budget: 210
           # rest's ceiling counts the docket row of the hooks-wiring test, which skips because
           # docket declares no hooks_json.
           - area: rest
-            baseline: 4185
+            baseline: 4146
             max_skipped: 29
             budget: 100
     steps:
