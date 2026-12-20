@@ -35,46 +35,34 @@ jobs:
         run: ruff check .
 
   pytest:
-    # The default selection, split by area into parallel jobs: `craft`, `lore-camp`, and `rest`
-    # (every other path in `testpaths`). The areas live in pyproject.toml under
-    # [tool.trailhead.test-areas]; scripts/test-area-args turns one into pytest arguments, and
-    # a test under a path added to `testpaths` later lands in `rest`. Each job collects only its
-    # own paths. The opt-in tiers run in the pytest-tiers job below.
-    name: pytest ${{ matrix.area }} (py${{ matrix.python-version }})
+    # The default selection, split into parallel jobs: one per area of pyproject.toml's
+    # [tool.trailhead.test-areas] (`camp-craft`, `lore`) plus `rest` (every other path in
+    # `testpaths`, so a test under a path added later lands there). `lore`, the largest area, runs
+    # as two shards of its test files. scripts/test-area-args turns an area and shard into pytest
+    # arguments, and each job collects only its own files. The opt-in tiers run in the pytest-tiers
+    # job below and the benchmarks in the benchmarks job.
+    name: pytest ${{ matrix.job.area }}${{ matrix.job.shard && format(' {0}', matrix.job.shard) || '' }} (py${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         # Honor requires-python = ">=3.11"; test the floor plus current releases.
         python-version: ["3.11", "3.12", "3.13"]
-        area: [craft, lore-camp, rest]
-        include:
-          # `baseline` is the area's passed count in CI, and `max_skipped` its skipped count (identical
-          # on all three Pythons), from the last green run of this job layout plus the tests added since:
-          # a test that starts skipping lowers the passed count below `baseline` and raises the skipped count above
-          # `max_skipped`. `budget` is the job's median wall time plus two sample standard
-          # deviations over its CI history, rounded up to 10 s, and never above 300 s (the 5-minute
-          # target). The history is every guarded run of this job layout: 7 runs x 3 Pythons = 21
-          # legs per job, guard wall times from the "Suite run-time guard" step. craft: median
-          # 110.2, sd 26.7, so 163.7, budget 170, raised to 200 because ordinary py3.12 legs
-          # reached 171.4 s and 172.9 s on a change that touched no test or code. lore-camp: median 167.8, sd 19.9, so 207.5,
-          # budget 210. rest: median 56.2, sd 12.9, so 81.9, raised to 100 because one ordinary leg
-          # already reached 91.8 s. A leg over its budget is a warning, not a failure: the
-          # signal to look for a cause before raising the number.
-          - area: craft
-            baseline: 446
-            max_skipped: 2
-            budget: 200
-          - area: lore-camp
-            baseline: 6200
-            max_skipped: 8
-            budget: 210
+        # `baseline` is the job's passed count in CI, and `max_skipped` its skipped count (identical
+        # on all three Pythons): a test that starts skipping lowers the passed count below
+        # `baseline` and raises the skipped count above `max_skipped`. `budget` is the wall time
+        # over which a leg is annotated with a warning (never a failure); it is provisional for
+        # this layout, the old area's budget scaled by the share of its test time the job runs,
+        # until enough runs of this layout exist to set it from their spread. `packages` are the
+        # apt packages the job's tests drive for real: tmux for camp's real-tmux tests and the
+        # host-capability gate's own tmux tests in `rest`, fzf for camp pick's list tests.
+        job:
+          - {area: camp-craft, baseline: 3079, max_skipped: 9, budget: 120, packages: "tmux fzf"}
+          - {area: lore, shard: 1/2, baseline: 1883, max_skipped: 1, budget: 120}
+          - {area: lore, shard: 2/2, baseline: 1684, max_skipped: 0, budget: 120}
           # rest's ceiling counts the docket row of the hooks-wiring test, which skips because
           # docket declares no hooks_json.
-          - area: rest
-            baseline: 3907
-            max_skipped: 29
-            budget: 100
+          - {area: rest, baseline: 3907, max_skipped: 29, budget: 100, packages: tmux}
     steps:
       - name: Check out the repository
         # Deliberately shallow (depth 1): a test never reads this repository's
@@ -90,7 +78,8 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install tmux and fzf
+      - name: Install ${{ matrix.job.packages }}
+        if: matrix.job.packages
         # tmux is not on the ubuntu-latest runner image. camp's real-tmux
         # tests (tools/camp/tests/test_*_real_tmux.py) drive a
         # real tmux server on a throwaway -L socket rather than substituting a
@@ -99,7 +88,7 @@ jobs:
         # without tmux locally, resolved by absolute PATH at import time).
         # fzf is the picker's matcher: camp pick's list tests (needs_fzf)
         # rank sessions with the real fzf.
-        run: sudo apt-get update && sudo apt-get install -y tmux fzf
+        run: sudo apt-get update && sudo apt-get install -y ${{ matrix.job.packages }}
 
       - name: Install pytest
         # trailhead has zero third-party runtime deps (stdlib only); pytest and
@@ -108,7 +97,7 @@ jobs:
         # for reproducible CI runs (matches the lint job's pinned ruff).
         run: python -m pip install --upgrade pip "pytest==9.0.3" "pytest-xdist==3.8.0"
 
-      - name: Run the ${{ matrix.area }} area
+      - name: Run the ${{ matrix.job.area }} area
         # Invoked as `python -m pytest` so the repo root is on sys.path and the
         # `trailhead` package imports without an editable install (the checkout IS
         # the source). `-c pyproject.toml` makes the root config apply to every area, so a path
@@ -120,17 +109,9 @@ jobs:
         # (how the guard assigns a test to an area) and duration_report=total counts fixture
         # setup and teardown in a test's time, so the per-test cap sees them.
         run: >-
-          python -m pytest -c pyproject.toml $(python scripts/test-area-args ${{ matrix.area }})
+          python -m pytest -c pyproject.toml
+          $(python scripts/test-area-args ${{ matrix.job.area }} ${{ matrix.job.shard && format('--shard {0}', matrix.job.shard) || '' }})
           --junitxml=junit.xml -o junit_family=xunit1 -o junit_duration_report=total
-
-      - name: Run benchmark tests serially
-        # Timing/latency assertions need uncontended CPU to mean anything, so
-        # they run here with parallelism off instead of in the main step above.
-        # -o addopts= clears pyproject's `-n auto -m "not benchmark ..."` so this
-        # step isn't parallel and isn't deselecting the tests it exists to run.
-        # Whole-tree, once: in the smallest area's job.
-        if: matrix.area == 'rest'
-        run: python -m pytest -o addopts="" -n 0 -m benchmark
 
       - name: Suite run-time guard
         # Owner: the budgets and the passed-count baselines live in the matrix above, beside
@@ -143,9 +124,33 @@ jobs:
         # job timeout.
         if: ${{ !cancelled() }}
         run: >-
-          python scripts/suite-time-report junit.xml --tier ${{ matrix.area }}
-          --budget ${{ matrix.budget }} --per-test-cap 120 --baseline-passed ${{ matrix.baseline }} --max-skipped ${{ matrix.max_skipped }}
+          python scripts/suite-time-report junit.xml --tier "${{ matrix.job.area }}${{ matrix.job.shard && format(' {0}', matrix.job.shard) || '' }}"
+          --budget ${{ matrix.job.budget }} --per-test-cap 120 --baseline-passed ${{ matrix.job.baseline }} --max-skipped ${{ matrix.job.max_skipped }}
           --summary "$GITHUB_STEP_SUMMARY"
+
+  benchmarks:
+    # Timing and latency assertions need an uncontended CPU to mean anything, so they run in a job
+    # of their own, serially, over the whole tree, on the floor Python only: they measure this
+    # code's speed, not version-specific behaviour.
+    name: pytest benchmarks (py3.11)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        # Shallow on purpose; see the pytest job.
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install pytest
+        run: python -m pip install --upgrade pip "pytest==9.0.3" "pytest-xdist==3.8.0"
+
+      - name: Run benchmark tests serially
+        # -o addopts= clears pyproject's `-n auto -m "not benchmark ..."` so this step isn't
+        # parallel and isn't deselecting the tests it exists to run.
+        run: python -m pytest -o addopts="" -n 0 -m benchmark
 
   pytest-tiers:
     # The opt-in tiers, each its own job so they run in parallel with the default `pytest` job.
@@ -199,11 +204,18 @@ jobs:
         with:
           node-version: 22
 
+      - name: Cache the sandbox runtime's npm download
+        if: matrix.tier == 'seam_real'
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-sandbox-runtime-0.0.82-${{ runner.os }}
+
       - name: Install the sandbox runtime
         if: matrix.tier == 'seam_real'
         run: |
           sudo apt-get update && sudo apt-get install -y bubblewrap socat ripgrep
-          npm install -g "@anthropic-ai/sandbox-runtime@0.0.82"
+          npm install -g --prefer-offline --no-audit --no-fund "@anthropic-ai/sandbox-runtime@0.0.82"
           command -v srt
 
       # Hosted Ubuntu images restrict unprivileged user namespaces through AppArmor, which

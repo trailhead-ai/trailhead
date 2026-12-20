@@ -7,6 +7,10 @@ pyproject.toml names the paths of each explicit area; the area `rest` is everyth
 lands in `rest`, so a test under it cannot fall between jobs. Prints the arguments
 space-separated, for `pytest -c pyproject.toml $(...)`.
 
+`--shard I/N` narrows an area to its I-th of N shards: the area's test files (`test_*.py` under its
+paths) split by a CRC-32 of each file's name, so a file stays in its shard as files are added around
+it and the N shards of an area together select exactly the area's files.
+
 `--tier NAME` prints instead the paths the opt-in tier's CI job collects, from
 `[tool.trailhead.test-tiers]`. A test carrying the tier's marker outside those paths would run in
 no job, which `scripts/inert-test-gate` checks statically.
@@ -17,6 +21,7 @@ from __future__ import annotations
 import argparse
 import sys
 import tomllib
+import zlib
 from pathlib import Path
 
 REST = "rest"
@@ -32,6 +37,20 @@ def area_args(areas: dict[str, list[str]], testpaths: list[str], area: str) -> l
     return list(areas[area])
 
 
+def shard_args(paths: list[str], root: Path, index: int, count: int) -> list[str]:
+    files = sorted(
+        str(test.relative_to(root)) for path in paths for test in (root / path).rglob("test_*.py") if test.is_file()
+    )
+    return [f for f in files if zlib.crc32(Path(f).name.encode()) % count == index - 1]
+
+
+def parse_shard(text: str) -> tuple[int, int]:
+    index, _, count = text.partition("/")
+    if not (index.isdigit() and count.isdigit() and 1 <= int(index) <= int(count)):
+        raise argparse.ArgumentTypeError(f"--shard wants I/N with 1 <= I <= N, got {text!r}")
+    return int(index), int(count)
+
+
 def tier_args(tiers: dict[str, list[str]], tier: str) -> list[str]:
     if tier not in tiers:
         raise KeyError(f"unknown tier {tier!r}; known: {', '.join(tiers)}")
@@ -43,16 +62,22 @@ def main(argv: list[str]) -> int:
     parser.add_argument("area", nargs="?")
     parser.add_argument("--tier", help="print the paths this tier's CI job collects instead of an area's")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="pyproject.toml to read")
+    parser.add_argument("--shard", type=parse_shard, help="I/N: print only the area's I-th of N shards of test files")
     args = parser.parse_args(argv)
     if (args.area is None) == (args.tier is None):
         parser.error("give an area or --tier, not both and not neither")
+    if args.shard and args.tier:
+        parser.error("--shard narrows an area, not a tier")
     try:
         tool = tomllib.loads(args.config.read_text())["tool"]
         testpaths = tool["pytest"]["ini_options"]["testpaths"]
         if args.tier:
             print(" ".join(tier_args(tool["trailhead"]["test-tiers"], args.tier)))
         else:
-            print(" ".join(area_args(tool["trailhead"]["test-areas"], testpaths, args.area)))
+            paths = area_args(tool["trailhead"]["test-areas"], testpaths, args.area)
+            if args.shard:
+                paths = shard_args(paths, args.config.resolve().parent, *args.shard)
+            print(" ".join(paths))
     except (OSError, KeyError, tomllib.TOMLDecodeError) as exc:
         print(f"test-area-args: {exc}", file=sys.stderr)
         return 2
