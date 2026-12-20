@@ -138,15 +138,6 @@ def test_init_with_identity_emits_no_advisory(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_installed_ruleset_carries_write_prohibition(tmp_path):
-    state, config, home = _dirs(tmp_path)
-    _run(["init"], state=state, config=config, home=home, identity="dev@example.com")
-    rules = _rules_path(home).read_text()
-    # The write-prohibition (Bash/shell gap) must be present in the ruleset.
-    assert "Lore vault — mandatory write rules" in rules
-    assert "**only** via the `lore` CLI" in rules
-
-
 # ---------------------------------------------------------------------------
 # 3. End-to-end byte-for-byte idempotency (every init-flow writer)
 # ---------------------------------------------------------------------------

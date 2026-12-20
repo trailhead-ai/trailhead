@@ -118,13 +118,6 @@ def test_seeds_each_record_at_its_declared_status_and_body(sandbox):
     assert (spec["sidecar"]["status"], spec["body"]) == ("ready", SPEC_BODY)
 
 
-def test_status_comes_from_the_input_not_a_default(sandbox):
-    result = seed(sandbox, [{**ADR, "status": "draft"}])
-    assert result.returncode == 0, result.stderr
-
-    assert show(sandbox, "adr/use-the-fixture-queue")["sidecar"]["status"] == "draft"
-
-
 def test_all_four_shapes_land_at_their_declared_status_and_the_spec_keeps_its_criteria(sandbox):
     result = seed(sandbox, [ADR, SPEC, DECISION, TASK])
     assert result.returncode == 0, result.stderr

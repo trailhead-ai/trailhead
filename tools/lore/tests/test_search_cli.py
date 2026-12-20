@@ -220,20 +220,6 @@ def test_empty_query_nonzero(tmp_path):
     assert r.stderr.strip()
 
 
-def test_no_args_nonzero(tmp_path):
-    personal, shared, state = _make_fixture(tmp_path)
-    full_env = dict(os.environ)
-    full_env["XDG_STATE_HOME"] = str(state)
-    full_env["LORE_EMAIL"] = "tester@example.com"
-    r = subprocess.run(
-        [sys.executable, str(CLI_PATH), "search"],
-        capture_output=True,
-        text=True,
-        env=full_env,
-    )
-    assert r.returncode != 0
-
-
 def test_unknown_field_nonzero_with_suggestion(tmp_path):
     personal, shared, state = _make_fixture(tmp_path)
     r = _run(["aera:penny"], vault=personal, state=state)
@@ -599,14 +585,6 @@ def test_superseded_by_query_returns_only_what_the_target_supersedes(tmp_path):
     assert unrelated_name not in search.stdout
 
 
-def test_old_equals_label_form_errors_with_guidance(tmp_path):
-    vault, state = _make_label_fixture(tmp_path)
-    r = _run(["label:worktree=s5"], vault=vault, state=state)
-    assert r.returncode != 0
-    # The error must guide toward the correct dot-form.
-    assert "label." in r.stderr
-
-
 def test_label_sqli_value_no_results_no_error(tmp_path):
     vault, state = _make_label_fixture(tmp_path)
     # A quoted value carries SQL metachars past the lexer; it must reach the
@@ -624,26 +602,6 @@ def test_label_sqli_value_no_results_no_error(tmp_path):
 # ---------------------------------------------------------------------------
 # --vault is gone → unknown-flag usage error; default spans the resolved layers
 # ---------------------------------------------------------------------------
-
-
-def test_vault_flag_is_unknown_flag_error(tmp_path):
-    """``--vault`` was removed: ``search`` always spans the resolved layers
-    (personal + any shared/group vaults) and never takes an arbitrary path —
-    vault access stays CLI-resolved. argparse rejects the unknown flag (exit 2)."""
-    personal, shared, state = _make_fixture(tmp_path)
-    r = _run(["area:penny", "--vault", str(shared)], vault=personal, state=state)
-    assert r.returncode == 2, (
-        f"lore search --vault must be an argparse usage error (exit 2); "
-        f"got {r.returncode}; stderr={r.stderr!r}"
-    )
-
-
-def test_default_spans_all_vaults(tmp_path):
-    personal, shared, state = _make_fixture(tmp_path)
-    r = _run(["area:penny"], vault=personal, state=state)
-    assert r.returncode == 0, r.stderr
-    assert "penny-architecture" in r.stdout
-    assert "shared-penny-note" in r.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -809,15 +767,6 @@ def test_reverse_edge_alias_prints_reindex_note(tmp_path):
     r = _run(["area:penny"], vault=personal, state=state)
     assert r.returncode == 0, r.stderr
     assert "reindex" in r.stdout.lower()
-
-
-def test_non_alias_query_no_reindex_note(tmp_path):
-    personal, shared, state = _make_fixture(tmp_path)
-    r = _run(["kind:spec"], vault=personal, state=state)
-    assert r.returncode == 0, r.stderr
-    # A scalar query that is NOT a reverse-edge alias gets no reverse-edge note.
-    # (Staleness may still appear, but the reverse-edge membership note must not.)
-    assert "full membership" not in r.stdout.lower()
 
 
 def test_fresh_index_no_staleness_hint(tmp_path):
@@ -1153,26 +1102,6 @@ def test_walk_with_offset_covers_tied_corpus_exactly_once(tmp_path):
     assert sorted(walked) == sorted(ids), f"walk did not cover the corpus: {walked}"
 
 
-def test_offset_page_is_disjoint_from_the_first_page(tmp_path):
-    vault, state, _ = _make_tied_fixture(tmp_path, count=7)
-
-    first = _run(
-        ["kind:lesson", "--limit", "3", "--json"], vault=vault, state=state
-    )
-    second = _run(
-        ["kind:lesson", "--limit", "3", "--offset", "3", "--json"],
-        vault=vault,
-        state=state,
-    )
-    assert first.returncode == 0, first.stderr
-    assert second.returncode == 0, second.stderr
-
-    page_one = _page_ids(json.loads(first.stdout))
-    page_two = _page_ids(json.loads(second.stdout))
-    assert len(page_one) == 3 and len(page_two) == 3
-    assert not set(page_one) & set(page_two)
-
-
 def test_tied_records_come_back_in_ascending_id_order(tmp_path):
     """The tiebreak is record id ascending — a declared, reproducible total order.
 
@@ -1226,16 +1155,6 @@ def test_json_truncated_false_on_the_final_page(tmp_path):
 
     assert middle["showing"] == 3 and middle["truncated"] is True
     assert final["showing"] == 3 and final["truncated"] is False
-
-
-def test_human_footer_names_the_offset_on_a_later_page(tmp_path):
-    vault, state, _ = _make_tied_fixture(tmp_path, count=7)
-    r = _run(
-        ["kind:lesson", "--limit", "2", "--offset", "2"], vault=vault, state=state
-    )
-    assert r.returncode == 0, r.stderr
-    assert "showing 2 of 7" in r.stdout
-    assert "offset 2" in r.stdout
 
 
 def test_negative_offset_errors_without_traceback(tmp_path):

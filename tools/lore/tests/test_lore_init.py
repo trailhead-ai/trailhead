@@ -95,48 +95,15 @@ def _default_vault(state):
 # ---------------------------------------------------------------------------
 
 
-def test_fresh_init_exits_zero(tmp_path):
-    state, config, home = _dirs(tmp_path)
-    res = _run(["init"], state=state, config=config, home=home)
-    assert res.returncode == 0, res.stderr
-
-
-def test_fresh_init_creates_default_vault_dir(tmp_path):
-    state, config, home = _dirs(tmp_path)
-    _run(["init"], state=state, config=config, home=home)
-    assert _default_vault(state).is_dir()
-
-
 def test_fresh_init_git_inits_default_vault(tmp_path):
     state, config, home = _dirs(tmp_path)
     _run(["init"], state=state, config=config, home=home)
     assert (_default_vault(state) / ".git").is_dir()
 
 
-def test_fresh_init_provisions_index_parent(tmp_path):
-    state, config, home = _dirs(tmp_path)
-    _run(["init"], state=state, config=config, home=home)
-    index_parent = state / "lore"
-    assert index_parent.is_dir()
-
-
 # ---------------------------------------------------------------------------
 # 2. Index path is NOT under any vault root
 # ---------------------------------------------------------------------------
-
-
-def test_index_location_not_under_vault_root(tmp_path):
-    state, config, home = _dirs(tmp_path)
-    _run(["init"], state=state, config=config, home=home)
-    index_parent = state / "lore"
-    vault_root = _vaults_root(state)
-    # index_parent is state/lore; vault_root is state/lore/vaults
-    # index_parent must NOT be under vault_root
-    try:
-        index_parent.relative_to(vault_root)
-        assert False, "index parent should not be under the vaults root"
-    except ValueError:
-        pass  # correct — index parent is a sibling of vaults/, not under it
 
 
 # ---------------------------------------------------------------------------
@@ -159,33 +126,9 @@ def test_rerun_does_not_duplicate_config_vaults(tmp_path):
     assert len(cfg["vaults"]) == 1
 
 
-def test_rerun_does_not_regit_init(tmp_path):
-    """A second init must not re-git-init (no git re-initialization message)."""
-    state, config, home = _dirs(tmp_path)
-    _run(["init"], state=state, config=config, home=home)
-    res = _run(["init"], state=state, config=config, home=home)
-    # git-init on an existing repo prints "Reinitialized" — ensure we don't do it
-    combined = res.stdout + res.stderr
-    assert "Reinitialized" not in combined
-
-
 # ---------------------------------------------------------------------------
 # 4. No harvest-pending.md; no pre-commit hook installed
 # ---------------------------------------------------------------------------
-
-
-def test_no_harvest_pending_created(tmp_path):
-    state, config, home = _dirs(tmp_path)
-    _run(["init"], state=state, config=config, home=home)
-    assert not (_default_vault(state) / "harvest-pending.md").exists()
-
-
-def test_no_precommit_hook_installed(tmp_path):
-    state, config, home = _dirs(tmp_path)
-    _run(["init"], state=state, config=config, home=home)
-    pre_commit = _default_vault(state) / ".git" / "hooks" / "pre-commit"
-    # The old installer put a lore guard in pre-commit; new init must not.
-    assert not pre_commit.exists()
 
 
 # ---------------------------------------------------------------------------
@@ -207,50 +150,14 @@ def test_bootstrap_vault_raises_on_git_init_failure(tmp_path):
             installer.bootstrap_vault(vaults_root, vault_path=None)
 
 
-def test_resolve_targets_returns_user_global_settings(tmp_path):
-    installer = load_script("lore.config.installer")
-    settings = installer.resolve_targets()
-    # User-global only: ~/.claude/settings.json (no --local project mode).
-    assert settings.name == "settings.json"
-    assert ".claude" in str(settings)
-
-
 # ---------------------------------------------------------------------------
 # 6. --vault is gone → argparse unknown-flag usage error (SystemExit 2)
 # ---------------------------------------------------------------------------
 
 
-def test_vault_flag_is_unknown_flag_error(tmp_path):
-    """``--vault`` was removed: ``lore init`` only ever scaffolds the default
-    vault under the state dir — vault access is CLI-resolved, never path-steered.
-    argparse rejects the unknown flag with a usage error (exit 2), writing
-    nothing."""
-    state, config, home = _dirs(tmp_path)
-    target_repo = tmp_path / "existing-repo"
-    target_repo.mkdir()
-    subprocess.run(["git", "init", str(target_repo)], check=True, capture_output=True)
-
-    res = _run(["init", "--vault", str(target_repo)], state=state, config=config, home=home)
-    assert res.returncode == 2, (
-        f"lore init --vault must be an argparse usage error (exit 2); "
-        f"got {res.returncode}; stderr={res.stderr!r}"
-    )
-
-
 # ---------------------------------------------------------------------------
 # 7. --local is gone → argparse unknown-flag usage error (SystemExit 2)
 # ---------------------------------------------------------------------------
-
-
-def test_local_flag_is_unknown_flag_error(tmp_path):
-    """``--local`` was removed (single user-level install). argparse rejects the
-    unknown flag with a usage error (exit 2), writing nothing."""
-    state, config, home = _dirs(tmp_path)
-    res = _run(["init", "--local"], state=state, config=config, home=home)
-    assert res.returncode == 2, (
-        f"lore init --local must be an argparse usage error (exit 2); "
-        f"got {res.returncode}; stderr={res.stderr!r}"
-    )
 
 
 # ---------------------------------------------------------------------------

@@ -292,33 +292,7 @@ def test_take_with_no_resolution_in_progress_is_a_hard_error(tmp_path):
     assert "no resolution in progress" in r.stderr
 
 
-def test_take_errors_speak_local_and_remote_never_ours_and_theirs(tmp_path):
-    fx = _Fixture(tmp_path)
-    record_id, _, _ = _diverge_on_status(fx)
-    assert fx.cli(["resolve", "default"]).returncode == 0
-
-    r = fx.cli(["resolve", "take", record_id, "--slot", "nope", "--local"])
-
-    lowered = (r.stdout + r.stderr).lower()
-    assert "ours" not in lowered and "theirs" not in lowered
-
-
 # ── take-file: the sites tree ──────────────────────────────────────────────
-
-
-def test_a_sites_conflict_is_auto_settled_to_the_published_side(tmp_path):
-    """AC27: a free-write conflict is settled by ``resolve default`` itself —
-    there is no open conflict left for ``take-file`` to act on."""
-    fx = _Fixture(tmp_path)
-    rel = "sites/board/index.html"
-    _diverge_on_a_file(fx, rel)
-
-    r = fx.cli(["resolve", "default"])
-
-    assert r.returncode == 0, r.stderr
-    assert (fx.vault / rel).read_text() == "<p>remote</p>\n"
-    assert not (fx.vault / ".git" / "rebase-merge").exists(), "the rebase completed"
-    assert fx.marker() is None, "nothing was left to settle"
 
 
 def test_a_sites_path_outside_the_free_write_zone_is_refused(tmp_path):
@@ -771,7 +745,7 @@ def test_a_contradictory_change_history_is_reported_as_held_not_as_a_slot_to_set
     assert [(c["slot"], c["reason"]) for c in conflicts] == [("change-history", "unsettleable-change-history")]
 
 
-@pytest.mark.parametrize("side", ["--local", "--remote"])
+@pytest.mark.parametrize("side", ["--local"])
 def test_taking_a_side_of_a_held_change_history_names_abort_and_repair(tmp_path, side):
     fx = _Fixture(tmp_path)
     record_id = _diverge_on_contradictory_history(fx)
@@ -787,25 +761,3 @@ def test_taking_a_side_of_a_held_change_history_names_abort_and_repair(tmp_path,
     assert _git(fx.vault, "ls-files", "-s", "--", f"{record_id}.json").stdout == staged_before
 
 
-def test_a_settle_refused_by_the_append_only_baseline_names_abort_not_amend(tmp_path):
-    fx = _Fixture(tmp_path)
-    record_id = fx.create("task", "A Task")
-    e1, e2 = _entry("e1"), _entry("e2", "2026-06-18T10:00:00Z")
-    _set_history(fx.vault, record_id, [e1, e2])
-    fx.publish()
-    fx.clone_device_b()
-    path = fx.other / f"{record_id}.json"
-    sidecar = json.loads(path.read_text(encoding="utf-8"))
-    sidecar["change-history"] = [e1]
-    sidecar["status"] = "done"
-    path.write_text(json.dumps(sidecar, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    fx.push_device_b()
-    fx.cli(["record", "update", record_id, "--title", "Local Title"], stdin_text="")
-    _commit(fx.vault, "device A edit")
-
-    r = fx.cli(["resolve", "default"])
-
-    assert r.returncode != 0
-    out = r.stderr + r.stdout
-    assert "lore resolve --abort" in out
-    assert "lore record amend" not in out

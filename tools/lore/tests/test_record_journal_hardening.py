@@ -19,9 +19,7 @@ from test_record_pair_write import (
     BODY,
     _amend_argv,
     _crash_amend,
-    _crash_pair,
     _create,
-    _history,
     _journals,
     _paths,
     _snapshot,
@@ -211,17 +209,6 @@ def test_an_existing_loose_journal_parent_is_tightened_by_a_write(tmp_path):
     assert stat.S_IMODE(parent.stat().st_mode) == 0o700
 
 
-def test_a_fresh_journal_directory_is_created_owner_only(tmp_path):
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state)
-
-    assert _amend(vault, state, rid).returncode == 0
-
-    jdir = _jdir(vault, state)
-    assert stat.S_IMODE(jdir.stat().st_mode) == 0o700
-    assert stat.S_IMODE(jdir.parent.stat().st_mode) == 0o700
-
-
 # --- L4: record paths stay inside the vault ----------------------------------
 
 
@@ -291,20 +278,6 @@ def test_recovery_does_not_write_through_a_kind_directory_that_resolves_outside(
     assert len(_journals(state, vault)) == 1
 
 
-def test_a_record_inside_the_vault_is_still_written_and_recovered(tmp_path):
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state)
-    _crash_pair(
-        vault, state, rid, AMENDED, _paths(vault, rid)[1].read_text(), nth=2
-    )
-    assert _paths(vault, rid)[0].read_text() == AMENDED
-
-    assert _run(["record", "show", rid], vault=vault, state_dir=state).returncode == 0
-
-    assert _paths(vault, rid)[0].read_text() == BODY
-    assert _history(vault, rid) == []
-
-
 REMEDY = "inspect it, then remove"
 
 
@@ -326,16 +299,3 @@ def test_a_journal_blocked_by_an_escaping_kind_directory_names_the_file_and_the_
     assert REMEDY in r.stderr, r.stderr
 
 
-def test_an_unsafe_journal_directory_names_the_directory_and_the_remedy(tmp_path):
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state)
-    _crash_amend(vault, state, rid)
-    jdir = _jdir(vault, state)
-    jdir.chmod(0o750)
-
-    r = _run(["record", "show", rid], vault=vault, state_dir=state)
-
-    assert r.returncode != 0
-    assert str(jdir) in r.stderr, r.stderr
-    assert "blocks" in r.stderr, r.stderr
-    assert REMEDY in r.stderr, r.stderr

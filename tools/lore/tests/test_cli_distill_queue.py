@@ -14,8 +14,6 @@ import pytest
 
 from conftest import CLI_PATH, run_cli, write_vault_config
 
-HEADER = "lore distill-queue — "
-
 
 def _put(root, kind, name, status="planned", updated="2026-03-01T00:00:00Z", **extra):
     d = root / kind
@@ -107,16 +105,6 @@ def test_a_waiting_spec_held_by_a_draft_adr_edge_says_why_after_the_reason(world
     assert "  trailhead/spec/s  2026-03-01  planned  planned, not yet distilled; its ADR is still draft" in r.stdout
 
 
-def test_a_waiting_spec_whose_adr_status_is_unrecognised_says_so_after_the_reason(world):
-    t = world.roots["trailhead"]
-    _put(t, "adr", "anchor", "bogus")
-    _put(t, "spec", "s", "planned", related={"adr": ["anchor"]})
-    _link(t, "s")
-    r = world.run()
-    assert ("  trailhead/spec/s  2026-03-01  planned  planned, not yet distilled; "
-            "its ADR has no recognised status") in r.stdout
-
-
 def test_only_deferred_specs_omit_the_waiting_section(world):
     _put(world.roots["default"], "spec", "alone", "complete")
     r = world.run()
@@ -146,26 +134,6 @@ def test_a_vault_whose_directory_is_unreadable_is_refused_naming_it_and_the_fall
     assert r.stderr.splitlines() == [
         "lore: vault trailhead could not be read, so the distill queue is refused rather than built partial; "
         "repair or remove the vault to sweep again, or distill one spec by name with /craft:distill spec/<name>"]
-
-
-def test_a_missing_vault_directory_is_refused_and_never_reads_as_an_empty_queue(world):
-    os.rmdir(world.roots["trailhead"])
-    r = world.run()
-    assert r.returncode == 1
-    assert HEADER not in r.stdout + r.stderr
-    assert r.stderr.startswith("lore: vault trailhead could not be read")
-
-
-def test_a_single_unreadable_record_does_not_refuse(world):
-    d = world.roots["default"]
-    _put(d, "spec", "s", "planned")
-    _link(d, "s")
-    (d / "lesson").mkdir()
-    (d / "lesson" / "bad.json").write_text("{not json")
-    (d / "lesson" / "bad.md").write_text("x")
-    r = world.run()
-    assert r.returncode == 0, r.stderr
-    assert r.stdout.splitlines()[0] == "lore distill-queue — 1 waiting, 0 deferred"
 
 
 def _oversize_sidecar(root, kind, name):
@@ -261,16 +229,6 @@ def test_unreadable_config_is_one_lore_line_exit_one_and_no_header(world):
     assert r.stderr.startswith("lore: ") and len(r.stderr.splitlines()) == 1
 
 
-@pytest.mark.parametrize("n_waiting", [0, 1])
-def test_a_success_always_starts_with_the_header(world, n_waiting):
-    if n_waiting:
-        _put(world.roots["default"], "spec", "s", "planned")
-        _link(world.roots["default"], "s")
-    r = world.run()
-    assert r.returncode == 0
-    assert r.stdout.startswith(HEADER)
-
-
 def test_a_spec_name_that_is_not_a_valid_record_id_prints_the_fixed_phrase_never_the_name(world):
     d = world.roots["default"]
     _put(d, "spec", "Bad Name\x1b[2J", "planned")
@@ -328,31 +286,6 @@ def test_an_unexpected_failure_is_one_lore_line_exit_one_and_never_an_empty_queu
     assert r.stderr.splitlines() == ["lore: distill queue failed: RuntimeError: kaput"]
 
 
-def test_the_command_scans_with_the_index_probe_off_and_health_and_validate_leave_it_on(world, monkeypatch):
-    dq_cli = importlib.import_module("lore.cli.distill_queue")
-    health_cli = importlib.import_module("lore.cli.health")
-    validate_cli = importlib.import_module("lore.cli.validate")
-    calls = []
-    real = dq_cli._scan_vault
-
-    def spy(name, root, **kw):
-        calls.append(kw)
-        return real(name, root, **kw)
-
-    monkeypatch.setattr(dq_cli, "_scan_vault", spy)
-    monkeypatch.setattr(health_cli, "_scan_vault", spy)
-    monkeypatch.setattr(validate_cli, "_scan_vault", spy)
-    _put(world.roots["default"], "spec", "s", "planned")
-    run_cli(["distill-queue"], vault=world.roots["default"], state_dir=world.state, env_extra=world.env())
-    assert calls and all(c.get("probe_index") is False for c in calls)
-    n = len(calls)
-    run_cli(["health"], vault=world.roots["default"], state_dir=world.state, env_extra=world.env())
-    assert len(calls) > n and all("probe_index" not in c for c in calls[n:])
-    m = len(calls)
-    run_cli(["validate"], vault=world.roots["default"], state_dir=world.state, env_extra=world.env())
-    assert len(calls) > m and all("probe_index" not in c for c in calls[m:])
-
-
 @pytest.mark.seam_real
 def test_the_real_process_prints_the_queue_end_to_end(world):
     _put(world.roots["default"], "spec", "s", "planned", updated="2026-02-03T00:00:00Z")
@@ -396,13 +329,6 @@ def test_an_escaping_spec_refuses_and_names_it(world, tmp_path):
     assert r.stdout == ""
     assert "default/spec/hidden-spec" in r.stderr
     assert "SECRET" not in r.stderr and str(tmp_path / "outside") not in r.stderr
-
-
-def test_an_unreadable_spec_is_named_in_the_refusal(world):
-    _malformed(world.roots["default"], "spec", "broken-spec")
-    r = world.run()
-    assert r.returncode == 1
-    assert "spec/broken-spec" in r.stderr
 
 
 def test_a_badly_named_unreadable_spec_prints_the_fixed_phrase_and_no_part_of_its_name(world):

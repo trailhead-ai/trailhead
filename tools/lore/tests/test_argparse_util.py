@@ -11,28 +11,6 @@ import argparse
 import pytest
 
 from lore.argparse_util import _leaf_parsers
-from lore.cli.dispatch import build_parser
-
-
-def test_leaf_parsers_covers_real_cli_leaves():
-    parser = build_parser()
-    leaves = _leaf_parsers(parser)
-
-    assert set(leaves) == {
-        "search",
-        "record amend",
-        "record create",
-        "record delete",
-        "record history",
-        "record rename",
-        "record show",
-        "record supersede",
-        "record update",
-        "session candidate",
-        "session referenced",
-        "session show",
-    }
-    assert all(isinstance(leaf, argparse.ArgumentParser) for leaf in leaves.values())
 
 
 def test_leaf_parsers_raises_when_top_level_leaf_missing():

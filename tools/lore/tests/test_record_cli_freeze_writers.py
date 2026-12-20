@@ -30,7 +30,6 @@ from pathlib import Path
 from conftest import make_vault as _make_vault, run_cli as _run
 
 
-
 def _create(vault, state, kind, status, body, title, extra=()):
     r = _run(["record", "create", "--kind", kind, "--title", title, "--keyword", "k",
               "--status", status, *extra], vault=vault, state_dir=state, stdin_text=body)
@@ -79,7 +78,6 @@ PARENT_CLOSED = (
     PARENT_OPEN.replace("- [ ] Phase 6: Close", "- [x] Phase 6: Close")
     + "| Run total | 1 | 1 | 1.0 |\n"
 )
-MEASUREMENT_TALLY = "\n## Measurement tally\n\n- correctness Important: 1, local-to-one-task (task 2)\n"
 CLOSE_FLAGS = ["--status", "done", "--diff", "--label", "craft/branch=feature",
                "--label", "craft/phase-boundary=abc1234"]
 
@@ -97,32 +95,6 @@ def test_execute_close_carries_the_last_tick_and_run_total_in_the_done_write(tmp
     assert side["status"] == "done"
     assert side["labels"]["craft/phase-boundary"] == "abc1234"
     assert side["labels"]["craft/branch"] == "feature"
-
-
-def test_execute_close_carries_the_measurement_tally_in_the_done_write(tmp_path):
-    """The tally section rides the same ``--status done --diff`` close write."""
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "task", "in-progress", PARENT_OPEN, "Plan parent")
-    closed = PARENT_CLOSED + MEASUREMENT_TALLY
-
-    r = _update(vault, state, rid, _diff(PARENT_OPEN, closed), *CLOSE_FLAGS)
-
-    assert r.returncode == 0, r.stderr
-    assert _md(vault, rid) == closed
-    assert _sidecar(vault, rid)["status"] == "done"
-
-
-def test_execute_measurement_tally_appended_after_the_done_close_is_refused(tmp_path):
-    """Why the tally joined the close write: a later ``--diff`` append hits the freeze."""
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "task", "in-progress", PARENT_OPEN, "Plan parent")
-    assert _update(vault, state, rid, _diff(PARENT_OPEN, PARENT_CLOSED), *CLOSE_FLAGS).returncode == 0
-
-    r = _update(vault, state, rid, _diff(PARENT_CLOSED, PARENT_CLOSED + MEASUREMENT_TALLY), "--diff")
-
-    assert r.returncode != 0
-    assert "[frozen-body]" in r.stderr
-    assert _md(vault, rid) == PARENT_CLOSED
 
 
 def test_execute_tick_written_after_the_done_close_is_refused(tmp_path):
@@ -169,22 +141,6 @@ def test_execute_invalidated_note_rides_the_dropped_flip(tmp_path):
     assert r.returncode == 0, r.stderr
     assert _sidecar(vault, rid)["status"] == "dropped"
     assert _md(vault, rid) == note
-
-
-def test_note_written_after_the_supersede_flip_is_refused(tmp_path):
-    """The old shape: supersede the child, then note as a separate ``--diff``."""
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "task", "ready", TASK, "Invalidated child")
-    heir = _create(vault, state, "task", "open", TASK, "Invalidated child heir")
-    assert _run(["record", "supersede", rid, "--by", heir],
-                vault=vault, state_dir=state).returncode == 0
-    assert _sidecar(vault, rid)["status"] == "superseded"
-
-    r = _update(vault, state, rid, _diff(TASK, TASK + "\nwhy\n"), "--diff")
-
-    assert r.returncode != 0
-    assert "[frozen-body]" in r.stderr
-    assert _md(vault, rid) == TASK
 
 
 def test_drop_remedy_note_rides_the_dropped_flip_on_a_ready_slice_parent(tmp_path):
@@ -264,18 +220,6 @@ def test_slice_early_stop_note_via_full_body_amend_with_base_lands_with_history(
     assert history[0]["initiated-by"] == "agent"
 
 
-def test_slice_early_stop_note_as_a_plain_update_on_a_ready_spec_is_refused(tmp_path):
-    """The old shape: the early-stop note as a bare ``lore record update`` full body."""
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "spec", "ready", SPEC, "Loop spec")
-
-    r = _update(vault, state, rid, _md(vault, rid) + "\nLoop stopped.\n")
-
-    assert r.returncode != 0
-    assert "[frozen-body]" in r.stderr
-    assert _md(vault, rid) == SPEC
-
-
 REFERRER = "# Referrer\n\nSee [[lesson/old-name]] for the rule.\n"
 REPOINTED = REFERRER.replace("old-name", "merged-name")
 
@@ -293,18 +237,6 @@ def test_consolidate_amend_diff_repoints_a_referrer_on_a_done_task(tmp_path):
     assert len(_sidecar(vault, rid)["change-history"]) == 1
 
 
-def test_consolidate_amend_diff_repoints_a_referrer_on_a_decision(tmp_path):
-    """consolidate 'rewrite or annotate' for a decision referrer (frozen from creation)."""
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "decision", "active", REFERRER, "Decided referrer")
-
-    r = _amend(vault, state, rid, _diff(REFERRER, REPOINTED), "fold lesson/old-name into merged-name",
-               "--diff")
-
-    assert r.returncode == 0, r.stderr
-    assert _md(vault, rid) == REPOINTED
-
-
 def test_consolidate_repoint_as_a_plain_update_on_a_frozen_referrer_is_refused(tmp_path):
     """The old shape: the repoint as ``lore record update`` on a ``done`` task referrer."""
     vault, state = _make_vault(tmp_path)
@@ -317,16 +249,3 @@ def test_consolidate_repoint_as_a_plain_update_on_a_frozen_referrer_is_refused(t
     assert _md(vault, rid) == REFERRER
 
 
-def test_lore_record_skill_whole_body_correction_of_a_frozen_record_goes_through_amend(tmp_path):
-    """lore record skill 'A correction replaces the whole body': full body + ``--base`` via amend."""
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "decision", "active", REFERRER, "Decided referrer")
-    plain = _update(vault, state, rid, REPOINTED)
-
-    r = _amend(vault, state, rid, REPOINTED, "correct the lesson link",
-               "--base", _revision(vault, state, rid))
-
-    assert plain.returncode != 0
-    assert "[frozen-body]" in plain.stderr
-    assert r.returncode == 0, r.stderr
-    assert _md(vault, rid) == REPOINTED

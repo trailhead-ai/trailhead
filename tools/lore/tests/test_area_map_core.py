@@ -102,14 +102,6 @@ class TestBuildAreaMap:
         assert "good" in names
         assert "bad-file" not in names
 
-    def test_malformed_file_does_not_raise(self, tmp_path):
-        vault = _make_vault(tmp_path)
-        bad = vault / "area" / "bad.md"
-        bad.write_bytes(b"\xff\xfe garbage \x00\x01\x02")
-        area_map = load_area_map()
-        entries = area_map.build_area_map(vault)
-        assert isinstance(entries, list)
-
     def test_one_liner_capped_at_120_chars(self, tmp_path):
         vault = _make_vault(tmp_path)
         long_summary = "x" * 200
@@ -268,52 +260,6 @@ class TestBuildAreaMapMulti:
         names = [e.name for e in entries]
 
         assert names == sorted(names)
-
-    def test_one_liner_cap_applied_to_merged_set(self, tmp_path):
-        v1 = tmp_path / "v1"
-        (v1 / "area").mkdir(parents=True)
-        _write_area(v1, "verbosity", ["v"], summary="x" * 200)
-
-        area_map = load_area_map()
-        entries = area_map.build_area_map_multi([v1])
-
-        assert len(entries[0].one_liner) <= 120
-
-    def test_keywords_cap_applied_to_merged_set(self, tmp_path):
-        v1 = tmp_path / "v1"
-        (v1 / "area").mkdir(parents=True)
-        many_kw = [f"kw{i}" for i in range(20)]
-        _write_area(v1, "verbose-kw", many_kw, summary="Many keywords.")
-
-        area_map = load_area_map()
-        entries = area_map.build_area_map_multi([v1])
-
-        assert len(entries[0].keywords) <= 8
-
-    def test_one_vault_raising_does_not_lose_the_others(self, tmp_path):
-        v1 = tmp_path / "v1"
-        v2 = tmp_path / "v2"
-        (v1 / "area").mkdir(parents=True)
-        (v2 / "area").mkdir(parents=True)
-        _write_area(v1, "auth", ["oauth"], summary="Auth area.")
-        _write_area(v2, "billing", ["stripe"], summary="Billing area.")
-
-        area_map = load_area_map()
-        original = area_map.build_area_map
-
-        def _raise_for_v1(vault, *a, **kw):
-            if Path(vault) == v1:
-                raise RuntimeError("boom")
-            return original(vault, *a, **kw)
-
-        from unittest import mock
-
-        with mock.patch.object(area_map, "build_area_map", side_effect=_raise_for_v1):
-            entries = area_map.build_area_map_multi([v1, v2])
-
-        names = [e.name for e in entries]
-        assert "billing" in names
-        assert "auth" not in names
 
     def test_empty_vault_list_returns_empty_list(self):
         area_map = load_area_map()

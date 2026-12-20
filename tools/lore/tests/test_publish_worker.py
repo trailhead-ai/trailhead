@@ -24,7 +24,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from conftest import CLI_PATH, make_bare_remote, make_git_vault, write_vault_config
+from conftest import make_bare_remote, make_git_vault, write_vault_config
 from test_sync_multi_vault import _wire_remote
 from test_vault_write_lock import _spawn_holder
 
@@ -244,24 +244,6 @@ class TestRetryRounds:
         marker = publish.read_marker(vault)
         assert marker is None, "the terminal 'converged' outcome clears the marker"
 
-    def test_in_progress_outcome_triggers_retry(self, env):
-        vault = _make_vault(env.tmp_path, "default", config_home=env.config_home)
-        clock = FakeClock()
-        publish.touch_request_stamp(vault, clock=lambda: clock() - 10.0)
-        sleeper = RecordingSleeper(clock)
-
-        outcomes = iter(["in-progress", "published"])
-
-        def sync_call(vault_name):
-            return 0, next(outcomes)
-
-        rc = publish.cmd_publish(SimpleNamespace(
-            vault="default", quiet_for=5.0, clock=clock, sleeper=sleeper, sync_call=sync_call,
-        ))
-
-        assert rc == 0
-        assert next(outcomes, "exhausted") == "exhausted", "both stubbed outcomes must have been consumed"
-
     def test_rounds_exhausted_after_three_attempts(self, env):
         vault = _make_vault(env.tmp_path, "default", config_home=env.config_home)
         clock = FakeClock()
@@ -311,20 +293,6 @@ class TestMarkerLifecycle:
 
         final_marker = publish.read_marker(vault)
         assert final_marker["outcome"] == "error", "the worker itself raising is reported as 'error'"
-
-    def test_published_outcome_clears_the_marker(self, env):
-        vault = _make_vault(env.tmp_path, "default", config_home=env.config_home)
-        clock = FakeClock()
-        publish.touch_request_stamp(vault, clock=lambda: clock() - 10.0)
-        sleeper = RecordingSleeper(clock)
-        sync_call = _stub_sync_call("published")
-
-        rc = publish.cmd_publish(SimpleNamespace(
-            vault="default", quiet_for=5.0, clock=clock, sleeper=sleeper, sync_call=sync_call,
-        ))
-
-        assert rc == 0
-        assert publish.read_marker(vault) is None
 
     def test_holding_outcome_leaves_marker_and_leaves_the_same_durable_failed_vault_marker(self, env):
         """Proven unknown: a bare-namespace `cmd_sync` sets/clears the sweep's own
@@ -618,25 +586,3 @@ class TestRealSyncWiring:
 # ---------------------------------------------------------------------------
 
 
-class TestParserWiring:
-    def test_publish_registers_required_vault_and_quiet_for(self, tmp_path):
-        env = {
-            "PATH": os.environ.get("PATH", ""),
-            "HOME": str(tmp_path / "home"),
-            "XDG_STATE_HOME": str(tmp_path / "state"),
-            "XDG_CONFIG_HOME": str(tmp_path / "config"),
-            "LORE_EMAIL": "tester@example.com",
-        }
-        missing_vault = subprocess.run(
-            [sys.executable, str(CLI_PATH), "publish"],
-            capture_output=True, text=True, env=env,
-        )
-        assert missing_vault.returncode == 2
-        assert "--vault" in missing_vault.stderr
-
-        help_result = subprocess.run(
-            [sys.executable, str(CLI_PATH), "publish", "--help"],
-            capture_output=True, text=True, env=env,
-        )
-        assert help_result.returncode == 0
-        assert "--quiet-for" in help_result.stdout

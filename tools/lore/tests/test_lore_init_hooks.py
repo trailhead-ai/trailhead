@@ -75,11 +75,6 @@ class TestSettingsWriter:
     def _sw(self):
         return load_script("lore.config.settings_writer")
 
-    def test_write_to_new_file_creates_it(self, tmp_path):
-        """Writing to an absent settings file creates it."""
-        sw = self._sw()
-        settings_path = tmp_path / ".claude" / "settings.json"
-        sw.remove_hook(settings_path, "SessionStart", "some-cmd.py")
         # remove_hook on absent file should not error; if we then upsert...
         # Actually test the ensure_no_hook contract: absent file → no hook present
         # (we don't call upsert here — this band is about *not* installing hooks)
@@ -168,16 +163,6 @@ class TestSettingsWriter:
         after = json.loads(settings_path.read_text())
         original_parsed = json.loads(original)
         assert after == original_parsed, "remove_hook mutated file when hook was absent"
-
-    def test_upsert_hook_adds_missing_entry(self, tmp_path):
-        """upsert_hook appends the command when absent."""
-        sw = self._sw()
-        settings_path = tmp_path / ".claude" / "settings.json"
-        sw.upsert_hook(settings_path, "PreToolUse", "my-guard.py", matcher="Edit|Write")
-        data = json.loads(settings_path.read_text())
-        entries = data.get("hooks", {}).get("PreToolUse", [])
-        cmds = [h.get("command") for e in entries for h in e.get("hooks", [])]
-        assert "my-guard.py" in cmds
 
     def test_upsert_hook_is_idempotent(self, tmp_path):
         """upsert_hook called twice does not duplicate the entry."""

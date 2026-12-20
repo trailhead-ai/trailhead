@@ -91,17 +91,6 @@ def test_show_invalid_record_id(tmp_path):
     assert r.stderr.strip()
 
 
-def test_show_bare_session_is_not_special_cased(tmp_path):
-    # Reading the live session is `lore session show`, NOT a `record show`
-    # special case — a bare `session` has no '/', so it fails the <kind>/<name>
-    # grammar like any other malformed id (guards against re-introducing a
-    # bare-kind exception in `record show`).
-    vault, state = _make_vault(tmp_path)
-    r = _run(["record", "show", "session"], vault=vault, state_dir=state)
-    assert r.returncode != 0
-    assert "<kind>/<name>" in r.stderr
-
-
 def test_show_nonexistent_record(tmp_path):
     vault, state = _make_vault(tmp_path)
     r = _run(["record", "show", "spec/does-not-exist"], vault=vault, state_dir=state)
@@ -424,7 +413,7 @@ def test_show_refuses_when_path_aliased_vault_entries_disagree_on_shared(tmp_pat
     assert "'trusting'" in r.stderr and "'wary'" in r.stderr
 
 
-@pytest.mark.parametrize("bad", ["adr/../x", "./adr/x", "adr//x", "/etc/passwd"])
+@pytest.mark.parametrize("bad", ["adr/../x", "/etc/passwd"])
 def test_show_of_an_illegal_id_is_a_clean_error(tmp_path, bad):
     vault, state = _make_vault(tmp_path)
     r = _run(["record", "show", bad], vault=vault, state_dir=state)

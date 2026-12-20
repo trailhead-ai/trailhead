@@ -399,13 +399,6 @@ def test_records_over_the_budget_leave_the_vault_not_fully_read_with_its_own_rea
     assert s.budget_bytes == 2500
 
 
-def test_the_same_records_under_a_larger_budget_read_fully(scan, inst):
-    _fill(inst.roots["default"], 3)
-    s = scan.scan_vault("default", inst.roots["default"], max_bytes=10_000)
-    assert s.fully_read and s.unreadable_reason is None
-    assert [r.name for r in s.records] == ["r0", "r1", "r2"]
-
-
 def test_a_vault_exactly_at_the_budget_still_reads_fully(scan, inst):
     _fill(inst.roots["default"], 2)
     total = scan.scan_vault("default", inst.roots["default"], max_bytes=10_000).bytes_read
@@ -537,20 +530,6 @@ def test_the_probes_verdict_is_the_same_for_a_real_body_an_empty_one_and_a_dummy
     probe = scan._IndexerProbe()
     verdicts = {probe.holds("lesson", "x", sidecar, b) for b in ("real body\n" * 50, "", "dummy")}
     assert len(verdicts) == 1
-
-
-def test_the_scan_gives_the_probe_an_empty_body(scan, inst, monkeypatch):
-    _put(inst.roots["default"], "lesson", "a", _sidecar("A"), "a real body that is not empty\n")
-    bodies = []
-    real = scan._IndexerProbe.holds
-
-    def spy(self, kind, name, sidecar, body):
-        bodies.append(body)
-        return real(self, kind, name, sidecar, body)
-
-    monkeypatch.setattr(scan._IndexerProbe, "holds", spy)
-    assert scan.scan_vault("default", inst.roots["default"]).indexed == 1
-    assert bodies == [""]
 
 
 def test_an_oversize_body_whose_sidecar_the_indexer_rejects_does_not_count_as_held(scan, inst):

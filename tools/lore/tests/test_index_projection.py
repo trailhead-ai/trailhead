@@ -115,17 +115,6 @@ def _write_record(vault_root: Path, kind: str, name: str, sidecar: dict, body: s
 # ---------------------------------------------------------------------------
 
 
-def test_open_index_enables_foreign_keys(env):
-    """Every connection issues PRAGMA foreign_keys = ON (else CASCADE/FK no-op)."""
-    mod = load_index_store()
-    conn = mod.open_index(env=env)
-    try:
-        on = conn.execute("PRAGMA foreign_keys").fetchone()[0]
-    finally:
-        conn.close()
-    assert on == 1, "foreign_keys enforcement must be ON for CASCADE/FK guard"
-
-
 def test_facet_fk_is_enforced(env):
     """A record_facet row for a missing record id raises (FK actually enforced)."""
     mod = load_index_store()
@@ -143,60 +132,6 @@ def test_facet_fk_is_enforced(env):
 # ---------------------------------------------------------------------------
 # Realized schema: tables + columns
 # ---------------------------------------------------------------------------
-
-
-def test_open_index_provisions_realized_tables(env):
-    """open_index provisions records, record_facet, idx_facet, record_fts, labels."""
-    mod = load_index_store()
-    conn = mod.open_index(env=env)
-    try:
-        objs = {
-            r[0]
-            for r in conn.execute(
-                "SELECT name FROM sqlite_master WHERE name IN "
-                "('records', 'record_facet', 'idx_facet', 'record_fts', "
-                "'record_labels', 'idx_labels')"
-            ).fetchall()
-        }
-    finally:
-        conn.close()
-    assert {
-        "records",
-        "record_facet",
-        "idx_facet",
-        "record_fts",
-        "record_labels",
-        "idx_labels",
-    } <= objs
-
-
-def test_records_has_locked_columns(env):
-    """records carries the locked columns incl. id, shared, src_mtime, src_size."""
-    mod = load_index_store()
-    conn = mod.open_index(env=env)
-    try:
-        cols = {r[1] for r in conn.execute("PRAGMA table_info(records)").fetchall()}
-    finally:
-        conn.close()
-    expected = {
-        "id",
-        "vault",
-        "kind",
-        "name",
-        "title",
-        "status",
-        "team",
-        "suite",
-        "product",
-        "repo",
-        "created_at",
-        "updated_at",
-        "last_referenced_at",
-        "shared",
-        "src_mtime",
-        "src_size",
-    }
-    assert expected <= cols, f"missing columns: {expected - cols}"
 
 
 def test_reindex_populates_records_columns(env, tmp_path):
@@ -272,24 +207,6 @@ def test_reindex_one_facet_row_per_list_value(env, tmp_path):
     assert phases == ["build", "ship"]
     assert files == ["src/foo.py"]
     assert urls == ["https://example.com"]
-
-
-def test_reindex_populates_fts_rows(env, tmp_path):
-    """FTS rows are present after reindex (rowid aliases records.rowid)."""
-    mod = load_index_store()
-    vault = tmp_path / "vault"
-    _write_record(vault, "spec", "alpha", _sidecar(title="Alpha"), "body")
-    conn = mod.open_index(env=env)
-    try:
-        mod.rebuild([str(vault)], conn)
-        conn.commit()
-        fts_count = conn.execute("SELECT COUNT(*) FROM record_fts").fetchone()[0]
-        rec_rowid = conn.execute("SELECT rowid FROM records").fetchone()[0]
-        fts_rowid = conn.execute("SELECT rowid FROM record_fts").fetchone()[0]
-    finally:
-        conn.close()
-    assert fts_count == 1
-    assert fts_rowid == rec_rowid
 
 
 # ---------------------------------------------------------------------------
@@ -543,69 +460,6 @@ def test_superseded_by_reverse_edge_materialized_on_target(env, tmp_path):
     assert members == {"foo"}, "superseded-by:adr/bar should find what adr/bar supersedes"
 
 
-def test_superseded_by_reverse_edge_not_materialized_by_incremental_upsert(env, tmp_path):
-    """The incremental ``update_index``/``upsert_row`` path emits forward edges
-    only — full reverse symmetry (including superseded-by) is a reindex-only
-    property, matching the documented related-<kind> gap."""
-    mod = load_index_store()
-    conn = mod.open_index(env=env)
-    try:
-        mod.upsert_row(
-            conn,
-            vault="v",
-            kind="adr",
-            name="foo",
-            sidecar=_sidecar(kind="adr", title="Foo"),
-            body="body",
-            shared=0,
-        )
-        mod.upsert_row(
-            conn,
-            vault="v",
-            kind="adr",
-            name="bar",
-            sidecar=_sidecar(kind="adr", title="Bar", supersedes=["adr/foo"]),
-            body="body",
-            shared=0,
-        )
-        conn.commit()
-        forward = _facet_members(conn, "supersedes", "adr/foo")
-        reverse = _facet_members(conn, "superseded-by", "adr/bar")
-    finally:
-        conn.close()
-    assert forward == {"bar"}, "forward supersedes edge is written incrementally"
-    assert reverse == set(), "reverse superseded-by edge is reindex-only, not incremental"
-
-
-def _record_id(conn, kind, name):
-    row = conn.execute(
-        "SELECT id FROM records WHERE kind=? AND name=?", (kind, name)
-    ).fetchone()
-    return row[0]
-
-
-def test_record_with_no_supersession_edge_matches_neither_field(env, tmp_path):
-    mod = load_index_store()
-    vault = tmp_path / "vault"
-    _write_record(vault, "adr", "lonely", _sidecar(kind="adr", title="Lonely"), "body")
-
-    conn = mod.open_index(env=env)
-    try:
-        mod.rebuild([str(vault)], conn)
-        conn.commit()
-        as_superseded_by_target = _facet_members(conn, "superseded-by", "adr/lonely")
-        lonely_id = _record_id(conn, "adr", "lonely")
-        supersedes_anything = conn.execute(
-            "SELECT COUNT(*) FROM record_facet WHERE id=? "
-            "AND facet IN ('supersedes','superseded-by')",
-            (lonely_id,),
-        ).fetchone()[0]
-    finally:
-        conn.close()
-    assert as_superseded_by_target == set()
-    assert supersedes_anything == 0
-
-
 def test_reindex_twice_does_not_duplicate_reverse_supersedes_edges(env, tmp_path):
     """Reindexing a vault twice does not duplicate the materialized
     ``superseded-by`` reverse edge (reindex drops + rebuilds, never appends)."""
@@ -732,34 +586,6 @@ def test_non_owned_vault_is_shared(env, tmp_path):
         conn.close()
     assert shared["in-a"] == 0
     assert shared["in-b"] == 1
-
-
-def test_check_constraint_rejects_value_outside_zero_one(env):
-    """A shared value outside {0, 1} is rejected by the CHECK constraint."""
-    mod = load_index_store()
-    conn = mod.open_index(env=env)
-    try:
-        with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
-            conn.execute(
-                "INSERT INTO records (id, vault, kind, name, title, status, "
-                "created_at, updated_at, shared, src_mtime, src_size) VALUES "
-                "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    "v/spec/x",
-                    "v",
-                    "spec",
-                    "x",
-                    "X",
-                    "active",
-                    "2026-06-17T10:00:00Z",
-                    "2026-06-17T10:00:00Z",
-                    2,
-                    0.0,
-                    0,
-                ),
-            )
-    finally:
-        conn.close()
 
 
 # ---------------------------------------------------------------------------

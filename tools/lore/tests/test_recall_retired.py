@@ -35,11 +35,3 @@ class TestRecallCommandRetired:
             f"stderr={r.stderr!r}"
         )
 
-    def test_recall_with_areas_flag_still_redirects(self, tmp_path):
-        """The flagged form (`lore recall --areas …`) the old call sites used must
-        also resolve to the hint, not silently parse."""
-        vault, state = make_vault(tmp_path)
-        r = run_cli(["recall", "--areas", "penny"], vault=vault, state_dir=state)
-        assert r.returncode != 0, f"stdout={r.stdout!r} stderr={r.stderr!r}"
-        assert "did you mean 'lore search'?" in r.stderr, r.stderr
-

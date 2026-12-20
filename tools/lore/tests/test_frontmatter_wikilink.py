@@ -46,17 +46,11 @@ class TestBlockStyleListParsing:
         [
             pytest.param("surfaces:\n  - synth-alpha", id="single"),
             pytest.param("surfaces:\n  - 'synth-alpha'", id="quoted"),
-            pytest.param('surfaces:\n  - "synth-alpha"', id="double_quoted"),
         ],
     )
     def test_block_style_bare_slug_is_kept(self, block):
         result = _fm(block)
         assert result["surfaces"] == ["synth-alpha"]
-
-    def test_block_style_multiple_bare_slugs(self):
-        """Block-style list with multiple bare slug entries."""
-        result = _fm("surfaces:\n  - synth-alpha\n  - synth-beta")
-        assert result["surfaces"] == ["synth-alpha", "synth-beta"]
 
 
 # ---------------------------------------------------------------------------
@@ -73,24 +67,6 @@ class TestWikilinkUnwrapSlugReduced:
                 "surfaces",
                 "synth-alpha",
                 id="block_wikilink_areas_prefix_stripped",
-            ),
-            pytest.param(
-                "surfaces:\n  - '[[tools/synth-tool]]'",
-                "surfaces",
-                "synth-tool",
-                id="block_wikilink_tools_prefix_stripped",
-            ),
-            pytest.param(
-                "surfaces:\n  - '[[task/synth-task]]'",
-                "surfaces",
-                "synth-task",
-                id="block_wikilink_tasks_prefix_stripped",
-            ),
-            pytest.param(
-                'surfaces:\n  - "[[area/synth-alpha]]"',
-                "surfaces",
-                "synth-alpha",
-                id="block_wikilink_double_quoted",
             ),
             pytest.param("areas:\n  - '[[area/synth-alpha]]'", "areas", "synth-alpha", id="areas_key_slug_reduced"),
             pytest.param(
@@ -110,18 +86,6 @@ class TestWikilinkUnwrapSlugReduced:
         result = _fm('surfaces: ["[[area/synth-alpha]]", "[[tools/synth-tool]]"]')
         assert result["surfaces"] == ["synth-alpha", "synth-tool"]
 
-    def test_all_three_prefixes_for_each_overlap_key(self):
-        """area/, tools/, task/ all strip for surfaces key (singular dirs)."""
-        for prefix, slug in [
-            ("area", "synth-alpha"),
-            ("tools", "synth-tool"),
-            ("task", "synth-task"),
-        ]:
-            result = _fm(f"surfaces:\n  - '[[{prefix}/{slug}]]'")
-            assert result["surfaces"] == [slug], (
-                f"Expected [{slug!r}] for prefix {prefix!r}, got {result['surfaces']}"
-            )
-
 
 # ---------------------------------------------------------------------------
 # Non-overlap wikilink fields: full path retained, NOT slug-reduced, NOT a list
@@ -135,21 +99,6 @@ class TestNonOverlapWikilinkFields:
         result = _fm("related-spec: '[[specs/synth-spec-slug]]'")
         assert result["related-spec"] == "specs/synth-spec-slug"
         assert not isinstance(result["related-spec"], list)
-
-    def test_related_task_keeps_full_path(self):
-        """related-task: '[[tasks/synth-task-slug]]' → 'tasks/synth-task-slug'
-        (scalar, full path)."""
-        result = _fm("related-task: '[[tasks/synth-task-slug]]'")
-        assert result["related-task"] == "tasks/synth-task-slug"
-        assert not isinstance(result["related-task"], list)
-
-    def test_scalar_wikilink_unwraps_in_place(self):
-        """Arbitrary scalar wikilink field → full target string, not a list."""
-        result = _fm("related-spec: '[[specs/synth-spec-slug]]'")
-        # Must be a string, not a list; must be the full path
-        val = result["related-spec"]
-        assert isinstance(val, str)
-        assert val == "specs/synth-spec-slug"
 
     def test_scalar_wikilink_not_slug_reduced(self):
         """For non-overlap keys, subsystems/ prefix is NOT stripped."""

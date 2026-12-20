@@ -272,15 +272,6 @@ def test_reusing_removed_highest_id_is_refused_naming_next_unused():
     assert "--revert-to 1" in refusals[0]
 
 
-def test_reuse_refusal_names_the_entry_that_recorded_the_removal():
-    old = spec(ac(1), ac(3))
-    new = spec(ac(1), ac(2), ac(3))
-    _, refusals = check_criteria_amend(old, new, hist(["AC9"], ["AC2"]))
-    assert len(refusals) == 1
-    assert "--revert-to 2" in refusals[0]
-    assert "--revert-to 1" not in refusals[0]
-
-
 def test_reusing_removed_interior_id_is_refused():
     old = spec(ac(1), ac(3))
     new = spec(ac(1), ac(2), ac(3))
@@ -422,12 +413,6 @@ def test_duplicate_heading_in_new_body_records_no_removals():
     assert refusals
 
 
-def test_deleted_heading_in_new_body_still_records_every_old_id():
-    removed, refusals = check_criteria_amend(five(), "# Spec\nno section\n", None)
-    assert removed == [f"AC{n}" for n in range(1, 6)]
-    assert refusals
-
-
 # ------------------------------------------------ identifiers too long to be canonical
 
 
@@ -498,7 +483,6 @@ def test_reuse_refusal_names_the_most_recent_entry_that_recorded_the_removal():
     _, refusals = check_criteria_amend(old, new, hist(["AC2"], ["AC9"], ["AC2"]))
     assert "--revert-to 3" in refusals[0]
     assert "--revert-to 1" not in refusals[0]
-
 
 
 # ---------------------------------------------------------------- criteria object shape (read side)

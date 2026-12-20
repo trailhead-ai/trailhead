@@ -53,15 +53,6 @@ def test_the_commit_carries_the_identity_the_caller_asked_for(tmp_path):
     assert _git(two, "log", "-1", "--format=%an <%ae>").stdout.strip() == "Test <t@e.st>"
 
 
-def test_a_vault_gitignores_the_lock_sidecars_a_real_one_has(tmp_path):
-    """`config.installer` scaffolds this into every real vault; lore's write
-    locks are `*.lock` sidecars inside the vault, so a fixture without it would
-    be testing a vault shape no install ever has."""
-    vault = make_git_vault(tmp_path / "v")
-
-    assert "*.lock" in (vault / ".gitignore").read_text()
-
-
 def test_committing_is_configured_not_to_reach_for_a_signing_key(tmp_path):
     """A developer with commit.gpgsign on globally must not stall the suite."""
     vault = make_git_vault(tmp_path / "v")

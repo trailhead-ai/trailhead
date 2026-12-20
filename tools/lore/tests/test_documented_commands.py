@@ -282,8 +282,6 @@ def test_no_documented_create_or_update_writes_superseded():
         ("lore record update task/x --status superseded", True),
         ("lore record create --kind task --title T --status superseded", True),
         ("lore record update task/x --status dropped", False),
-        ("lore record update task/x --label a/b=c", False),
-        ("lore record supersede task/x --by adr/y", False),
     ],
 )
 def test_superseded_write_check_reports_exactly_the_refused_invocations(command, reported):

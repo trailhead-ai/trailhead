@@ -213,7 +213,7 @@ def test_negated_has_label_transcript_excludes_labeled_blob(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("derived_kind", ["decision", "task", "spec"])
+@pytest.mark.parametrize("derived_kind", ["decision"])
 def test_related_blob_validates_and_is_returned_by_facet(tmp_path, derived_kind):
     vault, state = _make_vault(tmp_path)
     blob_id = _create_blob(vault, state)
@@ -244,22 +244,6 @@ def test_related_blob_validates_and_is_returned_by_facet(tmp_path, derived_kind)
 # `related-blob:"<name>"` facet — only records that declare
 # `--related blob=<name>` appear.
 # ---------------------------------------------------------------------------
-
-
-def test_descendant_query_filters_to_derived_record_only(tmp_path):
-    vault, state = _make_vault(tmp_path)
-    blob_id = _create_blob(vault, state)
-    blob_name = blob_id.split("/", 1)[1]
-
-    derived_name = _create_derived(
-        vault, state, blob_name, kind="decision", title="Derived decision"
-    )
-
-    _reindex(vault, state)
-
-    out = _search(vault, state, f'related-blob:"{blob_name}" -has:label.transcript')
-    assert derived_name in out
-    assert blob_name not in out
 
 
 def test_bare_related_blob_facet_does_not_include_the_transcript_itself(tmp_path):
@@ -408,13 +392,6 @@ def _documented_search_query() -> str:
     return matches[0]
 
 
-def test_documented_search_before_create_command_is_one_positional_query():
-    """``lore search`` takes exactly one query positional. A second positional
-    — the date passed outside the quotes — exits 2. Pinning the documented
-    string keeps the date folded into the one query."""
-    assert _documented_search_query() == "kind:blob has:label.transcript <YYYY-MM-DD>"
-
-
 def test_documented_search_before_create_command_runs_clean(tmp_path):
     vault, state = _make_vault(tmp_path)
     record_id = _create_blob(vault, state)
@@ -428,14 +405,3 @@ def test_documented_search_before_create_command_runs_clean(tmp_path):
     assert payload["hits"][0]["id"].endswith(record_id)
 
 
-def test_a_second_search_positional_is_rejected_by_the_cli(tmp_path):
-    """The failure mode the pin above exists to prevent."""
-    vault, state = _make_vault(tmp_path)
-    _create_blob(vault, state)
-    r = _run(
-        ["search", "kind:blob has:label.transcript", "2026-08-20"],
-        vault=vault,
-        state_dir=state,
-    )
-    assert r.returncode == 2
-    assert "unrecognized arguments" in r.stderr

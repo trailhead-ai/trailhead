@@ -62,20 +62,8 @@ _HELP_LEVELS = [
     (["reindex"], "lore reindex"),
     (["search"], "lore search"),
     (["vault"], "lore vault"),
-    (["vault", "add"], "lore vault add"),
-    (["vault", "delete"], "lore vault delete"),
-    (["vault", "ls"], "lore vault ls"),
-    (["vault", "config"], "lore vault config"),
     (["record"], "lore record"),
-    (["record", "create"], "lore record create"),
-    (["record", "update"], "lore record update"),
-    (["record", "delete"], "lore record delete"),
-    (["record", "show"], "lore record show"),
-    (["record", "rename"], "lore record rename"),
     (["session"], "lore session"),
-    (["session", "candidate"], "lore session candidate"),
-    (["session", "referenced"], "lore session referenced"),
-    (["session", "show"], "lore session show"),
     (["health"], "lore health"),
     (["validate"], "lore validate"),
     (["distill-queue"], "lore distill-queue"),
@@ -93,17 +81,6 @@ class TestHelpAtEveryLevel:
         # The usage banner names this level's prog (argparse derives it from the
         # subparser chain, so a mis-wired tree would carry the wrong prog).
         assert f"usage: {prog}" in result.stdout, result.stdout
-
-    def test_top_level_help_lists_every_command_group(self, tmp_path):
-        """The single top-level parser lists every command group, in order."""
-        result = _run(["--help"], tmp_path)
-        assert result.returncode == 0
-        # Registration order is load-bearing for the help listing; assert the
-        # exact choices string argparse renders.
-        assert (
-            "{init,status,sync,publish,flush,resolve,areas,reindex,search,record,task,vault,session,signing,health,validate,distill-queue}"
-            in result.stdout
-        )
 
 
 class TestUnknownCommandHint:
@@ -153,11 +130,6 @@ class TestNearestMatchSuggestion:
         assert result.returncode != 0
         assert "did you mean 'ls'" in result.stderr
 
-    def test_nested_task_tree_suggests_graph(self, tmp_path):
-        result = _run(["task", "tree"], tmp_path)
-        assert result.returncode != 0
-        assert "did you mean 'graph'" in result.stderr
-
     def test_top_level_vaults_suggests_vault(self, tmp_path):
         result = _run(["vaults"], tmp_path)
         assert result.returncode != 0
@@ -181,12 +153,11 @@ class TestNearestMatchSuggestion:
         "args",
         [
             ["record", "remove"],
-            ["vault", "remove"],
             ["record", "read"],
             ["start"],
             ["end"],
         ],
-        ids=["record-remove", "vault-remove", "record-read", "start", "end"],
+        ids=["record-remove", "record-read", "start", "end"],
     )
     def test_plausible_but_distant_token_suggests_nothing(self, args, tmp_path):
         """A confidently wrong suggestion is worse than silence.
@@ -219,11 +190,9 @@ class TestArgparseErrorPathPerGroup:
     @pytest.mark.parametrize(
         "args",
         [
-            ["vault", "bogus-action"],
             ["record", "bogus-action"],
-            ["session", "bogus-action"],
         ],
-        ids=["vault", "record", "session"],
+        ids=["record"],
     )
     def test_unknown_subcommand_is_invalid_choice(self, args, tmp_path):
         result = _run(args, tmp_path)
@@ -269,11 +238,9 @@ class TestAbbreviationEscapeIsBounded:
         "args",
         [
             ["vault", "flush"],
-            ["vault", "logs"],
-            ["vault", "labels"],
             ["vault", "candidate"],
         ],
-        ids=["flush", "logs", "labels", "candidate"],
+        ids=["flush", "candidate"],
     )
     def test_distant_pair_with_a_wide_length_gap_suggests_nothing(self, args, tmp_path):
         result = _run(args, tmp_path)

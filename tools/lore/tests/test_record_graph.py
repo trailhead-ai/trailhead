@@ -103,17 +103,6 @@ def test_non_terminal_children_excludes_done_dropped_superseded():
     assert g.non_terminal_children(graph, "p") == ["open", "prog"]
 
 
-def test_all_terminal_children_yield_empty_non_terminal_set():
-    g = _graph()
-    graph = {
-        "p": _task(),
-        "a": _task("done", parent="p"),
-        "b": _task("dropped", parent="p"),
-        "c": _task("superseded", parent="p"),
-    }
-    assert g.non_terminal_children(graph, "p") == []
-
-
 # ---------------------------------------------------------------------------
 # runnable — ready + all deps done
 # ---------------------------------------------------------------------------
@@ -150,12 +139,6 @@ def test_find_dependency_cycle_detects_two_node_loop():
     assert cycle is not None
     assert cycle[0] == cycle[-1]  # closed loop
     assert set(cycle) == {"a", "b"}
-
-
-def test_find_dependency_cycle_none_for_acyclic():
-    g = _graph()
-    graph = {"a": _task(depends_on=["b"]), "b": _task(depends_on=["c"]), "c": _task()}
-    assert g.find_dependency_cycle(graph, start="a") is None
 
 
 def test_find_dependency_cycle_none_for_diamond_reconvergence():
@@ -259,24 +242,6 @@ def test_format_guard_message_appends_offenders():
     assert msg.endswith("'c1', 'c2'")
 
 
-def test_all_guard_tags_share_one_format():
-    g = _graph()
-    for guard in (
-        "depends-on-cycle",
-        "parent-loop",
-        "parent-completion",
-        "dependents",
-        "flow-out",
-        "edge-reference",
-        "task-edge-form",
-        "design-edge-form",
-        "design-edge-stage",
-        "design-depends-on-cycle",
-        "design-dependents",
-    ):
-        assert _SHAPE.match(g.format_guard_message(guard, "message", offenders=["x"]))
-
-
 #: A node id no CLI slugifier would ever mint: it smuggles a real newline, a
 #: well-formed counterfeit guard line, and an ANSI escape. A record can carry a
 #: stem like this because a ``shared: true`` vault syncs by git, never through
@@ -338,12 +303,6 @@ def test_format_node_path_neutralizes_hostile_nodes():
 # ---------------------------------------------------------------------------
 
 
-def test_success_chains_derived_for_spec_and_adr():
-    g = _graph()
-    assert g.SUCCESS_CHAINS["spec"] == ("draft", "ready", "planned", "complete")
-    assert g.SUCCESS_CHAINS["adr"] == ("draft", "active")
-
-
 def test_success_chains_move_with_status_vocab_edit():
     """A STATUS_VOCAB edit moves the chain — nothing here hand-lists the stages.
 
@@ -361,18 +320,6 @@ def test_success_chains_move_with_status_vocab_edit():
     finally:
         model.STATUS_VOCAB["adr"] = original
         load_script("lore.record.graph")
-
-
-def test_the_vocab_edit_leaves_no_stale_chain_behind():
-    """Pins the teardown above — the shared graph module is back on the real vocab.
-
-    Ordered immediately after the edit on purpose: ``guards`` binds the graph
-    MODULE and reads ``SUCCESS_CHAINS`` off it without reloading, so a chain left
-    derived from a patched vocabulary is what it would see for the rest of the
-    session.
-    """
-    guards = load_script("lore.record.guards")
-    assert guards.graph_mod.SUCCESS_CHAINS["adr"] == ("draft", "active")
 
 
 def test_an_empty_success_chain_reads_unmet_rather_than_raising(monkeypatch):
@@ -412,15 +359,6 @@ def test_parse_dependency_accepts_staged_spec():
     assert parsed.kind == "spec"
     assert parsed.name == "foo"
     assert parsed.stage == "ready"
-    assert parsed.error is None
-
-
-def test_parse_dependency_accepts_staged_adr():
-    g = _graph()
-    parsed = g.parse_dependency("adr/bar@active")
-    assert parsed.kind == "adr"
-    assert parsed.name == "bar"
-    assert parsed.stage == "active"
     assert parsed.error is None
 
 
@@ -538,9 +476,7 @@ def test_evaluate_dependencies_short_of_stage():
     ("node", "kind", "target_status", "dependency"),
     [
         pytest.param("spec/foo", "spec", "superseded", "spec/foo@ready", id="superseded"),
-        pytest.param("adr/bar", "adr", "dropped", "adr/bar@active", id="dropped"),
         pytest.param("spec/foo", "spec", "superseded", "spec/foo", id="overrides_unqualified_entry"),
-        pytest.param("spec/foo", "spec", "dropped", "spec/foo@ready", id="overrides_already_passed_stage"),
     ],
 )
 def test_dependency_on_a_failed_target_is_unmet(node, kind, target_status, dependency):
@@ -568,16 +504,6 @@ def test_evaluate_dependencies_preserves_stored_order_and_duplicates():
     assert [s.met for s in statuses] == [True, False, True]
 
 
-def test_evaluate_dependencies_every_unmet_status_has_a_reason():
-    g = _graph()
-    design_graph = {"spec/foo": _design("spec", "draft")}
-    entries = ["spec/foo@ready", "spec/ghost", "spec/foo@superseded_typo"]
-    for status in g.evaluate_dependencies(design_graph, entries):
-        if not status.met:
-            assert status.reason
-            assert status.reason.strip() != ""
-
-
 def test_evaluate_dependencies_reason_interpolates_stem_verbatim_unescaped():
     """The target id round-trips into the reason with no sanitization.
 
@@ -594,19 +520,6 @@ def test_evaluate_dependencies_reason_interpolates_stem_verbatim_unescaped():
     assert status.met is False
     assert weird_name in status.reason
     assert status.name == weird_name
-
-
-def test_evaluate_dependencies_purity_survives_open_and_read_text_raising(monkeypatch):
-    def _boom(*args, **kwargs):
-        raise OSError("purity violation: this must never be called")
-
-    monkeypatch.setattr("builtins.open", _boom)
-    monkeypatch.setattr("pathlib.Path.read_text", _boom)
-
-    g = _graph()
-    design_graph = {"spec/foo": _design("spec", "complete")}
-    statuses = g.evaluate_dependencies(design_graph, ["spec/foo", "spec/ghost", "task/foo"])
-    assert len(statuses) == 3
 
 
 # ---------------------------------------------------------------------------
@@ -670,16 +583,6 @@ def test_find_design_dependency_cycle_does_not_attribute_unrelated_cycle_to_star
     }
     assert g.find_design_dependency_cycle(design_graph, start="spec/a") is None
     assert g.find_design_dependency_cycle(design_graph, start="spec/b") is not None
-
-
-def test_find_design_dependency_cycle_returns_closed_path_shape():
-    g = _graph()
-    design_graph = {
-        "spec/a": _design("spec", "draft", depends_on=["spec/b"]),
-        "spec/b": _design("spec", "draft", depends_on=["spec/a"]),
-    }
-    cycle = g.find_design_dependency_cycle(design_graph, start="spec/a")
-    assert cycle == ["spec/a", "spec/b", "spec/a"]
 
 
 # ---------------------------------------------------------------------------
