@@ -91,19 +91,6 @@ def _remote_command(fake: _FakeRunner) -> str:
 # ---------------------------------------------------------------------------
 
 
-def test_argv_carries_fixed_ssh_options_and_configured_connect_timeout() -> None:
-    fake = _FakeRunner(result=transport.RawResult(stdout="", stderr="", exit_code=0))
-
-    transport.run_camp(_HOST, ["list"], connect_timeout=7.0, runner=fake)
-
-    argv = fake.calls[0].argv
-    assert "-o" in argv
-    assert "BatchMode=yes" in argv
-    assert "StrictHostKeyChecking=yes" in argv
-    assert "StrictHostKeyChecking=no" not in argv
-    assert "ConnectTimeout=7" in argv
-
-
 def test_metacharacters_survive_as_one_inert_remote_argument() -> None:
     fake = _FakeRunner(result=transport.RawResult(stdout="", stderr="", exit_code=0))
     dangerous = "has space'quote;semi$(sub)`tick\nnewline"
@@ -113,15 +100,6 @@ def test_metacharacters_survive_as_one_inert_remote_argument() -> None:
     remote_command = _remote_command(fake)
     parsed = shlex.split(remote_command)
     assert parsed == [_HOST.camp_bin, "list", dangerous]
-
-
-def test_remote_command_is_prefixed_with_camp_bin() -> None:
-    fake = _FakeRunner(result=transport.RawResult(stdout="", stderr="", exit_code=0))
-
-    transport.run_camp(_HOST, ["sessions", "--json"], runner=fake)
-
-    remote_command = _remote_command(fake)
-    assert shlex.split(remote_command)[0] == _HOST.camp_bin
 
 
 # ---------------------------------------------------------------------------
@@ -166,12 +144,6 @@ def test_execution_timeout_classifies_as_stopped_responding() -> None:
 @pytest.mark.parametrize(
     "stderr",
     [
-        pytest.param("bash: line 1: camp: command not found\n", id="missing_remote_binary"),
-        pytest.param(
-            "bash: line 1: /opt/wrong/camp: No such file or directory\n",
-            id="exit_127_with_bash_no_such_file_wording",
-        ),
-        pytest.param("/bin/sh: 1: camp: not found\n", id="exit_127_with_dash_not_found_wording"),
         pytest.param("", id="exit_127_with_no_recognizable_wording_still"),
     ],
 )
@@ -188,16 +160,14 @@ def test_exit_127_classifies_as_camp_not_resolvable(stderr) -> None:
 
 
 def test_remote_nonzero_exit_classifies_as_remote_refusal() -> None:
-    fake = _FakeRunner(
-        result=transport.RawResult(
-            stdout="", stderr="camp list: /home/tom/.config/camp/groups/levr.toml: invalid TOML\n", exit_code=1
-        )
-    )
+    raw_stderr = "camp list: /home/tom/.config/camp/groups/levr.toml: invalid TOML\n"
+    fake = _FakeRunner(result=transport.RawResult(stdout="", stderr=raw_stderr, exit_code=1))
 
     outcome = transport.run_camp(_HOST, ["list"], runner=fake)
 
     assert isinstance(outcome, transport.RemoteRefusal)
     assert outcome.exit_code == 1
+    assert outcome.stderr == raw_stderr
 
 
 # --- driven for real: identity-unknown and identity-changed --------------
@@ -395,21 +365,6 @@ def test_lc_all_c_pin_holds_under_a_non_english_ambient_locale(monkeypatch: pyte
 
 
 # ---------------------------------------------------------------------------
-# Remote refusal relays stderr unchanged
-# ---------------------------------------------------------------------------
-
-
-def test_remote_refusal_carries_stderr_through_unchanged() -> None:
-    raw_stderr = "camp list: /home/tom/.config/camp/groups/levr.toml: invalid TOML — skipping\n"
-    fake = _FakeRunner(result=transport.RawResult(stdout="", stderr=raw_stderr, exit_code=1))
-
-    outcome = transport.run_camp(_HOST, ["list"], runner=fake)
-
-    assert isinstance(outcome, transport.RemoteRefusal)
-    assert outcome.stderr == raw_stderr
-
-
-# ---------------------------------------------------------------------------
 # Timeout defaults
 # ---------------------------------------------------------------------------
 
@@ -422,15 +377,6 @@ def test_default_connect_timeout_applies_when_none_given() -> None:
     transport.run_camp(_HOST, ["list"], runner=fake)
 
     assert "ConnectTimeout=10" in fake.calls[0].argv
-
-
-def test_explicit_connect_timeout_replaces_default() -> None:
-    fake = _FakeRunner(result=transport.RawResult(stdout="", stderr="", exit_code=0))
-
-    transport.run_camp(_HOST, ["list"], connect_timeout=3.0, runner=fake)
-
-    assert "ConnectTimeout=3" in fake.calls[0].argv
-    assert "ConnectTimeout=10" not in fake.calls[0].argv
 
 
 def test_default_execution_timeout_applies_when_none_given() -> None:

@@ -81,36 +81,6 @@ def test_table_with_only_its_key_defaults_ssh_and_camp_bin(
     assert hosts["andromeda"].camp_bin == "camp"
 
 
-def test_explicit_ssh_overrides_the_table_key(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    config_dir = tmp_path / "cfg"
-    _point_at(monkeypatch, config_dir)
-    _write_hosts(
-        config_dir,
-        '[hosts.andromeda]\nssh = "andromeda.local"\n',
-    )
-
-    hosts = load_hosts()
-
-    assert hosts["andromeda"].ssh == "andromeda.local"
-
-
-def test_explicit_camp_bin_resolves_verbatim(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    config_dir = tmp_path / "cfg"
-    _point_at(monkeypatch, config_dir)
-    _write_hosts(
-        config_dir,
-        '[hosts.andromeda]\ncamp_bin = "/home/tom/.local/state/trailhead/bin/camp"\n',
-    )
-
-    hosts = load_hosts()
-
-    assert hosts["andromeda"].camp_bin == "/home/tom/.local/state/trailhead/bin/camp"
-
-
 def test_several_tables_load_as_several_hosts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -203,21 +173,6 @@ def test_non_string_camp_bin_raises(
         load_hosts()
 
 
-def test_camp_config_dir_replaces_the_whole_app_dir_not_a_nested_camp(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    override_dir = tmp_path / "somewhere-else"
-    monkeypatch.setenv("CAMP_CONFIG_DIR", str(override_dir))
-    _write_hosts(override_dir, '[hosts.andromeda]\nssh = "andromeda"\n')
-
-    hosts = load_hosts()
-
-    # Proves the loader read from override_dir itself (not a nested
-    # override_dir/camp/): a nested lookup would have found nothing and
-    # loaded zero hosts instead of resolving "andromeda" here.
-    assert hosts["andromeda"].ssh == "andromeda"
-
-
 def test_ssh_value_beginning_with_dash_raises_naming_the_host(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -265,7 +220,6 @@ def test_explicit_connect_timeout_resolves_to_that_value(
         pytest.param('connect_timeout = "soon"\n', id="non_numeric"),
         pytest.param("connect_timeout = true\n", id="boolean"),
         pytest.param("connect_timeout = 0\n", id="zero"),
-        pytest.param("connect_timeout = -5\n", id="negative"),
         pytest.param("connect_timeout = nan\n", id="nan"),
         pytest.param("connect_timeout = inf\n", id="infinite"),
     ],

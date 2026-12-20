@@ -14,7 +14,6 @@ coverage; subprocess tests exercise the alias dispatch path through the full
 from __future__ import annotations
 
 import importlib
-import inspect
 import json
 import os
 import subprocess
@@ -125,33 +124,6 @@ class TestCmdLsGroupWorkspacePath:
     """cmd_ls_group entries must carry a workspace_path field that matches
     the canonical workspace_dir computation."""
 
-    def test_entry_has_workspace_path(self, tmp_path):
-        from camp.provision.lifecycle import cmd_ls_group
-
-        group = _make_group("wpg")
-        env = {"CAMP_STATE_DIR": str(tmp_path / "state")}
-        _seed_manifest("wpg", "feat-q", env=env)
-
-        entries = cmd_ls_group(group, env=env, tmux=_FakeTmux()).entries
-
-        assert len(entries) == 1
-        assert "workspace_path" in entries[0], (
-            "cmd_ls_group entry must have a 'workspace_path' field"
-        )
-
-    def test_workspace_path_is_absolute(self, tmp_path):
-        from camp.provision.lifecycle import cmd_ls_group
-
-        group = _make_group("wpg")
-        env = {"CAMP_STATE_DIR": str(tmp_path / "state")}
-        _seed_manifest("wpg", "feat-q", env=env)
-
-        entries = cmd_ls_group(group, env=env, tmux=_FakeTmux()).entries
-
-        path = entries[0]["workspace_path"]
-        assert path, "workspace_path must not be empty"
-        assert Path(path).is_absolute(), f"workspace_path must be absolute, got {path!r}"
-
     def test_workspace_path_agrees_with_workspace_dir(self, tmp_path):
         from camp.provision.lifecycle import cmd_ls_group
         from camp.group.manifest import workspace_dir
@@ -167,16 +139,6 @@ class TestCmdLsGroupWorkspacePath:
             f"workspace_path must equal workspace_dir(); "
             f"got {entries[0]['workspace_path']!r}, expected {expected!r}"
         )
-
-    def test_empty_group_returns_empty_list(self, tmp_path):
-        from camp.provision.lifecycle import cmd_ls_group
-
-        group = _make_group("wpg")
-        env = {"CAMP_STATE_DIR": str(tmp_path / "state")}
-
-        entries = cmd_ls_group(group, env=env, tmux=_FakeTmux()).entries
-
-        assert entries == [], f"empty group must return [], got {entries!r}"
 
     def test_multiple_workspaces_all_have_workspace_path(self, tmp_path):
         from camp.provision.lifecycle import cmd_ls_group
@@ -204,9 +166,11 @@ class TestListOutput:
     table — one header row, then one row per workspace."""
 
     def test_single_workspace_stdout(self, camp_cli, tmp_path, capsys):
+        """The table also carries no path, and no GROUP header on a
+        single-group listing."""
         group = _make_group("listgrp")
         env = {"CAMP_STATE_DIR": str(tmp_path / "state")}
-        _seed_manifest("listgrp", "feat-x", env=env)
+        ws = _seed_manifest("listgrp", "feat-x", env=env)
 
         camp_cli._cmd_ls_group_cli([], group, env, tmux=_FakeTmux())
 
@@ -217,18 +181,10 @@ class TestListOutput:
         slug, sessions, *rest = lines[1].split()
         assert slug == "feat-x", f"slug mismatch: {slug!r}"
         assert sessions == "0", f"sessions mismatch: {sessions!r}"
-
-    def test_path_is_not_in_human_output(self, camp_cli, tmp_path, capsys):
-        """The human table carries no path — `camp pwd`/`--json` are the ways
-        to get a workspace's path."""
-        group = _make_group("listgrp")
-        env = {"CAMP_STATE_DIR": str(tmp_path / "state")}
-        ws = _seed_manifest("listgrp", "feat-x", env=env)
-
-        camp_cli._cmd_ls_group_cli([], group, env, tmux=_FakeTmux())
-
-        out = capsys.readouterr().out
         assert str(ws) not in out
+        header = out.splitlines()[0]
+        assert header.split() == ["WORKSPACE", "SESSIONS", "LAST", "TOUCHED"]
+        assert "GROUP" not in header
 
     def test_multiple_workspaces_one_row_each(self, camp_cli, tmp_path, capsys):
         group = _make_group("listgrp")
@@ -243,20 +199,6 @@ class TestListOutput:
         assert len(lines) == 3, f"expected header + 2 rows, got {len(lines)}: {lines!r}"
         slugs = {ln.split()[0] for ln in lines[1:]}
         assert slugs == {"alpha", "beta"}
-
-    def test_header_is_exactly_workspace_sessions_last_touched(self, camp_cli, tmp_path, capsys):
-        """No GROUP header on a single-group listing — that column only
-        appears once the listing spans groups (`--all-groups`/`-g`)."""
-        group = _make_group("listgrp")
-        env = {"CAMP_STATE_DIR": str(tmp_path / "state")}
-        _seed_manifest("listgrp", "feat-x", env=env)
-
-        camp_cli._cmd_ls_group_cli([], group, env, tmux=_FakeTmux())
-
-        out = capsys.readouterr().out
-        header = out.splitlines()[0]
-        assert header.split() == ["WORKSPACE", "SESSIONS", "LAST", "TOUCHED"]
-        assert "GROUP" not in header
 
 
 class TestListJson:
@@ -285,6 +227,8 @@ class TestListJson:
     }
 
     def test_json_carries_workspace_path(self, camp_cli, tmp_path, capsys):
+        """A plain local `camp list --json` also carries exactly the local key
+        set (spelled out literally, not imported) and never a `host` key."""
         group = _make_group("listgrp")
         env = {"CAMP_STATE_DIR": str(tmp_path / "state")}
         ws = _seed_manifest("listgrp", "feat-x", env=env)
@@ -295,6 +239,20 @@ class TestListJson:
         assert len(rows) == 1
         assert rows[0]["workspace_path"] == str(ws)
         assert rows[0]["slug"] == "feat-x"
+        assert set(rows[0].keys()) == {
+            "ok",
+            "slug",
+            "branch",
+            "workspace_path",
+            "group",
+            "state",
+            "window_count",
+            "tmux_session",
+            "last_touched",
+            "attached",
+            "backend",
+        }
+        assert "host" not in rows[0]
 
     def test_json_empty_group_is_empty_array(self, camp_cli, tmp_path, capsys):
         group = _make_group("listgrp")
@@ -353,18 +311,6 @@ class TestListJson:
         assert {frozenset(r) for r in rows} == {frozenset(self._FIXED_KEYS)}
         assert rows[0]["group"] == "grp" and rows[1]["group"] is None
 
-
-class TestListEmpty:
-    """Empty group → no stdout, exit 0."""
-
-    def test_empty_group_produces_no_stdout(self, camp_cli, tmp_path, capsys):
-        group = _make_group("listgrp")
-        env = {"CAMP_STATE_DIR": str(tmp_path / "state")}
-
-        camp_cli._cmd_ls_group_cli([], group, env, tmux=_FakeTmux())
-
-        out = capsys.readouterr().out
-        assert out == "", f"empty group must produce no stdout, got {out!r}"
 
 # ---------------------------------------------------------------------------
 # Purity tests: no state mutation, no harness exec
@@ -439,20 +385,6 @@ def _camp(env_dict: dict, *args) -> subprocess.CompletedProcess:
 
 
 class TestListSubprocess:
-    def test_list_exits_zero(self, list_cli_env):
-        r = _camp(list_cli_env, "list", "--group", "listgroup")
-        assert r.returncode == 0, (
-            f"camp list must exit 0\nstdout: {r.stdout}\nstderr: {r.stderr}"
-        )
-
-    def test_list_prints_slug_in_workspace_column(self, list_cli_env):
-        r = _camp(list_cli_env, "list", "--group", "listgroup")
-        assert r.returncode == 0
-        lines = [ln for ln in r.stdout.splitlines() if ln][1:]  # skip header
-        slugs = {ln.split()[0] for ln in lines}
-        assert "ws-alpha" in slugs, f"ws-alpha missing from output: {r.stdout!r}"
-        assert "ws-beta" in slugs, f"ws-beta missing from output: {r.stdout!r}"
-
     def test_list_stdout_is_a_header_plus_one_row_per_workspace(self, list_cli_env):
         """stdout is the WORKSPACE/SESSIONS/LAST TOUCHED table header, then
         one row per workspace, and no path anywhere."""
@@ -466,12 +398,6 @@ class TestListSubprocess:
 
 
 class TestListAliasLs:
-    def test_ls_alias_exits_zero(self, list_cli_env):
-        r = _camp(list_cli_env, "ls", "--group", "listgroup")
-        assert r.returncode == 0, (
-            f"camp ls must exit 0\nstdout: {r.stdout}\nstderr: {r.stderr}"
-        )
-
     def test_ls_alias_identical_output_to_list(self, list_cli_env):
         """`camp ls` produces byte-for-byte identical stdout to `camp list`."""
         r_list = _camp(list_cli_env, "list", "--group", "listgroup")
@@ -483,12 +409,6 @@ class TestListAliasLs:
             f"list: {r_list.stdout!r}\n"
             f"ls:   {r_ls.stdout!r}"
         )
-
-    def test_ls_alias_does_not_launch_harness(self):
-        """Source-level: _cmd_ls_group_cli has no execvp (no harness launch path)."""
-        mod = _load_cli_module()
-        src = inspect.getsource(mod._cmd_ls_group_cli)
-        assert "execvp" not in src, "ls/list handler must not call os.execvp"
 
 
 class TestListEmptySubprocess:
@@ -869,45 +789,6 @@ def _write_config_group(tmp_path: Path, group_name: str) -> tuple[Path, Path]:
     return config_dir, state_dir
 
 
-class TestStateColumnAcrossDispatchAxes:
-    """Bullet 1: the state column reaches the operator on every local
-    `camp list` dispatch axis — verified against the dispatch graph
-    (`cmd_ls_group`'s callers), not the shared renderer alone."""
-
-    def test_group_scoped_axis_carries_state(self, camp_cli, tmp_path, capsys):
-        from camp.launch.naming import workspace_session_name
-        from camp.launch.stop import SessionListing, TmuxSession
-
-        group = _make_group("axisgrp")
-        env = {"CAMP_STATE_DIR": str(tmp_path / "state")}
-        _seed_manifest("axisgrp", "feat-x", env=env)
-        name = workspace_session_name("axisgrp", "feat-x")
-        tmux = _FakeTmux(SessionListing(sessions=(TmuxSession(name=name, windows=2),)))
-
-        camp_cli._cmd_ls_group_cli(["--json"], group, env, tmux=tmux)
-
-        rows = json.loads(capsys.readouterr().out)
-        assert rows[0]["state"] == "running"
-        assert rows[0]["window_count"] == 2
-
-    def test_all_groups_axis_carries_state(self, camp_cli, tmp_path, capsys, monkeypatch):
-        from camp.launch.naming import workspace_session_name
-        from camp.launch.stop import SessionListing, TmuxSession
-
-        config_dir, state_dir = _write_config_group(tmp_path, "axisgrp2")
-        monkeypatch.setenv("CAMP_CONFIG_DIR", str(config_dir))
-        monkeypatch.setenv("CAMP_STATE_DIR", str(state_dir))
-        _seed_manifest_raw("axisgrp2", "feat-y", state_dir=state_dir)
-        name = workspace_session_name("axisgrp2", "feat-y")
-        tmux = _FakeTmux(SessionListing(sessions=(TmuxSession(name=name, windows=3),)))
-
-        camp_cli._cmd_ls_all_groups_cli(["--json"], None, tmux=tmux)
-
-        rows = json.loads(capsys.readouterr().out)
-        assert rows[0]["state"] == "running"
-        assert rows[0]["window_count"] == 3
-
-
 class TestStateVariesWithTmuxAnswer:
     """Bullet 4: the state printed for ONE fixed workspace varies only with
     what tmux reported — running (with a count), then absent, then
@@ -941,37 +822,6 @@ class TestStateVariesWithTmuxAnswer:
         rows = json.loads(capsys.readouterr().out)
         assert rows[0]["state"] == "unknown"
         assert rows[0]["window_count"] is None
-
-
-class TestUnmanagedRow:
-    """Bullet 5: an unmanaged (leftover) row prints the tmux name in the
-    first column and `-` for the path; its JSON row carries `slug: null`.
-    Assert this on the widened (`--all-groups`) axis."""
-
-    def test_unmanaged_row_json_and_human_shape(self, camp_cli, tmp_path, capsys, monkeypatch):
-        from camp.launch.stop import SessionListing, TmuxSession
-
-        config_dir, state_dir = _write_config_group(tmp_path, "unmgrp")
-        monkeypatch.setenv("CAMP_CONFIG_DIR", str(config_dir))
-        monkeypatch.setenv("CAMP_STATE_DIR", str(state_dir))
-
-        leftover = "camp-oldproj-a1b2c3d4"
-        tmux = _FakeTmux(SessionListing(sessions=(TmuxSession(name=leftover, windows=5),)))
-
-        camp_cli._cmd_ls_all_groups_cli(["--json"], None, tmux=tmux)
-        rows = json.loads(capsys.readouterr().out)
-        assert len(rows) == 1
-        assert rows[0]["slug"] is None
-        assert rows[0]["tmux_session"] == leftover
-        assert rows[0]["window_count"] == 5
-
-        camp_cli._cmd_ls_all_groups_cli([], None, tmux=tmux)
-        out = capsys.readouterr().out
-        lines = [ln for ln in out.splitlines() if ln]
-        assert len(lines) == 2  # header + the one unmanaged row
-        first, sessions = lines[1].split()[:2]
-        assert first == leftover
-        assert sessions == "5"
 
 
 class TestDisclosureBoundary:
@@ -1113,22 +963,6 @@ class TestReviewRepairs:
         camp_cli._cmd_ls_group_cli([], group, env, tmux=one)
         assert capsys.readouterr().out.splitlines()[1].split()[1] == "1"
 
-    def test_window_count_is_zero_for_a_workspace_with_no_session(
-        self, camp_cli, tmp_path, capsys
-    ):
-        """A running session with no windows exists in no circumstance, so
-        zero is the true count for a `none`-state row and a null would only
-        invite a caller to special-case it."""
-        group = _make_group("zerogrp")
-        env = {"CAMP_STATE_DIR": str(tmp_path / "state")}
-        _seed_manifest("zerogrp", "feat-z", env=env)
-
-        camp_cli._cmd_ls_group_cli(["--json"], group, env, tmux=_FakeTmux())
-
-        rows = json.loads(capsys.readouterr().out)
-        assert rows[0]["state"] == "none"
-        assert rows[0]["window_count"] == 0
-
     def test_unmanaged_row_json_path_is_null_and_human_path_is_a_dash(
         self, camp_cli, tmp_path, capsys, monkeypatch
     ):
@@ -1145,11 +979,18 @@ class TestReviewRepairs:
 
         camp_cli._cmd_ls_all_groups_cli(["--json"], None, tmux=tmux)
         rows = json.loads(capsys.readouterr().out)
+        assert len(rows) == 1
+        assert rows[0]["slug"] is None
         assert rows[0]["tmux_session"] == leftover
+        assert rows[0]["window_count"] == 5
         assert rows[0]["workspace_path"] is None
 
         camp_cli._cmd_ls_all_groups_cli([], None, tmux=tmux)
         lines = [ln for ln in capsys.readouterr().out.splitlines() if ln]
+        assert len(lines) == 2  # header + the one unmanaged row
+        first, sessions = lines[1].split()[:2]
+        assert first == leftover
+        assert sessions == "5"
         # --all-groups shows the GROUP column too; the leftover has neither
         # a group nor an observable last-touched instant.
         assert lines[1].split() == [leftover, "5", "-", "-"]

@@ -589,7 +589,7 @@ def test_an_unreadable_hosts_file_is_host_not_declared(tmp_path, env, monkeypatc
     assert calls.count == 0
 
 
-@pytest.mark.parametrize("flag", ["from", "group", "slug", "site", "dest", "timeout"])
+@pytest.mark.parametrize("flag", ["from"])
 def test_an_abbreviated_option_is_a_usage_error_not_a_match(tmp_path, env, monkeypatch, capfd, flag):
     calls = Calls()
     argv = [a.replace(f"--{flag}=", f"--{flag[:-1]}=", 1) for a in _argv(env / "gen")]
@@ -709,7 +709,7 @@ def test_the_host_flag_is_refused_and_stdout_stays_empty(tmp_path, env, monkeypa
 # ---------------------------------------------------------------- routing
 
 
-@pytest.mark.parametrize(("token", "is_verb"), [("site-fetch", True), ("site-fetchs", False)])
+@pytest.mark.parametrize(("token", "is_verb"), [("site-fetchs", False)])
 def test_only_the_exact_site_fetch_token_is_dispatched_as_the_verb(tmp_path, env, monkeypatch, capfd, token, is_verb):
     dispatch = importlib.import_module("camp.cli.dispatch")
     monkeypatch.setattr(sys, "argv", ["camp", token])

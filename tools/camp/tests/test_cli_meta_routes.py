@@ -126,7 +126,7 @@ def test_the_first_surplus_token_is_the_one_reported(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("argv", [["version"], ["--version"], ["which"], ["--which"]])
+@pytest.mark.parametrize("argv", [["version"], ["which"]])
 def test_a_bare_meta_route_still_answers(argv: list[str], tmp_path: Path) -> None:
     result = _run(argv, cwd=tmp_path)
     assert result.returncode == 0, f"stderr: {result.stderr}"

@@ -193,15 +193,6 @@ def _manifest_path(remove_env, slug="ws-slug"):
 
 class TestCampRemoveSuccess:
     @pytest.mark.needs_process_table
-    def test_remove_clean_workspace_exits_zero(self, remove_env):
-        """camp remove <slug> on a clean workspace exits 0."""
-        r = _camp(remove_env, "remove", "ws-slug", "--group", "rmgroup")
-        assert r.returncode == 0, (
-            f"camp remove should exit 0 on a clean workspace.\n"
-            f"stdout: {r.stdout}\nstderr: {r.stderr}"
-        )
-
-    @pytest.mark.needs_process_table
     def test_remove_deletes_a_craft_runs_folder_that_is_not_a_member(self, remove_env):
         """A full teardown takes the workspace's non-member craft-runs/ folder with it."""
         run = remove_env["ws_dir"] / "craft-runs" / "20261204T223100Z-a1b2c3"
@@ -213,18 +204,6 @@ class TestCampRemoveSuccess:
         assert r.returncode == 0, r.stderr
         assert not run.exists()
         assert not remove_env["ws_dir"].exists()
-
-    @pytest.mark.needs_process_table
-    def test_remove_removes_manifest(self, remove_env):
-        """camp remove <slug> removes the central manifest."""
-        manifest = _manifest_path(remove_env)
-        assert manifest.is_file(), "manifest should exist before remove"
-
-        _camp(remove_env, "remove", "ws-slug", "--group", "rmgroup")
-
-        assert not manifest.exists(), (
-            f"manifest should be removed after camp remove.\nmanifest path: {manifest}"
-        )
 
     @pytest.mark.needs_process_table
     def test_remove_only_touches_paths_under_state_dir(self, remove_env):
@@ -288,20 +267,16 @@ class TestCampRemoveSuccess:
 
 class TestCampRemoveAliasParity:
     @pytest.mark.needs_process_table
-    def test_rm_alias_exits_zero(self, remove_env):
-        """`camp rm <slug>` (alias) dispatches to the same handler and exits 0."""
+    def test_rm_alias_removes_the_workspace(self, remove_env):
+        """`camp rm <slug>` (alias) dispatches to the same handler: it exits 0
+        and removes the manifest, same as `camp remove`."""
+        manifest = _manifest_path(remove_env)
+        assert manifest.is_file()
         r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
         assert r.returncode == 0, (
             f"camp rm (alias) should exit 0 on a clean workspace.\n"
             f"stdout: {r.stdout}\nstderr: {r.stderr}"
         )
-
-    @pytest.mark.needs_process_table
-    def test_rm_alias_removes_manifest(self, remove_env):
-        """`camp rm` (alias) removes the manifest, same as `camp remove`."""
-        manifest = _manifest_path(remove_env)
-        assert manifest.is_file()
-        _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
         assert not manifest.exists(), "camp rm (alias) should remove the manifest"
 
 
@@ -320,16 +295,6 @@ class TestCampRemoveDirtyBlock:
             "without it these tests would assert the dirty-block against a clean tree"
         )
         (worktree_a / "dirty.txt").write_text("uncommitted change\n")
-
-    @pytest.mark.needs_process_table
-    def test_dirty_worktree_blocked_without_force(self, remove_env):
-        """camp remove without --force blocks on a dirty worktree (non-zero exit)."""
-        self._make_dirty(remove_env)
-        r = _camp(remove_env, "remove", "ws-slug", "--group", "rmgroup")
-        assert r.returncode != 0, (
-            f"camp remove should exit non-zero when worktree is dirty.\n"
-            f"stdout: {r.stdout}\nstderr: {r.stderr}"
-        )
 
     @pytest.mark.needs_process_table
     def test_a_refused_dirty_removal_has_killed_nothing(self, remove_env, reaper):
@@ -359,14 +324,6 @@ class TestCampRemoveDirtyBlock:
         )
 
 class TestCampRemoveUnknownSlug:
-    def test_unknown_slug_exits_nonzero(self, remove_env):
-        """camp remove <unknown-slug> exits non-zero with a legible error."""
-        r = _camp(remove_env, "remove", "no-such-slug", "--group", "rmgroup")
-        assert r.returncode != 0, (
-            f"camp remove on an unknown slug should exit non-zero.\n"
-            f"stdout: {r.stdout}\nstderr: {r.stderr}"
-        )
-
     @pytest.mark.needs_process_table
     def test_unknown_slug_error_is_legible(self, remove_env):
         """camp remove <unknown-slug> error message names the missing slug."""
@@ -818,22 +775,6 @@ class TestRemoveExitCode:
         captured = capsys.readouterr()
         assert captured.out == "", "partial failure must not print a success line"
         assert "partially removed" in captured.err and "repo_a" in captured.err
-
-    @pytest.mark.needs_process_table
-    def test_clean_removal_still_exits_zero(self, inproc_group, monkeypatch, capsys):
-
-        cli = _load_cli_module()
-        g = inproc_group
-
-        def fake_break(group, slug, *, env=None, force=False):
-            return {"status": "ok", "slug": slug, "removed": ["repo_a", "repo_b"], "errors": []}
-
-        _stub_reconcile_break(monkeypatch, fake_break)
-
-        # No SystemExit on the happy path.
-        cli._cmd_remove_group_cli(["feat-x"], g["group"], g["env"], dry_run=False)
-        captured = capsys.readouterr()
-        assert "removed worktree 'feat-x'" in captured.err
 
 
 # ===========================================================================

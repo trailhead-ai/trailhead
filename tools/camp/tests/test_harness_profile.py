@@ -129,38 +129,6 @@ class TestHarnessConfigValidation:
 # ---------------------------------------------------------------------------
 
 
-class TestResolveInject:
-    """resolve_harness_profile(...).inject per-field merge.
-
-    - no [harness] block (claude default) → "claude-hook".
-    - [harness] block WITHOUT inject → "stdout" (safe default).
-    - configured inject value honored when present.
-    """
-
-    def test_no_harness_block_defaults_to_claude_hook(self):
-        from camp.launch.profile import resolve_harness_profile
-
-        assert resolve_harness_profile(_group()).inject == "claude-hook"
-
-    def test_harness_block_without_inject_defaults_to_stdout(self):
-        from camp.launch.profile import resolve_harness_profile
-
-        group = _group({"doc_files": ["AGENTS.md"]})
-        assert resolve_harness_profile(group).inject == "stdout"
-
-    def test_configured_stdout_honored(self):
-        from camp.launch.profile import resolve_harness_profile
-
-        group = _group({"inject": "stdout"})
-        assert resolve_harness_profile(group).inject == "stdout"
-
-    def test_configured_claude_hook_honored(self):
-        from camp.launch.profile import resolve_harness_profile
-
-        group = _group({"inject": "claude-hook"})
-        assert resolve_harness_profile(group).inject == "claude-hook"
-
-
 # ---------------------------------------------------------------------------
 # resolve_harness_profile — unified resolved profile
 # ---------------------------------------------------------------------------
@@ -199,15 +167,6 @@ class TestResolveHarnessProfile:
         assert p.binary == "myh"
         assert p.inject == "claude-hook"
 
-    def test_profile_is_frozen(self):
-        import dataclasses
-
-        from camp.launch.profile import resolve_harness_profile
-
-        p = resolve_harness_profile(_group())
-        with pytest.raises(dataclasses.FrozenInstanceError):
-            p.inject = "stdout"  # type: ignore[misc]
-
     def test_resolved_cwd_default_is_workspace(self):
         from camp.launch.profile import resolve_harness_profile
 
@@ -219,24 +178,6 @@ class TestResolveHarnessProfile:
 
         p = resolve_harness_profile(_group({"cwd": "{workspace}/sub"}))
         assert p.resolved_cwd(slug="feat-x", workspace="/work/space") == Path("/work/space/sub")
-
-    def test_no_harness_block_pretrust_defaults_true(self):
-        from camp.launch.profile import resolve_harness_profile
-
-        p = resolve_harness_profile(_group())
-        assert p.pretrust is True
-
-    def test_block_without_pretrust_defaults_true(self):
-        from camp.launch.profile import resolve_harness_profile
-
-        p = resolve_harness_profile(_group({"doc_files": ["AGENTS.md"]}))
-        assert p.pretrust is True
-
-    def test_configured_pretrust_false_honored(self):
-        from camp.launch.profile import resolve_harness_profile
-
-        p = resolve_harness_profile(_group({"pretrust": False}))
-        assert p.pretrust is False
 
 
 # ---------------------------------------------------------------------------

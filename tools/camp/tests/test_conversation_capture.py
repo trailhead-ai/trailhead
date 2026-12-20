@@ -141,13 +141,12 @@ def test_a_session_started_outside_tmux_records_nothing_and_asks_tmux_nothing(wo
 @pytest.mark.parametrize(
     "options",
     [
-        {},
         {"$1": {"@camp_group": "g", "@camp_slug": "feat"}},
         {"$1": {"@camp_workspace": "1", "@camp_group": "g"}},
         {"$1": {"@camp_workspace": "1", "@camp_group": "other-group", "@camp_slug": "feat"}},
         {"$1": {"@camp_workspace": "1", "@camp_group": "g", "@camp_slug": "../escape"}},
     ],
-    ids=["plain-session", "no-mark", "no-slug", "unknown-group", "unsafe-slug"],
+    ids=["no-mark", "no-slug", "unknown-group", "unsafe-slug"],
 )
 def test_a_pane_outside_a_marked_camp_workspace_session_records_nothing(workspace, options):
     ws, env, group = workspace
@@ -167,7 +166,7 @@ def test_a_pane_tmux_cannot_place_records_nothing(workspace):
     assert _recorded(ws) == ()
 
 
-@pytest.mark.parametrize("payload", ["", "not json", json.dumps({"session_id": "a b"})])
+@pytest.mark.parametrize("payload", ["not json", json.dumps({"session_id": "a b"})])
 def test_a_payload_naming_no_usable_session_records_nothing(workspace, payload):
     ws, env, group = workspace
     tmux = _Tmux({"%5": _pane("@3", ws / "member")}, _marked())

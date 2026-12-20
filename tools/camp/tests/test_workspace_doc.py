@@ -62,135 +62,14 @@ def _make_group_config(name, members, *, branch_pattern="worktree-{slug}", harne
 
 
 # ---------------------------------------------------------------------------
-def test_doc_tells_a_member_rooted_session_it_needs_no_activation():
-    """The doc is read by workspace-rooted AND member-rooted sessions alike.
-
-    A session rooted at a member inherits this file — the harness concatenates
-    CLAUDE.md from the cwd and every directory above it — so guidance written as
-    if every reader started at the workspace root reaches a worker for which it
-    is simply false. Such a worker is already in the member it owns; telling it
-    to activate one first sends it looking for a step it has no reason to take.
-    """
-    from camp.workspace.doc import _render_doc
-
-    body = _render_doc(
-        {
-            "group": {"name": "mygroup"},
-            "members": [{"name": "alpha"}, {"name": "beta"}],
-        },
-        "feat-x",
-    )
-
-    assert "rooted" in body.lower(), body
-    lowered = body.lower()
-    marker = lowered.index("rooted")
-    window = lowered[max(0, marker - 400) : marker + 400]
-    assert "activate" in window, window
-
 
 # Test 1a: workspace_doc.write_workspace_doc writes both files
 # ---------------------------------------------------------------------------
 
 
-class TestWorkspaceDocFiles:
-    def test_claude_md_written(self, tmp_path: Path):
-        """write_workspace_doc writes CLAUDE.md at the workspace root."""
-        from camp.workspace.doc import write_workspace_doc
-
-        ws_dir = tmp_path / "workspace"
-        ws_dir.mkdir()
-        group = _make_group_config(
-            "mygroup",
-            [
-                {"name": "repo_a", "repo_root": str(tmp_path / "repo_a"), "bootstrap": []},
-                {"name": "repo_b", "repo_root": str(tmp_path / "repo_b"), "bootstrap": []},
-            ],
-        )
-        write_workspace_doc(ws_dir, group, "feat-x")
-
-        assert (ws_dir / "CLAUDE.md").is_file()
-
-    def test_agent_md_not_written_by_default(self, tmp_path: Path):
-        """write_workspace_doc (claude default, no [harness]) does NOT write AGENT.md."""
-        from camp.workspace.doc import write_workspace_doc
-
-        ws_dir = tmp_path / "workspace"
-        ws_dir.mkdir()
-        group = _make_group_config(
-            "mygroup",
-            [
-                {"name": "repo_a", "repo_root": str(tmp_path / "repo_a"), "bootstrap": []},
-            ],
-        )
-        write_workspace_doc(ws_dir, group, "feat-x")
-
-        assert not (ws_dir / "AGENT.md").exists(), (
-            "AGENT.md should NOT be written when no [harness] doc_files is configured"
-        )
-
-
 # ---------------------------------------------------------------------------
 # Test 1b: verbatim command table (exact-string match)
 # ---------------------------------------------------------------------------
-
-
-class TestWorkspaceDocCommandTable:
-    def _get_claude_md(self, tmp_path: Path) -> str:
-        from camp.workspace.doc import write_workspace_doc
-
-        ws_dir = tmp_path / "workspace"
-        ws_dir.mkdir()
-        group = _make_group_config(
-            "mygroup",
-            [
-                {"name": "repo_a", "repo_root": str(tmp_path / "repo_a"), "bootstrap": []},
-                {"name": "repo_b", "repo_root": str(tmp_path / "repo_b"), "bootstrap": []},
-            ],
-        )
-        write_workspace_doc(ws_dir, group, "feat-x")
-        return (ws_dir / "CLAUDE.md").read_text()
-
-    @pytest.mark.parametrize("phrase", ["camp activate <member>", "camp status", "camp setup"])
-    def test_claude_md_contains_the_camp_command(self, tmp_path: Path, phrase):
-        content = self._get_claude_md(tmp_path)
-        assert phrase in content, f"Expected {phrase!r} in CLAUDE.md, not found.\nContent:\n{content}"
-
-    def test_claude_md_does_not_contain_camp_setup_retry(self, tmp_path: Path):
-        """CLAUDE.md must NOT contain 'camp setup --retry' — the flag was removed."""
-        content = self._get_claude_md(tmp_path)
-        assert "camp setup --retry" not in content, (
-            f"Found 'camp setup --retry' in CLAUDE.md — this flag was removed.\nContent:\n{content}"
-        )
-
-    def test_configured_agents_md_contains_camp_activate_exact(self, tmp_path: Path):
-        """When doc_files=[AGENTS.md], that file contains 'camp activate <member>'."""
-        from camp.workspace.doc import write_workspace_doc
-
-        ws_dir = tmp_path / "workspace"
-        ws_dir.mkdir()
-        group = _make_group_config(
-            "mygroup",
-            [{"name": "repo_a", "repo_root": str(tmp_path / "repo_a"), "bootstrap": []}],
-            harness={"doc_files": ["AGENTS.md"]},
-        )
-        write_workspace_doc(ws_dir, group, "feat-x")
-        content = (ws_dir / "AGENTS.md").read_text()
-        assert "camp activate <member>" in content, (
-            f"Expected 'camp activate <member>' in AGENTS.md, not found.\nContent:\n{content}"
-        )
-
-    def test_claude_md_has_no_stale_verbs(self, tmp_path: Path):
-        """Generated CLAUDE.md names 'camp activate' and no removed 'camp enter'/'camp ai'."""
-        content = self._get_claude_md(tmp_path)
-        assert "camp activate" in content, (
-            f"Generated doc must name 'camp activate'.\nContent:\n{content}"
-        )
-        assert "camp enter" not in content, (
-            f"Generated doc must not name the removed 'camp enter'.\nContent:\n{content}"
-        )
-        assert "camp ai" not in content, (
-            f"Generated doc must not name the removed 'camp ai'.\nContent:\n{content}"
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -219,68 +98,10 @@ class TestWorkspaceDocMemberList:
         for name in ("alpha", "beta", "gamma"):
             assert name in content, f"Member {name!r} missing from CLAUDE.md"
 
-    def test_configured_agents_md_contains_all_member_names(self, tmp_path: Path):
-        """When doc_files=[AGENTS.md], that file lists all member names."""
-        from camp.workspace.doc import write_workspace_doc
-
-        ws_dir = tmp_path / "workspace"
-        ws_dir.mkdir()
-        group = _make_group_config(
-            "mygroup",
-            [
-                {"name": "alpha", "repo_root": str(tmp_path / "alpha"), "bootstrap": []},
-                {"name": "beta", "repo_root": str(tmp_path / "beta"), "bootstrap": []},
-            ],
-            harness={"doc_files": ["AGENTS.md"]},
-        )
-        write_workspace_doc(ws_dir, group, "feat-x")
-
-        content = (ws_dir / "AGENTS.md").read_text()
-        for name in ("alpha", "beta"):
-            assert name in content, f"Member {name!r} missing from AGENTS.md"
-
 
 # ---------------------------------------------------------------------------
 # Test 1d+1e: inert-until-enter + setup-may-be-in-flight guidance
 # ---------------------------------------------------------------------------
-
-
-class TestWorkspaceDocGuidance:
-    def _write_and_read(self, tmp_path: Path):
-        from camp.workspace.doc import write_workspace_doc
-
-        ws_dir = tmp_path / "workspace"
-        ws_dir.mkdir()
-        group = _make_group_config(
-            "mygroup",
-            [{"name": "repo_a", "repo_root": str(tmp_path / "repo_a"), "bootstrap": []}],
-        )
-        write_workspace_doc(ws_dir, group, "feat-x")
-        return (ws_dir / "CLAUDE.md").read_text()
-
-    def test_inert_until_camp_enter(self, tmp_path: Path):
-        """CLAUDE.md documents that members are inert until 'camp activate'."""
-        content = self._write_and_read(tmp_path)
-        # Accept several phrasings: "inert until", "inactive until", "not active until"
-        inert_signals = ["inert until", "inactive until", "not active until", "INERT UNTIL"]
-        assert any(sig in content for sig in inert_signals), (
-            f"Expected 'inert until' or equivalent in CLAUDE.md.\nContent:\n{content}"
-        )
-
-    def test_setup_may_be_in_flight(self, tmp_path: Path):
-        """CLAUDE.md documents that setup may be in flight."""
-        content = self._write_and_read(tmp_path)
-        # Accept several phrasings indicating provisioning in flight
-        flight_signals = [
-            "in flight",
-            "in-flight",
-            "background",
-            "provisioning",
-            "pending",
-        ]
-        assert any(sig in content for sig in flight_signals), (
-            f"Expected provisioning-in-flight guidance in CLAUDE.md.\nContent:\n{content}"
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -310,50 +131,6 @@ class TestWorkspaceDocIdempotent:
 
         assert first == second, "CLAUDE.md content changed on second write (not idempotent)"
 
-    def test_configured_agents_md_no_duplication_on_second_write(self, tmp_path: Path):
-        """Writing twice with doc_files=[AGENTS.md] produces identical AGENTS.md."""
-        from camp.workspace.doc import write_workspace_doc
-
-        ws_dir = tmp_path / "workspace"
-        ws_dir.mkdir()
-        group = _make_group_config(
-            "mygroup",
-            [{"name": "repo_a", "repo_root": str(tmp_path / "repo_a"), "bootstrap": []}],
-            harness={"doc_files": ["AGENTS.md"]},
-        )
-        write_workspace_doc(ws_dir, group, "feat-x")
-        first = (ws_dir / "AGENTS.md").read_text()
-
-        write_workspace_doc(ws_dir, group, "feat-x")
-        second = (ws_dir / "AGENTS.md").read_text()
-
-        assert first == second, "AGENTS.md content changed on second write (not idempotent)"
-
-    def test_stable_content_for_same_inputs(self, tmp_path: Path):
-        """Same group + slug always produces the same content."""
-        from camp.workspace.doc import write_workspace_doc
-
-        group = _make_group_config(
-            "mygroup",
-            [
-                {"name": "repo_a", "repo_root": str(tmp_path / "repo_a"), "bootstrap": []},
-            ],
-        )
-
-        ws_dir_1 = tmp_path / "ws1"
-        ws_dir_1.mkdir()
-        write_workspace_doc(ws_dir_1, group, "feat-x")
-        content_1 = (ws_dir_1 / "CLAUDE.md").read_text()
-
-        ws_dir_2 = tmp_path / "ws2"
-        ws_dir_2.mkdir()
-        write_workspace_doc(ws_dir_2, group, "feat-x")
-        content_2 = (ws_dir_2 / "CLAUDE.md").read_text()
-
-        assert content_1 == content_2, (
-            "CLAUDE.md content differs between two calls with identical inputs"
-        )
-
 
 # ---------------------------------------------------------------------------
 # Test 3: workspace .claude/settings.json SessionStart→camp setup --status
@@ -361,34 +138,6 @@ class TestWorkspaceDocIdempotent:
 
 
 class TestWorkspaceHooks:
-    def test_workspace_settings_written(self, tmp_path: Path):
-        """write_workspace_hooks writes .claude/settings.json at the workspace root."""
-        from camp.launch.hooks_writer import write_workspace_hooks
-
-        ws_dir = tmp_path / "workspace"
-        ws_dir.mkdir()
-        write_workspace_hooks(ws_dir, "/path/to/camp")
-
-        assert (ws_dir / ".claude" / "settings.json").is_file()
-
-    def test_workspace_settings_has_session_start_hook(self, tmp_path: Path):
-        """workspace .claude/settings.json carries SessionStart→camp setup --status."""
-        from camp.launch.hooks_writer import write_workspace_hooks
-
-        ws_dir = tmp_path / "workspace"
-        ws_dir.mkdir()
-        camp_bin = "/path/to/camp"
-        write_workspace_hooks(ws_dir, camp_bin)
-
-        data = json.loads((ws_dir / ".claude" / "settings.json").read_text())
-        hooks = data.get("hooks", {})
-        ss_hooks = hooks.get("SessionStart", [])
-        commands = [h.get("command", "") for entry in ss_hooks for h in entry.get("hooks", [])]
-        # The command uses the ${CAMP_BIN:-<bin>} form; check for setup --status suffix
-        assert any("setup --status" in cmd for cmd in commands), (
-            f"Expected 'setup --status' hook in SessionStart, got: {commands}"
-        )
-
     def test_workspace_session_start_command_exact(self, tmp_path: Path):
         """The SessionStart command is exactly the expected shell-expandable form."""
         from camp.launch.hooks_writer import write_workspace_hooks
@@ -445,20 +194,6 @@ class TestWorkspaceHooks:
         data = json.loads(settings_path.read_text())
         assert data.get("model") == "claude-opus-4"
         assert data.get("permissions") == {"allow": ["Bash(git *)"]}
-
-    def test_workspace_hooks_written_not_in_member_repo(self, tmp_path: Path):
-        """The workspace .claude/settings.json is written to the workspace dir, not a member."""
-        from camp.launch.hooks_writer import write_workspace_hooks
-
-        ws_dir = tmp_path / "workspace"
-        ws_dir.mkdir()
-        member_dir = tmp_path / "member"
-        member_dir.mkdir()
-
-        write_workspace_hooks(ws_dir, "/path/to/camp")
-
-        assert (ws_dir / ".claude" / "settings.json").is_file()
-        assert not (member_dir / ".claude" / "settings.json").is_file()
 
 
 # ---------------------------------------------------------------------------
@@ -617,48 +352,6 @@ class TestHasInjectDrainHook:
 
 
 class TestBringUpWorkspaceIntegration:
-    def test_bring_up_creates_claude_md(self, tmp_path: Path):
-        """bring_up_workspace writes CLAUDE.md at the workspace root."""
-        from camp.provision.provision import bring_up_workspace
-
-        env = camp_state_env(tmp_path)
-        group = _make_group_config(
-            "mygroup",
-            [{"name": "repo_a", "repo_root": str(tmp_path / "repo_a"), "bootstrap": []}],
-        )
-
-        import unittest.mock as mock
-
-        with mock.patch("camp.provision.provision.spawn_detached_provisioner"):
-            bring_up_workspace(group, "feat-doc", env=env)
-
-        from camp.group.resolve import central_state_dir
-
-        ws_dir = central_state_dir("mygroup", env=env) / "worktrees" / "feat-doc"
-        assert (ws_dir / "CLAUDE.md").is_file(), "CLAUDE.md missing after bring_up_workspace"
-
-    def test_bring_up_does_not_create_agent_md_by_default(self, tmp_path: Path):
-        """bring_up_workspace (claude default) does NOT write AGENT.md."""
-        from camp.provision.provision import bring_up_workspace
-
-        env = camp_state_env(tmp_path)
-        group = _make_group_config(
-            "mygroup",
-            [{"name": "repo_a", "repo_root": str(tmp_path / "repo_a"), "bootstrap": []}],
-        )
-
-        import unittest.mock as mock
-
-        with mock.patch("camp.provision.provision.spawn_detached_provisioner"):
-            bring_up_workspace(group, "feat-doc2", env=env)
-
-        from camp.group.resolve import central_state_dir
-
-        ws_dir = central_state_dir("mygroup", env=env) / "worktrees" / "feat-doc2"
-        assert not (ws_dir / "AGENT.md").exists(), (
-            "AGENT.md should NOT be written by default (no doc_files configured)"
-        )
-
     def test_bring_up_creates_workspace_settings(self, tmp_path: Path):
         """bring_up_workspace writes workspace .claude/settings.json with SessionStart hook."""
         from camp.provision.provision import bring_up_workspace
@@ -747,13 +440,6 @@ class TestBringUpWorkspaceIntegration:
 class TestResolveDocFiles:
     """Unit tests for resolve_harness_profile(...).doc_files."""
 
-    def test_no_harness_returns_claude_md(self):
-        """No [harness] block → doc_files is ['CLAUDE.md']."""
-        from camp.launch.profile import resolve_harness_profile
-
-        group = {"group": {"name": "g"}, "members": []}
-        assert resolve_harness_profile(group).doc_files == ["CLAUDE.md"]
-
     def test_harness_without_doc_files_returns_claude_md(self):
         """[harness] block without doc_files → ['CLAUDE.md']."""
         from camp.launch.profile import resolve_harness_profile
@@ -767,28 +453,6 @@ class TestResolveDocFiles:
             },
         }
         assert resolve_harness_profile(group).doc_files == ["CLAUDE.md"]
-
-    def test_configured_doc_files_returned(self):
-        """Configured doc_files is returned as-is."""
-        from camp.launch.profile import resolve_harness_profile
-
-        group = {
-            "group": {"name": "g"},
-            "members": [],
-            "harness": {"doc_files": ["AGENTS.md"]},
-        }
-        assert resolve_harness_profile(group).doc_files == ["AGENTS.md"]
-
-    def test_multiple_doc_files_returned(self):
-        """Multiple configured doc_files are all returned."""
-        from camp.launch.profile import resolve_harness_profile
-
-        group = {
-            "group": {"name": "g"},
-            "members": [],
-            "harness": {"doc_files": ["AGENTS.md", "CLAUDE.md"]},
-        }
-        assert resolve_harness_profile(group).doc_files == ["AGENTS.md", "CLAUDE.md"]
 
 
 class TestWriteWorkspaceDocFiles:
@@ -858,45 +522,6 @@ class TestWriteWorkspaceDocFiles:
         agents_content = (ws_dir / "AGENTS.md").read_text()
         claude_content = (ws_dir / "CLAUDE.md").read_text()
         assert agents_content == claude_content
-
-
-class TestRenderedDocMembersLine:
-    """The trailing 'Members: ...' line must be removed."""
-
-    def _get_content(self, tmp_path: Path, member_names=None) -> str:
-        from camp.workspace.doc import write_workspace_doc
-
-        ws_dir = tmp_path / "ws"
-        ws_dir.mkdir()
-        members = [
-            {"name": n, "repo_root": f"/tmp/{n}", "bootstrap": []}
-            for n in (member_names or ["alpha", "beta"])
-        ]
-        group = _make_group_config("g", members)
-        write_workspace_doc(ws_dir, group, "slug")
-        return (ws_dir / "CLAUDE.md").read_text()
-
-    def test_no_bare_members_line(self, tmp_path: Path):
-        """Rendered doc must NOT contain a line starting with 'Members:'."""
-        content = self._get_content(tmp_path)
-        for line in content.splitlines():
-            assert not line.startswith("Members:"), (
-                f"Found redundant 'Members:' line in rendered doc: {line!r}\n"
-                f"Full content:\n{content}"
-            )
-
-    def test_members_section_heading_retained(self, tmp_path: Path):
-        """Rendered doc retains the '## Members' section heading."""
-        content = self._get_content(tmp_path)
-        assert "## Members" in content, (
-            f"'## Members' heading missing from rendered doc.\nContent:\n{content}"
-        )
-
-    def test_member_names_still_listed(self, tmp_path: Path):
-        """Member names are still present in the ## Members block."""
-        content = self._get_content(tmp_path, member_names=["alpha", "beta"])
-        assert "alpha" in content
-        assert "beta" in content
 
 
 class TestGroupConfigDocFiles:

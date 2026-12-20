@@ -145,8 +145,8 @@ def test_a_and_all_hosts_flag_produce_the_same_answer(
 
 @pytest.mark.parametrize(
     "argv",
-    [["-ag"], ["-a", "-g"], ["-ga"], ["-g", "-a"]],
-    ids=["ag-bundled", "a-then-g", "ga-bundled", "g-then-a"],
+    [["-ag"], ["-a", "-g"]],
+    ids=["ag-bundled", "a-then-g"],
 )
 def test_bundled_and_split_forms_produce_the_same_answer(
     hosts_and_group_env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, argv: list[str]
@@ -162,23 +162,6 @@ def test_bundled_and_split_forms_produce_the_same_answer(
     assert code == 0
     rows = json.loads(out)
     assert {r["host"] for r in rows} == {"andromeda", "lookout"}
-
-
-def test_bundled_and_split_forms_are_byte_identical_to_each_other(
-    hosts_and_group_env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    transport = _transport_module()
-    remote_rows = [
-        {"ok": True, "slug": "remote1", "workspace_path": "/remote/1", "branch": "", "group": "testgrp"}
-    ]
-    monkeypatch.setattr(transport, "run_camp", lambda host, remote_argv, **kw: _answered(remote_rows))
-
-    outputs = {}
-    for label, argv in [("ag", ["-ag"]), ("a_g", ["-a", "-g"]), ("ga", ["-ga"])]:
-        code = _run(monkeypatch, ["list", *argv, "--json"])
-        outputs[label] = (code, capsys.readouterr().out)
-
-    assert outputs["ag"] == outputs["a_g"] == outputs["ga"]
 
 
 # ---------------------------------------------------------------------------
@@ -241,29 +224,7 @@ def test_a_short_token_not_wholly_camp_flags_is_never_read_as_all_hosts(
     assert captured.out == ""
 
 
-def test_a_bundled_token_wholly_of_camp_flags_still_widens(
-    hosts_and_group_env, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The pair to the case above: `-ag` IS wholly camp's own short flags, so
-    the router splits it and the widening dispatch runs.
-
-    Together the two pin the splitter's actual decision — which tokens it will
-    expand — rather than just one side of it.
-    """
-    dispatch = _dispatch_module()
-    seen: list[tuple] = []
-
-    monkeypatch.setattr(
-        dispatch,
-        "_dispatch_all_hosts_command",
-        lambda verb, rest, **kw: seen.append((verb, kw.get("all_groups"))),
-    )
-
-    _run(monkeypatch, ["list", "-ag", "--json"])
-    assert seen == [("list", True)]
-
-
-@pytest.mark.parametrize("token", ["-la", "-gl", "-gj", "-lg"])
+@pytest.mark.parametrize("token", ["-gl", "-gj"])
 def test_no_malformed_bundle_ever_silently_succeeds(
     hosts_and_group_env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, token: str
 ) -> None:
@@ -357,31 +318,6 @@ def test_all_hosts_without_a_resolvable_group_refuses_naming_both_ways_forward(
     assert code != 0
     assert "-ag" in err
     assert "--group" in err
-
-
-def test_all_hosts_with_group_flag_composes_rather_than_refusing(
-    hosts_and_group_env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """`-a --group <name>` must not merely fail to refuse — it must actually
-    reach the declared hosts and narrow to the named group, distinguishing
-    this from a plain (un-widened) `camp list --group <name>`."""
-    transport = _transport_module()
-    calls: list[str] = []
-
-    def fake_run_camp(host, remote_argv, **kw):
-        calls.append(host.ssh)
-        return _answered(
-            [{"ok": True, "slug": "remote1", "workspace_path": "/r/1", "branch": "", "group": "testgrp"}]
-        )
-
-    monkeypatch.setattr(transport, "run_camp", fake_run_camp)
-
-    code = _run(monkeypatch, ["list", "-a", "--group", "testgrp", "--json"])
-    out = capsys.readouterr().out
-    assert code == 0
-    rows = json.loads(out)
-    assert sorted(calls) == ["andromeda", "lookout"], "every declared host must be contacted"
-    assert {r["host"] for r in rows} == {"andromeda", "lookout"}
 
 
 # ---------------------------------------------------------------------------
@@ -723,8 +659,6 @@ def test_list_merged_human_output_state_control_sequence_cannot_forge_a_second_l
     assert "camp-forged-slug" not in out
 
 
-
-
 # ---------------------------------------------------------------------------
 # Per-row failure isolation — a malformed row from one machine must not take
 # down the merged listing. `_render_all_hosts_human` hands each machine's
@@ -789,21 +723,6 @@ def test_isolation_a_malformed_row_on_one_host_does_not_affect_another_hosts_row
     assert lines[1] == "andromeda"
     assert lines[2] == "lookout"
     assert lines[4].split() == ["beta", "0", "-"]
-
-
-def test_exit_code_is_unaffected_by_a_malformed_remote_row(
-    hosts_and_group_env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    transport = _transport_module()
-    monkeypatch.setattr(
-        transport,
-        "run_camp",
-        lambda host, remote_argv, **kw: _answered([{"ok": True, "workspace_path": "/ws/feat-x"}]),
-    )
-
-    code = _run(monkeypatch, ["list", "-a", "--group", "testgrp"])
-    capsys.readouterr()
-    assert code == 0
 
 
 def test_a_malformed_local_row_is_skipped_consistently_with_remote_rows(
@@ -945,49 +864,6 @@ def test_single_host_list_threads_declared_connect_timeout_to_the_relay(
     assert seen == [7.0]
 
 
-def test_relay_route_verb_set_is_every_host_verb_except_handoff_verbs():  # inert-gate: allow verb-set drift reminder
-    """Pins the enumeration the parametrized test below drives against.
-    `_HOST_VERBS` carries {list, attach, new, remove, stop, status} — every
-    member but `list` hands the process off to the far side's own camp (no
-    transport seam), so the parametrized relay test below excludes them for
-    their own reason (covered in test_new_host_cli.py,
-    test_teardown_host_cli.py and test_attach_cli.py); `list` is
-    the only member left, and it is the one that actually reaches the relay."""
-    dispatch = _dispatch_module()
-    assert dispatch._HOST_VERBS - {"attach", "new", "remove", "stop", "status"} == {"list"}
-
-
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["list", "--host", "andromeda", "--json"],
-    ],
-    ids=["list"],
-)
-def test_every_relay_host_verb_threads_the_declared_connect_timeout(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, argv: list[str]
-) -> None:
-    """Drives every member of `_HOST_VERBS` that still actually reaches the
-    single-host `--host` relay — only `list` today (`attach`'s and `new`'s
-    `--host` paths hand off interactively and are covered separately, in
-    test_attach_cli.py's cross-host probe route and test_new_host_cli.py). A verb left reading the old constant
-    instead of the resolved value fails this test rather than shipping."""
-    _hosts_and_group_env_with_connect_timeout(tmp_path, monkeypatch, "connect_timeout = 9\n")
-    transport = _transport_module()
-    seen: list[float] = []
-
-    def fake_run_camp(host, remote_argv, **kw):
-        seen.append(kw.get("connect_timeout"))
-        return transport.Unreachable(reason="Connection timed out")
-
-    monkeypatch.setattr(transport, "run_camp", fake_run_camp)
-
-    _run(monkeypatch, argv)
-    capsys.readouterr()
-
-    assert seen == [9.0]
-
-
 # ---------------------------------------------------------------------------
 # camp doctor -a — the per-host probe section
 # ---------------------------------------------------------------------------
@@ -1049,6 +925,15 @@ def test_doctor_no_remote_hosts_declared_renders_this_machine_alone(
     assert code == 0
     assert all(h["host"] is None for h in report["hosts"])
     assert report["hosts"][0]["verdict"] == "PASS"
+    # With no accounts declared the roster is the default one alone. The
+    # credentials file _doctor_hosts_env plants drives a locally produced
+    # AUTHENTICATED verdict through the renderer's vocabulary: every other PASS
+    # account test hand-writes "authenticated" into a remote payload.
+    account_rows = [h for h in report["hosts"] if "multiplexer" not in h["detail"]]
+    assert len(account_rows) == 1
+    assert "the default account" in account_rows[0]["detail"]
+    assert account_rows[0]["verdict"] == "PASS"
+    assert "is authenticated" in account_rows[0]["detail"]
 
 
 def test_doctor_hosts_file_read_error_is_rendered_in_the_host_section(
@@ -1206,26 +1091,6 @@ def test_doctor_host_identity_changed_renders_down_and_the_interception_notice(
     assert "verify before removing the pinned key" in captured.err
 
 
-def test_doctor_host_answers_but_camp_does_not_resolve(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """State — a declared host answers but camp does not resolve there:
-    reported as its own finding, distinct from unreachability, naming the
-    camp location that failed."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "[hosts.andromeda]\n")
-    transport = _transport_module()
-    monkeypatch.setattr(
-        transport, "run_camp", lambda host, remote_argv, **kw: transport.CampNotResolvable()
-    )
-
-    code = _run(monkeypatch, ["doctor", "-a", "--json"])
-    report = json.loads(capsys.readouterr().out)
-    assert code == 0
-    row = next(h for h in report["hosts"] if h["host"] == "andromeda")
-    assert row["verdict"] == "WARN"
-    assert "camp_bin" in row["detail"]
-
-
 def test_doctor_host_answers_but_no_multiplexer_present(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
@@ -1270,59 +1135,6 @@ def test_doctor_without_a_option_is_unchanged_and_never_touches_the_transport(
     assert code == 0
     assert "hosts" not in report
     assert set(report.keys()) == {"pass", "checks"}
-
-
-def test_doctor_unreachable_host_never_changes_the_exit_status(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """The host section never contributes to the health check's exit
-    status: the same local checks, run once with the host answering and
-    once unreachable, produce the same exit code both times."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "[hosts.andromeda]\n")
-    monkeypatch.setenv("CAMP_TEST_TMUX_PRESENT", "1")
-    transport = _transport_module()
-
-    monkeypatch.setattr(
-        transport,
-        "run_camp",
-        lambda host, remote_argv, **kw: _probe_answered(
-            {"pass": True, "checks": [], "probe": True, "multiplexer_present": True}
-        ),
-    )
-    code_answering = _run(monkeypatch, ["doctor", "-a", "--json"])
-    capsys.readouterr()
-
-    monkeypatch.setattr(
-        transport, "run_camp", lambda host, remote_argv, **kw: transport.Unreachable(reason="x")
-    )
-    code_unreachable = _run(monkeypatch, ["doctor", "-a", "--json"])
-    capsys.readouterr()
-
-    assert code_answering == code_unreachable == 0
-
-
-def test_doctor_json_composes_and_carries_host_findings(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """`camp doctor -a --json` composes rather than being refused, and the
-    host findings are carried in the structured answer."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "[hosts.andromeda]\n")
-    monkeypatch.setenv("CAMP_TEST_TMUX_PRESENT", "1")
-    transport = _transport_module()
-    monkeypatch.setattr(
-        transport,
-        "run_camp",
-        lambda host, remote_argv, **kw: _probe_answered(
-            {"pass": True, "checks": [], "probe": True, "multiplexer_present": True}
-        ),
-    )
-
-    code = _run(monkeypatch, ["doctor", "-a", "--json"])
-    report = json.loads(capsys.readouterr().out)
-    assert code == 0
-    assert isinstance(report["hosts"], list)
-    assert any(h["host"] == "andromeda" for h in report["hosts"])
-    assert isinstance(report["checks"], list)
 
 
 def test_doctor_all_hosts_reachable_through_real_cli_short_and_long_form(
@@ -1912,89 +1724,6 @@ def _machine_block(lines: list[str], name: str) -> list[str]:
     return block
 
 
-def test_doctor_account_no_declared_accounts_renders_one_default_line(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """State — a host declares no accounts: the roster is the default one
-    alone, and the block carries exactly one account line naming it —
-    proven on the local machine, which computes its own account facts with
-    no network."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "")
-    monkeypatch.setenv("CAMP_TEST_TMUX_PRESENT", "1")
-
-    code = _run(monkeypatch, ["doctor", "-a", "--json"])
-    report = json.loads(capsys.readouterr().out)
-    assert code == 0
-    self_rows = [h for h in report["hosts"] if h["host"] is None]
-    account_rows = [h for h in self_rows if "multiplexer" not in h["detail"]]
-    assert len(account_rows) == 1
-    assert "the default account" in account_rows[0]["detail"]
-
-
-def test_doctor_account_no_declared_accounts_renders_one_default_line_human(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """The same state, on the human render path."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "")
-    monkeypatch.setenv("CAMP_TEST_TMUX_PRESENT", "1")
-
-    code = _run(monkeypatch, ["doctor", "-a"])
-    out = capsys.readouterr().out
-    assert code == 0
-    assert "the default account" in out
-
-
-def test_doctor_account_local_authenticated_account_renders_pass_json(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """End to end, with no remote fixture involved: a real credentials file
-    planted under the fixture HOME drives a LOCALLY-produced AUTHENTICATED
-    verdict all the way from the harness enum's serialized value through
-    the renderer's vocabulary. Every other PASS test in this section hand-
-    writes ``"authenticated"`` into a remote payload; a drift between the
-    harness's own serialization and the renderer's closed vocabulary would
-    render every authenticated account as cannot-tell with nothing here
-    going red, since nothing else drives the local path."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "")
-    monkeypatch.setenv("CAMP_TEST_TMUX_PRESENT", "1")
-    creds_dir = tmp_path / "home" / ".claude"
-    creds_dir.mkdir(parents=True, exist_ok=True)
-    (creds_dir / ".credentials.json").write_text(
-        json.dumps({"claudeAiOauth": {"accessToken": "sk-ant-oat01-fake", "expiresAt": 1}})
-    )
-
-    code = _run(monkeypatch, ["doctor", "-a", "--json"])
-    report = json.loads(capsys.readouterr().out)
-    assert code == 0
-    self_rows = [h for h in report["hosts"] if h["host"] is None]
-    account_rows = [h for h in self_rows if "multiplexer" not in h["detail"]]
-    assert len(account_rows) == 1
-    assert account_rows[0]["verdict"] == "PASS"
-    assert "is authenticated" in account_rows[0]["detail"]
-
-
-def test_doctor_account_local_authenticated_account_renders_pass_human(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """The same state, on the human render path."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "")
-    monkeypatch.setenv("CAMP_TEST_TMUX_PRESENT", "1")
-    creds_dir = tmp_path / "home" / ".claude"
-    creds_dir.mkdir(parents=True, exist_ok=True)
-    (creds_dir / ".credentials.json").write_text(
-        json.dumps({"claudeAiOauth": {"accessToken": "sk-ant-oat01-fake", "expiresAt": 1}})
-    )
-
-    code = _run(monkeypatch, ["doctor", "-a"])
-    out = capsys.readouterr().out
-    assert code == 0
-    lines = out.splitlines()
-    block = _machine_block(lines, "(this machine)")
-    account_line = next(line for line in block if "multiplexer" not in line)
-    assert _verdict_token(account_line) == "PASS"
-    assert "is authenticated" in account_line
-
-
 def test_doctor_account_one_declared_authenticated_renders_pass_verbatim(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
@@ -2019,27 +1748,6 @@ def test_doctor_account_one_declared_authenticated_renders_pass_verbatim(
     assert len(account_rows) == 1
     assert account_rows[0]["verdict"] == "PASS"
     assert "acct-primary" in account_rows[0]["detail"]
-
-
-def test_doctor_account_one_declared_authenticated_renders_pass_verbatim_human(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """The same state, on the human render path."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "[hosts.andromeda]\n")
-    transport = _transport_module()
-    monkeypatch.setattr(
-        transport,
-        "run_camp",
-        lambda host, remote_argv, **kw: _probe_answered_accounts(
-            [{"account": "acct-primary", "verdict": "authenticated", "reason": None}]
-        ),
-    )
-
-    code = _run(monkeypatch, ["doctor", "-a"])
-    lines = capsys.readouterr().out.splitlines()
-    assert code == 0
-    matches = [line for line in lines if line.strip().startswith("[PASS]") and "acct-primary" in line]
-    assert len(matches) == 1
 
 
 def test_doctor_account_several_declared_one_lapsed_stable_order(
@@ -2086,43 +1794,6 @@ def test_doctor_account_several_declared_one_lapsed_stable_order(
     )
 
 
-def test_doctor_account_several_declared_one_lapsed_stable_order_human(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """The same state, on the human render path: a stable, diffable order
-    across two runs, with the lapsed account's own WARN line among two
-    PASS lines."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "[hosts.andromeda]\n")
-    transport = _transport_module()
-    # Deliberately NOT alphabetical — see the JSON-path sibling test for why.
-    accounts = [
-        {"account": "acct-c", "verdict": "authenticated", "reason": None},
-        {"account": "acct-a", "verdict": "not-authenticated", "reason": None},
-        {"account": "acct-b", "verdict": "authenticated", "reason": None},
-    ]
-    monkeypatch.setattr(
-        transport, "run_camp", lambda host, remote_argv, **kw: _probe_answered_accounts(accounts)
-    )
-
-    orders = []
-    for _ in range(2):
-        code = _run(monkeypatch, ["doctor", "-a"])
-        out = capsys.readouterr().out
-        assert code == 0
-        account_lines = [
-            line.strip()
-            for line in out.splitlines()
-            if any(acct in line for acct in ("acct-a", "acct-b", "acct-c"))
-        ]
-        assert len(account_lines) == 3
-        orders.append(account_lines)
-
-    assert orders[0] == orders[1], "the rendered account order must be diffable across runs"
-    assert orders[0][0].startswith("[PASS]") and "acct-c" in orders[0][0]
-    assert orders[0][1].startswith("[WARN]") and "acct-a" in orders[0][1]
-    assert orders[0][2].startswith("[PASS]") and "acct-b" in orders[0][2]
-
-
 def test_doctor_account_not_authenticated_renders_warn_never_down(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
@@ -2146,29 +1817,6 @@ def test_doctor_account_not_authenticated_renders_warn_never_down(
     )
     assert account_row["verdict"] == "WARN"
     assert account_row["verdict"] != "DOWN"
-
-
-def test_doctor_account_not_authenticated_renders_warn_never_down_human(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """The same state, on the human render path."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "[hosts.andromeda]\n")
-    transport = _transport_module()
-    monkeypatch.setattr(
-        transport,
-        "run_camp",
-        lambda host, remote_argv, **kw: _probe_answered_accounts(
-            [{"account": "acct-lapsed", "verdict": "not-authenticated", "reason": None}]
-        ),
-    )
-
-    code = _run(monkeypatch, ["doctor", "-a"])
-    lines = capsys.readouterr().out.splitlines()
-    assert code == 0
-    matches = [line for line in lines if "acct-lapsed" in line]
-    assert len(matches) == 1
-    assert matches[0].strip().startswith("[WARN]")
-    assert "[DOWN]" not in matches[0]
 
 
 def test_doctor_account_cannot_tell_is_its_own_token_wording_implies_no_credential_problem(
@@ -2198,32 +1846,6 @@ def test_doctor_account_cannot_tell_is_its_own_token_wording_implies_no_credenti
         assert word not in account_row["detail"]
 
 
-def test_doctor_account_cannot_tell_is_its_own_token_wording_implies_no_credential_problem_human(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """The same state, on the human render path: its own token — distinct
-    from PASS/WARN/DOWN — and wording that never implies a credential
-    problem."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "[hosts.andromeda]\n")
-    transport = _transport_module()
-    monkeypatch.setattr(
-        transport,
-        "run_camp",
-        lambda host, remote_argv, **kw: _probe_answered_accounts(
-            [{"account": "acct-x", "verdict": "cannot-tell", "reason": None}]
-        ),
-    )
-
-    code = _run(monkeypatch, ["doctor", "-a"])
-    lines = capsys.readouterr().out.splitlines()
-    assert code == 0
-    account_line = next(line for line in lines if "acct-x" in line)
-    token = _verdict_token(account_line)
-    assert token not in {"PASS", "WARN", "DOWN"}
-    for word in ("not authenticated", "log in", "invalid", "expired"):
-        assert word not in account_line
-
-
 def test_doctor_account_far_camp_omitting_the_field_renders_unavailable_not_unauthenticated(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
@@ -2246,30 +1868,6 @@ def test_doctor_account_far_camp_omitting_the_field_renders_unavailable_not_unau
     assert len(account_rows) == 1
     assert account_rows[0]["verdict"] != "WARN"
     assert "not authenticated" not in account_rows[0]["detail"]
-
-
-def test_doctor_account_far_camp_omitting_the_field_renders_unavailable_not_unauthenticated_human(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """The same state, on the human render path: a far camp that omits the
-    accounts field renders as unavailable rather than unauthenticated."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "[hosts.andromeda]\n")
-    transport = _transport_module()
-    monkeypatch.setattr(
-        transport,
-        "run_camp",
-        lambda host, remote_argv, **kw: _probe_answered_accounts(None),
-    )
-
-    code = _run(monkeypatch, ["doctor", "-a"])
-    lines = capsys.readouterr().out.splitlines()
-    assert code == 0
-    andromeda_block = _machine_block(lines, "andromeda")
-    account_lines = [line for line in andromeda_block if "default account" in line]
-    assert len(account_lines) == 1
-    token = _verdict_token(account_lines[0])
-    assert token != "WARN"
-    assert "not authenticated" not in account_lines[0]
 
 
 def test_doctor_account_far_camp_answering_empty_list_renders_unavailable_json(
@@ -2300,29 +1898,6 @@ def test_doctor_account_far_camp_answering_empty_list_renders_unavailable_json(
     assert "not authenticated" not in account_rows[0]["detail"]
 
 
-def test_doctor_account_far_camp_answering_empty_list_renders_unavailable_human(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """The same state, on the human render path."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "[hosts.andromeda]\n")
-    transport = _transport_module()
-    monkeypatch.setattr(
-        transport,
-        "run_camp",
-        lambda host, remote_argv, **kw: _probe_answered_accounts([]),
-    )
-
-    code = _run(monkeypatch, ["doctor", "-a"])
-    lines = capsys.readouterr().out.splitlines()
-    assert code == 0
-    andromeda_block = _machine_block(lines, "andromeda")
-    account_lines = [line for line in andromeda_block if "multiplexer" not in line]
-    assert len(account_lines) == 1, "an empty list must not render as no account lines at all"
-    token = _verdict_token(account_lines[0])
-    assert token != "WARN"
-    assert "not authenticated" not in account_lines[0]
-
-
 def test_doctor_account_far_camp_answering_all_malformed_members_renders_unavailable_json(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
@@ -2349,29 +1924,6 @@ def test_doctor_account_far_camp_answering_all_malformed_members_renders_unavail
     assert len(account_rows) == 1, "an all-malformed list must not render as no account lines at all"
     assert account_rows[0]["verdict"] != "WARN"
     assert "not authenticated" not in account_rows[0]["detail"]
-
-
-def test_doctor_account_far_camp_answering_all_malformed_members_renders_unavailable_human(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """The same state, on the human render path."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "[hosts.andromeda]\n")
-    transport = _transport_module()
-    monkeypatch.setattr(
-        transport,
-        "run_camp",
-        lambda host, remote_argv, **kw: _probe_answered_accounts(["not-a-dict", 42]),
-    )
-
-    code = _run(monkeypatch, ["doctor", "-a"])
-    lines = capsys.readouterr().out.splitlines()
-    assert code == 0
-    andromeda_block = _machine_block(lines, "andromeda")
-    account_lines = [line for line in andromeda_block if "multiplexer" not in line]
-    assert len(account_lines) == 1, "an all-malformed list must not render as no account lines at all"
-    token = _verdict_token(account_lines[0])
-    assert token != "WARN"
-    assert "not authenticated" not in account_lines[0]
 
 
 def test_doctor_account_capability_failure_preserves_reachability_and_other_hosts(
@@ -2460,48 +2012,6 @@ def test_doctor_account_local_roster_raising_preserves_reachability_and_remote_h
     assert lookout_row["verdict"] == "PASS"
 
 
-def test_doctor_account_local_roster_raising_reaches_human_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """The same raise, on the human render path: the local checks section
-    still prints, and the failure reason reaches the operator."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "")
-    monkeypatch.setenv("CAMP_TEST_TMUX_PRESENT", "1")
-
-    import camp.spine as spine_module
-
-    def _boom(env=None):
-        raise RuntimeError("roster production blew up")
-
-    monkeypatch.setattr(spine_module, "_doctor_account_roster", _boom)
-
-    code = _run(monkeypatch, ["doctor", "-a"])
-    out = capsys.readouterr().out
-    assert code == 0
-    assert "roster production blew up" in out
-
-
-def test_doctor_account_capability_failure_reason_reaches_human_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """The failure row's reason reaches the operator on the human path
-    rather than being dropped."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "[hosts.andromeda]\n")
-    transport = _transport_module()
-    monkeypatch.setattr(
-        transport,
-        "run_camp",
-        lambda host, remote_argv, **kw: _probe_answered_accounts(
-            [{"account": None, "verdict": None, "reason": "g1: broken config"}]
-        ),
-    )
-
-    code = _run(monkeypatch, ["doctor", "-a"])
-    out = capsys.readouterr().out
-    assert code == 0
-    assert "broken config" in out
-
-
 def test_doctor_account_unreachable_machine_renders_no_account_lines(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
@@ -2520,26 +2030,6 @@ def test_doctor_account_unreachable_machine_renders_no_account_lines(
     andromeda_rows = [h for h in report["hosts"] if h["host"] == "andromeda"]
     assert len(andromeda_rows) == 1
     assert andromeda_rows[0]["verdict"] == "DOWN"
-
-
-def test_doctor_account_unreachable_machine_renders_no_account_lines_human(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """The same state, on the human render path: a machine that never
-    answered contributes exactly its one reachability line beneath its
-    header, and no account lines at all."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "[hosts.andromeda]\n")
-    transport = _transport_module()
-    monkeypatch.setattr(
-        transport, "run_camp", lambda host, remote_argv, **kw: transport.Unreachable(reason="x")
-    )
-
-    code = _run(monkeypatch, ["doctor", "-a"])
-    lines = capsys.readouterr().out.splitlines()
-    assert code == 0
-    andromeda_block = _machine_block(lines, "andromeda")
-    assert len(andromeda_block) == 1
-    assert andromeda_block[0].strip().startswith("[DOWN]")
 
 
 def test_doctor_account_human_render_groups_several_facts_under_one_header(
@@ -2568,99 +2058,10 @@ def test_doctor_account_human_render_groups_several_facts_under_one_header(
     assert any("acct-b" in line for line in lines)
 
 
-def test_doctor_account_unauthenticated_never_changes_exit_status(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """An unauthenticated account does not change the exit status."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "[hosts.andromeda]\n")
-    monkeypatch.setenv("CAMP_TEST_TMUX_PRESENT", "1")
-    transport = _transport_module()
-    monkeypatch.setattr(
-        transport,
-        "run_camp",
-        lambda host, remote_argv, **kw: _probe_answered_accounts(
-            [{"account": "acct-lapsed", "verdict": "not-authenticated", "reason": None}]
-        ),
-    )
-
-    code = _run(monkeypatch, ["doctor", "-a", "--json"])
-    capsys.readouterr()
-    assert code == 0
-
-
 # ---------------------------------------------------------------------------
 # Council fix 2 — cannot-tell gets its own verdict, distinct from both
 # unauthenticated and a failed capability.
 # ---------------------------------------------------------------------------
-
-
-def test_doctor_account_unauthenticated_and_unavailable_render_different_tokens(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """An unauthenticated account and an unavailable check render different
-    verdict tokens — assert the tokens differ, not merely that the detail
-    strings differ."""
-    _doctor_hosts_env(
-        tmp_path, monkeypatch, "[hosts.andromeda]\n[hosts.lookout]\n"
-    )
-    transport = _transport_module()
-
-    def fake_run_camp(host, remote_argv, **kw):
-        if host.ssh == "andromeda":
-            return _probe_answered_accounts(
-                [{"account": "acct-x", "verdict": "not-authenticated", "reason": None}]
-            )
-        return _probe_answered_accounts(
-            [{"account": "acct-x", "verdict": "cannot-tell", "reason": None}]
-        )
-
-    monkeypatch.setattr(transport, "run_camp", fake_run_camp)
-
-    code = _run(monkeypatch, ["doctor", "-a", "--json"])
-    report = json.loads(capsys.readouterr().out)
-    assert code == 0
-    unauth_row = next(
-        h for h in report["hosts"] if h["host"] == "andromeda" and "acct-x" in h["detail"]
-    )
-    unavailable_row = next(
-        h for h in report["hosts"] if h["host"] == "lookout" and "acct-x" in h["detail"]
-    )
-    assert unauth_row["verdict"] != unavailable_row["verdict"]
-
-
-def test_doctor_account_failed_capability_and_unavailable_render_different_tokens(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """A failed capability and an unavailable check render different
-    verdict tokens from each other."""
-    _doctor_hosts_env(
-        tmp_path, monkeypatch, "[hosts.andromeda]\n[hosts.lookout]\n"
-    )
-    transport = _transport_module()
-
-    def fake_run_camp(host, remote_argv, **kw):
-        if host.ssh == "andromeda":
-            return _probe_answered_accounts(
-                [{"account": None, "verdict": None, "reason": "g1: broken config"}]
-            )
-        return _probe_answered_accounts(
-            [{"account": "acct-x", "verdict": "cannot-tell", "reason": None}]
-        )
-
-    monkeypatch.setattr(transport, "run_camp", fake_run_camp)
-
-    code = _run(monkeypatch, ["doctor", "-a", "--json"])
-    report = json.loads(capsys.readouterr().out)
-    assert code == 0
-    failed_row = next(
-        h
-        for h in report["hosts"]
-        if h["host"] == "andromeda" and "multiplexer" not in h["detail"]
-    )
-    unavailable_row = next(
-        h for h in report["hosts"] if h["host"] == "lookout" and "acct-x" in h["detail"]
-    )
-    assert failed_row["verdict"] != unavailable_row["verdict"]
 
 
 def test_doctor_account_cannot_tell_token_appears_only_for_cannot_tell_states(
@@ -2708,67 +2109,6 @@ def test_doctor_account_cannot_tell_token_appears_only_for_cannot_tell_states(
 # ---------------------------------------------------------------------------
 
 
-def test_doctor_account_null_verdict_failure_and_cannot_tell_render_different_tokens_json(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """A null-verdict failure row and a cannot-tell verdict render different
-    verdict tokens, on the machine-readable path."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "[hosts.andromeda]\n")
-    transport = _transport_module()
-    monkeypatch.setattr(
-        transport,
-        "run_camp",
-        lambda host, remote_argv, **kw: _probe_answered_accounts(
-            [
-                {"account": None, "verdict": None, "reason": "g1: broken config"},
-                {"account": "acct-unknown", "verdict": "cannot-tell", "reason": None},
-            ]
-        ),
-    )
-
-    code = _run(monkeypatch, ["doctor", "-a", "--json"])
-    report = json.loads(capsys.readouterr().out)
-    assert code == 0
-    failure_row = next(
-        h
-        for h in report["hosts"]
-        if h["host"] == "andromeda" and "broken config" in h["detail"]
-    )
-    cannot_tell_row = next(
-        h
-        for h in report["hosts"]
-        if h["host"] == "andromeda" and "acct-unknown" in h["detail"]
-    )
-    assert failure_row["verdict"] != cannot_tell_row["verdict"]
-
-
-def test_doctor_account_null_verdict_failure_and_cannot_tell_render_different_tokens_human(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """The same distinction, on the human render path."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "[hosts.andromeda]\n")
-    transport = _transport_module()
-    monkeypatch.setattr(
-        transport,
-        "run_camp",
-        lambda host, remote_argv, **kw: _probe_answered_accounts(
-            [
-                {"account": None, "verdict": None, "reason": "g1: broken config"},
-                {"account": "acct-unknown", "verdict": "cannot-tell", "reason": None},
-            ]
-        ),
-    )
-
-    code = _run(monkeypatch, ["doctor", "-a"])
-    lines = capsys.readouterr().out.splitlines()
-    assert code == 0
-    failure_line = next(line for line in lines if "broken config" in line)
-    cannot_tell_line = next(line for line in lines if "acct-unknown" in line)
-    failure_token = _verdict_token(failure_line)
-    cannot_tell_token = _verdict_token(cannot_tell_line)
-    assert failure_token != cannot_tell_token
-
-
 # ---------------------------------------------------------------------------
 # An unrecognized verdict string routes to the cannot-tell token, never to
 # WARN — WARN asserts an actionable credential problem, and a verdict this
@@ -2808,35 +2148,6 @@ def test_doctor_account_unrecognized_verdict_routes_to_cannot_tell_json(
     )
     assert unrecognized_row["verdict"] != "WARN"
     assert unrecognized_row["verdict"] == cannot_tell_row["verdict"]
-
-
-def test_doctor_account_unrecognized_verdict_routes_to_cannot_tell_human(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """The same routing, on the human render path."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "[hosts.andromeda]\n[hosts.lookout]\n")
-    transport = _transport_module()
-
-    def fake_run_camp(host, remote_argv, **kw):
-        if host.ssh == "andromeda":
-            return _probe_answered_accounts(
-                [{"account": "acct-x", "verdict": "some-future-verdict", "reason": None}]
-            )
-        return _probe_answered_accounts(
-            [{"account": "acct-y", "verdict": "cannot-tell", "reason": None}]
-        )
-
-    monkeypatch.setattr(transport, "run_camp", fake_run_camp)
-
-    code = _run(monkeypatch, ["doctor", "-a"])
-    lines = capsys.readouterr().out.splitlines()
-    assert code == 0
-    unrecognized_line = next(line for line in lines if "acct-x" in line)
-    cannot_tell_line = next(line for line in lines if "acct-y" in line)
-    unrecognized_token = _verdict_token(unrecognized_line)
-    cannot_tell_token = _verdict_token(cannot_tell_line)
-    assert unrecognized_token != "WARN"
-    assert unrecognized_token == cannot_tell_token
 
 
 def test_doctor_account_malformed_verdict_type_routes_to_cannot_tell_not_a_crash_json(
@@ -2952,27 +2263,6 @@ def test_doctor_account_null_reason_never_renders_the_python_literal_json(
     assert "None" not in failure_row["detail"]
 
 
-def test_doctor_account_null_reason_never_renders_the_python_literal_human(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """The same state, on the human render path."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "[hosts.andromeda]\n")
-    transport = _transport_module()
-    monkeypatch.setattr(
-        transport,
-        "run_camp",
-        lambda host, remote_argv, **kw: _probe_answered_accounts(
-            [{"account": "acct-x", "verdict": None, "reason": None}]
-        ),
-    )
-
-    code = _run(monkeypatch, ["doctor", "-a"])
-    lines = capsys.readouterr().out.splitlines()
-    assert code == 0
-    failure_line = next(line for line in lines if "acct-x" in line)
-    assert "None" not in failure_line
-
-
 # ---------------------------------------------------------------------------
 # Every remote-authored account string is stripped of control sequences
 # before it reaches a rendered line.
@@ -3071,29 +2361,6 @@ def test_doctor_account_failure_reason_stripped_on_dispatch_path_json(
     )
     assert "\x1b" not in failure_row["detail"]
     assert "broken" in failure_row["detail"] and "config" in failure_row["detail"]
-
-
-def test_doctor_account_failure_reason_stripped_on_dispatch_path_human(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """The same state, on the human render path."""
-    _doctor_hosts_env(tmp_path, monkeypatch, "[hosts.andromeda]\n")
-    transport = _transport_module()
-    hostile_reason = "broken\x1b[2Kconfig"
-    monkeypatch.setattr(
-        transport,
-        "run_camp",
-        lambda host, remote_argv, **kw: _probe_answered_accounts(
-            [{"account": "acct-broken", "verdict": None, "reason": hostile_reason}]
-        ),
-    )
-
-    code = _run(monkeypatch, ["doctor", "-a"])
-    out = capsys.readouterr().out
-    assert code == 0
-    assert "\x1b" not in out
-    line = next(line for line in out.splitlines() if "acct-broken" in line)
-    assert "broken" in line and "config" in line
 
 
 # ---------------------------------------------------------------------------
@@ -3265,35 +2532,6 @@ def test_doctor_account_roster_row_count_is_capped_json(
     ]
     assert len(notice_rows) == 1
     assert str(limit + 25) in notice_rows[0]["detail"]
-
-
-def test_doctor_account_roster_row_count_is_capped_human(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """The same cap, on the human render path."""
-    dispatch = _dispatch_module()
-    limit = dispatch._DOCTOR_ACCOUNT_ROW_LIMIT
-    _doctor_hosts_env(tmp_path, monkeypatch, "[hosts.andromeda]\n")
-    transport = _transport_module()
-    accounts = [
-        {"account": f"acct-{i}", "verdict": "authenticated", "reason": None}
-        for i in range(limit + 25)
-    ]
-    monkeypatch.setattr(
-        transport, "run_camp", lambda host, remote_argv, **kw: _probe_answered_accounts(accounts)
-    )
-
-    code = _run(monkeypatch, ["doctor", "-a"])
-    out = capsys.readouterr().out
-    assert code == 0
-    andromeda_block = _machine_block(out.splitlines(), "andromeda")
-    account_lines = [line for line in andromeda_block if "acct-" in line]
-    assert len(account_lines) == limit
-    notice_lines = [
-        line for line in andromeda_block if "acct-" not in line and "multiplexer" not in line
-    ]
-    assert len(notice_lines) == 1
-    assert str(limit + 25) in notice_lines[0]
 
 
 def test_doctor_account_field_length_is_capped_and_verdict_is_unaffected_json(

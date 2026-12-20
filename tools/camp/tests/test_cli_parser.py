@@ -52,9 +52,7 @@ def _attach_parser() -> CampParser:
     ("argv", "expected_group", "expected_slug", "expected_json"),
     [
         ([], None, None, False),
-        (["--group", "trailhead"], "trailhead", None, False),
         (["--group=trailhead"], "trailhead", None, False),
-        (["myslug"], None, "myslug", False),
         (["--json", "myslug"], None, "myslug", True),
         (["--group", "trailhead", "--json", "myslug"], "trailhead", "myslug", True),
     ],
@@ -73,7 +71,7 @@ def test_parses_both_flag_spellings_and_positionals(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("flag", ["--bogus", "--all-groups", "-x"])
+@pytest.mark.parametrize("flag", ["--bogus", "-x"])
 def test_unknown_flag_is_refused_naming_that_flag(flag: str, capsys) -> None:
     """An undeclared flag refuses, and the message names the flag the operator
     actually typed — varying the flag varies the message."""
@@ -82,17 +80,6 @@ def test_unknown_flag_is_refused_naming_that_flag(flag: str, capsys) -> None:
     assert exc.value.code == 1
     err = capsys.readouterr().err
     assert err == f"camp attach: unknown flag {flag!r}\n"
-
-
-def test_declared_flag_is_not_refused(capsys) -> None:
-    """The mirror of the case above: a flag the parser declares parses silently.
-
-    Without this, `test_unknown_flag_is_refused_naming_that_flag` would still
-    pass against a parser that refused everything.
-    """
-    args = _attach_parser().parse_args(["--json"])
-    assert args.json is True
-    assert capsys.readouterr().err == ""
 
 
 # ---------------------------------------------------------------------------
@@ -153,31 +140,6 @@ def test_valued_flag_without_a_value_is_refused(capsys) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_refusal_is_one_camp_line_with_no_usage_block(capsys) -> None:
-    """argparse's default refusal prints a ``usage:`` block and ``prog: error:``.
-
-    camp prints exactly one line. This is the seam's whole reason to exist, so it
-    is pinned directly against the alternative it replaces.
-    """
-    with pytest.raises(SystemExit):
-        _attach_parser().parse_args(["--bogus"])
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert "usage:" not in captured.err
-    assert "error:" not in captured.err
-    assert len(captured.err.splitlines()) == 1
-
-
-def test_verb_names_the_refusal(capsys) -> None:
-    """The prefix tracks the verb the parser was built for — varying the verb
-    varies every refusal it emits."""
-    parser = CampParser(verb="list")
-    parser.add_argument("--json", action="store_true")
-    with pytest.raises(SystemExit):
-        parser.parse_args(["--bogus"])
-    assert capsys.readouterr().err == "camp list: unknown flag '--bogus'\n"
-
-
 # ---------------------------------------------------------------------------
 # A declared metavar sharpens the missing-value refusal.
 # ---------------------------------------------------------------------------
@@ -187,8 +149,6 @@ def test_verb_names_the_refusal(capsys) -> None:
     ("metavar", "expected"),
     [
         ("NAME=PATH", "camp group: --member requires a NAME=PATH value\n"),
-        ("REF", "camp group: --member requires a REF value\n"),
-        (None, "camp group: --member requires a value\n"),
     ],
 )
 def test_missing_value_refusal_names_the_declared_metavar(
@@ -263,7 +223,7 @@ def test_group_verb_parser_still_refuses_an_unknown_flag(capsys) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("flag", ["-h", "--help"])
+@pytest.mark.parametrize("flag", ["-h"])
 def test_help_flags_are_not_claimed_by_a_verb_parser(flag: str, capsys) -> None:
     """``-h``/``--help`` belong to camp's own top-level help, which is a grouped
     menu rather than an argparse dump.

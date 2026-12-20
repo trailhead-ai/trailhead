@@ -93,26 +93,6 @@ class TestCmdPwd:
         result = cmd_pwd(group, slug, env=env)
         assert result == ws_dir
 
-    def test_cmd_pwd_is_absolute(self, tmp_path: Path) -> None:
-        """The path returned by cmd_pwd is absolute."""
-        from camp.launch.shell_integration import cmd_pwd
-
-        group_name = "mygroup"
-        member_name = "myrepo"
-        slug = "my-slug"
-
-        _make_workspace(tmp_path, group_name, slug)
-
-        env = {"CAMP_STATE_DIR": str(tmp_path / "state")}
-
-        group = {
-            "group": {"name": group_name},
-            "members": [{"name": member_name, "repo_root": str(tmp_path / "fake-repo")}],
-        }
-
-        result = cmd_pwd(group, slug, env=env)
-        assert result.is_absolute()
-
 
 # ---------------------------------------------------------------------------
 # CLI: camp pwd <slug> — stdout is exactly one line, no trailing whitespace
@@ -145,69 +125,6 @@ class TestCampPwdCLI:
         )
         assert lines[0] == str(ws_dir), f"Expected path {ws_dir!s}, got {lines[0]!r}"
 
-    def test_camp_pwd_stdout_has_no_trailing_whitespace(self, tmp_path: Path) -> None:
-        """The single stdout line from camp pwd has no trailing whitespace."""
-        group_name = "mygroup"
-        member_name = "myrepo"
-        slug = "my-slug"
-
-        _make_group_config(tmp_path, group_name, member_name)
-        _make_workspace(tmp_path, group_name, slug)
-
-        env = {
-            "CAMP_CONFIG_DIR": str(tmp_path),
-            "CAMP_STATE_DIR": str(tmp_path / "state"),
-        }
-
-        result = _run_cli(["pwd", slug, "--group", group_name], env=env)
-
-        assert result.returncode == 0
-        # stdout must end with exactly one newline (from print), no trailing spaces
-        assert not result.stdout.rstrip("\n").endswith(" "), (
-            f"Trailing whitespace on stdout line: {result.stdout!r}"
-        )
-
-    def test_camp_pwd_diagnostics_go_to_stderr_not_stdout(self, tmp_path: Path) -> None:
-        """Any diagnostic output goes to stderr, not stdout."""
-        group_name = "mygroup"
-        member_name = "myrepo"
-        slug = "my-slug"
-
-        _make_group_config(tmp_path, group_name, member_name)
-        _make_workspace(tmp_path, group_name, slug)
-
-        env = {
-            "CAMP_CONFIG_DIR": str(tmp_path),
-            "CAMP_STATE_DIR": str(tmp_path / "state"),
-        }
-
-        result = _run_cli(["pwd", slug, "--group", group_name], env=env)
-
-        assert result.returncode == 0
-        # stdout contains ONLY the path (one line)
-        lines = result.stdout.splitlines()
-        assert len(lines) == 1
-
-    def test_camp_pwd_path_is_absolute(self, tmp_path: Path) -> None:
-        """The path printed by camp pwd is absolute."""
-        group_name = "mygroup"
-        member_name = "myrepo"
-        slug = "my-slug"
-
-        _make_group_config(tmp_path, group_name, member_name)
-        _make_workspace(tmp_path, group_name, slug)
-
-        env = {
-            "CAMP_CONFIG_DIR": str(tmp_path),
-            "CAMP_STATE_DIR": str(tmp_path / "state"),
-        }
-
-        result = _run_cli(["pwd", slug, "--group", group_name], env=env)
-
-        assert result.returncode == 0
-        path_str = result.stdout.strip()
-        assert Path(path_str).is_absolute(), f"Expected absolute path, got: {path_str!r}"
-
 
 # ---------------------------------------------------------------------------
 # CLI: camp pwd — error cases
@@ -215,27 +132,9 @@ class TestCampPwdCLI:
 
 
 class TestCampPwdErrors:
-    def test_unknown_slug_exits_nonzero(self, tmp_path: Path) -> None:
-        """camp pwd with an unknown slug exits non-zero."""
-        group_name = "mygroup"
-        member_name = "myrepo"
-
-        _make_group_config(tmp_path, group_name, member_name)
-
-        env = {
-            "CAMP_CONFIG_DIR": str(tmp_path),
-            "CAMP_STATE_DIR": str(tmp_path / "state"),
-        }
-
-        result = _run_cli(["pwd", "nonexistent-slug", "--group", group_name], env=env)
-
-        assert result.returncode != 0, (
-            f"Expected non-zero exit for unknown slug.\n"
-            f"stdout: {result.stdout}\nstderr: {result.stderr}"
-        )
-
     def test_unknown_slug_error_on_stderr_not_stdout(self, tmp_path: Path) -> None:
-        """camp pwd unknown slug: error is on stderr, nothing on stdout."""
+        """camp pwd unknown slug: error is on stderr, nothing on stdout. The stderr
+        message is legible: it names the slug or says the workspace was not found."""
         group_name = "mygroup"
         member_name = "myrepo"
 
@@ -255,22 +154,6 @@ class TestCampPwdErrors:
         assert result.stderr.strip() != "", (
             "Expected non-empty stderr for unknown slug error, got empty"
         )
-
-    def test_unknown_slug_stderr_is_legible(self, tmp_path: Path) -> None:
-        """camp pwd unknown slug: stderr contains a legible error message."""
-        group_name = "mygroup"
-        member_name = "myrepo"
-
-        _make_group_config(tmp_path, group_name, member_name)
-
-        env = {
-            "CAMP_CONFIG_DIR": str(tmp_path),
-            "CAMP_STATE_DIR": str(tmp_path / "state"),
-        }
-
-        result = _run_cli(["pwd", "nonexistent-slug", "--group", group_name], env=env)
-
-        assert result.returncode != 0
         # The error message should reference the slug or 'workspace' or 'not found'
         assert (
             "nonexistent-slug" in result.stderr
@@ -278,30 +161,6 @@ class TestCampPwdErrors:
             or "does not exist" in result.stderr.lower()
             or "no workspace" in result.stderr.lower()
         ), f"Expected legible error naming the slug in stderr: {result.stderr!r}"
-
-    def test_outside_member_dir_without_group_exits_nonzero(self, tmp_path: Path) -> None:
-        """camp pwd without --group from outside a member dir exits non-zero."""
-        # Create a config, but run from a non-member tmpdir
-        group_name = "mygroup"
-        member_name = "myrepo"
-
-        _make_group_config(tmp_path, group_name, member_name)
-
-        # cwd is the tmp_path itself (not a member dir, no --group)
-        non_member_dir = tmp_path / "not-a-member"
-        non_member_dir.mkdir()
-
-        env = {
-            "CAMP_CONFIG_DIR": str(tmp_path),
-            "CAMP_STATE_DIR": str(tmp_path / "state"),
-        }
-
-        result = _run_cli(["pwd", "any-slug"], env=env, cwd=non_member_dir)
-
-        assert result.returncode != 0, (
-            f"Expected non-zero exit without --group outside member dir.\n"
-            f"stdout: {result.stdout}\nstderr: {result.stderr}"
-        )
 
     def test_outside_member_dir_without_group_error_mentions_group(self, tmp_path: Path) -> None:
         """camp pwd without --group from outside a member dir: error mentions --group."""

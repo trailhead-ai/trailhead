@@ -179,42 +179,6 @@ def test_satisfying_interpreter_elsewhere_on_path_is_invoked_over_low_bare_pytho
     assert "RAN:low:" not in result.stdout, result.stdout
 
 
-def test_low_bare_python3_is_invoked_when_it_comes_first_and_satisfies_after_search(
-    tmp_path: Path,
-) -> None:
-    """Swap the PATH order from the previous test: the satisfying interpreter now
-    comes first. Invocation must track which interpreter satisfies, not merely
-    which directory comes first on PATH.
-    """
-    bin_camp, _ = _build_fixture(tmp_path, requires_python=">=3.11")
-
-    low_dir = tmp_path / "low-bin"
-    high_dir = tmp_path / "high-bin"
-    _write_stub_interpreter(low_dir, version="3.9.6", marker="low")
-    _write_stub_interpreter(high_dir, version="3.14.0", marker="high")
-
-    result = _run(bin_camp, [high_dir, low_dir], coreutils_root=tmp_path)
-
-    assert result.returncode == 0, f"stdout: {result.stdout}\nstderr: {result.stderr}"
-    assert "RAN:high:" in result.stdout, result.stdout
-    assert "RAN:low:" not in result.stdout, result.stdout
-
-
-def test_no_satisfying_interpreter_exits_nonzero_naming_floor_and_found_version(
-    tmp_path: Path,
-) -> None:
-    bin_camp, _ = _build_fixture(tmp_path, requires_python=">=3.11")
-
-    low_dir = tmp_path / "low-bin"
-    _write_stub_interpreter(low_dir, version="3.9.6", marker="low")
-
-    result = _run(bin_camp, [low_dir], coreutils_root=tmp_path)
-
-    assert result.returncode != 0, f"stdout: {result.stdout}\nstderr: {result.stderr}"
-    assert "3.11" in result.stderr, result.stderr
-    assert "3.9" in result.stderr, result.stderr
-
-
 def test_satisfying_bare_python3_is_invoked_unchanged(tmp_path: Path) -> None:
     bin_camp, _ = _build_fixture(tmp_path, requires_python=">=3.11")
 

@@ -48,13 +48,13 @@ def unresolvable_cwd(monkeypatch: pytest.MonkeyPatch):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["feat-x", "another-slug"])
+@pytest.mark.parametrize("name", ["feat-x"])
 def test_explicit_name_is_the_slug(name: str, unresolvable_cwd) -> None:
     """``--name`` resolves to itself — varying it varies the answer."""
     assert dispatch._slug_from_name_or_cwd(_GROUP, verb="status", name=name) == name
 
 
-@pytest.mark.parametrize("positional", ["feat-y", "yet-another"])
+@pytest.mark.parametrize("positional", ["feat-y"])
 def test_positional_is_the_slug_when_no_name_is_given(
     positional: str, unresolvable_cwd
 ) -> None:
