@@ -1727,8 +1727,7 @@ class TestResolveMergeStrategy:
         """AC11: a series-driven reason carries the fix-up count and series
         length — the evidence an operator needs to check the classifier's
         call from scrollback — and never any commit subject text, proven
-        with a subject carrying terminal-escape and metacharacter payloads
-        this repository's untrusted-content boundary does not strip."""
+        with a subject carrying terminal-escape and metacharacter payloads."""
         from trailhead.vcs.github import AUTOMATIC_MERGE_METHOD, resolve_merge_strategy
 
         hostile_subject = (

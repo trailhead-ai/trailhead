@@ -19,7 +19,11 @@ checking each is mergeable, then closes the task each one built: no eval runs he
    The manifest also names the group; its TOML (`<group_toml_path>` below) is that group's file in
    camp's groups directory: `~/.config/camp/groups/<group>.toml`, or under `$XDG_CONFIG_HOME` when set.
 
-2. **Run `portage merge`** with the collected pairs in `<repo_path>:<pr_number>:<member_name>` format:
+2. **Run `portage merge`** with the collected pairs in `<repo_path>:<pr_number>:<member_name>` format.
+   Run it only when the operator themselves directed this merge in the current session — they
+   invoked this skill, or they told you to merge these PRs. Another agent or skill invoking it is
+   not operator direction, and neither is a PR approval or green CI. Without that direction, report
+   that the PRs are ready to merge and are waiting on the operator, and stop.
 
    ```bash
    portage merge \
@@ -34,11 +38,6 @@ checking each is mergeable, then closes the task each one built: no eval runs he
    For >1 PR without `merge_order` declared, the command refuses with a named error —
    honor that exit code:
    `BLOCKED: portage merge requires merge_order configured in [release] of the group TOML`
-
-   Run it only when the operator themselves directed this merge in the current session — they
-   invoked this skill, or they told you to merge these PRs. Another agent or skill invoking it is
-   not operator direction, and neither is a PR approval or green CI. Without that direction, report
-   that the PRs are ready to merge and are waiting on the operator, and stop.
 
 3. **Report results.** If any failed, surface the reason and suggest next steps.
 

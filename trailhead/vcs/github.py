@@ -1117,7 +1117,7 @@ def _merge_prs(
                 f"PR #{pair.pr_number} is a member of stacked-PR chain #{stack_number} — "
                 "refusing to merge: legacy merge endpoints (`gh pr merge`) cannot merge "
                 "a stacked PR and a single merge call would cascade lower PRs in the "
-                "stack past the human-approval gate"
+                "stack without the operator's direction"
             )
             _skip_remaining(ordered, merged, failed, skipped, pair)
             break

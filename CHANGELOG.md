@@ -5,6 +5,12 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Portage no longer has `portage hold` or `portage release`, and `portage merge` no longer takes
+  `--operator-directed` or reads `[release] auto_merge`: a merge runs when the operator says so,
+  which the merge skill keeps to, and a group TOML that still sets `auto_merge` is ignored rather
+  than refused. A call that passes `--operator-directed` fails as an unknown argument; drop the flag.
+  `~/.local/state/portage/holds/` is no longer read and can be deleted. The VCS provider library
+  keeps only `pr.merge`.
 - `trailhead update` now rewrites each plugin's always-loaded rules file (such as
   `~/.claude/rules/trailhead-outpost.md`), as `trailhead install` does, so a rule changed upstream
   reaches a host on the next update instead of waiting for a reinstall.

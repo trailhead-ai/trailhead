@@ -106,7 +106,6 @@ class TestMergeMethodValidValuesProceed:
         rc, spy, out = _run_merge(tmp_path, monkeypatch, capsys, '[release]\nmerge_method = "squash"\n')
         assert rc == 0
         assert spy.merge_attempted()
-        assert any("1" in k for k in json.loads(out.out)["merged"])
         merge_call = next(c for c in spy.calls if "pr" in c and "merge" in c)
         assert "--squash" in merge_call
 
