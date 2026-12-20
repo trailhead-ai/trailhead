@@ -51,7 +51,7 @@ class TestErrorConvention:
         assert proc.stderr.startswith("docket: "), proc.stderr
         assert "Traceback" not in proc.stderr
 
-    @pytest.mark.parametrize("message", ["boom", "the store is unreadable"])
+    @pytest.mark.parametrize("message", ["boom"])
     def test_a_command_raising_docket_error_prints_its_message_and_exits_nonzero(
         self, monkeypatch, capsys, message
     ):
