@@ -15,7 +15,6 @@ from conftest import make_vault as _make_vault, run_cli as _run
 from test_record_cli_amend import AMENDED as V2, BODY, LONG, _body, _sidecar
 from test_record_cli_amend import _amend as _run_amend, _create as _create_record
 from test_record_cli_amend import _revert, _set_history, _snapshot
-from test_record_cli_amend_marks import LEDGER, _make, _marks
 
 V3 = "# Decision\n\nline one\nline TWO\nline 3 changed\n"
 
@@ -607,11 +606,3 @@ def test_history_prints_a_placeholder_for_every_non_canonical_reopened_or_closed
     assert "ZQ" not in r.stdout and "nested" not in r.stdout
 
 
-def test_a_marks_only_entry_shows_its_marks_and_an_empty_diff(tmp_path):
-    vault, state, rid = _make(tmp_path, *LEDGER)
-    assert _marks(vault, state, rid, "--reopen", "AC2", "--close", "AC1").returncode == 0
-    r = _history(vault, state, rid)
-    assert r.returncode == 0, r.stderr
-    assert "reopened criteria: AC2\n" in r.stdout
-    assert "closed criteria: AC1\n" in r.stdout
-    assert r.stdout.rstrip("\n").endswith("diff:")

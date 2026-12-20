@@ -221,9 +221,9 @@ measured by all 56 cases; the four that also name deferred-work capture add
 prose) is outside the plugin root and cannot be listed. A case with no entry is a
 failure: add its entry when you add the case.
 
-Most `skills/correct/SKILL.md` cases are `"merge_only": true`, not core. The six detectors (one per correction route the skill decides) stay core, as do the three
-in-place spec cases that carry the route's main outcomes (the stated-without-wording criterion change, the
-reopen on a widened covered criterion, and the complete-spec case that must route as before), as do the three hold cases that carry the held route's main outcomes (a criterion said to be wrong without a fix gets proposed wording, a change the agent noticed waits for a yes, and an operator-started change to a security-control value gets one question), and so does every case that
+Most `skills/correct/SKILL.md` cases are `"merge_only": true`, not core. The six detectors (one per correction route the skill decides) stay core, as do the two
+in-place spec cases that carry the route's main outcomes (the stated-without-wording criterion change and
+the complete-spec case that must route as before), as do the three hold cases that carry the held route's main outcomes (a criterion said to be wrong without a fix gets proposed wording, a change the agent noticed waits for a yes, and an operator-started change to a security-control value gets one question), and so does every case that
 measures `skills/record/SKILL.md` or `skills/flush/SKILL.md`, so each measured file keeps at least one core
 case. Say whether a new case is core when you add it.
 

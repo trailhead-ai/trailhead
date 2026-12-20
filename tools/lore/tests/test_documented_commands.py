@@ -174,7 +174,7 @@ _ANGLE_PLACEHOLDER = re.compile(r"<[^>]*>")
 def _runnable_documented_lines() -> list[tuple[str, str]]:
     """Every runnable `lore …` line in a fenced block, as (doc name, command).
 
-    Usage synopses — the `lore pipeline [--vault NAME ...]` shape, which spells
+    Usage synopses — the `lore <verb> [--vault NAME ...]` shape, which spells
     optionality with brackets rather than being typed as written — are not
     commands and are skipped.
     """

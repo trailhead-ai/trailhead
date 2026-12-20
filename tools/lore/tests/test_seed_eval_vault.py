@@ -125,7 +125,7 @@ def test_status_comes_from_the_input_not_a_default(sandbox):
     assert show(sandbox, "adr/use-the-fixture-queue")["sidecar"]["status"] == "draft"
 
 
-def test_all_four_shapes_land_at_their_declared_status_and_criteria_are_read(sandbox):
+def test_all_four_shapes_land_at_their_declared_status_and_the_spec_keeps_its_criteria(sandbox):
     result = seed(sandbox, [ADR, SPEC, DECISION, TASK])
     assert result.returncode == 0, result.stderr
 
@@ -144,9 +144,8 @@ def test_all_four_shapes_land_at_their_declared_status_and_criteria_are_read(san
         "decision/pick-a-transport": "active",
         "task/wire-the-queue": "done",
     }
-    criteria = seeded_lore(sandbox, "record", "criteria", "spec/queue-spec")
-    assert criteria.returncode == 0, criteria.stderr
-    assert json.loads(criteria.stdout)["declared"] == ["AC1", "AC2"]
+    body = show(sandbox, "spec/queue-spec")["body"]
+    assert "**AC1.**" in body and "**AC2.**" in body
 
 
 def test_amend_of_the_seeded_active_adr_stamps_provenance_from_the_seeded_identity(sandbox):

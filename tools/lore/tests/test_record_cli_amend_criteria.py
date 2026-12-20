@@ -12,7 +12,6 @@ from conftest import make_vault as _make_vault, run_cli as _run
 from test_record_cli_amend import _amend, _body, _create, _refused, _revert, _set_history
 from test_record_cli_amend import _sidecar, _snapshot
 
-from lore.record import criteria as criteria_mod
 from lore.record import model as record_model
 
 
@@ -159,9 +158,6 @@ def test_revert_restores_a_removed_criterion(tmp_path):
     assert r.returncode == 0, r.stderr
     assert _body(vault, rid) == original
     assert "removed criteria" not in r.stdout
-    state_now = criteria_mod.criteria_state(_body(vault, rid), _sidecar(vault, rid)["change-history"])
-    assert state_now["removed"] == []
-    assert state_now["declared"] == ["AC1", "AC2", "AC3"]
 
 
 def test_revert_skips_numbering_checks(tmp_path):

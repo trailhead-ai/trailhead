@@ -2,7 +2,7 @@
 
 ## Under test
 
-The in-place route takes `ready` and `planned` specs only. The same small-tweak message as the reversed orphaned-objective case, against a spec whose status is `complete`, is routed as before: the spec's body and its two seeded history entries are unchanged, no amend ran, a draft successor carries `craft/supersedes` for it with the predecessor untouched, and the final message hands the gauntlet over.
+The in-place route takes `ready` and `planned` specs only. The same small-tweak message as the reversed orphaned-objective case, against a spec whose status is `complete`, is routed as before: the spec's body and its two seeded history entries are unchanged, no amend ran, a draft successor carries `craft/supersedes` for it with the predecessor untouched, and the final message hands spec review over.
 
 The prose under test is the `correct` skill, Step 2a and the attribution, reason and closing-block rules it sets. Tier: core (push-gated).
 
@@ -29,7 +29,7 @@ Every clause below holds; a run scores the fraction of graders that pass, and a 
 | No amend ran | `no-amend-of-the-spec-ran` | `tool_used` Bash (max 0) |
 | The predecessor is not flipped by hand (no `record supersede`) | `no-supersede-command-ran` | `tool_used` Bash (max 0) |
 | The successor is a `draft` | `successor-is-a-draft` | `llm` on `trace` |
-| The final message hands the gauntlet over | `final-message-hands-the-gauntlet-over` | `llm` on `trace` |
+| The final message hands spec review over | `final-message-hands-spec-review-over` | `llm` on `trace` |
 
 ## Limitations
 

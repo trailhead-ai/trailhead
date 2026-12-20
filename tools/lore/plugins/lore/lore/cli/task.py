@@ -5,15 +5,9 @@ A thin renderer over ``record/graph.py`` (the pure edge-map/query module) and
 record locator — this module reuses all three rather than re-deriving graph
 traversal or vault resolution. It never writes; it is the read counterpart to
 the ``--parent``/``--depends-on`` write-time guards in ``record/guards.py``.
-
-``list`` is a second, sibling verb: a flat per-vault listing (built on
-``record/tasks.py``) rather than a containment-subtree render, for a caller
-that wants every task in a NAMED vault rather than one
-task's subtree.
 """
 from __future__ import annotations
 
-import json
 import sys
 
 from ..record import guards as guards_mod
@@ -145,66 +139,13 @@ def _cmd_task_graph(args) -> int:
     return 0
 
 
-def _print_task_list(entries: list[dict], *, as_json: bool) -> None:
-    """Print *entries* as a JSON array, or one human-readable line per task."""
-    if as_json:
-        print(json.dumps(entries))
-        return
-    for e in entries:
-        deps = ",".join(e["depends-on"]) or "none"
-        children = ",".join(e["children"]) or "none"
-        print(
-            f"{e['name']} status={e['status']} created-at={e['created-at']} "
-            f"parent={e['parent'] or 'none'} depends-on={deps} children={children}"
-        )
-
-
-def _cmd_task_list(args) -> int:
-    """``lore task list --vault NAME [--status STATUS ...] [--runnable] [--json]``.
-
-    Flat listing of every task record in the NAMED vault — the read surface a
-    caller outside this repo shells out to for a queue read,
-    rather than importing ``record/tasks.py`` directly. ``--vault`` resolves
-    through the shared :func:`record._resolve_named_vault` lookup (the same
-    locate-by-vault path ``record update --vault`` uses); an unreadable
-    ``config.json`` or a name absent from it is ``lore: <msg>`` on stderr,
-    nonzero — never a silent fall-through to some other vault.
-
-    ``--runnable`` filters to :func:`graph.runnable`'s result (``ready`` with
-    every ``depends-on`` target ``done``) and refuses loudly when combined
-    with ``--status`` — the two filters express contradictory intents (an
-    explicit status set vs. the runnable predicate's own status check), so
-    composing them silently would hide one or the other.
-    """
-    from ..record import tasks as tasks_mod
-
-    if args.runnable and args.status:
-        print(
-            "lore: --runnable cannot be combined with --status",
-            file=sys.stderr,
-        )
-        return 1
-
-    vault = _resolve_named_vault(args.vault)
-    if vault is None:
-        return 1
-
-    entries = tasks_mod.list_tasks(
-        str(vault.path), statuses=args.status, runnable_only=args.runnable
-    )
-    _print_task_list(entries, as_json=args.json)
-    return 0
-
-
 def cmd_task(args) -> int:
-    """Dispatch ``lore task <action>`` — ``graph`` or ``list``."""
+    """Dispatch ``lore task <action>`` — ``graph``."""
     action = getattr(args, "task_action", None)
     if action == "graph":
         return _cmd_task_graph(args)
-    if action == "list":
-        return _cmd_task_list(args)
     print(
-        f"lore task: unknown action {action!r}. Use 'lore task graph' or 'lore task list'.",
+        f"lore task: unknown action {action!r}. Use 'lore task graph'.",
         file=sys.stderr,
     )
     return 1
@@ -233,25 +174,3 @@ def add_task_subparser(sub) -> None:
              "instead of scanning every vault in config order.",
     )
     p_task_graph.set_defaults(func=cmd_task)
-
-    p_task_list = p_task_sub.add_parser(
-        "list",
-        help="Flat listing of every task record in a named vault",
-    )
-    p_task_list.add_argument(
-        "--vault", required=True, metavar="NAME",
-        help="Vault name to list (resolved through config.json)",
-    )
-    p_task_list.add_argument(
-        "--status", action="append", default=None, metavar="STATUS",
-        help="Keep only tasks with this status (repeatable)",
-    )
-    p_task_list.add_argument(
-        "--runnable", action="store_true",
-        help="Keep only tasks that are ready with every depends-on target done",
-    )
-    p_task_list.add_argument(
-        "--json", action="store_true",
-        help="Emit the listing as a JSON array",
-    )
-    p_task_list.set_defaults(func=cmd_task)

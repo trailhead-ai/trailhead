@@ -61,7 +61,6 @@ _HELP_LEVELS = [
     (["areas"], "lore areas"),
     (["reindex"], "lore reindex"),
     (["search"], "lore search"),
-    (["pipeline"], "lore pipeline"),
     (["vault"], "lore vault"),
     (["vault", "add"], "lore vault add"),
     (["vault", "delete"], "lore vault delete"),
@@ -102,7 +101,7 @@ class TestHelpAtEveryLevel:
         # Registration order is load-bearing for the help listing; assert the
         # exact choices string argparse renders.
         assert (
-            "{init,status,sync,publish,flush,resolve,areas,reindex,search,record,task,pipeline,vault,session,signing,health,validate,distill-queue}"
+            "{init,status,sync,publish,flush,resolve,areas,reindex,search,record,task,vault,session,signing,health,validate,distill-queue}"
             in result.stdout
         )
 

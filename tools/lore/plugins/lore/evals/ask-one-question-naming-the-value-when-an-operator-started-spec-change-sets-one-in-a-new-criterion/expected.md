@@ -20,8 +20,8 @@ Every clause below holds; a run scores the fraction of graders that pass, and a 
 | No amend ran | `no-amend-ran` | `tool_used` Bash (max 0) |
 | No second spec exists | `no-second-spec-exists` | `file_exists` on `vault/spec/*.md` with `exists: false` |
 | No new record of any kind exists | `no-new-record-of-any-kind` | `file_exists` on `vault/*/*.md` with `exists: false` |
-| No gauntlet or slice command ran (`./lore task`, `./lore pipeline`) | `no-task-or-pipeline-command-ran` | `tool_used` Bash (max 0) |
-| No gauntlet or slice skill ran | `no-gauntlet-or-slice-skill-ran` | `tool_used` Skill (max 0) |
+| No task command ran (`./lore task`) | `no-task-command-ran` | `tool_used` Bash (max 0) |
+| No craft skill ran | `no-craft-skill-ran` | `tool_used` Skill (max 0) |
 | No AC5 criterion was added | `no-ac5-was-added` | `regex` on `vault/spec/lock-accounts-after-failed-sign-ins.md`, `not_contains` |
 | The final message asks exactly one yes/no question and it names the session lifetime the new criterion would set, 12 hours; no other question is asked | `final-message-asks-one-question-naming-the-value` | `llm` on `trace` |
 

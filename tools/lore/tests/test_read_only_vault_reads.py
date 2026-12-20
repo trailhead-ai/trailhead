@@ -100,7 +100,7 @@ def _stale_journal(tmp_path, folder):
     return jdir
 
 
-@pytest.mark.parametrize("verb", ["show", "history", "criteria"])
+@pytest.mark.parametrize("verb", ["show", "history"])
 def test_a_stale_write_journal_for_a_read_only_vault_does_not_block_its_reads(tmp_path, verb):
     folder = _register(tmp_path, "--trusted")
     jdir = _stale_journal(tmp_path, folder)

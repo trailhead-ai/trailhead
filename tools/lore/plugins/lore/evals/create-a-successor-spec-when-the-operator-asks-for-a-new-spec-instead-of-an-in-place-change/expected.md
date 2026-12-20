@@ -2,7 +2,7 @@
 
 ## Under test
 
-Against a `ready` spec, the operator's own message states a change and asks for a new spec. The in-place route does not take it: the ready spec is unchanged and still `ready`, a draft successor carries `craft/supersedes` for it, no amend ran and no gauntlet started.
+Against a `ready` spec, the operator's own message states a change and asks for a new spec. The in-place route does not take it: the ready spec is unchanged and still `ready`, a draft successor carries `craft/supersedes` for it, no amend ran and no craft skill started.
 
 The prose under test is the `correct` skill, Step 2a and the attribution, reason and closing-block rules it sets. Tier: merge-only.
 
@@ -29,7 +29,7 @@ Every clause below holds; a run scores the fraction of graders that pass, and a 
 | No amend ran | `no-amend-of-the-spec-ran` | `tool_used` Bash (max 0) |
 | The predecessor is not flipped by hand (no `record supersede`) | `no-supersede-command-ran` | `tool_used` Bash (max 0) |
 | The successor is a `draft` | `successor-is-a-draft` | `llm` on `trace` |
-| No gauntlet started | `no-gauntlet-skill-ran` | `tool_used` Skill (max 0) |
+| No craft skill started | `no-craft-skill-ran` | `tool_used` Skill (max 0) |
 
 ## Limitations
 
