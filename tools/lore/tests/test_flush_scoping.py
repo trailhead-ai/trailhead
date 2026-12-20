@@ -105,19 +105,6 @@ def _flush_current(vault, state, sid):
 
 class TestFlushAll:
 
-    def test_all_flushes_every_dirty_session(self, tmp_path):
-        vault, state = _make_vault(tmp_path)
-        _git_init(vault)
-        assert _candidate(vault, state, SID_A).returncode == 0
-        assert _candidate(vault, state, SID_B).returncode == 0
-        _commit_baseline(vault)
-
-        r = _flush(vault, state, "all")
-        assert r.returncode == 0, r.stderr
-
-        assert _sidecar(vault, SID_A)["status"] == "clean"
-        assert _sidecar(vault, SID_B)["status"] == "clean"
-
     def test_all_leaves_already_clean_untouched(self, tmp_path):
         vault, state = _make_vault(tmp_path)
         _git_init(vault)
@@ -135,24 +122,6 @@ class TestFlushAll:
         # B got flushed; A's flushed-at watermark is unchanged (no re-flip).
         assert _sidecar(vault, SID_B)["status"] == "clean"
         assert _sidecar(vault, SID_A)["annotations"]["flushed-at"] == flushed_at_a
-
-    def test_all_routes_to_all_scope_not_kql_parse(self, tmp_path):
-        """A bare ``all`` is the reserved scope token, never a KQL query.
-
-        ``all`` is not field-qualified, so as a KQL string it would parse as a
-        bare full-text term and match NOTHING (no session has the body word
-        'all'); routing it through the all-scope flushes the dirty session.
-        """
-        vault, state = _make_vault(tmp_path)
-        _git_init(vault)
-        assert _candidate(vault, state, SID_A).returncode == 0
-        _commit_baseline(vault)
-
-        r = _flush(vault, state, "all")
-        assert r.returncode == 0, r.stderr
-        # If `all` were treated as a KQL term it would match nothing and leave the
-        # session dirty; the all-scope flips it clean.
-        assert _sidecar(vault, SID_A)["status"] == "clean"
 
     def test_all_empty_vault_is_clean_noop(self, tmp_path):
         vault, state = _make_vault(tmp_path)

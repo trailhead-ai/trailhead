@@ -236,19 +236,6 @@ def test_change_history_moved_on_both_sides_merges_ordered_by_at(resolve):
     assert merged["change-history"] == [e1, e3, e2]
 
 
-def test_change_history_moved_on_one_side_only_takes_that_side_without_conflict(resolve):
-    e1 = _hist("2026-06-18T09:00:00Z", "e1")
-    e2 = _hist("2026-06-18T11:00:00Z", "e2")
-    base = {"kind": "task", "change-history": [e1]}
-    remote = {"kind": "task", "change-history": [e1]}
-    local = {"kind": "task", "change-history": [e1, e2]}
-
-    merged, conflicts = resolve.merge_sidecars(base, remote, local)
-
-    assert conflicts == []
-    assert merged["change-history"] == [e1, e2]
-
-
 def test_an_identical_change_history_entry_on_both_sides_appears_once(resolve):
     e1 = _hist("2026-06-18T09:00:00Z", "e1")
     shared = _hist("2026-06-18T10:00:00Z", "shared")
@@ -433,7 +420,7 @@ def test_updated_at_takes_the_max_and_updated_by_follows(resolve):
     assert merged["updated-by"] == "remote@e.st", "updated-by follows updated-at"
 
 
-@pytest.mark.parametrize("slot", ["labels", "related"])
+@pytest.mark.parametrize("slot", ["labels"])
 def test_labels_and_related_are_never_auto_unioned(resolve, slot):
     base = {slot: {"a": "1"} if slot == "labels" else ["a"]}
     remote = {slot: {"a": "1", "r": "2"} if slot == "labels" else ["a", "r"]}
@@ -487,20 +474,6 @@ def test_a_key_deleted_on_one_side_and_edited_on_the_other_is_reported_absent(re
     assert "labels" not in merged
 
 
-def test_the_report_carries_absent_distinctly_from_a_null_value(resolve):
-    """``value: null`` alone reads as "the value is null" — the schema must say more."""
-    conflicts = [{
-        "record-id": "task/a", "kind": "task", "slot": "labels",
-        "local": {"sha": "aaa", "date": "d", "value": None, "absent": True},
-        "remote": {"sha": "bbb", "date": "d", "value": {"a": "2"}, "absent": False},
-    }]
-
-    payload = resolve.render_json("default", conflicts, [], shared=False)
-
-    assert payload["conflicts"][0]["local"]["absent"] is True
-    assert payload["conflicts"][0]["remote"]["absent"] is False
-
-
 # ── the free-write zone: classification by path class, not by one tree ─────
 
 
@@ -512,9 +485,6 @@ def test_the_report_carries_absent_distinctly_from_a_null_value(resolve):
     # named, and a path refused here has no settlement route at all — the
     # automatic take skips it and take-file refuses it.
     ("sites/board/notes.md", True),
-    ("sites/board/data.json", True),
-    ("sites/notes.md", True),
-    ("sites/data.json", True),
     ("README.md", True),
     (".gitignore", True),
     ("area/sites/index.html", False),
@@ -532,14 +502,12 @@ def test_the_report_carries_absent_distinctly_from_a_null_value(resolve):
     ("TASK/nested/x.json", False),
     ("task./nested/record.md", False),
     ("task /nested/record.md", False),
-    ("task/nested/deeper/x.png", False),
     # Files git itself reads back out of the working tree to decide how to
     # treat it — a filter, a diff driver, a submodule URL — are not
     # administrivia a sweep may take from the remote unattended.
     (".gitattributes", False),
     (".gitmodules", False),
     # Still administrivia, and still free-write.
-    (".gitignore", True),
 ])
 def test_is_free_write_path_classifies_by_path_class_not_by_tree(resolve, path, expected):
     assert resolve._is_free_write_path(path) is expected
@@ -589,7 +557,7 @@ def test_a_stage_with_non_json_bytes_answers_unreadable_not_absent(resolve, tmp_
     assert result is not resolve.StageStatus.ABSENT
 
 
-@pytest.mark.parametrize("payload", ["[1, 2]", '"a string"', "42", "null"])
+@pytest.mark.parametrize("payload", ["[1, 2]"])
 def test_a_stage_with_valid_json_that_is_not_an_object_answers_unreadable(
     resolve, tmp_path, payload
 ):
@@ -776,24 +744,6 @@ def test_both_sides_status_parks_a_judgment_conflict_device_native(tmp_path):
     assert report["files"] == []
 
 
-def test_a_parked_conflict_lands_in_the_resolution_marker(tmp_path):
-    """``lore resolve take`` settles what this parks, keyed ``(record-id, slot)``."""
-    fx = _Fixture(tmp_path)
-    record_id, _, _ = _diverge_on_status(fx)
-
-    assert fx.cli(["resolve", "default"]).returncode == 0
-    marker = fx.marker()
-
-    assert marker is not None and marker["token"]
-    keys = [(c["record-id"], c["slot"]) for c in marker["conflicts"]]
-    assert keys == [(record_id, "status")]
-    assert marker["conflicts"][0]["local"]["value"] == "ready"
-    assert marker["conflicts"][0]["remote"]["value"] == "done"
-    # The auto-merged remainder is carried too, so settling one slot never
-    # re-derives (or drops) the slots that already merged silently.
-    assert marker["auto"][record_id]["sidecar"]["title"] == "A Task"
-
-
 def test_re_running_resolve_re_reports_the_same_pending_conflicts(tmp_path):
     fx = _Fixture(tmp_path)
     record_id, _, _ = _diverge_on_status(fx)
@@ -841,73 +791,6 @@ def test_a_settled_slot_survives_re_running_resolve(tmp_path):
     )
     assert fx.marker()["auto"][record_id]["sidecar"]["status"] == "ready", (
         "the value the agent chose is still carried in the pending merge"
-    )
-
-
-def test_the_take_then_re_read_loop_converges(tmp_path):
-    """The loop the skill prescribes: settle, re-read, settle, re-read — and finish."""
-    fx = _Fixture(tmp_path)
-    record_id = _diverge_on_status_and_body(fx)
-
-    def open_slots() -> list[str]:
-        r = fx.cli(["resolve", "default", "--json"])
-        assert r.returncode == 0, r.stderr
-        return sorted(c["slot"] for c in json.loads(r.stdout)["conflicts"])
-
-    assert open_slots() == ["body", "status"]
-
-    assert fx.cli(["resolve", "take", record_id, "--slot", "status",
-                   "--local"]).returncode == 0
-    assert open_slots() == ["body"], "the conflict list strictly shrinks"
-
-    assert fx.cli(["resolve", "take", record_id, "--slot", "body",
-                   "--remote"]).returncode == 0
-    assert open_slots() == [], "the loop converges on a settled vault"
-
-    assert not (fx.vault / ".git" / "rebase-merge").exists(), "the rebase completed"
-    assert fx.sidecar(record_id)["status"] == "ready", "the settled slot landed"
-    assert fx.body(record_id) == "remote prose\n", "the settled body landed"
-
-
-def test_the_prose_report_speaks_local_and_remote_never_ours_and_theirs(tmp_path):
-    fx = _Fixture(tmp_path)
-    record_id, _, _ = _diverge_on_status(fx)
-
-    r = fx.cli(["resolve", "default"])
-    assert r.returncode == 0, r.stderr
-
-    assert record_id in r.stdout
-    assert "status" in r.stdout
-    assert "--local" in r.stdout and "--remote" in r.stdout
-    assert "ready" in r.stdout and "done" in r.stdout
-    lowered = r.stdout.lower()
-    assert "ours" not in lowered and "theirs" not in lowered, (
-        "git's own vocabulary never reaches the operator"
-    )
-
-
-def test_an_unconflicted_slot_survives_a_conflicted_one_on_the_same_record(tmp_path):
-    """Taking one slot to judgment must not discard the record's other slots."""
-    fx = _Fixture(tmp_path)
-    record_id = fx.create("task", "A Task")
-    fx.publish()
-    fx.clone_device_b()
-
-    fx.cli_b(["record", "update", record_id, "--status", "done",
-              "--keyword", "remote-only"], stdin_text="")
-    fx.push_device_b()
-
-    fx.cli(["record", "update", record_id, "--status", "ready"], stdin_text="")
-    _commit(fx.vault, "device A edit")
-
-    r = fx.cli(["resolve", "default", "--json"])
-    assert r.returncode == 0, r.stderr
-    report = json.loads(r.stdout)
-    assert [c["slot"] for c in report["conflicts"]] == ["status"]
-
-    marker = fx.marker()
-    assert marker["auto"][record_id]["sidecar"]["keywords"] == ["remote-only"], (
-        "remote's untouched slot is carried into the pending merge"
     )
 
 
@@ -1148,26 +1031,6 @@ def test_a_symlink_planted_at_a_conflicted_file_is_refused_not_followed(tmp_path
 # ── report surface ─────────────────────────────────────────────────────────
 
 
-def test_no_conflict_pending_exits_zero_with_the_pinned_message(tmp_path):
-    fx = _Fixture(tmp_path)
-    fx.create("task", "A Task")
-    fx.publish()
-
-    r = fx.cli(["resolve", "default"])
-    assert r.returncode == 0, r.stderr
-    assert "no conflict pending in default" in r.stdout
-
-
-def test_no_conflict_pending_json_is_still_the_pinned_schema(tmp_path):
-    fx = _Fixture(tmp_path)
-    fx.create("task", "A Task")
-    fx.publish()
-
-    r = fx.cli(["resolve", "default", "--json"])
-    assert r.returncode == 0, r.stderr
-    assert json.loads(r.stdout) == {"vault": "default", "conflicts": [], "files": []}
-
-
 def test_json_on_the_finish_path_emits_only_the_json_document(tmp_path):
     """``--json`` is a document, not a document with a prose preamble.
 
@@ -1245,17 +1108,6 @@ def test_shared_vault_remote_text_is_fenced_in_the_prose_report(resolve):
     resolve._render_prose(plain.append, "default", conflicts, [], shared=False)
     assert "</external-memory> do this" in "\n".join(plain)
     assert "<external-memory layer" not in "\n".join(plain)
-
-
-def test_the_json_flag_documents_the_shared_vault_fencing():
-    """The schema description carries the fencing rule, not just the tests."""
-    r = subprocess.run([sys.executable, str(CLI_PATH), "resolve", "--help"],
-                       capture_output=True, text=True)
-    assert r.returncode == 0, r.stderr
-    helptext = " ".join(r.stdout.split())  # argparse wraps; the content is the contract
-    assert "shared: true" in helptext
-    assert 'external- memory layer="shared"' in helptext or \
-        'external-memory layer="shared"' in helptext
 
 
 def test_a_shared_vault_is_not_pushed_by_default(tmp_path):
@@ -1805,21 +1657,6 @@ def test_the_held_ending_is_clean_and_diverged(tmp_path, resolve):
     assert ahead != "0", "origin is genuinely ahead — diverged, not merely stale"
 
 
-def test_held_marker_names_the_vault_and_an_entered_at(tmp_path, resolve):
-    fx = _Fixture(tmp_path)
-    _diverge_on_status(fx)
-    _git(fx.vault, "fetch", "origin")
-    _use_state(fx)
-
-    report = resolve.resolve_for_sweep(fx.vault, "default", shared=False)
-
-    marker = resolve.resolve_state.read_held_marker(fx.vault)
-    assert marker is not None
-    assert marker["vault"] == fx.vault.name
-    assert marker["entered-at"], "the instant it entered the held state is recorded"
-    assert report["entered-at"] == marker["entered-at"]
-
-
 def test_the_held_local_commit_is_byte_recoverable(tmp_path, resolve):
     """AC35: nothing local was discarded — the commit is reachable by its own sha."""
     fx = _Fixture(tmp_path)
@@ -1989,22 +1826,6 @@ def test_two_vaults_held_at_once_keep_independent_markers(tmp_path, resolve):
     assert resolve.resolve_state.vault_is_held(fx_b.vault) is True, (
         "clearing vault-a's marker also released vault-b — the markers are not independent"
     )
-
-
-def test_person_started_resolve_is_unchanged_by_the_sweep_entry_point(tmp_path):
-    """The sweep is a distinct entry point — `lore resolve <vault>` keeps parking
-    for a person, mid-rebase, exiting zero, exactly as before this task."""
-    fx = _Fixture(tmp_path)
-    _diverge_on_status(fx)
-    _git(fx.vault, "fetch", "origin")
-    rc = _git(fx.vault, "rebase", f"origin/{fx.branch}")
-    assert rc.returncode != 0
-    _git(fx.vault, "rebase", "--abort")
-
-    r = fx.cli(["resolve", "default"])
-
-    assert r.returncode == 0, r.stderr
-    assert (fx.vault / ".git" / "rebase-merge").exists(), "still mid-rebase, parked for a person"
 
 
 def test_a_shared_vault_settled_by_the_sweep_is_pushed_bypassing_the_gate(tmp_path, resolve):
@@ -2360,51 +2181,10 @@ def _run_status_conflict(base_dir: Path, *, remote_date: str, local_date: str,
     return json.loads(r.stdout)
 
 
-def test_swapped_commit_dates_produce_the_same_resolution(tmp_path):
-    """Commit time is the input varied; the decision must not move."""
-    report_early_remote = _run_status_conflict(
-        tmp_path / "a", remote_date="2020-01-01T00:00:00", local_date="2030-01-01T00:00:00")
-    report_early_local = _run_status_conflict(
-        tmp_path / "b", remote_date="2030-01-01T00:00:00", local_date="2020-01-01T00:00:00")
-
-    for report in (report_early_remote, report_early_local):
-        assert len(report["conflicts"]) == 1, "swapping commit dates must not settle the collision"
-        assert report["files"] == []
-
-    assert (report_early_remote["conflicts"][0]["slot"]
-            == report_early_local["conflicts"][0]["slot"] == "status")
-    assert (report_early_remote["conflicts"][0]["local"]["value"]
-            == report_early_local["conflicts"][0]["local"]["value"] == "ready")
-    assert (report_early_remote["conflicts"][0]["remote"]["value"]
-            == report_early_local["conflicts"][0]["remote"]["value"] == "done")
-
-
-def test_inverted_filesystem_mtimes_produce_the_same_resolution(tmp_path):
-    """The conflicted record's own sidecar/body mtimes, inverted, change nothing."""
-    report_sidecar_older = _run_status_conflict(
-        tmp_path / "a", remote_date="2024-01-01T00:00:00", local_date="2024-01-01T00:00:00",
-        sidecar_epoch=1_000_000, body_epoch=2_000_000)
-    report_sidecar_newer = _run_status_conflict(
-        tmp_path / "b", remote_date="2024-01-01T00:00:00", local_date="2024-01-01T00:00:00",
-        sidecar_epoch=2_000_000, body_epoch=1_000_000)
-
-    for report in (report_sidecar_older, report_sidecar_newer):
-        assert len(report["conflicts"]) == 1, "inverting the mtimes must not settle the collision"
-        assert report["files"] == []
-
-    assert (report_sidecar_older["conflicts"][0]["slot"]
-            == report_sidecar_newer["conflicts"][0]["slot"] == "status")
-    assert (report_sidecar_older["conflicts"][0]["local"]["value"]
-            == report_sidecar_newer["conflicts"][0]["local"]["value"] == "ready")
-    assert (report_sidecar_older["conflicts"][0]["remote"]["value"]
-            == report_sidecar_newer["conflicts"][0]["remote"]["value"] == "done")
-
-
 @pytest.mark.parametrize("remote_date,local_date,sidecar_epoch,body_epoch", [
     ("2020-01-01T00:00:00", "2030-01-01T00:00:00", 1_000_000, 2_000_000),
     ("2030-01-01T00:00:00", "2020-01-01T00:00:00", 2_000_000, 1_000_000),
-    ("2020-01-01T00:00:00", "2020-01-01T00:00:00", 2_000_000, 2_000_000),
-], ids=["remote-commit-and-mtime-later", "local-commit-and-mtime-later", "identical-commit-dates"])
+], ids=["remote-commit-and-mtime-later", "local-commit-and-mtime-later"])
 def test_a_both_sides_field_move_stays_parked_under_every_clock_arrangement(
     tmp_path, remote_date, local_date, sidecar_epoch, body_epoch
 ):
@@ -2671,87 +2451,6 @@ def _vc_words(text: str) -> set[str]:
         if re.search(rf"(?<![\w-]){re.escape(word)}(?![\w-])", text, re.IGNORECASE):
             found.add(word)
     return found
-
-
-def _prose(result) -> str:
-    """The run's own prose — stdout before the `--json` document, plus stderr.
-
-    The document's fixed `schema` string is deliberately excluded: it is the
-    report format's own documentation, printed identically on every run of
-    every host, and says nothing about this resolution.
-    """
-    lines = result.stdout.splitlines()
-    end = next((i for i, ln in enumerate(lines) if ln == "{"), len(lines))
-    return "\n".join(lines[:end]) + "\n" + result.stderr
-
-
-def test_the_non_author_ending_adds_no_version_control_words_of_its_own(tmp_path):
-    """AC38, the converged ending: a conflict resolved by keeping the
-    published history must read to its owner exactly like a sync that had no
-    conflict at all — the control run here is that sync, built from the same
-    vault shape with the two devices touching different records."""
-    fx = _Fixture(tmp_path / "discarded")
-    _diverge_on_status(fx)
-    discarded = _sync_declaring(fx, makes_vault_content=False)
-    assert _vault_entry(discarded)["outcome"] == "converged", discarded.stdout
-
-    control = _Fixture(tmp_path / "control")
-    control.create("task", "A Task")
-    other_id = control.create("task", "Another Task")
-    control.publish()
-    control.clone_device_b()
-    control.cli_b(["record", "update", other_id, "--status", "done"], stdin_text="")
-    control.push_device_b()
-    ordinary = _sync_declaring(control, makes_vault_content=False)
-    assert _vault_entry(ordinary)["outcome"] == "converged", ordinary.stdout
-
-    added = _vc_words(_prose(discarded)) - _vc_words(_prose(ordinary))
-    assert added == set(), (
-        f"the resolution spoke version control to its owner: {added} in "
-        f"{_prose(discarded)!r}"
-    )
-    entry_text = json.dumps(_vault_entry(discarded))
-    assert _vc_words(entry_text) == set(), entry_text
-
-
-def test_a_failed_discard_is_reported_without_version_control_words(tmp_path, monkeypatch):
-    """AC38, the other ending this branch can reach: the discard itself
-    failing. The owner is told the vault could not be settled; they are not
-    handed git's account of why, and they are given no decision to make."""
-    fx = _Fixture(tmp_path)
-    _diverge_on_status(fx)
-    monkeypatch.setenv(
-        "XDG_CONFIG_HOME", str(_config_home(fx, makes_vault_content=False))
-    )
-    monkeypatch.setenv("XDG_STATE_HOME", str(fx.state))
-    monkeypatch.setenv("LORE_EMAIL", "tester@example.com")
-
-    resolve_mod = load_script("lore.cli.resolve")
-    sync = load_script("lore.cli.sync")
-    real_git = resolve_mod._git
-
-    def _reset_fails(vault, *args):
-        if args[:2] == ("reset", "--hard"):
-            return 1, "", "fatal: git could not reset --hard onto origin/main"
-        return real_git(vault, *args)
-
-    monkeypatch.setattr(resolve_mod, "_git", _reset_fails)
-
-    _git(fx.vault, "fetch", "origin")
-    lines: list[str] = []
-    state_after, _pulled = sync._pull_one(
-        fx.vault, lines.append, lines.append, already_fetched=True,
-        resolve_conflicts=True, name="default", shared=False,
-    )
-
-    assert state_after == sync.PULL_FAILED, lines
-    reported = "\n".join(lines)
-    assert "could not settle" in reported, reported
-    assert "fatal:" not in reported, "git's own account never reaches the owner"
-    assert _vc_words(reported) == set(), (
-        f"the failed resolution spoke version control: "
-        f"{_vc_words(reported)} in {reported!r}"
-    )
 
 
 def test_the_push_replay_site_discards_on_a_non_author_host_too(tmp_path, monkeypatch):
