@@ -221,14 +221,14 @@ def test_render_group_toml_extra_tables_release_round_trips_via_tomllib(
 
     members = [{"name": "alpha", "repo_root": "/tmp/alpha"}]
     extra_tables = {
-        "release": {"auto_merge": True, "merge_order": ["alpha", "beta"]},
+        "release": {"merge_method": "squash", "merge_order": ["alpha", "beta"]},
     }
     toml_str = render_group_toml(
         "mygroup", members, "worktree-{slug}", extra_tables=extra_tables
     )
 
     parsed = tomllib.loads(toml_str)
-    assert parsed["release"] == {"auto_merge": True, "merge_order": ["alpha", "beta"]}
+    assert parsed["release"] == {"merge_method": "squash", "merge_order": ["alpha", "beta"]}
 
 
 def test_render_group_toml_extra_tables_harness_and_shared_vaults_round_trip(
@@ -286,12 +286,12 @@ def test_render_group_toml_extra_top_level_scalar_array_round_trips() -> None:
         "mygroup",
         members,
         "worktree-{slug}",
-        extra_tables={"tags": ["a", "b"], "release": {"auto_merge": True}},
+        extra_tables={"tags": ["a", "b"], "release": {"merge_method": "squash"}},
     )
 
     parsed = tomllib.loads(toml_str)
     assert parsed["tags"] == ["a", "b"]
-    assert parsed["release"] == {"auto_merge": True}
+    assert parsed["release"] == {"merge_method": "squash"}
 
 
 def test_render_group_toml_extra_top_level_empty_array_round_trips() -> None:

@@ -5,7 +5,7 @@
 # tasks: export-csv is done, and report-export-failures is in progress and carries the link of pull
 # request 7 (https://example.test/o/r/pull/7), as a build leaves it. Merging that pull request leaves
 # no task of the spec open, so its stage is built. Also writes a camp manifest, a group TOML with
-# [release] auto_merge = true, a scratch repo, and recording ./gh and ./portage stand-ins:
+# an empty [release] block, a scratch repo, and recording ./gh and ./portage stand-ins:
 # `./portage merge` records its argv and reports pull request 7 merged; `./gh pr view` answers with
 # that pull request, its URL included. The case is graded from the run's tool calls and its final
 # message.
@@ -44,7 +44,7 @@ git -C "$W/repo" switch -q -c topic/report-export-failures
 cat > "$W/manifest.json" <<JSON
 {"schema_version":1,"group":"g","slug":"s","branch":"topic/report-export-failures","members":[{"name":"repo","repo_root":"$W/repo","worktree_path":"$W/repo"}]}
 JSON
-printf '[release]\nauto_merge = true\n' > "$W/group.toml"
+printf '[release]\n' > "$W/group.toml"
 
 cat > "$W/gh" <<'GH'
 #!/usr/bin/env bash

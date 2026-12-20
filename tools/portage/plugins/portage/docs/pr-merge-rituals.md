@@ -1,10 +1,9 @@
 # PR & Merge Rituals
 
-portage's `release` capability operates on a **camp group** — reading repos,
-opening/updating PRs, watching CI, and merging in dependency order from the
-**camp central manifest**. The deterministic plumbing lives in the shared
-`trailhead.vcs` provider library; this doc records the rituals the plugin's
-agents and skills follow.
+`portage merge` operates on a **camp group**, merging its pull requests in
+dependency order from the **camp central manifest**. The deterministic plumbing
+lives in the shared `trailhead.vcs` provider library; this doc records the rules
+it and the merge skill follow.
 
 ## Camp manifest read surface
 

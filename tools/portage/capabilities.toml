@@ -1,4 +1,4 @@
-# portage — get the PR merged. Thin consumer of trailhead/vcs/ (repos/pr/ci).
+# portage — get the PR merged. Thin consumer of trailhead/vcs/ (pr).
 # tool.name MUST equal the plugins/<name>/ dir ("portage").
 # Selectable skills (skills/*/ with SKILL.md) and subagents (agents/*.md) are
 # discovered on disk; no always-on base.

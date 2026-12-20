@@ -18,7 +18,6 @@ in dependency order.
 |---|---|
 | `/portage:merge` | Merge the open PRs in dependency order, leaving each repo on its branch |
 | `portage eval start|wait` | Run named eval cases of a plugin and read their verdicts |
-| `portage hold|release` | Hold a branch so `portage merge` refuses it, and lift the hold |
 
 ## Configuration
 

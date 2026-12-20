@@ -1,7 +1,7 @@
 """``portage eval`` — run named eval cases of a plugin and read their verdicts.
 
 ``start --plugin <repo-relative plugin root> --case <name> [--case ...] [--backend local]
-[--repo <path>] [--require-version N] [--merge-model] [--full-bar]`` loads
+[--repo <path>] [--require-version N]`` loads
 ``<plugin root>/evals/eval-gate.json`` from the working tree, creates a
 request (``portage.eval_command.request``), starts a detached worker, waits for its sign-in check (below) and
 prints ``request: <id>`` and ``wait: <paste-ready command>`` without waiting for the cases, then one
@@ -17,13 +17,7 @@ started, exit 3, and the block names the required and this command's version, th
 ``trailhead update``, then start a new session) and the next step ``stop and report``. The check runs
 before the sandbox-marker check; at or below the command's version, start proceeds as without the flag.
 
-``--merge-model`` and ``--full-bar`` matter only when the mapping's runner sets ``build_session_runs`` (1..10, with
-``push_model``). Then each case runs min(setting, its runs) times on the push model with its pass bar equal to
-that count, and its request case also carries ``mapping_runs`` and ``mapping_pass_at`` (the mapping's values)
-when the count is below its runs. ``--merge-model`` runs on the merge model instead (a case marked
-``needs_merge_model`` always does); ``--full-bar`` keeps the case's own runs and pass_at. The stored runner then
-carries model, allow_tools and max_cost_usd only. Without the setting both flags change nothing. A
-could-not-sign-in command repeats whichever flags were given.
+Each case runs its own ``runs`` against its own ``pass_at`` under the mapping's runner block.
 
 ``wait <id> [--timeout-seconds N]`` (default 110, 1..540) polls the request and prints a summary
 line, then each case's verdict and each run's score, and for a not-run case its reason and next
@@ -51,14 +45,8 @@ from pathlib import Path, PurePosixPath
 
 from ..eval_command import local, request
 from ..eval_core.loads import LoadError, cached, derive, tree_reader
-from ..eval_core.mapping import (CASE_NAME, MAPPING_NAME, MappingError, _q, derived_names, load_mapping, resolve_runner,
+from ..eval_core.mapping import (CASE_NAME, MAPPING_NAME, MappingError, _q, derived_names, load_mapping,
                                  valid_corpus_path)
-
-
-REQUEST_OPTIONS = {
-    "--merge-model": "With the mapping's build_session_runs set, run on the merge model, not the push model",
-    "--full-bar": "With the mapping's build_session_runs set, run the case's own runs and pass_at",
-}
 
 
 def add_eval_subparser(sub) -> None:
@@ -78,8 +66,6 @@ def add_eval_subparser(sub) -> None:
     s.add_argument("--repo", default=None, help="Repository (default: the working directory's git top level)")
     s.add_argument("--require-version", default=None, metavar="N",
                    help="Not run (eval-command-too-old) when this eval command's version is below N")
-    for option, help_text in REQUEST_OPTIONS.items():
-        s.add_argument(option, action="store_true", help=help_text)
     s.set_defaults(func=cmd_start)
 
     w = group.add_parser("wait", help="Wait for a request and print its verdicts.",
@@ -102,18 +88,9 @@ def _repo(arg: str | None) -> Path:
     return Path(top.stdout.strip()).resolve()
 
 
-def _request_case(mapping, case, args: argparse.Namespace) -> dict:
-    """One request case: today's runs, pass_at and runner, unless the mapping sets ``build_session_runs``, which
-    caps the runs (the pass bar becomes the capped runs, the mapping's values riding along as ``mapping_runs``
-    and ``mapping_pass_at``) and picks the push tier's model, ``--full-bar`` and ``--merge-model`` undoing each."""
-    entry = {"case": case.name, "runs": case.runs, "pass_at": case.pass_at, "runner": mapping.runner}
-    setting = mapping.runner.get("build_session_runs")
-    if setting is None:
-        return entry
-    entry["runner"] = resolve_runner(mapping.runner, "merge" if args.merge_model else "push", case.needs_merge_model)
-    if not args.full_bar and setting < case.runs:
-        entry.update(runs=setting, pass_at=setting, mapping_runs=case.runs, mapping_pass_at=case.pass_at)
-    return entry
+def _request_case(mapping, case) -> dict:
+    """One request case: the case's runs and pass_at under the mapping's runner block."""
+    return {"case": case.name, "runs": case.runs, "pass_at": case.pass_at, "runner": mapping.runner}
 
 
 def _plan(args: argparse.Namespace) -> tuple[Path, str, list[dict], dict[str, tuple[str, ...]]]:
@@ -154,7 +131,7 @@ def _plan(args: argparse.Namespace) -> tuple[Path, str, list[dict], dict[str, tu
                 derived[name] = derive(case.entry, case.branches, read).files
             except LoadError as e:
                 raise request.Refused(f"case {_q(name, position)}: {e}") from None
-    return repo, root, [_request_case(mapping, mapping.cases[n], args) for n in names], derived
+    return repo, root, [_request_case(mapping, mapping.cases[n]) for n in names], derived
 
 
 def _could_not_sign_in(args: argparse.Namespace) -> int:
@@ -177,7 +154,6 @@ def _host_terminal_command(args: argparse.Namespace) -> int:
     if args.require_version is not None:
         words += ["--require-version", str(int(args.require_version))]
     words += ["--plugin", args.plugin]
-    words += [flag for flag in REQUEST_OPTIONS if getattr(args, flag.removeprefix("--").replace("-", "_"))]
     for case in args.cases:
         words += ["--case", case]
     if args.repo is not None:

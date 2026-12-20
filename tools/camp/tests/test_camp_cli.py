@@ -305,7 +305,7 @@ def test_force_redefine_preserves_hand_added_release_table(author_env):
     toml_path = g["groups_dir"] / "mygroup.toml"
     toml_path.write_text(
         toml_path.read_text(encoding="utf-8")
-        + '\n[release]\nauto_merge = true\nmerge_order = ["alpha", "beta"]\n',
+        + '\n[release]\nmerge_method = "squash"\nmerge_order = ["alpha", "beta"]\n',
         encoding="utf-8",
     )
 
@@ -318,7 +318,7 @@ def test_force_redefine_preserves_hand_added_release_table(author_env):
 
     rewritten = tomllib.loads(toml_path.read_text(encoding="utf-8"))
     assert rewritten["release"] == {
-        "auto_merge": True,
+        "merge_method": "squash",
         "merge_order": ["alpha", "beta"],
     }
 

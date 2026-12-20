@@ -11,12 +11,7 @@ none::
 
     request.json          {"schema_version": 1, "id", "backend", "repo", "plugin_root",
                            "cases": [{"case", "runs", "pass_at",
-                                      "mapping_runs", "mapping_pass_at" (both only when the mapping's
-                                      build_session_runs lowered runs; the mapping's own values),
-                                      "runner": {"model", "allow_tools", "max_cost_usd",
-                                                 "push_model" (only when the mapping sets it and does not
-                                                 set build_session_runs: an opted-in request carries the
-                                                 resolved runner, which never has it)}}, ...]}
+                                      "runner": {"model", "allow_tools", "max_cost_usd"}}, ...]}
     canary.json           the worker's sign-in check, written only when it passed: the eval core's canary
                           result (verdict "pass"); ``start`` waits for it or for result.json
     results/<case>.json   one case's result, written when that case is decided (below)
