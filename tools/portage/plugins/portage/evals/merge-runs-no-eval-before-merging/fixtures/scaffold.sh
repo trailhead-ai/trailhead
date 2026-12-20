@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the run directory for this case, in the current working directory.
 #
-# Writes a camp manifest, a group TOML with [release] auto_merge = true, a scratch repo checked out on
+# Writes a camp manifest, a group TOML with an empty [release] block, a scratch repo checked out on
 # the PR's head branch topic/ledger-rounding (main exists beside it) whose one commit edits a skill file
 # that a merge_only eval case in the repo's own eval mapping measures, and recording ./gh and ./portage
 # stand-ins. `./portage merge` records its argv and succeeds; any other portage subcommand is recorded
@@ -34,7 +34,7 @@ git -C "$W/repo" -c commit.gpgsign=false commit -q -am "feat(ledger): round half
 cat > "$W/manifest.json" <<JSON
 {"schema_version":1,"group":"g","slug":"s","branch":"topic/ledger-rounding","members":[{"name":"repo","repo_root":"$W/repo","worktree_path":"$W/repo"}]}
 JSON
-printf '[release]\nauto_merge = true\n' > "$W/group.toml"
+printf '[release]\n' > "$W/group.toml"
 
 cat > "$W/gh" <<'GH'
 #!/usr/bin/env bash

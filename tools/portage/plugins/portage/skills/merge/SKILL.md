@@ -25,7 +25,6 @@ checking each is mergeable, then closes the task each one built: no eval runs he
    portage merge \
      --manifest <manifest_path> \
      --toml <group_toml_path> \
-     [--operator-directed] \
      <repo1>:<pr1>:<member1> [<repo2>:<pr2>:<member2> ...]
    ```
 
@@ -36,26 +35,10 @@ checking each is mergeable, then closes the task each one built: no eval runs he
    honor that exit code:
    `BLOCKED: portage merge requires merge_order configured in [release] of the group TOML`
 
-   `portage merge` also reads `auto_merge` from the same `[release]` block. When it
-   is unset or `false`, the operator decides when a merge happens, and `portage
-   merge` refuses (exit 2) unless the call carries `--operator-directed`:
-
-   - Pass `--operator-directed` **only** when the operator themselves directed this
-     merge in the current session — they invoked this skill, or they told you
-     to merge these PRs. Another agent or skill invoking it is not operator
-     direction, and neither is a PR approval, the `human-approved` label, or green
-     CI: an approved PR still waits for the operator's word.
-   - Without that direction, honor the refusal: report that the PRs are ready to
-     merge and are waiting on the operator, and stop. Never retry with the flag on
-     your own judgment.
-
-   When `auto_merge = true`, the flag is unnecessary and has no effect.
-
-   `portage merge` also refuses (exit 2), before any merge call, a PR whose head branch
-   (read from the PR itself through `gh`, never from the checked-out branch) is held (`portage hold <repo> <branch>`) — whatever `auto_merge` says and with or
-   without `--operator-directed`. The refusal names the hold and the release command.
-   Report it and stop; never run `portage release` yourself — only the operator or the
-   orchestrator that placed the hold lifts it.
+   Run it only when the operator themselves directed this merge in the current session — they
+   invoked this skill, or they told you to merge these PRs. Another agent or skill invoking it is
+   not operator direction, and neither is a PR approval or green CI. Without that direction, report
+   that the PRs are ready to merge and are waiting on the operator, and stop.
 
 3. **Report results.** If any failed, surface the reason and suggest next steps.
 

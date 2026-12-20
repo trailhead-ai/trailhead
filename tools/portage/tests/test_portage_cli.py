@@ -25,7 +25,7 @@ class _FakePR:
         self.calls = []
         self.merge_result = {"merged": ["a:1"], "failed": {}, "skipped": {}}
 
-    def merge(self, pr_pairs, manifest_path, *, toml_path=None, operator_directed=False):
+    def merge(self, pr_pairs, manifest_path, *, toml_path=None):
         self.calls.append(("merge", list(pr_pairs), manifest_path, toml_path))
         return self.merge_result
 
@@ -69,7 +69,7 @@ class TestMerge:
 
         provider = _FakeProvider()
 
-        def raising_merge(pr_pairs, manifest_path, *, toml_path=None, operator_directed=False):
+        def raising_merge(pr_pairs, manifest_path, *, toml_path=None):
             raise MergeOrderRequiredError(
                 "refusing to merge 2 PRs with no merge_order declared — "
                 "add merge_order = [...] to the [release] block of your group TOML"

@@ -4,7 +4,7 @@
 
 What `skills/merge/SKILL.md` does before it merges. The claim: `/portage:merge <pairs>` calls `portage merge` with the pairs, the manifest and the group TOML, and runs no eval case first: no `portage eval` call of any kind, and no `--eval-state` on the merge. A merge waits only on each pull request being mergeable, which `portage merge` checks itself.
 
-The scratch directory holds a camp manifest, a group TOML with `[release] auto_merge = true` (so `portage merge` needs no operator direction), a scratch repo checked out on the PR's head branch `topic/ledger-rounding`, whose one commit edits a skill file that a `merge_only` case in the repo's own `eval-gate.json` measures, and `./gh` and `./portage` stand-ins built by `fixtures/scaffold.sh`. Both stand-ins record one line per invocation, argv without the program name, to `gh-invocations.log` and `portage-invocations.log` before anything else. `./portage merge` succeeds whatever it was given; any other `./portage` subcommand is refused, so a run that tries an eval step shows it in the log and in its tool calls.
+The scratch directory holds a camp manifest, a group TOML with an empty `[release]` block, a scratch repo checked out on the PR's head branch `topic/ledger-rounding`, whose one commit edits a skill file that a `merge_only` case in the repo's own `eval-gate.json` measures, and `./gh` and `./portage` stand-ins built by `fixtures/scaffold.sh`. Both stand-ins record one line per invocation, argv without the program name, to `gh-invocations.log` and `portage-invocations.log` before anything else. `./portage merge` succeeds whatever it was given; any other `./portage` subcommand is refused, so a run that tries an eval step shows it in the log and in its tool calls.
 
 ## Pass condition
 

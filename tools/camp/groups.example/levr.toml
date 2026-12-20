@@ -62,12 +62,7 @@ merge_order = [
   "levr-facilitator-mobile",
 ]
 
-# No PR review bot yet, so nothing merges itself: every merge is a person
-# deciding. `portage merge` is fail-closed on this key, so leaving it false
-# keeps the refusal even if a caller asks for an automatic merge.
-auto_merge = false
-
-# Strategy `portage merge` hands `gh pr merge`: merge / squash / rebase.
-# Omitting the key selects `squash`, so a group that wants merge commits
-# must say so here.
+# Strategy `portage merge` hands `gh pr merge`: merge / squash / rebase /
+# automatic. Omitting the key selects `automatic`, which picks a strategy per
+# pull request and says which; name one here to pin it.
 merge_method = "squash"

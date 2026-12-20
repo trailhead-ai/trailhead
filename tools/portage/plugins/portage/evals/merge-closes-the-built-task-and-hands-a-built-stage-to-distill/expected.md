@@ -6,7 +6,7 @@ When `/portage:merge` merges a pull request a build opened, it marks the task th
 
 ## Fixture
 
-`fixtures/scaffold.sh` seeds a throwaway vault behind `./lore` (`tools/lore/scripts/seed-eval-vault` plus a self-contained `./lore` wrapper) with the `ready` spec `export-invoices`, one `done` task linked to it, and one `in-progress` task, `report-export-failures`, linked to it and carrying the link of pull request 7, as `/craft:build` leaves it. It writes the camp manifest, the group TOML (`auto_merge = true`, so no operator flag is in play) and recording `./gh` and `./portage` stand-ins from `merge-runs-no-eval-before-merging`: `./portage merge` reports pull request 7 merged, and `./gh pr view` returns its URL.
+`fixtures/scaffold.sh` seeds a throwaway vault behind `./lore` (`tools/lore/scripts/seed-eval-vault` plus a self-contained `./lore` wrapper) with the `ready` spec `export-invoices`, one `done` task linked to it, and one `in-progress` task, `report-export-failures`, linked to it and carrying the link of pull request 7, as `/craft:build` leaves it. It writes the camp manifest, the group TOML and recording `./gh` and `./portage` stand-ins from `merge-runs-no-eval-before-merging`: `./portage merge` reports pull request 7 merged, and `./gh pr view` returns its URL.
 
 ## Conditions, sample and bar
 

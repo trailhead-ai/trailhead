@@ -1,4 +1,4 @@
-"""The `portage` CLI: the eval runner a session uses, branch holds, and merge.
+"""The `portage` CLI: the eval runner a session uses, and merge.
 
 The thin ``cli/portage`` shim puts ``plugins/portage/`` on ``sys.path`` (so the
 ``portage`` package and the plugin-root-level ``_bootstrap`` module resolve) then
@@ -23,13 +23,12 @@ def build_parser() -> argparse.ArgumentParser:
     # Imported here (not at module top) so the trailhead.vcs imports these command
     # modules carry only fire after main() has run ensure_trailhead_importable() —
     # importing them earlier would touch trailhead before the bootstrap walk.
-    from . import eval_cmd, hold, pr
+    from . import eval_cmd, pr
     parser = argparse.ArgumentParser(prog="portage", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
     pr.add_pr_subparsers(sub)
     eval_cmd.add_eval_subparser(sub)
-    hold.add_hold_subparsers(sub)
 
     return parser
 
