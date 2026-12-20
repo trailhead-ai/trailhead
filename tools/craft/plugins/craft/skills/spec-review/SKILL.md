@@ -70,7 +70,7 @@ is a direction question, not a fix. Check a factual claim before you act on it. 
 a security finding that is exposed at the current stage is fixed or put to the operator, never
 dropped or deferred to a later stage.
 
-**Ask the operator only about direction** (and for a human-only approval, below): a fix that changes
+**Ask the operator only about direction**: a fix that changes
 the spec's problem, its objectives, its scope or its stage, or that goes against a decision the
 operator recorded in the vault. Put all such questions in one message, each as "I think we should do
 X, because A, B and C", and take their answer as settled. Every other call is yours; never put a
@@ -92,18 +92,10 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/ready_flip.py --spec <name> --vault <vault> --stam
 ```
 
 It runs the ready gate over the spec and flips it only when the gate passes, adding the summary to
-the spec's review section in the same write. A refusal prints one `ready-refusal:` line per
-criterion it holds, with what clears it: fix the ones that are yours (a criterion with no
-verification class, a code name in a criterion) and run it again. A criterion refused a second time
-is reported and the spec stays a draft.
-
-A human-only check needs the operator's approval, which only they give. Get its fingerprint with
-`${CLAUDE_PLUGIN_ROOT}/scripts/human_only.py fingerprint --spec <name> --vault <vault> --criteria
-ACn`, show the operator the criterion's text and ask them to reply `approve ACn` if a person must
-check it. Save their reply exactly as typed, never words of yours, and pass it with
-`human_only.py approve --spec <name> --vault <vault> --criteria ACn=<fingerprint> --reply <file>`.
-Then run the flip again. Exit 2 from either script means it could not check: report the reason and
-stop.
+the spec's review section in the same write. A refusal prints a `reason:` line naming each
+criterion it holds and why (a code name in a criterion, a missing or unreadable verification
+method): fix them and run it again. A criterion refused a second time is reported and the spec stays
+a draft. Exit 2 means it could not check: report the reason and stop.
 
 ## Report
 

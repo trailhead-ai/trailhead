@@ -12,7 +12,7 @@ particular value) so the choice cannot quietly revert to inheritance.
 | tier | for work that is | examples |
 |---|---|---|
 | `haiku` | mechanical: retrieval, extraction, running a command and reporting | lore `researcher` |
-| `sonnet` | contract-driven: a defined output shape, judgment applied within it | the council lenses, `security-auditor` |
+| `sonnet` | contract-driven: a defined output shape, judgment applied within it | the `attacker` and `breaker` lenses, `security-auditor` |
 | `opus` | open-ended: deciding what the right answer *is*, or adversarial review | `code-reviewer` |
 
 **`effort:` tracks task ambiguity.** Effort buys deliberation, so it is worth
@@ -51,7 +51,7 @@ Affirmed, with reasons:
   combination available, and correct for deep synthesis. It had **zero**
   dispatches in the audited window, so the setting costs nothing today. Revisit
   if it starts running regularly.
-- **`sonnet`/`high` on the four council lenses (148 combined)** — each generates
+- **`sonnet`/`high` on the `attacker` and `breaker` lenses** — each generates
   an argued single-perspective position, which is open-ended within its lens.
 - **`haiku`/`low` on lore `researcher`** — mechanical work already at the floor.
 

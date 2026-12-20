@@ -226,7 +226,7 @@ class TestForwardCheckPositive:
         claim = {
             "kind": "agent",
             "tool": "craft",
-            "ref": "agents/advocate.md",
+            "ref": "agents/breaker.md",
             "source": "craft",
         }
         check_claim(claim, anchor_set)

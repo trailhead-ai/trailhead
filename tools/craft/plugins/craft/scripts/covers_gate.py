@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Spec criteria parser and the fence and comment masker the spec gates share.
 
-This module has no CLI. `criterion_gate`, `human_only`, `spec_stage`,
+This module has no CLI. `criterion_gate`, `spec_stage`,
 `markdown_section`, `observation_gate` and `wrap_gate` import it, so every gate
 agrees on what a criterion is and on which lines of a spec body are structure.
 

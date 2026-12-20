@@ -29,11 +29,11 @@ class TestSubagentSelection:
     def test_selected_subagents_are_file_ops(self, tmp_path):
         m = load_manifest(_CRAFT_MANIFEST)
         dest = tmp_path / "dest"
-        plan = compose_plan(m, {"builder": None, "breaker": None}, {}, dest)
+        plan = compose_plan(m, {"attacker": None, "breaker": None}, {}, dest)
         for op in plan.ops:
             if str(op.dest.relative_to(dest)).startswith("agents/"):
                 assert op.src.is_file()
-        assert _agent_dests(plan, dest) == {"agents/builder.md", "agents/breaker.md"}
+        assert _agent_dests(plan, dest) == {"agents/attacker.md", "agents/breaker.md"}
 
     def test_empty_selection_has_no_agents(self, tmp_path):
         m = load_manifest(_CRAFT_MANIFEST)
@@ -54,7 +54,7 @@ class TestSubagentApply:
     def test_no_symlinks_in_tree(self, tmp_path):
         m = load_manifest(_CRAFT_MANIFEST)
         dest = tmp_path / "dest"
-        plan = compose_plan(m, {"builder": None, "spec-reader": None}, {"map-stage": None}, dest)
+        plan = compose_plan(m, {"breaker": None, "spec-reader": None}, {"map-stage": None}, dest)
         apply_plan(plan)
         for path in dest.rglob("*"):
             assert not path.is_symlink()

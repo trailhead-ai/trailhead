@@ -1,7 +1,7 @@
 # craft eval corpus
 
 Behavioural eval cases for craft's own prose — spec review, brainstorm, build,
-the council lenses, and the follow-up and stage machinery.
+map-stage and distill.
 
 Each runner case is a directory here, run by `claude plugin eval`. A session runs one through the
 `portage-eval` shim, which the operator's settings exclude from the sandbox; a person can also run the
@@ -54,9 +54,7 @@ craft command: set `--case` to the case, `--runs 3`, and `--max-cost-usd` from t
   so it is written to a temp file with the file-writing tool and redirected in
   (`./lore record create ... < <body-path>`, `./lore record update <record> --diff < <diff-path>`),
   never put on a command line.
-- A consult run takes about 2 minutes and about 0.75 USD (its limits are
-  `allowed_tools: [Skill, Agent, Read, Glob, Grep]`, `max_turns: 30`, `timeout_seconds: 420`). A
-  review-case run takes about 0.2 to 0.35 USD. The runner's reported `turns` is wrong when subagents
+- A review-case run takes about 0.2 to 0.35 USD. The runner's reported `turns` is wrong when subagents
   run asynchronously, so size limits from duration and cost.
 
 ### Graders
@@ -65,7 +63,7 @@ craft command: set `--case` to the case, `--runs 3`, and `--max-cost-usd` from t
   glob); `file_exists` with `exists: false` on `vault/task/*.md` grades "no task created".
 - The `change-history` key of the record's `.json` sidecar marks an amend; each entry's
   `"initiated-by"` is what `--initiated-by` recorded.
-- The runner deletes its trace after each run. A check on the council's deliverable is an `llm`
+- The runner deletes its trace after each run. A check on the session's deliverable is an `llm`
   grader with `focus: trace`, which sees the first and last 12 messages of the session, including
   the final message.
 
