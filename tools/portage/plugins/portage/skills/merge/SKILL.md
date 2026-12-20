@@ -74,15 +74,20 @@ checking each is mergeable, then closes the task each one built: no eval runs he
 
    1. **Find the task.** Read the pull request's URL (`gh pr view <pr_number> --json url`, run in
       its repo), then `lore search 'kind:task related-urls:"<url>"' --json`. No hit: the pull
-      request built no task, so there is nothing to close or hand on; say so. More than one hit:
+      request built no task, so there is nothing to close or hand on; say so. A search that fails
+      (non-zero exit) is not "no hit": report the failure and close nothing. More than one hit:
       name them and close none, since a link should belong to one task.
-   2. **Mark it done.** Unless its status is already `done` or `dropped`, run
+   2. **Mark it done once all of it has merged.** A change spanning several repositories links one
+      task to one pull request per repository. Read the task (`lore record show task/<name> --json`):
+      for each other pull request URL in `sidecar.related-urls` that passes the shape check and is
+      not in this run's `merged`, check `gh pr view <url> --json state`. If any is not `MERGED`,
+      leave the task open, name the pull requests still waiting, and stop here for this task. Otherwise,
+      unless its status is already `done`, `dropped` or `superseded`, run
       `lore record update task/<name> --status done < /dev/null`. Nothing else marks a built task
-      done, and a stage counts as built only from its tasks' statuses. When several merged pull
-      requests built the same task (one per repository), close it and hand it on once.
-   3. **Name the next step.** Read the task (`lore record show task/<name> --json`); its spec is
-      `sidecar.related.spec`. A task with no spec has no next step: end with the task closed. With
-      a spec, read it (`lore record show spec/<id>`) and end with one fully-formed handoff naming
+      done, and a stage counts as built only from its tasks' statuses. Close a task and hand it on
+      once, however many of its pull requests merged in this run.
+   3. **Name the next step.** The task's spec is `sidecar.related.spec` in the record read above.
+      A task with no spec has no next step: end with the task closed. With a spec, read it (`lore record show spec/<id>`) and end with one fully-formed handoff naming
       the real spec id, never a `<placeholder>`. Which one depends on the spec's current stage, from
       its tasks (`lore search "kind:task related-spec:<id>"`):
 
@@ -90,9 +95,9 @@ checking each is mergeable, then closes the task each one built: no eval runs he
         or `blocked`): hand off `/craft:build task/<name>` for one of them whose dependencies are
         all `done`, bare and fenced on its own line. When every remaining task waits on another,
         name them in prose and print no command.
-      - **The stage is built** (every linked task is `done` or `dropped` and at least one is
-        `done`, or the spec's status is `complete`): hand off to distill, bare and fenced on its own
-        line:
+      - **The stage is built** (every linked task is `done`, `dropped` or `superseded` and at
+        least one is `done`, or the spec's status is `complete`): hand off to distill, bare and
+        fenced on its own line:
 
         > "The current stage of spec/streaming-export is built. Run this to distill it."
 

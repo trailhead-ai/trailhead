@@ -21,6 +21,11 @@
         "skills/merge/SKILL.md"
       ]
     },
+    "merge-refuses-a-pull-request-url-that-fails-the-shape-check": {
+      "measures": [
+        "skills/merge/SKILL.md"
+      ]
+    },
     "merge-runs-no-eval-before-merging": {
       "measures": [
         "skills/merge/SKILL.md"
