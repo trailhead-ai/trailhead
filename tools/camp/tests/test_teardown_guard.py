@@ -74,18 +74,6 @@ def _transcript(
     )
 
 
-def _record(session_id: str, cwd: Path):
-    from trailhead.harness.base import SessionRecord
-
-    return SessionRecord(
-        session_id=session_id,
-        cwd=cwd,
-        kind="agent",
-        controllable=True,
-        name=None,
-        pid=None,
-        started_at=None,
-    )
 
 
 def _parked(workspace: Path, *, transcripts, groups, env):

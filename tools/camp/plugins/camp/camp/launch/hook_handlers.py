@@ -1,14 +1,10 @@
-"""Hook handlers for camp: session-bootstrap, record-conversation, and
-worktree-cleanup.
+"""Hook handlers for camp: session-bootstrap and record-conversation.
 
   SessionStart   → camp session-bootstrap   (wired by hooks_writer into member
                    .claude/settings.json)
   SessionStart   → camp record-conversation (shipped in the camp plugin's own
                    hooks/hooks.json, so it fires for every session wherever the
                    plugin is enabled — see cmd_record_conversation)
-  worktree-cleanup                            (retained + invocable, but NOT
-                   auto-wired: the WorktreeRemove wiring was dropped — camp owns
-                   teardown via `camp rm`. Kept for direct invocation / vanilla use.)
 
 session-bootstrap is silent-exit-0 in all no-op cases (cold start, not a member,
 malformed config, slug=None) because it fires at EVERY SessionStart in EVERY repo
@@ -341,58 +337,3 @@ def cmd_record_conversation() -> None:
     sys.exit(0)
 
 
-def cmd_worktree_cleanup(*, force: bool = False) -> None:
-    """camp worktree-cleanup: remove member worktrees + central manifest.
-
-    Retained + directly invocable, but NOT auto-wired into any hook (the
-    WorktreeRemove wiring was dropped — `camp rm` is the wired teardown path).
-    Silent exit-0 when cwd is not a member of any known group (common case for
-    non-camp repos).
-
-    Raises SystemExit(1) with a message when:
-      - A dirty worktree blocks removal (and force=False).
-    """
-    cwd = Path.cwd()
-
-    group_configs = _load_groups_silently()
-    if group_configs is None:
-        sys.exit(0)
-
-    if not group_configs:
-        sys.exit(0)
-
-    group, slug = _resolve_group_slug_silently(cwd, group_configs)
-    if group is None:
-        sys.exit(0)
-
-    try:
-        from ..provision.reconcile import (
-            ReconcileError,
-            reconcile_break,
-            require_writable_worktrees_root,
-        )
-        from ..group.manifest import ManifestError, workspace_dir
-    except ImportError:
-        sys.exit(0)
-
-    try:
-        require_writable_worktrees_root(
-            "worktree-cleanup", slug, workspace_dir(group["group"]["name"], slug)
-        )
-        result = reconcile_break(group, slug, force=force)
-    except ReconcileError as e:
-        # Dirty worktree (or other named error) → exit 1 with message.
-        sys.stderr.write(f"{e}\n")
-        sys.exit(1)
-    except ManifestError as e:
-        sys.stderr.write(f"{e}\n")
-        sys.exit(1)
-    except Exception as e:
-        sys.stderr.write(f"camp worktree-cleanup: {e}\n")
-        sys.exit(1)
-
-    removed = result.get("removed", [])
-    if removed:
-        print(f"camp: removed worktrees for slug {slug!r} ({', '.join(removed)})")
-
-    sys.exit(0)

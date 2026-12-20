@@ -1182,24 +1182,6 @@ class TestBreakSitesTreeCarveOut:
 
 
 # ---------------------------------------------------------------------------
-# Test: cmd_sync across group members
-# ---------------------------------------------------------------------------
-
-
-class TestCmdSync:
-    def test_cmd_sync_operates_on_all_group_members(self, two_member_group):
-        """cmd_sync_group reports all group members (canonical repos)."""
-        from camp.provision.lifecycle import cmd_sync_group
-
-        g = two_member_group
-        result = cmd_sync_group(g["group"], env=g["env"])
-
-        # Both members reported
-        assert "repo_a" in result["members"]
-        assert "repo_b" in result["members"]
-
-
-# ---------------------------------------------------------------------------
 # Test: manifest.py read/write API
 # ---------------------------------------------------------------------------
 
@@ -2136,12 +2118,6 @@ class TestGitBranchDriftHelper:
         assert result["behind"] is None
 
 
-# ---------------------------------------------------------------------------
-# Test: cmd_sync_group actually fast-forwards clean members and skips a dirty
-# or off-main one (the existing test only asserted membership of the result).
-# ---------------------------------------------------------------------------
-
-
 class TestUnpushedCommits:
     """`unpushed_commits` counts the commits no remote has, upstream or not."""
 
@@ -2172,88 +2148,6 @@ class TestUnpushedCommits:
         assert _git_repo_status(repo)["unpushed_commits"] == 1
 
 
-class TestCmdSyncGroupBehaviour:
-    def _group_of_two_clones_behind_remote(self, tmp_path: Path):
-        """Build a 2-member group whose canonical repos are both one commit
-        behind a real bare remote. Returns (group, repo_a, repo_b,
-        remote_head)."""
-        bare = tmp_path / "bare.git"
-        _git_ok("git", "init", "--bare", "-q", "-b", "main", str(bare))
-
-        seed = tmp_path / "seed"
-        _git_ok("git", "clone", "-q", str(bare), str(seed))
-        # The seed clone commits, so it needs an identity of its own: the
-        # invoking environment may carry none, and a fixture that only works
-        # where the developer's global config happens to supply one is not
-        # reproducible.
-        _git_ok("git", "-C", str(seed), "config", "user.email", "test@test.com")
-        _git_ok("git", "-C", str(seed), "config", "user.name", "Test")
-        (seed / "README.md").write_text("seed\n")
-        _git_ok("git", "-C", str(seed), "add", "README.md")
-        _git_ok("git", "-C", str(seed), "commit", "-q", "-m", "init", "--no-gpg-sign")
-        _git_ok("git", "-C", str(seed), "push", "-q", "origin", "main")
-
-        repo_a = tmp_path / "repo_a"
-        repo_b = tmp_path / "repo_b"
-        _git_ok("git", "clone", "-q", str(bare), str(repo_a))
-        _git_ok("git", "clone", "-q", str(bare), str(repo_b))
-
-        # Advance the remote past what repo_a/repo_b cloned.
-        (seed / "second.txt").write_text("second\n")
-        _git_ok("git", "-C", str(seed), "add", "second.txt")
-        _git_ok("git", "-C", str(seed), "commit", "-q", "-m", "second", "--no-gpg-sign")
-        _git_ok("git", "-C", str(seed), "push", "-q", "origin", "main")
-
-        remote_head = _git_stdout(bare, "rev-parse", "main")
-        group = _make_group_config(
-            "testgroup",
-            [
-                {"name": "repo_a", "repo_root": str(repo_a)},
-                {"name": "repo_b", "repo_root": str(repo_b)},
-            ],
-        )
-        return group, repo_a, repo_b, remote_head
-
-    def test_two_clean_members_fast_forward(self, tmp_path):
-        from camp.provision.lifecycle import cmd_sync_group
-
-        group, repo_a, repo_b, remote_head = self._group_of_two_clones_behind_remote(tmp_path)
-
-        result = cmd_sync_group(group, env=None)
-
-        assert result["members"]["repo_a"]["action"] == "ff"
-        assert result["members"]["repo_b"]["action"] == "ff"
-        assert _git_stdout(repo_a, "rev-parse", "HEAD") == remote_head
-        assert _git_stdout(repo_b, "rev-parse", "HEAD") == remote_head
-
-    def test_dirty_member_is_skipped(self, tmp_path):
-        from camp.provision.lifecycle import cmd_sync_group
-
-        group, _repo_a, repo_b, remote_head = self._group_of_two_clones_behind_remote(tmp_path)
-        (repo_b / "uncommitted.txt").write_text("dirty\n")
-        pre_head_b = _git_stdout(repo_b, "rev-parse", "HEAD")
-
-        result = cmd_sync_group(group, env=None)
-
-        assert result["members"]["repo_a"]["action"] == "ff"
-        assert result["members"]["repo_b"]["action"] == "skip-dirty"
-        post_head_b = _git_stdout(repo_b, "rev-parse", "HEAD")
-        assert post_head_b == pre_head_b
-        assert post_head_b != remote_head
-
-    def test_off_main_member_is_skipped(self, tmp_path):
-        from camp.provision.lifecycle import cmd_sync_group
-
-        group, _repo_a, repo_b, _remote_head = self._group_of_two_clones_behind_remote(tmp_path)
-        _git_ok("git", "-C", str(repo_b), "checkout", "-q", "-b", "feature")
-        pre_head_b = _git_stdout(repo_b, "rev-parse", "HEAD")
-
-        result = cmd_sync_group(group, env=None)
-
-        assert result["members"]["repo_a"]["action"] == "ff"
-        assert result["members"]["repo_b"]["action"] == "skip-off-main"
-        assert result["members"]["repo_b"]["branch"] == "feature"
-        assert _git_stdout(repo_b, "rev-parse", "HEAD") == pre_head_b
 
 
 def test_listing_a_groups_workspaces_ignores_the_populated_locks_folder(tmp_path: Path) -> None:

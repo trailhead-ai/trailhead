@@ -1,13 +1,10 @@
-"""The workspace-lifecycle command group: ``setup``, ``sync``, ``remove``, ``rebase``.
+"""The workspace-lifecycle command group: ``setup`` and ``remove``.
 
 These verbs mutate (or read the provision state of) an existing group's
 workspaces: run the per-member provisioner (``setup``, plus its read-only
-``--status`` mode), sync members to their base (``sync``), tear a workspace down
-(``remove``, alias ``rm``), or rebase a workspace's members (``rebase``).
+``--status`` mode) or tear a workspace down (``remove``, alias ``rm``).
 """
 from __future__ import annotations
-
-import argparse
 
 import os
 import sys
@@ -19,10 +16,6 @@ from .parser import group_verb_parser
 
 if TYPE_CHECKING:
     from ..host.config import Host
-
-
-#: The branch `camp rebase` rebases onto when the operator names none.
-_DEFAULT_REBASE_ONTO = "origin/main"
 
 
 def _build_setup_parser():
@@ -176,38 +169,6 @@ def _cmd_setup_status_cli(
         print(line)
 
 
-def _cmd_sync_group_cli(
-    args: list[str],
-    group: dict,
-    env: dict[str, str] | None,
-    dry_run: bool,
-) -> None:
-    """camp sync [--force] [--json]"""
-    import json as _json
-    from ..provision.lifecycle import cmd_sync_group
-
-    parser = group_verb_parser("sync", dry_run=True)
-    parser.add_argument("--force", action="store_true")
-    parser.add_argument("--json", action="store_true")
-    parsed = parser.parse_args(args)
-    as_json = parsed.json
-    force = parsed.force
-
-    if dry_run:
-        print(f"[dry-run] would sync group {group['group']['name']!r}", file=sys.stderr)
-        return
-
-    result = cmd_sync_group(group, force=force, env=env)
-
-    if as_json:
-        print(_json.dumps(result))
-        return
-
-    status = result.get("status", "?")
-    members = result.get("members", {})
-    print(f"camp sync: status={status}")
-    for name, info in members.items():
-        print(f"  {name}: {info.get('action', '?')}")
 
 
 def _ownership_notice(mpath: Path, env: dict[str, str] | None) -> str | None:
@@ -765,53 +726,3 @@ def _cmd_remove_group_cli(
         _stop_session_last(stop_last, env=resolved_env)
 
 
-def _cmd_rebase_group_cli(
-    args: list[str],
-    group: dict,
-    env: dict[str, str] | None,
-    dry_run: bool,
-) -> None:
-    """camp rebase [--onto <branch>] [--name <slug>]"""
-    import subprocess
-    from ..spine import _die
-    from ..group.manifest import manifest_path_for, read_central_manifest
-
-    parser = group_verb_parser("rebase", dry_run=True)
-    parser.add_argument("--onto", default=_DEFAULT_REBASE_ONTO)
-    parser.add_argument("--name", metavar="SLUG")
-    parsed = parser.parse_args(args)
-    onto = parsed.onto
-    slug = _slug_from_name_or_cwd(group, verb="rebase", name=parsed.name, env=env)
-
-    group_name = group["group"]["name"]
-    mpath = manifest_path_for(group_name, slug, env=env)
-
-    try:
-        mdata = read_central_manifest(mpath)
-    except Exception as e:
-        _die(f"camp rebase: {e}")
-
-    if dry_run:
-        print(f"[dry-run] would rebase worktree {slug!r} onto {onto}", file=sys.stderr)
-        return
-
-    errors = []
-    for m in mdata.get("members", []):
-        wt_path = Path(m["worktree_path"])
-        if not wt_path.is_dir():
-            continue
-        r = subprocess.run(
-            ["git", "-C", str(wt_path), "rebase", onto],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if r.returncode != 0:
-            errors.append(f"{m['name']}: {r.stderr.strip()}")
-
-    if errors:
-        for e in errors:
-            print(f"camp rebase: {e}", file=sys.stderr)
-        sys.exit(1)
-
-    print(f"camp rebase: {slug!r} rebased onto {onto}")

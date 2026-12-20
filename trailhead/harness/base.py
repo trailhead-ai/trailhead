@@ -35,7 +35,6 @@ See ``docs/vision.md``.
 from __future__ import annotations
 
 import enum
-import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
@@ -55,70 +54,8 @@ UNSUPPORTED_RULESET_NOTICE = (
 )
 
 
-@dataclass(frozen=True)
-class SessionRecord:
-    """One session as enumerated by a harness.
-
-    ``session_id`` is the record's identity — callers diff snapshots on
-    ``session_id``, never on whole-record equality. ``started_at`` is always
-    timezone-aware UTC, never naive. Harness-native fields beyond this set are
-    dropped, never passed through. ``cwd`` is the session's LAUNCH root — the
-    directory it was started under — never its current working directory,
-    which may have since changed.
-    """
-
-    session_id: str
-    cwd: Path
-    kind: str
-    #: this session is of a class the harness can remote-address — NOT a
-    #: liveness flag (every enumerated record is live) and conveys NO attach
-    #: capability or authorization (no attach-authz model exists; a consumer
-    #: building attach must define one first). Not a connection probe.
-    controllable: bool
-    name: str | None
-    pid: int | None
-    started_at: datetime | None
 
 
-#: Characters an :class:`AccountIdentity` label may never carry — the C0
-#: controls (NUL among them), DEL, and the C1 controls. A label is printed
-#: verbatim to a terminal by a caller of this seam, so this is enforced at
-#: CONSTRUCTION, here in the base class, rather than trusted to whichever
-#: harness implementation happens to produce clean values today — the seam
-#: is harness-agnostic by design, and every future harness inherits the same
-#: guarantee without having to reimplement it.
-_IDENTITY_FORBIDDEN_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
-
-
-@dataclass(frozen=True)
-class AccountIdentity:
-    """The operator-facing identity of an account a launch will land on, plus
-    whether that account has configuration behind it.
-
-    Both fields come from the SAME resolution a harness uses to produce the
-    launch binding (:meth:`Harness.session_launch_env_set`), so the identity,
-    the existence check, and the binding cannot disagree — there is no second,
-    independent reader of "does this account have configuration" answering a
-    question the binding resolution already settled.
-
-    ``label`` is the account's human-readable identity — never validated for
-    anything beyond the control-character guard below; a harness decides what
-    a label looks like. ``has_config`` is whether that account has
-    configuration on disk, independent of whether the account was declared or
-    defaulted.
-    """
-
-    label: str
-    has_config: bool
-
-    def __post_init__(self) -> None:
-        found = _IDENTITY_FORBIDDEN_CHARS.search(self.label)
-        if found:
-            raise HarnessError(
-                f"AccountIdentity: label {self.label!r} contains the control "
-                f"character {found.group()!r}. An identity is printed verbatim "
-                "to a terminal and may never carry a control or escape sequence."
-            )
 
 
 class AccountAuthentication(enum.Enum):
@@ -401,11 +338,6 @@ class Harness(ABC):
         """
         return None
 
-    def current_session_id(self, env: dict[str, str]) -> str | None:
-        """The id of the session ``env`` belongs to, or None when this harness does not name one."""
-        return None
-
-
     # -- session resume -------------------------------------------------------
     #
     # Resuming a session means re-entering it as a fresh foreground process.  The
@@ -451,24 +383,7 @@ class Harness(ABC):
         """
         return None
 
-    # -- session retention setting -----------------------------------------
-    #
-    # Harnesses delete their own session transcripts on a schedule, on a
-    # setting whose spelling is harness knowledge and stays in the harness
-    # module.
-
-    def session_retention_setting(self) -> str | None:
-        """Name of the setting controlling the retention window, or ``None``.
-
-        A warning that a transcript is about to be deleted is only actionable if
-        it says what to change — but the SPELLING of that setting is
-        harness-specific knowledge, so a core caller asks for it here rather than
-        naming any harness's key itself.  ``None`` means "not reportable", and a
-        caller must then omit the remedy rather than invent one.
-        """
-        return None
-
-    # -- session launch environment & enumeration -------------------------
+    # -- session launch environment ----------------------------------------
     #
     # A caller that composes a brand-new session (the workspace's new-window
     # key, provisioning's trust seed) asks ``session_launch_env_unset`` for
@@ -476,8 +391,7 @@ class Harness(ABC):
     # applies them itself at spawn time, in that ORDER — scrub, then assign —
     # so a harness can express a default as a name's absence and a declared
     # value as an assignment of the same name. Neither composes or execs
-    # anything; the seam never sets a child's cwd either. Enumeration lists
-    # sessions already running.
+    # anything; the seam never sets a child's cwd either.
     #
     # Both are CONCRETE with degrading defaults, following the same
     # convention as ``session_resume`` above: ``None`` means "this harness
@@ -485,8 +399,7 @@ class Harness(ABC):
     #
     # Both-or-neither invariants (enforced by ``test_harness.py``, not by
     # this class): ``session_launch_env_unset`` and ``session_launch_env_set``
-    # must be overridden together or not at all. Likewise, ``session_enumerate``
-    # and ``parse_session_list`` must be overridden together or not at all. A
+    # must be overridden together or not at all. A
     # half-implemented harness is worse than an unimplemented one: it
     # advertises a capability it cannot actually honor.
 
@@ -596,40 +509,6 @@ class Harness(ABC):
         """
         return None
 
-    def session_launch_account_identity(
-        self, account: str | None, *, env: dict[str, str] | None = None
-    ) -> AccountIdentity | None:
-        """The identity of the account a launch with *account* lands on, and
-        whether that account has configuration behind it — answered from the
-        SAME resolution :meth:`session_launch_env_set` uses to produce the
-        binding, so a caller never has to read a second, harness-specific
-        resolver to learn whether the account it is about to bind to exists.
-
-        ``account`` carries the same meaning as on
-        :meth:`session_launch_env_set`: an opaque, harness-neutral string the
-        caller declared, or ``None`` for "nothing declared — resolve the
-        harness's own default".
-
-        ``None`` for the RETURN means this harness offers no account-identity
-        knowledge at all — the base-class default, and the answer for every
-        harness but the one that overrides it. A harness offering identity for
-        a declared account must offer it for the default too (a concrete
-        override must answer for both ``account=None`` and a declared
-        ``account``, or for neither): a report whose richness flips as a
-        group's declaration changes, for no reason the operator can see, is
-        worse than a uniformly plain one.
-
-        Implementations RAISE :class:`HarnessError` — the same posture as
-        :meth:`session_launch_env_set` — for an ``account`` they refuse
-        outright, naming the offending value. A refusal is never expressed by
-        returning ``None``: that stays reserved for "this harness has no
-        identity concept", so a refusal is always distinguishable from a
-        clean "no configuration behind this account" answer.
-
-        Returns ``None`` only from this base default.
-        """
-        return None
-
     def session_launch_account_authentication(
         self, account: str | None, *, env: dict[str, str] | None = None
     ) -> AccountAuthentication:
@@ -663,77 +542,9 @@ class Harness(ABC):
         """
         return AccountAuthentication.CANNOT_TELL
 
-    def session_enumerate(self, workspace: Path | None = None) -> list[str] | None:
-        """Return the argv that lists this harness's live sessions, or ``None``.
-
-        Like ``session_resume``, the seam owns the
-        ARGV — this method never execs; a caller runs it and hands the
-        output to :meth:`parse_session_list`.
-
-        ``workspace``, when given, scopes the listing with PREFIX semantics
-        — "rooted under" — so a session launched in a member worktree
-        beneath ``workspace`` is in scope, not just a session launched
-        exactly at ``workspace`` itself.
-
-        An implementation MAY raise :class:`HarnessError` on a ``workspace``
-        that is unsafe to place in its argv — one whose string form begins
-        with ``-`` reads as a flag in the value slot of whatever option
-        carries it. That is argv safety, not filesystem validation: this
-        method never checks that ``workspace`` exists. Note the asymmetry a
-        caller must respect — ``session_id`` is
-        guard-checked wherever it reaches an argv, so it is provably free of
-        shell-active characters; ``workspace`` is not. The returned argv is
-        safe to EXEC; it is not guaranteed safe to hand to a shell.
-
-        Returns ``None`` when the harness has no enumeration concept.
-        Parsing the returned output into :class:`SessionRecord` values is
-        :meth:`parse_session_list`'s job, not this method's.
-        """
-        return None
-
-    def parse_session_list(self, output: str) -> list[SessionRecord] | None:
-        """Parse :meth:`session_enumerate`'s raw output into records.
-
-        Failure semantics, binding on every implementation:
-
-        - Returns ``None`` ONLY from this base default — "this harness has
-          no enumeration/parse concept." A concrete override must never
-          return ``None``.
-        - Returns ``[]`` ONLY for a well-formed, empty listing.
-        - RAISES :class:`HarnessError` on output that cannot be decoded —
-          never silently drops it and never returns ``None`` for that case.
-          Every raised error names the offending field (or the decode
-          failure, which belongs to no single field) and carries a
-          BOUNDED excerpt of the raw output — bounded across the whole
-          payload, not per field, since a field such as ``cwd`` can carry a
-          username-bearing path that must never spill unbounded into logs.
-        - A record whose ``session_id``, ``cwd``, or ``kind`` is absent,
-          null, or of the wrong type RAISES — those three are required, and
-          neither a record's identity nor its location can be guessed. This
-          is a positive rule, not merely the complement of the next one.
-        - ``name``, ``pid``, and ``started_at`` map to ``None`` when absent,
-          null, or of the wrong type — they are optional fields, and a
-          malformed value degrades rather than raising. "Cannot be used"
-          counts as malformed even when the type is right (an out-of-range
-          ``started_at``, say): degrading costs one field, while raising
-          would discard every well-formed record in the same payload.
-        - An unrecognized ``kind`` is KEPT in the record, with
-          ``controllable=False`` — a session of a kind this harness version
-          doesn't yet classify is still a real, live session, not one to
-          drop.
-
-        Result order preserves the harness's own output order. Every parsed
-        ``session_id`` satisfies the same validity guard that
-        :meth:`session_resume` applies to its ``session_id`` argument.
-        """
-        return None
-
     # -- session transcript enumeration ----------------------------------------
     #
-    # Enumerating a harness's session-transcript STORE is a different capability
-    # from ``session_enumerate`` above: that method lists LIVE processes via the
-    # harness's own CLI, so a session that has already exited is invisible to
-    # it. This method instead reads the harness's on-disk transcript store
+    # Enumerating a harness's session-transcript STORE reads the harness's on-disk transcript store
     # directly, so it can also see sessions that are no longer running. All
     # store-layout knowledge — where the store lives, how it is organized, what
     # counts as a "top-level" transcript versus a nested one, how a
@@ -766,8 +577,7 @@ class Harness(ABC):
 
         ``workspace``, when given, scopes the listing to rows whose extracted
         ``cwd`` is equal to or under ``workspace`` — a SUBTREE test on
-        RESOLVED paths, matching :meth:`session_enumerate`'s "rooted under"
-        prefix semantics. This is never a match against how this harness's
+        RESOLVED paths ("rooted under" prefix semantics). This is never a match against how this harness's
         store happens to lay directories out on disk: a store's on-disk
         directory-naming scheme is typically a lossy encoding of a path (for
         example, collapsing more than one distinct source character to the

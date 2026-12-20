@@ -176,7 +176,6 @@ def _isolate_roots(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     workspace_root.mkdir()
     canonical_root.mkdir()
     monkeypatch.setenv("WORKSPACE_ROOT", str(workspace_root))
-    monkeypatch.setenv("CAMP_CANONICAL_ROOT", str(canonical_root))
     monkeypatch.chdir(tmp_path)
     return workspace_root
 
@@ -505,7 +504,6 @@ def test_doctor_probe_reachable_through_real_cli_entry_path(
             "HOME": str(tmp_path / "home"),
             "CAMP_CONFIG_DIR": str(tmp_path / "config"),
             "WORKSPACE_ROOT": str(tmp_path / "workspace"),
-            "CAMP_CANONICAL_ROOT": str(tmp_path / "canonical"),
             "CAMP_TEST_ASDF_PRESENT": "1",
             "CAMP_TEST_TMUX_PRESENT": "1",
         }
@@ -1279,104 +1277,6 @@ def test_wrapped_new_block_stays_within_the_menu_width(capsys, monkeypatch) -> N
     assert len(usage) > 1, "the derived list must wrap for this to bind"
     assert all(len(ln) <= _MENU_WIDTH for ln in block), block
     assert _listed_switches(block) == expected
-
-
-# ---------------------------------------------------------------------------
-# foreach's opaque payload survives spine's own --dry-run handling.
-# ---------------------------------------------------------------------------
-
-
-def _spine():
-    import importlib
-
-    return importlib.import_module("camp.spine")
-
-
-def _run_spine(monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> dict:
-    """Drive `spine.main()` with `cmd_foreach` intercepted, returning what it
-    was handed."""
-    spine = _spine()
-    seen: dict = {}
-
-    def _capture(rest, dry_run=False):
-        seen["rest"] = rest
-        seen["dry_run"] = dry_run
-
-    monkeypatch.setattr(spine, "cmd_foreach", _capture)
-    monkeypatch.setattr(sys, "argv", ["camp", *argv])
-    spine.main()
-    return seen
-
-
-def test_a_dry_run_inside_foreachs_payload_belongs_to_the_wrapped_command(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """`camp foreach echo hello --dry-run` runs `echo hello --dry-run` for real.
-
-    The token sits after the wrapped command, so it is the command's. Reading it
-    as camp's does two wrong things at once: camp silently enters dry-run and
-    executes nothing, and the command it claims it would have run is not the one
-    that was typed.
-    """
-    seen = _run_spine(monkeypatch, ["foreach", "--name", "w1", "echo", "hello", "--dry-run"])
-    assert seen["rest"] == ["--name", "w1", "echo", "hello", "--dry-run"]
-    assert seen["dry_run"] is False
-
-
-def test_camps_own_dry_run_still_reaches_foreach_before_the_payload(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The pair: before the wrapped command, ``--dry-run`` is still camp's.
-
-    Position is the whole distinction, so both sides have to be pinned — a fix
-    that simply stopped reading the flag for `foreach` would pass the test above
-    and break this one.
-    """
-    seen = _run_spine(monkeypatch, ["foreach", "--dry-run", "echo", "hello"])
-    assert seen["rest"] == ["--dry-run", "echo", "hello"]
-
-
-def test_a_non_opaque_verb_still_has_its_dry_run_consumed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """`sync` has no opaque payload, so camp reads and removes the flag as it
-    always has — the exclusion is scoped to the verbs that forward a payload,
-    not applied to every verb."""
-    spine = _spine()
-    seen: dict = {}
-    monkeypatch.setattr(
-        spine, "cmd_sync", lambda rest, dry_run=False: seen.update(rest=rest, dry_run=dry_run)
-    )
-    monkeypatch.setattr(sys, "argv", ["camp", "sync", "--dry-run"])
-    spine.main()
-    assert seen == {"rest": [], "dry_run": True}
-
-
-@pytest.mark.parametrize(
-    ("env_value", "expected"),
-    [("1", True), (None, False)],
-    ids=["env-set", "env-unset"],
-)
-def test_the_env_dry_run_switch_still_reaches_an_opaque_verb(
-    monkeypatch: pytest.MonkeyPatch, env_value: str | None, expected: bool
-) -> None:
-    """`CAMP_DRY_RUN=1` is documented as equivalent to `--dry-run`, and it has to
-    keep reaching `foreach` above all.
-
-    Excluding foreach's payload from the ARGV read must not also discard the
-    ENVIRONMENT read: foreach is the one verb that shells out an arbitrary
-    command into every member worktree, so this is the switch with the most to
-    lose. The failure direction that matters is the safety switch silently
-    ceasing to switch.
-    """
-    if env_value is None:
-        monkeypatch.delenv("CAMP_DRY_RUN", raising=False)
-    else:
-        monkeypatch.setenv("CAMP_DRY_RUN", env_value)
-
-    seen = _run_spine(monkeypatch, ["foreach", "echo", "hello"])
-    assert seen["dry_run"] is expected
-    assert seen["rest"] == ["echo", "hello"]
 
 
 # ---------------------------------------------------------------------------

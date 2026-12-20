@@ -9,9 +9,6 @@ cmd_status_group(group, slug, env):
 
 cmd_ls_group(group, env):
     List all worktrees for the group (reads the central state dir).
-
-cmd_sync_group(group, env):
-    Sync canonical member repos to latest (fetch + ff-only).
 """
 
 from __future__ import annotations
@@ -24,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..gitutil import _git_branch_drift, _git_is_dirty, _git_out, _git_repo_status
+from ..gitutil import _git_branch_drift, _git_out, _git_repo_status
 from ..group.resolve import central_state_dir
 from ..group.manifest import (
     ManifestError,
@@ -1112,81 +1109,3 @@ def wait_for_provisioning_ready(
         elapsed += interval
 
 
-def cmd_sync_group(
-    group: dict[str, Any],
-    *,
-    force: bool = False,
-    env: dict[str, str] | None = None,
-) -> dict[str, Any]:
-    """Sync canonical member repos to latest origin/main.
-
-    Safe by default: dirty or off-main members are skipped.
-    force=True: hard-reset to origin/main.
-
-    Returns:
-        {
-            "status": "ok" | "ok_with_warnings",
-            "members": {
-                "<name>": {"action": "ff" | "skip-dirty" | "skip-off-main" | "absent" | ...}
-            }
-        }
-    """
-    members_result: dict[str, Any] = {}
-    errors = 0
-
-    for member in group["members"]:
-        name = member["name"]
-        repo_root = Path(member["repo_root"])
-
-        if not (repo_root / ".git").exists() and not (repo_root / ".git").is_file():
-            members_result[name] = {"action": "absent"}
-            continue
-
-        # Fetch
-        subprocess.run(
-            ["git", "-C", str(repo_root), "fetch", "origin", "--quiet"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-
-        is_dirty = _git_is_dirty(repo_root)
-        branch = _git_out(repo_root, "rev-parse", "--abbrev-ref", "HEAD")
-        on_main = branch == "main"
-
-        if not force and is_dirty:
-            members_result[name] = {"action": "skip-dirty"}
-            continue
-        if not force and not on_main:
-            members_result[name] = {"action": "skip-off-main", "branch": branch}
-            continue
-
-        if force:
-            subprocess.run(
-                ["git", "-C", str(repo_root), "checkout", "main", "--quiet"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            r = subprocess.run(
-                ["git", "-C", str(repo_root), "reset", "--hard", "origin/main"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        else:
-            r = subprocess.run(
-                ["git", "-C", str(repo_root), "merge", "--ff-only", "origin/main"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-
-        if r.returncode != 0:
-            members_result[name] = {"action": "error", "error": r.stderr.strip()}
-            errors += 1
-        else:
-            members_result[name] = {"action": "ff" if not force else "reset-force"}
-
-    status = "ok" if errors == 0 else "ok_with_warnings"
-    return {"status": status, "members": members_result}

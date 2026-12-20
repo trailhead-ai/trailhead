@@ -6,12 +6,9 @@ camp's own code:
 
 - a `FakeHarness` registered into trailhead's harness registry from a
   `sitecustomize.py` on PYTHONPATH, selected by `[harness] binary = "fakeharness"`
-  in the group config. Its `session_enumerate` argv filters a file by the scope
-  it was handed, so enumeration is a real subprocess reading real state and
-  honoring the seam's subtree scoping.
-- a `tmux` stub earlier on PATH that appends a registered session's id to that
-  same file, so a session really does become visible to a really-executed
-  enumeration, and suppressing the append (CAMP_FAKE_TMUX_NO_REGISTER)
+  in the group config.
+- a `tmux` stub earlier on PATH that appends a registered session's id to a
+  sessions file, and suppressing the append (CAMP_FAKE_TMUX_NO_REGISTER)
   reproduces the never-registers failure without any in-process patching. It
   also logs every argv it was handed, so a test can read the exact `-s` name
   and `-c` directory camp asked tmux for.
@@ -63,56 +60,13 @@ if str(_PLUGIN_DIR) not in sys.path:
     sys.path.insert(0, str(_PLUGIN_DIR))
 
 _SITECUSTOMIZE = '''
-"""Registers a fake harness so a camp CLI subprocess can launch and enumerate."""
+"""Registers a fake harness so a camp CLI subprocess can launch."""
 import os
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
 import trailhead.harness as _registry
-from trailhead.harness.base import SessionRecord
 from trailhead.harness.claude_code import ClaudeCodeHarness
-
-#: The enumeration subprocess. Prints the registered session rows, honoring the
-#: seam's subtree scoping (a row is in scope when its cwd is EQUAL TO or UNDER
-#: the scope path, on resolved paths) so the fake answers a scoped enumeration
-#: the way the contract says a harness must.
-#:
-#: The sessions file is read from THIS PROCESS's own environment
-#: (CAMP_FAKE_SESSIONS_FILE), not from argv — so the SAME script, run under
-#: two different stores' bound environments, reads two different files. That
-#: is what lets a store-scoped enumeration really differ per store rather
-#: than every invocation reading whichever file the parent process happened
-#: to have ambient. An ENUMERATE_FAIL marker beside that file makes just THIS
-#: store's enumeration fail, without touching CAMP_FAKE_ENUMERATE (which is
-#: read once, in the parent process, and so is the same for every store).
-_ENUMERATE_FILTER = """
-import os
-import sys
-from pathlib import Path
-
-calls_file = os.environ.get("CAMP_FAKE_ENUMERATE_CALLS_FILE")
-if calls_file:
-    with open(calls_file, "a") as _calls_handle:
-        print("1", file=_calls_handle)
-
-rows_path = os.environ.get("CAMP_FAKE_SESSIONS_FILE")
-scope = sys.argv[1]
-scope_path = Path(scope).resolve() if scope else None
-marker_dir = Path(rows_path).parent if rows_path else None
-if marker_dir is not None and (marker_dir / "ENUMERATE_FAIL").exists():
-    sys.exit(1)
-if rows_path and Path(rows_path).exists():
-    for line in Path(rows_path).read_text().splitlines():
-        if not line.strip():
-            continue
-        session_id, cwd = line.split("\\t", 1)
-        if scope_path is not None:
-            resolved = Path(cwd).resolve()
-            if resolved != scope_path and scope_path not in resolved.parents:
-                continue
-        print(line)
-"""
 
 
 class FakeHarness(ClaudeCodeHarness):
@@ -155,40 +109,6 @@ class FakeHarness(ClaudeCodeHarness):
         if os.environ.get("CAMP_FAKE_RESUME") == "none":
             return None
         return ["fake-resume", session_id]
-
-    def session_enumerate(self, workspace=None):
-        mode = os.environ.get("CAMP_FAKE_ENUMERATE", "ok")
-        if mode == "none":
-            return None
-        if mode == "fail":
-            return ["false"]
-        if mode == "missing":
-            return ["camp-fake-absent-binary"]
-        return [
-            sys.executable,
-            "-c",
-            _ENUMERATE_FILTER,
-            str(workspace) if workspace is not None else "",
-        ]
-
-    def parse_session_list(self, output):
-        records = []
-        for line in output.splitlines():
-            if not line.strip():
-                continue
-            session_id, cwd = line.split("\\t", 1)
-            records.append(
-                SessionRecord(
-                    session_id=session_id,
-                    cwd=Path(cwd),
-                    kind="agent",
-                    controllable=True,
-                    name=None,
-                    pid=None,
-                    started_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
-                )
-            )
-        return records
 
 
 _registry._HARNESSES[FakeHarness.name] = FakeHarness

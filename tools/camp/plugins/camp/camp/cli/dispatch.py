@@ -83,13 +83,6 @@ _ALL_GROUPS_VERBS = frozenset({"list"})
 ALL_HOSTS_FLAGS = ("--all-hosts", "-a")
 _ALL_HOSTS_VERBS = frozenset({"list", "doctor"})
 
-#: Verbs whose trailing argv is an opaque payload forwarded to something else
-#: — never camp's own flags. `camp foreach <cmd…>` forwards everything after
-#: its own `--name`/`--fail-fast`/`--json` to the wrapped command verbatim, so
-#: a `-g` or `--all-groups` in THAT command's own argv (e.g. `git log -g`)
-#: must never be scanned for camp's widen-to-every-group option at all.
-_OPAQUE_PAYLOAD_VERBS = frozenset({"foreach"})
-
 #: The one spelling of the resolve-a-single-declared-remote-host option, and
 #: the only verbs it has any meaning for. Held here, once, so the reader
 #: `main()` consults for every verb and its applicability check can never
@@ -494,20 +487,9 @@ def main() -> None:
         _cmd_which()
         return
 
-    if argv and argv[0] == "capabilities":
-        from .status import _cmd_capabilities
-        _cmd_capabilities(argv[1:])
-        return
-
-    # Read (never consume) --dry-run; spine re-checks it on its own path. An
-    # opaque payload is excluded from the argv read for the reason
-    # `_OPAQUE_PAYLOAD_VERBS` exists: a `--dry-run` past the wrapped command is
-    # that command's, so reading it here would both refuse a legal invocation
-    # and answer for a flag camp was never given. The env switch is unaffected.
+    # Read (never consume) --dry-run; spine re-checks it on its own path.
     dry_run = bool(os.environ.get("CAMP_DRY_RUN")) or (
-        bool(argv)
-        and _canonical_verb(argv[0]) not in _OPAQUE_PAYLOAD_VERBS
-        and read_dry_run_option(argv, verb=argv[0])
+        bool(argv) and read_dry_run_option(argv, verb=argv[0])
     )
 
     first = argv[0] if argv else None
@@ -516,12 +498,10 @@ def main() -> None:
     # `read_router_options` parses argv with argparse, which splits a bundle
     # into its individual short options natively, and only when every
     # character in it is one of camp's own. `argv` therefore stays exactly as
-    # the operator typed it — including `foreach`'s opaque payload, which is
-    # forwarded verbatim to the wrapped command and must never be rewritten.
+    # the operator typed it.
 
     # ---------------------------------------------------------------------------
-    # Hook handler subcommands (session-bootstrap, record-conversation,
-    # worktree-cleanup)
+    # Hook handler subcommands (session-bootstrap, record-conversation)
     # These run before group resolution — they handle their own silent no-op logic.
     # ---------------------------------------------------------------------------
     if first == "session-bootstrap":
@@ -533,15 +513,6 @@ def main() -> None:
     if first == "record-conversation":
         from ..launch.hook_handlers import cmd_record_conversation
         cmd_record_conversation()
-        return
-
-    if first == "worktree-cleanup":
-        from ..launch.hook_handlers import cmd_worktree_cleanup
-        from .parser import CampParser
-
-        parser = CampParser(verb="worktree-cleanup")
-        parser.add_argument("--force", action="store_true")
-        cmd_worktree_cleanup(force=parser.parse_args(argv[1:]).force)
         return
 
     # Hidden inject hook handler (PostToolUse → drain the inject queue).
@@ -609,7 +580,7 @@ def main() -> None:
     # workspace is enumerated. A refusal below therefore costs nothing: not
     # one file has been read yet and no harness has been asked anything.
     # ---------------------------------------------------------------------------
-    scan_rest = argv[1:] if first and first not in _OPAQUE_PAYLOAD_VERBS else []
+    scan_rest = argv[1:] if first else []
     router_options, scan_rest = read_router_options(first or "camp", scan_rest)
     all_groups = router_options.all_groups
     all_hosts = router_options.all_hosts
@@ -778,8 +749,8 @@ def main() -> None:
     # ---------------------------------------------------------------------------
     _SKIP_GROUP_RESOLVE = frozenset({
         "help", "--help", "-h", "doctor",
-        "foreach", "path", "which",
-        "--version", "version", "capabilities",
+        "path", "which",
+        "--version", "version",
         # Resolves its own group (`_resolve_group_for_attach`) over only the
         # configs that parse, so resolving a group here first would let a
         # sibling group's malformed config block an attach.
@@ -1720,8 +1691,6 @@ def _dispatch_group_command(
     from .lifecycle import (
         _cmd_remove_group_cli,
         _cmd_setup_group_cli,
-        _cmd_sync_group_cli,
-        _cmd_rebase_group_cli,
     )
     from .workspace import (
         _cmd_activate_group_cli,
@@ -1760,10 +1729,6 @@ def _dispatch_group_command(
         _cmd_status_group_cli(rest, group, group_env, dry_run)
     elif cmd == "list":
         _cmd_ls_group_cli(rest, group, group_env)
-    elif cmd == "sync":
-        _cmd_sync_group_cli(rest, group, group_env, dry_run)
-    elif cmd == "rebase":
-        _cmd_rebase_group_cli(rest, group, group_env, dry_run)
     else:
         # Fall through to spine for non-group commands
         from ..spine import main as _spine_main

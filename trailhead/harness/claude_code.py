@@ -103,11 +103,9 @@ from typing import BinaryIO
 
 from trailhead.harness.base import (
     AccountAuthentication,
-    AccountIdentity,
     EvalRunner,
     Harness,
     HarnessError,
-    SessionRecord,
     SessionTranscript,
 )
 
@@ -361,36 +359,6 @@ def _iter_transcript_paths(projects_dir: Path) -> Iterator[Path]:
         return
 
 
-#: Cap on the raw-output excerpt embedded in a ``parse_session_list``
-#: ``HarnessError`` message. Bounded across the WHOLE payload (not per field):
-#: a ``cwd`` carries an absolute path — usually including the username — into
-#: terminal scrollback and logs, so a single whole-payload bound is what
-#: actually keeps that out, not a per-field one.
-_ERROR_EXCERPT_LIMIT = 200
-
-
-def _excerpt(output: str) -> str:
-    """A home-redacted, length-bounded, single-line excerpt of raw output.
-
-    The length bound alone is NOT a confidentiality control: an ordinary
-    ``cwd`` is a few dozen characters, so it — and the username inside it —
-    fits inside the limit intact. The bound stops a pathological payload from
-    flooding a log; REDACTION is what keeps the operator's home path out of
-    one, and the realistic leak (a benign ``kind`` schema drift raising an
-    error a user then pastes into a bug report) needs the latter. Redact
-    first, then bound, so truncation can never strip the prefix that makes a
-    path recognizable as home and leave the tail behind.
-    """
-    flat = output.replace("\n", "\\n")
-    try:
-        home = str(Path.home())
-    except (RuntimeError, OSError):  # no resolvable home; nothing to redact
-        home = ""
-    if home:
-        flat = flat.replace(home, "~")
-    if len(flat) > _ERROR_EXCERPT_LIMIT:
-        return flat[:_ERROR_EXCERPT_LIMIT] + "…"
-    return flat
 
 
 #: Env markers Claude Code sets for its own child sessions, plus the account
@@ -419,11 +387,7 @@ _LAUNCH_ENV_UNSET = [
     "CLAUDE_CONFIG_DIR",
 ]
 
-#: The top-level settings key that sets how many days a session transcript is
-#: kept before cleanup — named here so a caller can point a user at the
-#: right setting without this module handing out a file path to edit.
 _CONFIG_FILENAME = ".claude.json"
-_CLEANUP_PERIOD_KEY = "cleanupPeriodDays"
 
 #: The OAuth credentials file inside an account's config dir — the
 #: authentication signal :meth:`ClaudeCodeHarness.session_launch_account_authentication`
@@ -511,8 +475,7 @@ def _default_account_credentials_dir(env: Mapping[str, str]) -> Path:
     function, DELIBERATELY not ``TRAILHEAD_CLAUDE_DIR``: that variable is a
     trailhead-only test seam Claude Code has never heard of, and the real
     launched process never reads it for the default account (see
-    :func:`claude_config_file` and ``session_launch_account_identity``'s
-    anti-divergence pin). Reading credentials through ``_claude_dir`` here
+    :func:`claude_config_file`). Reading credentials through ``_claude_dir`` here
     would report on a directory the actual session never touches.
 
     Unlike ``claude_config_file``, the fallback appends ``.claude`` rather
@@ -1132,10 +1095,6 @@ class ClaudeCodeHarness(Harness):
         return candidate if candidate.is_file() else None
 
 
-    def current_session_id(self, env: dict[str, str]) -> str | None:
-        value = env.get("CLAUDE_CODE_SESSION_ID")
-        return value or None
-
     # -- session resume -------------------------------------------------------
     #
     # ``claude --resume <session-id>`` re-enters a session.  (``-r`` is the
@@ -1248,18 +1207,7 @@ class ClaudeCodeHarness(Harness):
 
         return rows
 
-    # -- session retention setting ------------------------------------------
-    #
-    # Claude Code deletes transcripts older than the top-level
-    # ``cleanupPeriodDays`` settings key; naming it here is what lets a caller
-    # point a user at the right setting without this module handing out a
-    # file path to edit.
-
-    def session_retention_setting(self) -> str | None:
-        """The settings key a user raises to keep transcripts longer."""
-        return _CLEANUP_PERIOD_KEY
-
-    # -- session launch environment & enumeration --------------------------
+    # -- session launch environment -----------------------------------------
     #
     # ``claude agents --json`` lists this machine's Claude Code sessions.
     # ``--cwd`` is the CLI's native started-under PREFIX filter (verified
@@ -1315,49 +1263,6 @@ class ClaudeCodeHarness(Harness):
         _refuse_conflicting_config_dirs({**source, "CLAUDE_CONFIG_DIR": config_dir})
         return {"CLAUDE_CONFIG_DIR": config_dir}
 
-    def session_launch_account_identity(
-        self, account: str | None, *, env: dict[str, str] | None = None
-    ) -> AccountIdentity:
-        """Identity and configuration-existence for *account*, from ONE resolution.
-
-        For a declared account, reuses :meth:`session_launch_env_set` itself to
-        find the config dir — so a declaration this harness would refuse when
-        actually binding a session (a relative path, a control character, a
-        conflicting ``TRAILHEAD_CLAUDE_DIR``/``CLAUDE_CONFIG_DIR`` pair) raises
-        here too, rather than reporting an identity the binding call would then
-        contradict.
-
-        For the default (``account=None``), :meth:`session_launch_env_set`
-        contributes no assignment — the default is stated as an absence, not a
-        value — so this resolves through :func:`claude_config_file` instead:
-        the same ``CLAUDE_CONFIG_DIR`` → ``HOME``/``USERPROFILE`` → real-home
-        precedence :func:`_account_home` already uses for the declared branch,
-        and DELIBERATELY not ``_claude_dir``, which honours
-        ``TRAILHEAD_CLAUDE_DIR`` — a directory neither the trust pre-seed nor
-        the launched process itself ever reads for the default account. Using
-        ``_claude_dir`` here would name an identity the launch does not
-        actually land on.
-
-        ``label`` is the config FILE path (``.claude.json``) — the one thing
-        genuinely in the same namespace for both branches. A declared account's
-        config file always lives inside its config directory, but the default's
-        does not: ``$HOME/.claude.json`` sits beside ``$HOME/.claude``, not
-        inside it, so a directory-shaped label would answer the two branches in
-        different namespaces (the default's `HOME`, a declared account's config
-        dir) and let two different accounts print the same string. The file
-        path is also simply the thing that decides which account a session is
-        on, so a declared account with ``account = "~"`` and the undeclared
-        default legitimately share a label: both resolve to the same
-        ``$HOME/.claude.json`` and so ARE the same account. ``has_config`` is
-        whether that file exists.
-        """
-        if account is None:
-            config_file = claude_config_file(env)
-        else:
-            binding = self.session_launch_env_set(account, env=env)
-            config_file = claude_config_file(binding)
-        return AccountIdentity(label=str(config_file), has_config=config_file.exists())
-
     def session_launch_account_authentication(
         self, account: str | None, *, env: dict[str, str] | None = None
     ) -> AccountAuthentication:
@@ -1374,8 +1279,7 @@ class ClaudeCodeHarness(Harness):
         :func:`_default_account_credentials_dir` — the same
         ``CLAUDE_CONFIG_DIR`` → ``HOME``/``USERPROFILE`` → real-home
         precedence :func:`claude_config_file` uses, and deliberately not
-        ``_claude_dir``, for the same reason
-        :meth:`session_launch_account_identity` avoids it: ``_claude_dir``
+        ``_claude_dir``: ``_claude_dir``
         honors ``TRAILHEAD_CLAUDE_DIR``, a trailhead-only test seam the real
         launched session never reads for the default account.
 
@@ -1455,111 +1359,3 @@ class ClaudeCodeHarness(Harness):
             child["TMPDIR"] = str(tmpdir)
             argv.append("--keep-temp")
         return EvalRunner(argv=argv, env=child)
-
-    def session_enumerate(self, workspace: Path | None = None) -> list[str]:
-        """Return ``["claude", "agents", "--json"]``, plus ``--cwd <workspace>``.
-
-        Raises :class:`HarnessError` on a ``workspace`` whose string form
-        begins with ``-``: it would land in the value slot right after
-        ``--cwd`` and read as a flag, silently unscoping the enumeration —
-        or worse, being parsed as a real CLI flag. This is argv safety only,
-        NOT filesystem validation: a nonexistent workspace still returns argv.
-        Beyond the leading dash the value is
-        passed through as given, so an argv from this seam is safe to exec but
-        is NOT guaranteed free of shell-active characters the way a
-        guard-checked ``session_id`` is — do not hand it to a shell.
-
-        ``workspace`` is passed to ``--cwd`` unresolved (as given) while
-        :meth:`parse_session_list` resolves each record's ``cwd`` before
-        comparison — a caller wanting exact prefix-match behavior against a
-        symlinked workspace root must pass an already-resolved path here.
-        """
-        args = ["claude", "agents", "--json"]
-        if workspace is not None:
-            as_arg = str(workspace)
-            if as_arg.startswith("-"):
-                raise HarnessError(f"session_enumerate: workspace would read as a flag in argv: {as_arg!r}")
-            args += ["--cwd", as_arg]
-        return args
-
-    def parse_session_list(self, output: str) -> list[SessionRecord]:
-        """Parse ``claude agents --json`` output into :class:`SessionRecord` values.
-
-        See the base contract for the full failure semantics. Every raised
-        :class:`HarnessError` names the offending field (or the decode failure)
-        and includes a bounded excerpt of the raw output — bounded across the
-        WHOLE payload, not per field, since a ``cwd`` carries an absolute path
-        (often including the username) that must never spill unbounded into
-        terminal scrollback or logs.
-        """
-        try:
-            data = json.loads(output)
-        except (json.JSONDecodeError, ValueError):
-            raise HarnessError(f"claude agents --json: failed to decode output: {_excerpt(output)}") from None
-
-        if not isinstance(data, list):
-            raise HarnessError(
-                f"claude agents --json: expected a JSON array, got {type(data).__name__}: {_excerpt(output)}"
-            )
-
-        records = []
-        for record in data:
-            if not isinstance(record, dict):
-                raise HarnessError(
-                    f"claude agents --json: expected a JSON object per record, got "
-                    f"{type(record).__name__}: {_excerpt(output)}"
-                )
-
-            session_id = record.get("sessionId")
-            if not _is_session_id(session_id):
-                raise HarnessError(
-                    f"claude agents --json: record has missing or invalid 'sessionId': {_excerpt(output)}"
-                )
-
-            raw_cwd = record.get("cwd")
-            if not isinstance(raw_cwd, str) or not raw_cwd:
-                raise HarnessError(f"claude agents --json: record has missing or invalid 'cwd': {_excerpt(output)}")
-            cwd = Path(raw_cwd).resolve()
-
-            kind = record.get("kind")
-            if not isinstance(kind, str) or not kind:
-                raise HarnessError(f"claude agents --json: record has missing or invalid 'kind': {_excerpt(output)}")
-
-            name = record.get("name")
-            if not isinstance(name, str):
-                name = None
-
-            pid = record.get("pid")
-            if isinstance(pid, bool) or not isinstance(pid, int):
-                pid = None
-
-            started_at_raw = record.get("startedAt")
-            started_at = None
-            if isinstance(started_at_raw, (int, float)) and not isinstance(started_at_raw, bool):
-                try:
-                    started_at = datetime.fromtimestamp(started_at_raw / 1000, tz=timezone.utc)
-                except (ValueError, OverflowError):
-                    # DEGRADE, don't raise.  ``startedAt`` is an OPTIONAL field,
-                    # so the base contract maps an unusable value to None rather
-                    # than discarding the record — and with it every well-formed
-                    # record in the same payload.  The values that land here are
-                    # exactly the schema drift the spec anticipates: a CLI that
-                    # starts emitting epoch MICROS or NANOS instead of millis, or
-                    # a bare Infinity/NaN (which ``json.loads`` accepts).
-                    # Degrading turns that into "sessions with unknown start
-                    # times" instead of "no sessions at all".
-                    started_at = None
-
-            records.append(
-                SessionRecord(
-                    session_id=session_id,
-                    cwd=cwd,
-                    kind=kind,
-                    controllable=kind == "interactive",
-                    name=name,
-                    pid=pid,
-                    started_at=started_at,
-                )
-            )
-
-        return records

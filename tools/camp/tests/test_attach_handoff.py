@@ -47,8 +47,7 @@ def _candidate(derived_name: str) -> SessionCandidate:
         session_id="sess-1",
         derived_name=derived_name,
         root=None,
-        age_seconds=None,
-        live=True,
+        age_seconds=0.0,
         root_missing=False,
         unreadable=False,
     )

@@ -106,7 +106,7 @@ def test_cwd_is_not_consulted_when_a_name_was_given(monkeypatch) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("verb", ["status", "rebase"])
+@pytest.mark.parametrize("verb", ["status", "remove"])
 def test_unresolvable_refuses_naming_the_verb(verb: str, unresolvable_cwd, capsys) -> None:
     with pytest.raises(SystemExit) as exc:
         dispatch._slug_from_name_or_cwd(_GROUP, verb=verb)

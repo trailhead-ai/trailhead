@@ -149,7 +149,6 @@ def parked_conversations(
         candidate
         for candidate in session_candidates(
             transcripts=transcripts,
-            live_records=[],
             groups=groups,
             env=env,
             now=now,

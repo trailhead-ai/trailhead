@@ -224,8 +224,6 @@ WORKS = {
     "pwd": ["pwd", "s1", "--group", "g"],
     "stop": ["stop", "s1", "--group", "g"],
     "new re-entering an existing workspace": ["new", "s1", "--group", "g", "--no-session", "--json"],
-    "sync": ["sync", "--group", "g"],
-    "rebase": ["rebase", "--name", "s1", "--group", "g"],
     "group re-wiring an existing group": ["group", "g"],
     "groups": ["groups"],
     "remove --dry-run": ["remove", "--dry-run", "--force", "--name", "s1", "--group", "g"],
@@ -280,16 +278,6 @@ def test_doctor_reports_the_same_with_a_read_only_root_as_with_a_writable_one(sc
     assert (sorted(p.name for p in root.iterdir()), _tree(sibling)) == before
 
 
-def test_foreach_refuses_a_central_workspace_without_changing_the_root(sc):
-    root, sibling, _ = _with_a_sibling_workspace(sc)
-    before = (sorted(p.name for p in root.iterdir()), _tree(sibling))
-
-    with read_only_root(root):
-        r = sc.camp_cli("foreach", "--name", "s1", "true")
-
-    assert r.returncode != 0
-    assert "no worktree found for slug 's1'" in r.stderr
-    assert (sorted(p.name for p in root.iterdir()), _tree(sibling)) == before
 
 
 def test_remove_refuses_before_changing_anything_when_the_root_is_read_only(sc):
@@ -357,35 +345,5 @@ def test_remove_refuses_naming_the_root_when_the_probe_file_cannot_be_deleted(sc
     assert ws.is_dir() and (ws / "m1").is_dir()
 
 
-def test_worktree_cleanup_refuses_before_changing_anything_when_the_root_is_read_only(sc):
-    root = _workspace_with_a_wrapper(sc)
-    ws = sc.ws_dir()
-    (manifest,) = sc.state.rglob("manifest.json")
-    manifest_bytes = manifest.read_bytes()
-    before = sorted(p.name for p in root.iterdir())
-
-    with read_only_root(root):
-        r = subprocess.run(
-            [sys.executable, str(CLI_CAMP), "worktree-cleanup", "--force"],
-            cwd=ws / "m1", capture_output=True, text=True, env=sc.base_env, timeout=120,
-        )
-
-    assert r.returncode != 0
-    assert str(root) in r.stderr
-    assert "outside the sandbox" in r.stderr
-    assert manifest.read_bytes() == manifest_bytes
-    assert ws.is_dir() and (ws / "m1").is_dir()
-    assert sorted(p.name for p in root.iterdir()) == before
 
 
-def test_worktree_cleanup_still_tears_a_workspace_down_when_the_root_is_writable(sc):
-    _workspace_with_a_wrapper(sc)
-    ws = sc.ws_dir()
-
-    r = subprocess.run(
-        [sys.executable, str(CLI_CAMP), "worktree-cleanup", "--force"],
-        cwd=ws / "m1", capture_output=True, text=True, env=sc.base_env, timeout=120,
-    )
-
-    assert r.returncode == 0, r.stderr
-    assert not ws.exists()

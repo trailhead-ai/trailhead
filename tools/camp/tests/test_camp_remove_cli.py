@@ -65,7 +65,7 @@ def _load_cli_module():
     """Import the CLI command-group module holding the remove handler.
 
     `_cmd_remove_group_cli` moved out of the monolithic `cli/camp` into the
-    `camp.cli.lifecycle` command-group module (setup/sync/remove/rebase).
+    `camp.cli.lifecycle` command-group module (setup/remove).
     """
     return importlib.import_module("camp.cli.lifecycle")
 

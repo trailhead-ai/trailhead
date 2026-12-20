@@ -392,35 +392,8 @@ class TestCampSetupSurvivesOwner:
         assert owner_of(read_central_manifest(mpath)) == "andromeda"
 
 
-class TestCampSyncSurvivesOwner:
-    def test_sync_group_preserves_owner(self, one_member_group):
-        from camp.provision.lifecycle import cmd_setup_group, cmd_sync_group
-        from camp.group.manifest import read_central_manifest, owner_of
-
-        g = one_member_group
-        slug = "feat-o"
-        env, mpath = _owned_workspace(g["group"], g["tmp_path"], slug=slug)
-        cmd_setup_group(g["group"], slug, env=env)
-
-        cmd_sync_group(g["group"], env=env)
-
-        assert owner_of(read_central_manifest(mpath)) == "andromeda"
 
 
-class TestCampRebaseSurvivesOwner:
-    def test_rebase_cli_preserves_owner(self, one_member_group):
-        from camp.provision.lifecycle import cmd_setup_group
-        from camp.cli.lifecycle import _cmd_rebase_group_cli
-        from camp.group.manifest import read_central_manifest, owner_of
-
-        g = one_member_group
-        slug = "feat-o"
-        env, mpath = _owned_workspace(g["group"], g["tmp_path"], slug=slug)
-        cmd_setup_group(g["group"], slug, env=env)
-
-        _cmd_rebase_group_cli(["--name", slug], g["group"], env, dry_run=False)
-
-        assert owner_of(read_central_manifest(mpath)) == "andromeda"
 
 
 class TestActivateMemberSurvivesOwner:

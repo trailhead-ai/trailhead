@@ -15,6 +15,11 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   longer accepts `runner.push_model`, `runner.build_session_runs` or a case's `needs_merge_model`:
   every run holds each case to its own runs and pass bar on the mapping's one model. Let a request
   started before updating finish or discard it: `wait` no longer says its runs were reduced.
+- Camp no longer has `camp foreach`, `camp sync`, `camp rebase`, `camp capabilities` or the
+  `camp worktree-cleanup` hook handler; each is now an unknown command. Run git in each member, or
+  `camp remove` to tear a workspace down. The harness seam drops the methods only their own tests
+  called: current session id, session retention setting, session listing and the launch account
+  identity.
 - `trailhead update` now rewrites each plugin's always-loaded rules file (such as
   `~/.claude/rules/trailhead-outpost.md`), as `trailhead install` does, so a rule changed upstream
   reaches a host on the next update instead of waiting for a reinstall.
