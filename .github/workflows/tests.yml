@@ -174,7 +174,7 @@ jobs:
           # `workers` is the xdist worker count.
           - tier: seam_real
             workers: auto
-            baseline: 395
+            baseline: 394
             max_skipped: 0
             budget: 120
     steps:
