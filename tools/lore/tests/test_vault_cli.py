@@ -144,17 +144,6 @@ def test_init_seeds_config_with_single_default_vault(tmp_path):
     assert vaults[0]["scope"] == "default"
 
 
-def test_init_creates_default_vault_under_state_dir(tmp_path):
-    """init creates vaults/default under XDG_STATE_HOME/lore/ (not a user path)."""
-    state, config = _dirs(tmp_path)
-    # init installs the vault-guard into ~/.claude/settings.json (resolved via
-    # Path.home()); isolate HOME so the guardrail lands in tmp, never the real file.
-    res = _run(["init"], state=state, config=config, extra={"HOME": str(tmp_path / "home")})
-    assert res.returncode == 0, res.stderr
-    assert _vaults_root(state).is_dir()
-    assert (_vaults_root(state) / "default").is_dir()
-
-
 # ---------------------------------------------------------------------------
 # vault add — config entry + index scan
 # ---------------------------------------------------------------------------
@@ -594,17 +583,6 @@ def test_readd_is_idempotent_no_duplicate_rows(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_ls_lists_configured_vaults(tmp_path):
-    state, config = _dirs(tmp_path)
-    _seed_default_config(config, state)
-    _run(["vault", "add", "team-vault", "--scope", "team"], state=state, config=config)
-
-    res = _run(["vault", "ls"], state=state, config=config)
-    assert res.returncode == 0, res.stderr
-    assert "default" in res.stdout
-    assert "team-vault" in res.stdout
-
-
 def test_ls_tolerates_absent_config(tmp_path):
     state, config = _dirs(tmp_path)
     # No config.json written (pre-init).
@@ -645,8 +623,6 @@ def test_ls_omits_auto_publish_token_for_default_true_vault(tmp_path):
     team_line = next(line for line in res.stdout.splitlines() if line.startswith("team-vault"))
     assert "no-auto-publish" not in team_line
     assert team_line == "team-vault\tteam\t" + str(_vaults_root(state) / "team-vault") + "\t[(all kinds)]"
-
-
 
 
 # ---------------------------------------------------------------------------

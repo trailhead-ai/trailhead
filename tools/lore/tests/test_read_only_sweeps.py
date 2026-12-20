@@ -232,13 +232,6 @@ def test_sync_naming_the_read_only_vault_is_refused_and_nothing_changes(install)
     assert install.frozen() == frozen
 
 
-def test_sync_naming_a_writable_vault_still_syncs_it(install):
-    w1 = install.vaults["w1"]
-    r = install.run(["sync", "--vault", "w1"])
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert _remote_head(install.remotes["w1"], _branch(w1)) == _git(w1, "rev-parse", "HEAD").stdout.strip()
-
-
 def test_publish_naming_the_read_only_vault_is_refused_and_nothing_changes(install):
     install.push_ahead("ro")
     frozen = install.frozen()

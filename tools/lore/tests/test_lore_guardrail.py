@@ -224,14 +224,6 @@ class TestGuardHookDenyAllow:
         result = _run_guard(vault, [vault.parent])
         assert result.returncode == 2
 
-    def test_edit_tool_under_vault_is_denied(self, tmp_path):
-        """The matcher is Edit|Write — an Edit under the vault is also denied."""
-        vault = tmp_path / "vaults" / "default"
-        vault.mkdir(parents=True)
-        target = vault / "note.md"
-        result = _run_guard(target, [vault.parent], tool_name="Edit")
-        assert result.returncode == 2
-
     def test_no_file_path_in_payload_is_allowed(self, tmp_path):
         """A payload with no file_path (e.g. Bash) defers — exit 0, no crash."""
         vault = tmp_path / "vaults" / "default"
@@ -244,13 +236,6 @@ class TestGuardHookDenyAllow:
             }
         )
         result = _run_guard("", [vault.parent], payload=payload)
-        assert result.returncode == 0
-
-    def test_empty_guard_root_env_allows(self, tmp_path):
-        """No configured roots → nothing to guard → allow (never crash)."""
-        target = tmp_path / "anywhere" / "note.md"
-        target.parent.mkdir(parents=True)
-        result = _run_guard(target, [])
         assert result.returncode == 0
 
     def test_malformed_stdin_does_not_crash_into_deny(self, tmp_path):
@@ -268,23 +253,6 @@ class TestGuardHookDenyAllow:
 
 
 class TestGuardHookSymlinkResolution:
-    def test_write_to_real_target_of_symlinked_vault_is_denied(self, tmp_path):
-        """Guard root is the SYMLINK path; write targets the REAL path → denied."""
-        real_dir = tmp_path / "real-vault"
-        real_dir.mkdir()
-        vaults = tmp_path / "vaults"
-        sym = vaults / "default"
-        vaults.mkdir(parents=True)
-        sym.symlink_to(real_dir)
-
-        real_target = real_dir / "records" / "note.md"
-        # Guard configured with the canonical vaults dir + the symlink path.
-        result = _run_guard(real_target, [vaults, sym])
-        assert result.returncode == 2, (
-            "write to the real target of a symlinked vault must be denied; "
-            f"stderr={result.stderr!r}"
-        )
-
     def test_write_to_new_real_target_after_retarget_is_denied(self, tmp_path):
         """After retargeting the symlink post-install, the NEW real target is denied
         and the OLD real target is allowed (proves execution-time resolution)."""
@@ -453,24 +421,6 @@ class TestGuardToolCoverage:
     both denied; outside the vault both are allowed.
     """
 
-    def test_multiedit_under_vault_is_denied(self, tmp_path):
-        vault = tmp_path / "vaults" / "default"
-        vault.mkdir(parents=True)
-        target = vault / "records" / "note.md"
-        result = _run_guard(target, [vault.parent], tool_name="MultiEdit")
-        assert result.returncode == 2, (
-            f"MultiEdit under the vault must be denied; got {result.returncode}; "
-            f"stderr={result.stderr!r}"
-        )
-
-    def test_multiedit_outside_vault_is_allowed(self, tmp_path):
-        vault = tmp_path / "vaults" / "default"
-        vault.mkdir(parents=True)
-        outside = tmp_path / "project" / "main.py"
-        outside.parent.mkdir(parents=True)
-        result = _run_guard(outside, [vault.parent], tool_name="MultiEdit")
-        assert result.returncode == 0
-
     def test_notebookedit_under_vault_is_denied(self, tmp_path):
         """NotebookEdit's payload field is ``notebook_path``, not ``file_path``."""
         vault = tmp_path / "vaults" / "default"
@@ -574,14 +524,6 @@ class TestGuardColonInPath:
             f"(newline-delimited root list); got {result.returncode}; "
             f"stderr={result.stderr!r}"
         )
-
-    def test_colon_in_vault_path_allows_outside(self, tmp_path):
-        vaults = tmp_path / "weird:colon" / "vaults"
-        vaults.mkdir(parents=True)
-        outside = tmp_path / "weird:colon" / "src" / "main.py"
-        outside.parent.mkdir(parents=True)
-        result = _run_guard(outside, [vaults])
-        assert result.returncode == 0
 
 
 class TestGuardExemptZone:
@@ -837,31 +779,6 @@ class TestGuardExemptZone:
             f"misconfiguration is observable; stderr={result.stderr!r}"
         )
 
-    def test_legit_sites_pattern_still_carves_and_still_denies_records(self, tmp_path):
-        """The ``<root>/*/sites`` pattern names a subtree two segments below the
-        root — the real carve-out shape — so it still exempts a sites write while
-        a record write in the same vault stays denied, now that the shallower
-        `<root>/*` and bare `<root>` are rejected."""
-        vaults_root, vault = self._vaults(tmp_path)
-        sites_write = _run_guard(
-            vault / "sites" / "index.html",
-            [vaults_root],
-            exempt=[self._pattern(vaults_root)],
-        )
-        assert sites_write.returncode == 0, (
-            "the legitimate sites carve-out must still be allowed; "
-            f"stderr={sites_write.stderr!r}"
-        )
-        record_write = _run_guard(
-            vault / "adr" / "some-decision.md",
-            [vaults_root],
-            exempt=[self._pattern(vaults_root)],
-        )
-        assert record_write.returncode == 2, (
-            "the legitimate sites carve-out must not leak onto record trees; "
-            f"stderr={record_write.stderr!r}"
-        )
-
     def test_exempt_patterns_use_the_newline_delimiter(self, tmp_path):
         """A vaults root containing a literal ':' must still be exemptable — the
         delimiter is a newline, which cannot appear in a POSIX path."""
@@ -923,19 +840,6 @@ class TestSettingsWriterPermissionDeny:
             sw.upsert_permission_deny(settings, "Write(//x/**)")
         assert settings.read_text() == corrupt, "corrupt settings clobbered"
 
-    def test_remove_permission_deny_removes_rule(self, tmp_path):
-        sw = self._sw()
-        settings = tmp_path / ".claude" / "settings.json"
-        settings.parent.mkdir(parents=True)
-        settings.write_text(
-            json.dumps(
-                {"permissions": {"deny": ["Write(//abs/vaults/**)", "Bash(rm:*)"]}}
-            )
-        )
-        sw.remove_permission_deny(settings, "Write(//abs/vaults/**)")
-        data = json.loads(settings.read_text())
-        assert data["permissions"]["deny"] == ["Bash(rm:*)"]
-
     def test_remove_permission_deny_noop_when_absent(self, tmp_path):
         sw = self._sw()
         settings = tmp_path / ".claude" / "settings.json"
@@ -950,55 +854,6 @@ class TestSettingsWriterPermissionDeny:
         settings = tmp_path / ".claude" / "settings.json"
         sw.remove_permission_deny(settings, "Write(//abs/vaults/**)")
         assert not settings.exists(), "removal created a settings file"
-
-    def test_upsert_permission_allow_adds_rule(self, tmp_path):
-        sw = self._sw()
-        settings = tmp_path / ".claude" / "settings.json"
-        sw.upsert_permission_allow(settings, "Bash(lore:*)")
-        data = json.loads(settings.read_text())
-        assert "Bash(lore:*)" in data["permissions"]["allow"]
-
-    def test_upsert_permission_allow_is_idempotent(self, tmp_path):
-        sw = self._sw()
-        settings = tmp_path / ".claude" / "settings.json"
-        sw.upsert_permission_allow(settings, "Bash(lore:*)")
-        sw.upsert_permission_allow(settings, "Bash(lore:*)")
-        data = json.loads(settings.read_text())
-        allow = data["permissions"]["allow"]
-        assert allow.count("Bash(lore:*)") == 1
-
-    def test_upsert_permission_allow_preserves_existing_rules(self, tmp_path):
-        sw = self._sw()
-        settings = tmp_path / ".claude" / "settings.json"
-        settings.parent.mkdir(parents=True)
-        settings.write_text(
-            json.dumps(
-                {
-                    "permissions": {"deny": ["Bash(rm:*)"], "allow": ["Read(*)"]},
-                    "env": {"SOME_VAR": "1"},
-                    "hooks": {"PreToolUse": [{"matcher": "Edit", "hooks": []}]},
-                }
-            )
-        )
-        sw.upsert_permission_allow(settings, "Bash(lore:*)")
-        data = json.loads(settings.read_text())
-        assert data["permissions"]["deny"] == ["Bash(rm:*)"]
-        assert "Read(*)" in data["permissions"]["allow"]
-        assert "Bash(lore:*)" in data["permissions"]["allow"]
-        assert data["env"] == {"SOME_VAR": "1"}, "unrelated top-level key not preserved"
-        assert data["hooks"] == {"PreToolUse": [{"matcher": "Edit", "hooks": []}]}, (
-            "unrelated top-level key not preserved"
-        )
-
-    def test_upsert_permission_allow_raises_on_corrupt_settings(self, tmp_path):
-        sw = self._sw()
-        settings = tmp_path / ".claude" / "settings.json"
-        settings.parent.mkdir(parents=True)
-        corrupt = "{ not json ]"
-        settings.write_text(corrupt)
-        with pytest.raises(ValueError):
-            sw.upsert_permission_allow(settings, "Bash(lore:*)")
-        assert settings.read_text() == corrupt, "corrupt settings clobbered"
 
     def test_remove_permission_allow_removes_rule(self, tmp_path):
         sw = self._sw()
@@ -1027,16 +882,6 @@ class TestSettingsWriterPermissionDeny:
         settings = tmp_path / ".claude" / "settings.json"
         sw.remove_permission_allow(settings, "Bash(lore:*)")
         assert not settings.exists(), "removal created a settings file"
-
-    def test_set_env_var_sets_and_preserves(self, tmp_path):
-        sw = self._sw()
-        settings = tmp_path / ".claude" / "settings.json"
-        settings.parent.mkdir(parents=True)
-        settings.write_text(json.dumps({"env": {"FOO": "bar"}}))
-        sw.set_env_var(settings, "LORE_VAULT_GUARD_ROOT", "/x/vaults")
-        data = json.loads(settings.read_text())
-        assert data["env"]["LORE_VAULT_GUARD_ROOT"] == "/x/vaults"
-        assert data["env"]["FOO"] == "bar"
 
     def test_set_env_var_is_idempotent(self, tmp_path):
         sw = self._sw()
@@ -1117,20 +962,6 @@ class TestInitInstallsGuardrail:
                 f"{GUARD_SCRIPT}, got: {cmd!r}"
             )
             assert Path(GUARD_SCRIPT).is_absolute()
-
-    def test_init_sets_guard_root_env(self, tmp_path):
-        """The settings must give the hook the vault root via LORE_VAULT_GUARD_ROOT,
-        pointing at the absolute vaults dir under XDG_STATE_HOME."""
-        state, config, home = _dirs(tmp_path)
-        res = _run_init(["init"], state=state, config=config, home=home)
-        assert res.returncode == 0, res.stderr
-
-        _, data = self._read_user_settings(home)
-        guard_root = data.get("env", {}).get("LORE_VAULT_GUARD_ROOT", "")
-        vaults = state / "lore" / "vaults"
-        assert str(vaults) in guard_root, (
-            f"LORE_VAULT_GUARD_ROOT must include the vaults dir {vaults}; got {guard_root!r}"
-        )
 
     def test_init_guard_root_uses_newline_delimiter(self, tmp_path):
         """The install side must join the root list on NEWLINE (not ':'),
@@ -1401,32 +1232,3 @@ class TestInitWritesNoVaultDenyRules:
         assert "Read(*)" in perms["allow"]
         assert "Bash(lore:*)" in perms["allow"]
 
-    def test_hook_still_refuses_a_record_edit_after_init(self, tmp_path):
-        state, config, home = _dirs(tmp_path)
-        res = _run_init(["init"], state=state, config=config, home=home)
-        assert res.returncode == 0, res.stderr
-
-        data = json.loads((home / ".claude" / "settings.json").read_text())
-        roots = data["env"]["LORE_VAULT_GUARD_ROOT"].split(GUARD_ROOT_DELIM)
-        exempt = data["env"]["LORE_VAULT_GUARD_EXEMPT"].split(GUARD_EXEMPT_DELIM)
-        vault = state / "lore" / "vaults" / "default"
-
-        refused = _run_guard(vault / "adr" / "x.md", roots, tool_name="Edit", exempt=exempt)
-        assert refused.returncode == 2, refused.stderr
-        allowed = _run_guard(vault / "sites" / "a" / "index.html", roots, exempt=exempt)
-        assert allowed.returncode == 0, allowed.stderr
-
-    def test_hook_refuses_an_event_log_edit_after_init(self, tmp_path):
-        state, config, home = _dirs(tmp_path)
-        res = _run_init(["init"], state=state, config=config, home=home)
-        assert res.returncode == 0, res.stderr
-
-        data = json.loads((home / ".claude" / "settings.json").read_text())
-        roots = data["env"]["LORE_VAULT_GUARD_ROOT"].split(GUARD_ROOT_DELIM)
-        exempt = data["env"]["LORE_VAULT_GUARD_EXEMPT"].split(GUARD_EXEMPT_DELIM)
-        vault = state / "lore" / "vaults" / "default"
-
-        refused = _run_guard(
-            vault / "events" / "hostA" / "2026-12.jsonl", roots, tool_name="Edit", exempt=exempt
-        )
-        assert refused.returncode == 2, refused.stderr

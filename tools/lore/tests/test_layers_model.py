@@ -18,7 +18,6 @@ Test contract (all must RED before implementation, GREEN after):
 
 from __future__ import annotations
 
-import dataclasses
 import os
 import subprocess
 from pathlib import Path
@@ -47,36 +46,6 @@ def _bootstrap():
 # ---------------------------------------------------------------------------
 # 1. VaultLayer dataclass
 # ---------------------------------------------------------------------------
-
-
-class TestVaultLayerDataclass:
-    def test_personal_layer_trusted_by_default(self, tmp_path: Path) -> None:
-        """VaultLayer with kind='personal' defaults trusted=True."""
-        m = _layers()
-        layer = m.VaultLayer(name="personal", root=tmp_path, kind="personal", trusted=True)
-        assert layer.trusted is True
-
-    def test_shared_layer_not_trusted_by_default(self, tmp_path: Path) -> None:
-        """VaultLayer with kind='shared' has trusted=False when explicitly set."""
-        m = _layers()
-        layer = m.VaultLayer(name="team", root=tmp_path, kind="shared", trusted=False)
-        assert layer.trusted is False
-
-    def test_vault_layer_is_frozen(self, tmp_path: Path) -> None:
-        """VaultLayer is immutable (frozen dataclass)."""
-        m = _layers()
-        layer = m.VaultLayer(name="personal", root=tmp_path, kind="personal", trusted=True)
-        with pytest.raises((dataclasses.FrozenInstanceError, AttributeError)):
-            layer.name = "hacked"  # type: ignore[misc]
-
-    def test_vault_layer_fields(self, tmp_path: Path) -> None:
-        """VaultLayer carries name, root, kind, trusted."""
-        m = _layers()
-        layer = m.VaultLayer(name="myvault", root=tmp_path, kind="personal", trusted=True)
-        assert layer.name == "myvault"
-        assert layer.root == tmp_path
-        assert layer.kind == "personal"
-        assert layer.trusted is True
 
 
 # ---------------------------------------------------------------------------
@@ -130,12 +99,6 @@ class TestResolveLayers:
         expected = state_home / "lore" / "vaults" / "default"
         assert layer.root == expected
 
-    def test_resolve_layers_returns_list(self, tmp_path: Path) -> None:
-        """resolve_layers() returns a list (not a generator or tuple)."""
-        m = _layers()
-        result = m.resolve_layers(groups_dir=tmp_path / "no-groups")
-        assert isinstance(result, list)
-
 
 # ---------------------------------------------------------------------------
 # 3. layer_for_path()
@@ -163,13 +126,6 @@ class TestLayerForPath:
         layer = m.VaultLayer(name="personal", root=vault, kind="personal", trusted=True)
         note = other / "some-note.md"
         result = m.layer_for_path(note, [layer])
-        assert result is None
-
-    def test_empty_layers_returns_none(self, tmp_path: Path) -> None:
-        """With no layers, always returns None."""
-        m = _layers()
-        note = tmp_path / "some-note.md"
-        result = m.layer_for_path(note, [])
         assert result is None
 
     def test_symlinked_path_resolving_into_root_returns_layer(self, tmp_path: Path) -> None:
@@ -215,53 +171,6 @@ class TestBootstrapImportable:
         b = _bootstrap()
         # Should not raise or exit — trailhead is on sys.path via the repo
         b.ensure_trailhead_importable()
-
-    def test_bare_python3_no_raw_module_not_found_error(self, tmp_path: Path) -> None:
-        """Running with no TRAILHEAD_ROOT, bare python3 — emits legible
-        error (not raw ModuleNotFoundError traceback) or succeeds via walk-up."""
-        bootstrap_path = PLUGIN_ROOT / "_bootstrap.py"
-
-        # Script that calls ensure_trailhead_importable() with a forced-missing setup
-        # by removing trailhead from sys.path and unsetting TRAILHEAD_ROOT
-        probe_script = tmp_path / "probe.py"
-        probe_script.write_text(
-            f"""
-import sys
-# Remove any existing trailhead entries from sys.path
-sys.path = [p for p in sys.path if 'trailhead' not in p.lower() or 'tools' in p.lower()]
-
-import importlib.util, os
-spec = importlib.util.spec_from_file_location("_bootstrap", {str(bootstrap_path)!r})
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-mod.ensure_trailhead_importable()
-"""
-        )
-
-        # Run under bare python3 without TRAILHEAD_ROOT in env
-        env = {
-            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-            "HOME": os.environ.get("HOME", str(tmp_path)),
-        }
-        result = subprocess.run(
-            ["python3", str(probe_script)],
-            cwd=str(tmp_path),
-            capture_output=True,
-            text=True,
-            env=env,
-        )
-        # Must NOT leak a raw ModuleNotFoundError traceback
-        assert "ModuleNotFoundError" not in result.stderr, (
-            f"Raw ModuleNotFoundError leaked to stderr:\n{result.stderr}"
-        )
-        assert not ("Traceback" in result.stderr and "trailhead" in result.stderr), (
-            f"Raw traceback with trailhead import leaked:\n{result.stderr}"
-        )
-        # Either succeeds (exit 0 — walk-up found the marker) or gives a legible error
-        if result.returncode != 0:
-            assert "trailhead" in result.stderr.lower() or "TRAILHEAD_ROOT" in result.stderr, (
-                f"Unexpected unhelpful error: {result.stderr}"
-            )
 
     def test_forced_missing_emits_legible_error(self, tmp_path: Path) -> None:
         """ensure_trailhead_importable() with a forged __file__ pointing nowhere

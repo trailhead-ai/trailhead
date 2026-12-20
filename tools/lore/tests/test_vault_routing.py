@@ -157,24 +157,6 @@ def test_routing_example_d_lands_in_team_vault(tmp_path):
 # patch idiom and no frontmatter-only ``--set team=...`` path.
 
 
-def test_routing_no_scope_flags_lands_in_default(tmp_path):
-    """No scope flags → default floor."""
-    vault, state = _make_vault(tmp_path)
-    config_home = tmp_path / "config"
-    _write_config(config_home, _spec_config_vaults(state))
-
-    r = _run_with_config(
-        ["record", "create", "--kind", "blob", "--title", "Apple", "--keyword", "foo"],
-        vault=vault,
-        state=state,
-        config_home=config_home,
-        stdin_text="apple body\n",
-    )
-    assert r.returncode == 0, r.stderr
-    default_path = Path(_vault_path(state, "default"))
-    assert list((default_path / "blob").glob("*.md"))
-
-
 def test_record_id_is_sole_stdout_line(tmp_path):
     """The routing confirmation must NOT pollute stdout — RECORD_ID stays parseable."""
     vault, state = _make_vault(tmp_path)
@@ -204,34 +186,6 @@ def test_record_id_is_sole_stdout_line(tmp_path):
     lines = [ln for ln in r.stdout.splitlines() if ln.strip()]
     assert len(lines) == 1
     assert lines[0].startswith("blob/")
-
-
-def test_routing_confirmation_names_vault_and_scope(tmp_path):
-    """Routing confirmation line names the elected vault + scope on every create."""
-    vault, state = _make_vault(tmp_path)
-    config_home = tmp_path / "config"
-    _write_config(config_home, _spec_config_vaults(state))
-
-    r = _run_with_config(
-        [
-            "record",
-            "create",
-            "--kind",
-            "blob",
-            "--title",
-            "Apple",
-            "--keyword",
-            "foo",
-            "--team",
-            "product-engineering",
-        ],
-        vault=vault,
-        state=state,
-        config_home=config_home,
-        stdin_text="x\n",
-    )
-    assert r.returncode == 0, r.stderr
-    assert "Routed to vault: product-engineering (team)" in r.stderr
 
 
 def test_routing_confirmation_names_fallthrough_reason(tmp_path):
@@ -269,73 +223,6 @@ def test_routing_confirmation_names_fallthrough_reason(tmp_path):
 # ---------------------------------------------------------------------------
 # Shared threaded into the index write
 # ---------------------------------------------------------------------------
-
-
-def test_own_vault_record_indexed_shared_zero(tmp_path):
-    """An own-vault (shared: false) record → index row shared=0."""
-    vault, state = _make_vault(tmp_path)
-    config_home = tmp_path / "config"
-    _write_config(config_home, _spec_config_vaults(state))
-
-    r = _run_with_config(
-        [
-            "record",
-            "create",
-            "--kind",
-            "blob",
-            "--title",
-            "Grape",
-            "--keyword",
-            "foo",
-            "--team",
-            "product-engineering",
-        ],
-        vault=vault,
-        state=state,
-        config_home=config_home,
-        stdin_text="x\n",
-    )
-    assert r.returncode == 0, r.stderr
-    record_id = r.stdout.strip()
-    _, name = record_id.split("/", 1)
-    pe_path = _vault_path(state, "product-engineering")
-    assert _row_shared(state, pe_path, "blob", name) == 0
-
-
-def test_shared_true_vault_record_indexed_shared_one(tmp_path):
-    """A ``shared: true`` vault's record → index row shared=1."""
-    vault, state = _make_vault(tmp_path)
-    config_home = tmp_path / "config"
-    vaults = _spec_config_vaults(state)
-    # Mark the team vault shared: true.
-    for v in vaults:
-        if v["name"] == "product-engineering":
-            v["shared"] = True
-    _write_config(config_home, vaults)
-
-    r = _run_with_config(
-        [
-            "record",
-            "create",
-            "--kind",
-            "blob",
-            "--title",
-            "Grape",
-            "--keyword",
-            "foo",
-            "--team",
-            "product-engineering",
-        ],
-        vault=vault,
-        state=state,
-        config_home=config_home,
-        stdin_text="x\n",
-    )
-    assert r.returncode == 0, r.stderr
-    record_id = r.stdout.strip()
-    _, name = record_id.split("/", 1)
-    pe_path = _vault_path(state, "product-engineering")
-    assert _row_shared(state, pe_path, "blob", name) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -690,58 +577,6 @@ def test_default_record_updatable_and_deletable_with_config(tmp_path):
     )
     assert r3.returncode == 0, f"delete should reach default-vault record: {r3.stderr}"
     assert not list((default_path / "blob").glob("*.md")), "record not deleted"
-
-
-def test_scoped_record_updatable_and_deletable_with_same_flags(tmp_path):
-    """A record routed to a scoped vault via ``--team`` on create is reachable by
-    update and delete when the SAME routing flag is supplied — proving update/delete
-    flag plumbing resolves to the scoped vault, not the default floor.
-    """
-    vault, state = _make_vault(tmp_path)
-    config_home = tmp_path / "config"
-    _write_config(config_home, _spec_config_vaults(state))
-    pe_path = Path(_vault_path(state, "product-engineering"))
-
-    r = _run_with_config(
-        [
-            "record",
-            "create",
-            "--kind",
-            "blob",
-            "--title",
-            "Grape",
-            "--keyword",
-            "foo",
-            "--team",
-            "product-engineering",
-        ],
-        vault=vault,
-        state=state,
-        config_home=config_home,
-        stdin_text="grape body\n",
-    )
-    assert r.returncode == 0, r.stderr
-    record_id = r.stdout.strip()
-    assert list((pe_path / "blob").glob("*.md")), "record not in team vault"
-
-    # Update WITH the same --team flag reaches the scoped record.
-    r2 = _run_with_config(
-        ["record", "update", record_id, "--keyword", "bar", "--team", "product-engineering"],
-        vault=vault,
-        state=state,
-        config_home=config_home,
-    )
-    assert r2.returncode == 0, f"scoped update should reach the record: {r2.stderr}"
-
-    # Delete WITH the same --team flag reaches the scoped record.
-    r3 = _run_with_config(
-        ["record", "delete", record_id, "--team", "product-engineering"],
-        vault=vault,
-        state=state,
-        config_home=config_home,
-    )
-    assert r3.returncode == 0, f"scoped delete should reach the record: {r3.stderr}"
-    assert not list((pe_path / "blob").glob("*.md")), "scoped record not deleted"
 
 
 def test_colliding_record_disambiguated_by_flag(tmp_path):

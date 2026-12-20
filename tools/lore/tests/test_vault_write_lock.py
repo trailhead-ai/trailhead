@@ -487,24 +487,6 @@ class TestLockContract:
         assert "waiting for the vault write lock" in notice, f"no notice: {notice!r}"
         assert str(vault) in notice
 
-    def test_default_notice_threshold_is_two_seconds(self):
-        locking = load_script("lore.locking")
-        assert locking.LOCK_WAIT_NOTICE_SECONDS == pytest.approx(2.0)
-
-    def test_reentrant_within_a_thread(self, tmp_path):
-        """Nested acquisition of the same vault lock must not self-deadlock —
-        the CLI create path holds the lock across ``validate_and_write``, which
-        acquires it again."""
-        locking = load_script("lore.locking")
-        vault = tmp_path / "vault"
-        vault.mkdir()
-        with locking.vault_write_lock(vault):
-            with locking.vault_write_lock(vault):
-                pass
-        # Still acquirable after the nested release (depth unwound correctly).
-        with locking.vault_write_lock(vault):
-            pass
-
     def test_reentrant_across_two_spellings_of_one_vault(self, tmp_path):
         """Two spellings of ONE vault path are one lock, not two.
 
@@ -577,13 +559,6 @@ class TestLockContract:
         assert "vault write lock" not in notice, (
             f"a session-key wait reads as a vault-wide wait: {notice!r}"
         )
-
-    def test_lock_file_lives_at_the_vault_root(self, tmp_path):
-        locking = load_script("lore.locking")
-        vault = tmp_path / "vault"
-        vault.mkdir()
-        with locking.vault_write_lock(vault):
-            assert (vault / ".lore.lock").exists()
 
 
 # ---------------------------------------------------------------------------

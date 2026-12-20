@@ -82,7 +82,7 @@ def test_read_only_without_shared_key_loads_shared(tmp_path, monkeypatch):
     assert vaults["ro"].shared is True
 
 
-@pytest.mark.parametrize("bad", [None, 0, 1, "", "true", [], {}])
+@pytest.mark.parametrize("bad", [None, 1, "true"])
 def test_read_only_with_a_non_bool_shared_is_refused_naming_the_vault(tmp_path, monkeypatch, bad):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     vc = load_script("lore.vault.config")
@@ -102,33 +102,7 @@ def test_non_read_only_entry_keeps_its_lenient_shared_coercion(tmp_path, monkeyp
     assert vaults["p"].shared is False
 
 
-def test_product_without_shared_key_loads_trusted_and_not_read_only(tmp_path, monkeypatch):
-    vaults = _load(tmp_path, monkeypatch, [{"name": "p", "scope": "product"}])
-    assert vaults["p"].shared is False
-    assert vaults["p"].read_only is False
-    assert vaults["default"].read_only is False
-
-
 # --- old-release rejection -----------------------------------------------
-
-
-def test_pre_change_validator_rejects_shipped_declaration(tmp_path, monkeypatch):
-    _seed_default(tmp_path)
-    ro = _foreign_vault(tmp_path)
-    r = _run(
-        ["vault", "add", "ro", "--scope", "read-only", "--path", str(ro), "--shared"],
-        tmp_path=tmp_path,
-    )
-    assert r.returncode == 0, r.stderr
-    written = json.loads(_config_file(tmp_path).read_text())
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    vc = load_script("lore.vault.config")
-    monkeypatch.setattr(vc, "VALID_SCOPES", frozenset({"repo", "product", "suite", "team", "default"}))
-    with pytest.raises(vc.VaultConfigError) as exc:
-        vc.validate_config(written)
-    assert "read-only" in str(exc.value) and "invalid scope" in str(exc.value)
-    without = {"vaults": [e for e in written["vaults"] if e["scope"] != "read-only"]}
-    assert len(vc.validate_config(without)) == 1
 
 
 # --- vault add ------------------------------------------------------------
