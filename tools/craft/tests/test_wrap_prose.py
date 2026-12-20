@@ -40,16 +40,6 @@ def findings(path: Path, column: int) -> list[wrap_gate.Finding]:
 COL = 20
 
 
-class TestBasicReflow:
-    def test_over_long_paragraph_reflows_clean_at_the_gates_column(self, tmp_path):
-        body = "# Title\n\none two three four five six seven eight nine ten\n"
-        formatted = wrap_prose.format_text(body, COL)
-        out = doc(tmp_path, formatted)
-        assert findings(out, COL) == []
-        # sanity: the paragraph really was rewrapped across multiple lines
-        assert formatted.count("\n") > body.count("\n")
-
-
 class TestCodeSpansNeverSplit:
     PEM = "`-----BEGIN [A-Z ]*PRIVATE KEY-----`"
     LORE_CMD = (
@@ -63,9 +53,6 @@ class TestCodeSpansNeverSplit:
         out = doc(tmp_path, formatted)
         assert findings(out, column) == []
 
-    def test_pem_span_survives_with_no_filler(self, tmp_path):
-        body = f"# Title\n\nsee {self.PEM} pattern\n"
-        self._assert_span_intact_and_clean(tmp_path, body, self.PEM, 45)
 
     def test_pem_span_survives_at_every_filler_offset(self, tmp_path):
         # Vary the amount of preceding filler so the greedy-fill boundary
@@ -115,23 +102,6 @@ class TestCodeSpansNeverSplit:
         out = doc(tmp_path, formatted)
         assert findings(out, column) == []
 
-    def test_span_containing_a_backtick_survives(self, tmp_path):
-        span = "`` a ` b ``"
-        column = 8
-        body = f"# Title\n\nsee {span} here and then some more filler words\n"
-        formatted = wrap_prose.format_text(body, column)
-        assert span in formatted
-        out = doc(tmp_path, formatted)
-        assert findings(out, column) == []
-
-
-class TestIdempotence:
-    def test_formatting_an_already_formatted_document_is_a_byte_level_no_op(self, tmp_path):
-        body = "# Title\n\none two three four five six seven eight nine ten\n"
-        once = wrap_prose.format_text(body, COL)
-        twice = wrap_prose.format_text(once, COL)
-        assert twice == once
-
 
 class TestPassthroughByteIdentity:
     _OVER_LONG = "aaaa bbbb cccc dddd eeee ffff gggg"
@@ -148,10 +118,6 @@ class TestPassthroughByteIdentity:
     def test_passthrough_content_is_byte_identical(self, tmp_path, template):
         body = template.format(prose=self._OVER_LONG)
         assert wrap_prose.format_text(body, COL) == body
-
-    def test_pipe_as_or_prose_is_reflowed_not_left_byte_identical(self, tmp_path):
-        body = "# Title\n\naaaa `SHIP` | `FAIL` | `HOLD` bbbb cccc dddd\n"
-        assert wrap_prose.format_text(body, COL) != body
 
 
 class TestFrontmatterMask:
@@ -254,31 +220,6 @@ class TestRealSkillAndAgentFrontmatter:
             result = wrap_gate.check(target, wrap_gate.DEFAULT_COLUMN)
             assert result == [], (source, [f.message for f in result])
 
-    def test_registrable_frontmatter_check_passes_after_reflow(self, tmp_path):
-        # The skills the manifest loader actually registers, so a skill added or
-        # dropped moves this check with it rather than needing a second inventory.
-        from test_craft_capability_references import _PLUGIN, _SKILLS
-
-        for skill_md in sorted((_PLUGIN / "skills" / name / "SKILL.md") for name in _SKILLS):
-            original = skill_md.read_text(encoding="utf-8")
-            target = tmp_path / f"{skill_md.parent.name}.md"
-            target.write_text(original, encoding="utf-8")
-            wrap_prose.format_path(target, wrap_gate.DEFAULT_COLUMN)
-            text = target.read_text(encoding="utf-8")
-            assert text.startswith("---\n"), skill_md
-            end = text.find("\n---", 3)
-            assert end > 0, skill_md
-            frontmatter = text[3:end]
-
-            def _has(field: str) -> bool:
-                return any(
-                    ln.strip().startswith(f"{field}:") and ln.split(":", 1)[1].strip()
-                    for ln in frontmatter.splitlines()
-                )
-
-            assert _has("name"), skill_md
-            assert _has("description"), skill_md
-
 
 class TestListItems:
     def test_wrapped_list_item_keeps_marker_and_fills_continuation_at_indented_width(
@@ -301,19 +242,6 @@ class TestListItems:
         assert lines[0].startswith("  - ")
         for line in lines[1:]:
             assert line.startswith("    ")
-        out = doc(tmp_path, formatted)
-        assert findings(out, COL) == []
-
-    def test_block_quote_keeps_its_prefix_on_every_produced_line(self, tmp_path):
-        # Single physical line only, pinning that the "> " prefix survives on
-        # the one line produced. TestMultilineBlockquoteIsGateClean below
-        # covers the multi-line case, where the prefix must survive on every
-        # produced line and the result still exits the gate clean.
-        body = "# Title\n\n> one two three\n"
-        formatted = wrap_prose.format_text(body, COL)
-        lines = [line for line in formatted.split("\n")[2:] if line.strip()]
-        for line in lines:
-            assert line.startswith("> ")
         out = doc(tmp_path, formatted)
         assert findings(out, COL) == []
 

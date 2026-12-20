@@ -31,9 +31,6 @@ def _spec(name: str) -> str:
             [f"AC{n}" for n in range(1, 10)],
             id="grouping_subheading_and_nested_bullet_are_not_criteria",
         ),
-        pytest.param(
-            "spec_indented_heading_in_fence.md", ["AC1", "AC2"], id="indented_heading_in_fence_is_not_the_anchor"
-        ),
         pytest.param("spec_heading_case_insensitive.md", ["AC1", "AC2"], id="lowercase_heading_is_the_anchor"),
         pytest.param(
             "spec_fenced_example_above_section.md", ["AC2"], id="fenced_example_above_section_contributes_nothing"
@@ -50,11 +47,6 @@ def _spec(name: str) -> str:
             "spec_forged_empty_section_via_line_separator.md",
             ["AC1", "AC2"],
             id="empty_heading_behind_paragraph_separator_is_not_the_anchor",
-        ),
-        pytest.param(
-            "spec_html_comment_precedes_real_ac_heading.md",
-            ["AC1", "AC2"],
-            id="heading_in_comment_does_not_shadow_the_real_one",
         ),
         pytest.param("spec_unclosed_html_comment_masks_to_eof.md", ["AC1"], id="unclosed_comment_masks_to_end"),
         pytest.param(

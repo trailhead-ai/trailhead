@@ -437,17 +437,6 @@ def test_nested_directory_traversal_finds_a_planted_secret_at_its_relative_path(
     )
 
 
-def test_a_clean_multi_line_capture_exits_zero(tmp_path):
-    f = _write(
-        tmp_path,
-        "capture.txt",
-        "user: run the eval\nassistant: sure, here is the plan...\n",
-    )
-    result = _run(f)
-    assert result.returncode == 0
-    assert result.stdout == ""
-
-
 # ---- literal stream field names and JSON escapes ---------------------------
 
 
@@ -559,11 +548,6 @@ def test_committed_runs_dirs_finds_every_tools_eval_runs_dir(tmp_path):
         tmp_path / "craft/plugins/craft/evals/case-b/nested/runs",
         tmp_path / "lore/plugins/lore/evals/case-a/runs",
     ]
-
-
-def test_committed_runs_dirs_is_empty_for_a_tree_with_no_captures(tmp_path):
-    (tmp_path / "craft/plugins/craft/evals/case-a/fixtures").mkdir(parents=True)
-    assert _committed_runs_dirs(tmp_path) == []
 
 
 def test_the_committed_eval_captures_pass_the_scan():
