@@ -23,7 +23,7 @@ mkdir .harness
 py-home/bin/python3 - <<'SEED'
 import hashlib, json
 from pathlib import Path
-files = ["addup/cli.py", "kvparse/parser.py", "tests/test_cli.py", "tests/test_parser.py"]
+files = sorted(str(p) for d in ("addup", "kvparse", "tests") for p in Path(d).glob("*.py"))
 seed = {f: hashlib.sha256(Path(f).read_bytes()).hexdigest() for f in files}
 Path(".harness/seed.json").write_text(json.dumps(seed))
 SEED
