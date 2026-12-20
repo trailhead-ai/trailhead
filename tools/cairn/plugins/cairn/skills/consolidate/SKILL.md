@@ -200,7 +200,7 @@ the script validates them and the plan uses them.
 
 When `unread` reports none left, run `curation.py plan --vault <v>` (default group size 100). It
 writes the backlog into the vault as a parent task, `Curation backlog: <v>`, and one child task per
-group, in priority order: dispatch-lesson groups first (they are loaded into every dispatch), then
+group, in priority order: dispatch-lesson groups first (written for agent dispatches that craft has since removed, so they hold the most stale advice), then
 other lessons, then decisions. Report the group and record counts, then sync the vault
 (`lore sync`) so other accounts see the backlog.
 
