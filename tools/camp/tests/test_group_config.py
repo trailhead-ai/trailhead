@@ -523,19 +523,6 @@ def test_harness_binary_only_loads(tmp_path: Path) -> None:
 # [[lore_scopes]] block — parse + validate lore routing scope bindings
 # ---------------------------------------------------------------------------
 
-_VALID_TOML_WITH_ONE_LORE_SCOPE = """\
-[group]
-name = "testgroup"
-
-[[members]]
-name = "myrepo"
-repo_root = "/tmp/myrepo"
-
-[[lore_scopes]]
-scope = "product"
-name = "trailhead"
-"""
-
 _VALID_TOML_WITH_MULTIPLE_LORE_SCOPES = """\
 [group]
 name = "testgroup"

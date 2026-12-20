@@ -65,41 +65,9 @@ def _manifest_path(group_name: str, slug: str, env: dict[str, str]) -> Path:
     return central_state_dir(group_name, env=env) / "worktrees" / slug / "manifest.json"
 
 
-def _member_wt(group_name: str, slug: str, member: str, env: dict[str, str]) -> Path:
-    from camp.group.resolve import central_state_dir
-
-    return central_state_dir(group_name, env=env) / "worktrees" / slug / member
-
-
 # ---------------------------------------------------------------------------
 # provision_member / cmd_setup_group path
 # ---------------------------------------------------------------------------
-
-
-def _mcp_config_task() -> dict:
-    """The mcp-config recipe shape (from trailhead.toml), unstubbed — a real
-    `python3` invocation so the copy behavior itself is exercised end-to-end."""
-    return {
-        "name": "mcp-config",
-        "phase": "provision",
-        "required": False,
-        "timeout_seconds": None,
-        "steps": [
-            {
-                "name": "copy",
-                "cmd": [
-                    "python3",
-                    "-c",
-                    "import pathlib, shutil, sys\n"
-                    "src = pathlib.Path(sys.argv[1])\n"
-                    "if src.is_file():\n"
-                    "    shutil.copy(src, sys.argv[2])\n",
-                    "{repo_root}/.mcp.json",
-                    "{worktree}/.mcp.json",
-                ],
-            }
-        ],
-    }
 
 
 def test_optional_task_failure_member_ready_recorded_and_warned(tmp_path, capsys):

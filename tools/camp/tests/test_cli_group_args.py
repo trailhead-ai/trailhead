@@ -65,10 +65,9 @@ def test_members_accumulate_in_order() -> None:
     ]
 
 
-@pytest.mark.parametrize("spelling", ["--member"])
-def test_member_accepts_both_flag_spellings(spelling: str) -> None:
-    """`--member NAME=PATH` and `--member=NAME=PATH` reach the same member."""
-    argv = ["grp", spelling] if "=" in spelling else ["grp", spelling, "api=/srv/api"]
+def test_member_splits_name_from_path() -> None:
+    """`--member NAME=PATH` reaches the member as a name and a repo root."""
+    argv = ["grp", "--member", "api=/srv/api"]
     assert _parse_init_args(argv)["members"] == [{"name": "api", "repo_root": "/srv/api"}]
 
 
@@ -83,19 +82,13 @@ def test_member_path_may_itself_contain_equals() -> None:
 
 
 # ---------------------------------------------------------------------------
-# --branch-pattern: defaulted, overridable, both spellings.
+# --branch-pattern: overridable (its default is asserted with the defaults above).
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("argv", "expected"),
-    [
-        (["grp", "--branch-pattern", "wt/{slug}"], "wt/{slug}"),
-    ],
-)
-def test_branch_pattern_defaults_and_overrides(argv: list[str], expected: str) -> None:
-    """Absent, the documented default; present in either spelling, the operator's."""
-    assert _parse_init_args(argv)["branch_pattern"] == expected
+def test_branch_pattern_overrides_the_default() -> None:
+    """Present, the operator's pattern replaces the default."""
+    assert _parse_init_args(["grp", "--branch-pattern", "wt/{slug}"])["branch_pattern"] == "wt/{slug}"
 
 
 # ---------------------------------------------------------------------------

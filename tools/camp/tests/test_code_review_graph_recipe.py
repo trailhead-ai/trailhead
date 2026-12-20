@@ -1,20 +1,7 @@
-"""Recipe-shape regression test for the code-review-graph activate task.
+"""The example config's code-review-graph task runs at activation, not at creation.
 
 The real `code-review-graph` CLI is never invoked here — that verification stays
-a manual end-to-end run (see tools/camp/scripts/e2e_code_review_graph.sh). This
-test pins the *shape* of the recipe so it can't silently regress:
-
-1. The shipped example config resolves the trailhead member's
-   `code-review-graph` task to a SINGLE optional activate-phase `build` step —
-   `code-review-graph build --repo {worktree}` — with no rsync/seed step. (A
-   seed+incremental-`update` recipe was proven broken: incremental `update`
-   never repaths untouched nodes, so a seeded graph keeps pointing at the
-   original repo root. A full `build` is correct by construction.) It runs in
-   the activate phase, not provision, because a full build measures ~914s and
-   the provision phase must stay cheap and boot-facing.
-2. Run through the pure task runner, a single-step optional activate task is
-   marked "ok" only on exit 0 of that one step, and a non-zero exit marks it
-   "failed" WITHOUT raising (the task is not required).
+a manual end-to-end run (see tools/camp/scripts/e2e_code_review_graph.sh).
 """
 
 from __future__ import annotations
@@ -32,55 +19,11 @@ if str(_PLUGIN_DIR) not in sys.path:
     sys.path.insert(0, str(_PLUGIN_DIR))
 
 
-_PY = sys.executable
-
 _TASK_NAME = "code-review-graph"
 
 
-def _resolved_recipe() -> dict:
-    """The trailhead member's resolved code-review-graph task from the shipped
-    example config."""
-    from camp.group.config import load_group
-
-    cfg = load_group(_GROUPS_EXAMPLE_DIR / "trailhead.toml")
-    member = next(m for m in cfg["members"] if m["name"] == "trailhead")
-    return next(t for t in member["tasks"] if t["name"] == _TASK_NAME)
-
-
 # ---------------------------------------------------------------------------
-# 1. The example config recipe is a single activate-phase `build` step.
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# 2. Through the runner: ok only on exit 0; non-zero fails without raising.
-# ---------------------------------------------------------------------------
-
-
-def _recipe_shaped_task(stub_cmd: list[str]) -> dict:
-    """A task mirroring the code-review-graph recipe shape (single optional
-    activate step) but with the real `build` argv swapped for a stub — the
-    runner executes argv directly, so the real CLI stays out of the suite."""
-    return {
-        "name": _TASK_NAME,
-        "phase": "activate",
-        "required": False,
-        "timeout_seconds": 180,
-        "steps": [stub_cmd],
-    }
-
-
-def _context(worktree: Path) -> dict[str, str]:
-    return {
-        "repo_root": "/repos/upstream",
-        "worktree": str(worktree),
-        "workspace": "my-workspace",
-        "slug": "my-slug",
-    }
-
-
-# ---------------------------------------------------------------------------
-# 3. End-to-end: a workspace created from the example config runs mcp-config
+# End-to-end: a workspace created from the example config runs mcp-config
 #    at creation and does NOT run the reassigned code-review-graph task until
 #    activation. This is the headline assertion for the whole plan — a
 #    workspace creation that used to pay ~914s now pays only mcp-config's

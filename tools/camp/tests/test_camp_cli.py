@@ -26,9 +26,6 @@ _TOOL_DIR = _REPO_ROOT / "tools" / "camp"
 _PLUGIN_DIR = _TOOL_DIR / "plugins" / "camp"
 _BIN_CAMP = _PLUGIN_DIR / "bin" / "camp"
 _CLI_CAMP = _PLUGIN_DIR / "cli" / "camp"
-_CAPABILITIES_TOML = _TOOL_DIR / "capabilities.toml"
-
-
 # ---------------------------------------------------------------------------
 # camp --help exits 0 and prints grouped menu
 # ---------------------------------------------------------------------------

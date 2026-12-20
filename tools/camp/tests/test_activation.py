@@ -159,8 +159,6 @@ def test_activate_pending_prints_provisioning_message(tmp_path: Path) -> None:
     assert "camp status" in msg or "camp setup" in msg
 
 
-# inert-gate: allow process-wide subprocess patch from before the rule; the code under test needs a runner= seam
-
 # ---------------------------------------------------------------------------
 # activate_member: failed member → names failure + retry command
 # ---------------------------------------------------------------------------
@@ -321,8 +319,6 @@ def test_activate_ready_prints_fallback_when_no_claude_md(tmp_path: Path, capsys
     # Should mention the member name at minimum
     assert member_name in captured.out or member_name in captured.err
 
-
-# inert-gate: allow process-wide subprocess patch from before the rule; the code under test needs a runner= seam
 
 # ---------------------------------------------------------------------------
 # AC32: `camp activate <member>` never reads the workspace's window record —
@@ -807,8 +803,6 @@ def test_background_run_failure_enqueues_notice_immediately_without_task_output(
     assert marker not in ctx
     assert member_name in ctx
 
-
-# inert-gate: allow process-wide subprocess patch from before the rule; the code under test needs a runner= seam
 
 def test_activate_already_work_ready_does_not_spawn(tmp_path: Path, capsys) -> None:
     """Re-activating a member whose activate-phase tasks are ALL persisted

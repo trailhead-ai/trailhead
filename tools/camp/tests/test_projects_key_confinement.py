@@ -70,11 +70,6 @@ def compose(path):
     return str(path).replace("/", "-").replace(".", "-")
 '''
 
-_CLEAN_MODULE = '''
-def compose(path):
-    return str(path).upper()
-'''
-
 _SEAM_CALLING_MODULE = '''
 from trailhead.harness.claude_code import ClaudeCodeHarness
 

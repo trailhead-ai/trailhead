@@ -19,9 +19,13 @@ from camp.printable import printable_line  # noqa: E402
     [
         "\x1b",
         "\n",
+        "\r",
+        "\t",
+        "\x00",
         "\x7f",
         "\x85",
         "‮",
+        "​",
         " ",
         " ",
         "\udcff",
