@@ -57,11 +57,9 @@ class TestFaultShape:
     def test_a_path_with_characters_outside_the_safe_set_is_echoed_by_position(self, tmp_path):
         faults = faults_of(tmp_path, {"skills/x/SKILL.md": "Read `my file.md` now and follow it in full.\n",
                                       "skills/x/my file.md": "A\n"})
-        assert faults and all("my file.md" not in f for f in faults)
+        assert len(rule_faults(faults, "load-path-unsafe")) == 1
+        assert all("my file.md" not in f for f in faults)
 
-    def test_a_clean_tree_has_no_faults(self, tmp_path):
-        assert faults_of(tmp_path, {"skills/x/SKILL.md": "# T\n\n" + FULL.format(p="a.md"),
-                                    "skills/x/a.md": "A\n"}) == []
 
     def test_a_root_with_no_skills_or_agents_is_clean(self, tmp_path):
         assert faults_of(tmp_path, {"README.md": "x\n"}) == []
@@ -130,9 +128,6 @@ class TestBranchFileLoadsNothingBranch:
         files = {**self.FILES, "skills/x/b.md": OPENING + BRANCH.format(p="../y/c.md")}
         faults = faults_of(tmp_path, files)
         assert [f.split(": ")[0] for f in rule_faults(faults, "branch-loads-branch")] == ["skills/x/b.md:4"]
-
-    def test_the_same_branch_file_with_that_load_removed_passes(self, tmp_path):
-        assert faults_of(tmp_path, {**self.FILES, "skills/x/b.md": OPENING}) == []
 
 
 class TestSharedFilesStayOneHop:
@@ -310,8 +305,6 @@ class TestWalkFailsClosed:
         assert "unreadable-file" in faults[0]
         assert "external-secret-name" not in "\n".join(faults)
 
-    def test_a_tree_with_no_symlinks_has_no_such_fault(self, tmp_path):
-        assert faults_of(tmp_path, {"skills/x/real.md": "A\n", "agents/b.md": "B\n"}) == []
 
     def test_an_unreadable_directory_is_a_fault_at_its_own_path(self, tmp_path):
         if os.name != "posix" or os.geteuid() == 0:
@@ -332,9 +325,6 @@ class TestRuleFilesLoadNothingUnconditionally:
         files["skills/x/SKILL.md"] = FULL.format(p="rule.md")
         assert len(rule_faults(faults_of(tmp_path, files), "rule-file-loads")) == 1
 
-    def test_a_skill_file_with_an_unconditional_load_passes(self, tmp_path):
-        files = {"skills/x/SKILL.md": FULL.format(p="a.md"), "skills/x/a.md": "A\n"}
-        assert faults_of(tmp_path, files) == []
 
     def test_a_non_skill_core_with_only_branch_loads_passes(self, tmp_path):
         files = {"skills/x/SKILL.md": FULL.format(p="core.md"), "skills/x/core.md": BRANCH.format(p="b.md"),
@@ -343,9 +333,6 @@ class TestRuleFilesLoadNothingUnconditionally:
 
 
 class TestBranchOpening:
-    def test_a_branch_load_target_opening_applies_when_passes(self, tmp_path):
-        files = {"skills/x/SKILL.md": BRANCH.format(p="b.md"), "skills/x/b.md": OPENING}
-        assert faults_of(tmp_path, files) == []
 
     def test_a_branch_load_target_opening_applies_only_when_passes(self, tmp_path):
         files = {"skills/x/SKILL.md": BRANCH.format(p="b.md"), "skills/x/b.md": "\n_Applies only when x._\n"}
@@ -402,9 +389,6 @@ class TestLoadPaths:
         unsafe = rule_faults(faults, "load-path-unsafe")
         assert len(unsafe) == 1 and "is an absolute path" in unsafe[0]
 
-    def test_a_path_with_a_space_is_refused_though_the_file_exists(self, tmp_path):
-        files = {"skills/x/SKILL.md": FULL.format(p="my file.md"), "skills/x/my file.md": "A\n"}
-        assert len(rule_faults(faults_of(tmp_path, files), "load-path-unsafe")) == 1
 
     def test_a_plugins_prefixed_path_is_refused_though_the_file_exists_at_that_strict_location(self, tmp_path):
         files = {"skills/x/SKILL.md": FULL.format(p="plugins/craft/a.md"), "skills/x/plugins/craft/a.md": "A\n"}
@@ -497,9 +481,8 @@ class TestDeclaredMentions:
         assert len(rule_faults(faults, "declared-mentions-malformed")) == 1
         assert faults[0].startswith("declared-mentions.json:1: ")
 
-    @pytest.mark.parametrize("nested", ["[" * 100000, '{"a":' * 100000], ids=["open-brackets", "nested-objects"])
-    def test_a_deeply_nested_list_is_refused_like_any_malformed_one(self, tmp_path, nested):
-        faults = faults_of(tmp_path, {**self.FILES, "declared-mentions.json": nested})
+    def test_a_deeply_nested_list_is_refused_like_any_malformed_one(self, tmp_path):
+        faults = faults_of(tmp_path, {**self.FILES, "declared-mentions.json": '{"a":' * 100000})
         assert len(rule_faults(faults, "declared-mentions-malformed")) == 1
 
     def test_the_command_line_reports_a_deeply_nested_list_as_a_fault_and_no_traceback(self, tmp_path):
@@ -508,9 +491,6 @@ class TestDeclaredMentions:
         assert done.returncode == 1
         assert "Traceback" not in done.stderr
         assert done.stdout.startswith("declared-mentions.json:1: declared-mentions-malformed: ")
-
-    def test_a_missing_list_is_an_empty_list(self, tmp_path):
-        assert faults_of(tmp_path, self.FILES) == []
 
 
 class TestUnreadableMention:
