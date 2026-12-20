@@ -1,12 +1,11 @@
 """eval_retire.py: `list` reports the eval cases that are retirement candidates on mechanical grounds and
 how many cases measure each file; `retire` deletes cases and their mapping entries, refusing with nothing
-written when a removal would break the corpus. Every corpus is built under tmp_path; the seam test runs the
-script as a subprocess."""
+written when a removal would break the corpus. Every corpus is built under tmp_path; the script runs
+in-process, and test_cairn_install.py runs it as a process from a composed install."""
 
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 from pathlib import Path
 
@@ -18,7 +17,6 @@ if str(_SCRIPTS) not in sys.path:
 
 import eval_retire  # noqa: E402
 
-SCRIPT = _SCRIPTS / "eval_retire.py"
 
 
 def _plugin(root: Path, tool: str) -> Path:
@@ -167,15 +165,3 @@ def test_a_refused_retire_names_its_reason_and_writes_nothing_for_any_case(tmp_p
     assert (code, out) == (2, "")
     assert "reason-code: case-missing" in err
     assert _snapshot(evals) == before
-
-
-# --- the process seam -------------------------------------------------------------------------------
-
-
-def test_the_script_runs_as_a_process_and_prints_json_lines(tmp_path):
-    _corpus(tmp_path, "craft", {"orphan": {"measures": ["skills/gone/SKILL.md"]}})
-    done = subprocess.run([sys.executable, str(SCRIPT), "list", "--root", str(tmp_path)],
-                          capture_output=True, text=True, timeout=60)
-    assert done.returncode == 0, done.stderr
-    kinds = [json.loads(line)["kind"] for line in done.stdout.splitlines()]
-    assert kinds == ["candidate", "measured"]
