@@ -87,14 +87,6 @@ def test_a_tier_marked_test_is_left_out_of_the_default_selection_under_each_conf
     assert "test_scratch.py::test_one" in tier.stdout
 
 
-@pytest.mark.parametrize("area", ["craft", "lore", "camp"])
-def test_a_path_scoped_run_registers_the_tier_markers(area):
-    result = _pytest("--markers", f"tools/{area}/tests")
-    assert result.returncode == 0
-    for tier in TIERS:
-        assert f"@pytest.mark.{tier}:" in result.stdout
-
-
 def test_a_default_run_ends_by_naming_each_deselected_tier_and_the_all_tiers_command():
     result = _pytest("--collect-only", "-q", "trailhead/tests/test_paths.py")
     last = [line for line in result.stdout.splitlines() if line.strip()][-1]

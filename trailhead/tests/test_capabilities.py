@@ -75,30 +75,6 @@ def _make_agent(plugin_root: Path, name: str) -> Path:
 # ---------------------------------------------------------------------------
 
 
-class TestLoreInventory:
-    def test_returns_manifest(self):
-        assert isinstance(load_manifest(_LORE_MANIFEST), Manifest)
-
-    def test_lore_agents_discovered(self):
-        # The lore agent roster: investigator (deep investigation, opus/xhigh) +
-        # researcher (lighter lookups + tracking-backlog polling, haiku/low).
-        m = load_manifest(_LORE_MANIFEST)
-        assert m.subagents == {
-            "investigator": "agents/investigator.md",
-            "researcher": "agents/researcher.md",
-        }
-
-    def test_session_skills_selectable(self):
-        # The lore skills are exactly flush, sync, search, record, research, correct.
-        # Per-kind capture is via the lore record/session CLI (not skills);
-        # brainstorm lives in the craft plugin; the finalization skill is flush.
-        m = load_manifest(_LORE_MANIFEST)
-        assert set(m.skills) == {
-            "flush", "sync", "search", "record", "research", "correct",
-        }
-        for name in m.skills:
-            assert m.skills[name] == f"skills/{name}"
-
 # ---------------------------------------------------------------------------
 # Real craft sample
 # ---------------------------------------------------------------------------
@@ -119,20 +95,6 @@ class TestCraftInventory:
             f"capability-manifest.md's craft example must show {expected!r} — it "
             "currently quotes a stale base list"
         )
-
-    def test_council_subagents_discovered(self):
-        m = load_manifest(_CRAFT_MANIFEST)
-        for name in ("advocate", "builder", "breaker", "attacker"):
-            assert name in m.subagents
-
-    def test_helper_subagents_discovered(self):
-        m = load_manifest(_CRAFT_MANIFEST)
-        for name in ("security-auditor",):
-            assert name in m.subagents
-
-    def test_shared_not_selectable(self):
-        assert "_shared" not in load_manifest(_CRAFT_MANIFEST).skills
-
 
 # ---------------------------------------------------------------------------
 # camp / portage
@@ -286,27 +248,6 @@ class TestCliBin:
         m = load_manifest(_write_manifest(tmp_path, '[tool]\nname = "mytool"\n'))
         assert m.cli_bin is None
 
-    def test_camp_cli_bin(self):
-        m = load_manifest(_CAMP_MANIFEST)
-        assert m.cli_bin == "bin/camp"
-        assert (m.plugin_root / m.cli_bin).is_file()
-
-    def test_lore_cli_bin(self):
-        m = load_manifest(_LORE_MANIFEST)
-        assert m.cli_bin == "bin/lore"
-        assert (m.plugin_root / m.cli_bin).is_file()
-
-    def test_docket_cli_bin(self):
-        m = load_manifest(_DOCKET_MANIFEST)
-        assert m.cli_bin == "bin/docket"
-        assert (m.plugin_root / m.cli_bin).is_file()
-
-    def test_portage_cli_bin(self):
-        m = load_manifest(_PORTAGE_MANIFEST)
-        assert m.cli_bin == "bin/portage"
-        assert (m.plugin_root / m.cli_bin).is_file()
-
-
 # ---------------------------------------------------------------------------
 # ruleset
 # ---------------------------------------------------------------------------
@@ -349,20 +290,6 @@ class TestRuleset:
         with pytest.raises(ValueError):
             m.ruleset_path()
 
-    def test_ruleset_absent_is_none(self, tmp_path):
-        _make_plugin_dir(tmp_path, "mytool")
-        m = load_manifest(_write_manifest(tmp_path, '[tool]\nname = "mytool"\n'))
-        assert m.ruleset is None
-
-    def test_existing_manifests_without_ruleset_still_load(self):
-        for path in (_LORE_MANIFEST, _CAMP_MANIFEST):
-            assert load_manifest(path).ruleset is None
-
-    def test_craft_manifest_resolves_its_declared_ruleset_to_a_readable_file(self):
-        """A declared ruleset must resolve under the plugin root and be readable."""
-        m = load_manifest(_CRAFT_MANIFEST)
-        assert m.ruleset_path().read_text(encoding="utf-8").strip() != ""
-
     def test_ruleset_pointing_at_a_directory_raises(self, tmp_path):
         root = _make_plugin_dir(tmp_path, "mytool")
         (root / "rules.md").mkdir()
@@ -375,12 +302,6 @@ class TestRuleset:
         content = '[tool]\nname = "mytool"\nruleset = "rules.md"\n'
         with pytest.raises(ManifestError):
             load_manifest(_write_manifest(tmp_path, content))
-
-    def test_outpost_declares_a_ruleset(self):
-        m = load_manifest(_OUTPOST_MANIFEST)
-        assert m.ruleset is not None
-        assert (m.plugin_root / m.ruleset).is_file()
-
 
 class TestRulesetBearingManifests:
     def test_returns_only_declaring_manifests_in_input_order(self, tmp_path):

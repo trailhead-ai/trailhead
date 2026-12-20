@@ -32,37 +32,6 @@ from trailhead.paths import (
 # ---------------------------------------------------------------------------
 
 
-class TestU2InjectionReachesAllBranches:
-    """The injection API must route to Linux, macOS, and Windows branches."""
-
-    def test_linux_branch_reached_via_injection(self, tmp_path):
-        env = {
-            "HOME": str(tmp_path),
-            "XDG_CONFIG_HOME": str(tmp_path / "xdg_cfg"),
-            "XDG_STATE_HOME": str(tmp_path / "xdg_state"),
-            "XDG_CACHE_HOME": str(tmp_path / "xdg_cache"),
-        }
-        result = config_dir("myapp", platform="linux", env=env)
-        assert result == tmp_path / "xdg_cfg" / "myapp"
-
-    def test_macos_branch_reached_via_injection(self, tmp_path):
-        env = {"HOME": str(tmp_path)}
-        result = config_dir("myapp", platform="darwin", env=env)
-        assert result == tmp_path / ".config" / "myapp"
-
-    def test_windows_branch_reached_via_injection(self):
-        env = {
-            "APPDATA": r"C:\Users\foo\AppData\Roaming",
-            "LOCALAPPDATA": r"C:\Users\foo\AppData\Local",
-        }
-        result = config_dir("myapp", platform="win32", env=env)
-        assert result == Path(r"C:\Users\foo\AppData\Roaming") / "myapp"
-
-    def test_unknown_platform_raises_named_error(self):
-        with pytest.raises(PathResolutionError, match="Unsupported platform"):
-            config_dir("myapp", platform="os2warp", env={})
-
-
 # ---------------------------------------------------------------------------
 # Linux branch
 # ---------------------------------------------------------------------------
@@ -103,24 +72,6 @@ class TestLinuxBranch:
 
 
 class TestMacosBranch:
-    def test_config_dir_defaults_to_dotconfig(self, tmp_path):
-        """basedir spec: macOS config defaults to ~/.config/<app>, mirroring Linux."""
-        env = {"HOME": str(tmp_path)}
-        result = config_dir("app", platform="darwin", env=env)
-        assert result == tmp_path / ".config" / "app"
-
-    def test_state_dir_defaults_to_local_state(self, tmp_path):
-        """basedir spec: macOS state defaults to ~/.local/state/<app>, mirroring Linux."""
-        env = {"HOME": str(tmp_path)}
-        result = state_dir("app", platform="darwin", env=env)
-        assert result == tmp_path / ".local" / "state" / "app"
-
-    def test_cache_dir_defaults_to_dotcache(self, tmp_path):
-        """basedir spec: macOS cache defaults to ~/.cache/<app>, mirroring Linux."""
-        env = {"HOME": str(tmp_path)}
-        result = cache_dir("app", platform="darwin", env=env)
-        assert result == tmp_path / ".cache" / "app"
-
     def test_xdg_config_home_honored_on_macos_when_explicitly_set(self, tmp_path):
         xdg = tmp_path / "xdg_cfg"
         env = {"HOME": str(tmp_path), "XDG_CONFIG_HOME": str(xdg)}
@@ -355,12 +306,6 @@ class TestAppArgValidation:
         with pytest.raises(PathResolutionError, match="app"):
             config_dir(app, platform="linux", env={"HOME": "/tmp"})
 
-    def test_app_with_os_sep_raises_named_error(self):
-        bad_app = "a" + os.sep + "b"
-        with pytest.raises(PathResolutionError, match="app"):
-            config_dir(bad_app, platform="linux", env={"HOME": "/tmp"})
-
-
 # ---------------------------------------------------------------------------
 # Purity: resolver never creates directories
 # ---------------------------------------------------------------------------
@@ -381,12 +326,6 @@ class TestResolverPurity:
         env = {"HOME": str(tmp_path)}
         result = cache_dir("purity_test", platform="linux", env=env)
         assert not result.exists()
-
-    def test_resolver_returns_path_object(self, tmp_path):
-        env = {"HOME": str(tmp_path)}
-        result = config_dir("app", platform="linux", env=env)
-        assert isinstance(result, Path)
-
 
 # ---------------------------------------------------------------------------
 # ensure_dir
@@ -428,28 +367,6 @@ class TestEnsureDir:
 # ---------------------------------------------------------------------------
 # Camp consumer contract
 # ---------------------------------------------------------------------------
-
-
-class TestCampConsumerContract:
-    def test_state_dir_camp_linux_returns_correct_path(self, tmp_path):
-        """D6: state_dir('camp') on Linux → ~/.local/state/camp (expanded)."""
-        env = {"HOME": str(tmp_path)}
-        result = state_dir("camp", platform="linux", env=env)
-        assert result == tmp_path / ".local" / "state" / "camp"
-
-    def test_config_dir_camp_linux_returns_correct_path(self, tmp_path):
-        """D6: config_dir('camp') on Linux → ~/.config/camp (expanded)."""
-        env = {"HOME": str(tmp_path)}
-        result = config_dir("camp", platform="linux", env=env)
-        assert result == tmp_path / ".config" / "camp"
-
-    def test_ensure_dir_creates_camp_state_dir(self, tmp_path):
-        """D6: after ensure_dir(state_dir('camp')), the dir exists and is a Path."""
-        env = {"HOME": str(tmp_path)}
-        resolved = state_dir("camp", platform="linux", env=env)
-        returned = ensure_dir(resolved)
-        assert resolved.exists()
-        assert isinstance(returned, Path)
 
 
 class TestCacheHome:

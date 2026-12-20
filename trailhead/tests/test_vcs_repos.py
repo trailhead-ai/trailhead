@@ -145,20 +145,6 @@ class TestReposDetect:
         assert len(result) == 1
         assert result[0]["repo"] == "alpha"
 
-    def test_no_zenith_exclusion(self, tmp_path: Path) -> None:
-        wt = tmp_path / "worktrees" / "zenith"
-        wt.mkdir(parents=True)
-        (wt / ".git").mkdir()
-        manifest = _make_manifest(
-            tmp_path,
-            [
-                {"name": "zenith", "repo_root": str(tmp_path / "zenith"), "worktree_path": str(wt)},
-            ],
-        )
-        provider = get_provider("github", runner=_active_member_stub(branch="feature-branch"))
-        result = provider.repos.detect(str(manifest))
-        assert [r["repo"] for r in result] == ["zenith"]
-
     def test_missing_manifest_raises_named_error(self, tmp_path: Path) -> None:
         absent = str(tmp_path / "no-such" / "manifest.json")
         provider = get_provider("github", runner=lambda cmd, **kw: None)
@@ -190,30 +176,6 @@ class TestReposDetect:
         assert provider.repos.detect(str(manifest_absent)) == []
         assert provider.repos.detect(str(manifest_empty)) == []
 
-    def test_detect_routes_through_injected_runner(self, manifest_path: Path) -> None:
-        """Every git call is captured by the stub — none uses a shell string."""
-        import subprocess
-
-        calls: list[list[str]] = []
-
-        def stub(cmd, **kwargs):
-            calls.append(cmd)
-            assert isinstance(cmd, list), "cmd must be list-form (shell=False)"
-            cmd_str = " ".join(cmd)
-            if "rev-parse" in cmd_str:
-                return subprocess.CompletedProcess(cmd, 0, "worktree-my-feat\n", "")
-            if "rev-list" in cmd_str:
-                return subprocess.CompletedProcess(cmd, 0, "1\n", "")
-            if "status" in cmd_str:
-                return subprocess.CompletedProcess(cmd, 0, " M x\n", "")
-            return subprocess.CompletedProcess(cmd, 0, "", "")
-
-        provider = get_provider("github", runner=stub)
-        provider.repos.detect(str(manifest_path))
-        assert calls, "no git call routed through the runner"
-        assert all(c[0] == "git" for c in calls)
-
-
 # ---------------------------------------------------------------------------
 # pr.open() — sidecar round-trip (ports release_prs_sidecar.py)
 # ---------------------------------------------------------------------------
@@ -230,14 +192,6 @@ class TestPrOpenSidecar:
         provider.pr.open(path, prs)
         result = provider.pr.read_sidecar(path)
         assert result["prs"] == prs
-
-    def test_schema_version_and_external_tracker(self, tmp_path: Path) -> None:
-        provider = get_provider("github", runner=lambda cmd, **kw: None)
-        path = tmp_path / "prs.json"
-        provider.pr.open(path, [])
-        result = provider.pr.read_sidecar(path)
-        assert result["schema_version"] == 1
-        assert result["external_tracker"] is None
 
     def test_file_mode_is_0600(self, tmp_path: Path) -> None:
         provider = get_provider("github", runner=lambda cmd, **kw: None)

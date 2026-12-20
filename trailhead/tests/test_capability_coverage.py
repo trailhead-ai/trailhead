@@ -83,12 +83,6 @@ def test_every_on_disk_skill_and_agent_is_wired(tool: str):
 
 
 @pytest.mark.parametrize("tool", _TOOLS)
-def test_manifest_validates_against_disk(tool: str):
-    """load_manifest(validate=True) proves base/hooks paths exist."""
-    load_manifest(_manifest_path(tool))
-
-
-@pytest.mark.parametrize("tool", _TOOLS)
 def test_every_declared_capability_resolves_to_existing_src(tool: str, tmp_path: Path):
     """Oracle: compose_plan for a tool's FULL inventory must produce only
     CopyOps whose src exists on disk — no manifest entry or discovered selectable

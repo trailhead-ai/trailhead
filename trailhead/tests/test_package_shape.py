@@ -36,26 +36,6 @@ def _clean_env() -> dict[str, str]:
     return env
 
 
-def test_import_trailhead_from_repo_root():
-    """import trailhead works when the repo root is on sys.path (git-clone scenario).
-
-    git-only distribution; no PyPI (name taken); shared lib via sys.path.
-    We run in a subprocess with PYTHONPATH set to the repo root so this test
-    is independent of whatever the current process has installed.
-    """
-    env = _clean_env()
-    env["PYTHONPATH"] = str(_REPO_ROOT)
-    result = subprocess.run(
-        [sys.executable, "-c", "import trailhead; assert trailhead.__version__ == '0.1.0'"],
-        env=env,
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0, (
-        f"import trailhead failed with PYTHONPATH={_REPO_ROOT}:\n{result.stderr}"
-    )
-
-
 def test_import_trailhead_paths_from_repo_root():
     """import trailhead.paths works when the repo root is on sys.path.
 

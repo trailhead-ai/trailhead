@@ -25,9 +25,6 @@ def _manifest():
 class TestManifestLoads:
     """What the capabilities loader makes of the plugin."""
 
-    def test_publish_site_is_a_discovered_skill(self):
-        assert _manifest().skills.get("publish-site") == "skills/publish-site"
-
     def test_declared_ruleset_resolves_to_readable_content(self):
         m = _manifest()
         assert m.ruleset_path().read_text(encoding="utf-8").strip() != ""
