@@ -56,7 +56,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/health":
             body = json.dumps(
-                {"ok": True, "contract_version": 1, "uptime_ms": 0}
+                {"ok": True, "contract_version": 1}
             ).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
