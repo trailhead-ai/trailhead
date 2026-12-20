@@ -33,7 +33,7 @@ from pathlib import Path
 import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_TOOLS = ["lore", "camp", "craft", "portage", "outpost", "trailhead", "docket"]
+_TOOLS = ["lore", "camp", "craft", "portage", "outpost", "trailhead", "docket", "cairn"]
 
 _RUNNER_GUIDANCE = (
     "write a runner case per docs/eval-protocol.md; prose outside a plugin (a user "

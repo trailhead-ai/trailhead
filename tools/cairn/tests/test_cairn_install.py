@@ -1,4 +1,4 @@
-"""An install whose config names cairn carries its skills and their scripts, and the scripts run from
+"""An install whose config names cairn carries its skills, agents and scripts, and the scripts run from
 the composed tree with no other plugin beside it. The config is resolved and composed the way
 `trailhead install` does, into tmp_path; no harness is registered."""
 
@@ -45,9 +45,9 @@ def test_cairn_skills_run_from_a_cairn_only_install(tmp_path):
         ("x", "orphan", "measured-prose-gone")
     ]
 
-    lessons = composed / "cairn" / "scripts" / "lessons.py"
-    done = subprocess.run([sys.executable, str(lessons), "query", "--label", "test-value", "--repo", "acme/widgets"],
+    agents = sorted(p.name for p in (composed / "cairn" / "agents").iterdir())
+    assert agents == ["curation-judge.md", "curation-reader.md", "curation-reviewer.md"]
+    curation = composed / "cairn" / "scripts" / "curation.py"
+    done = subprocess.run([str(curation), "unread", "--vault", "bad vault", "--limit", "1"],
                           capture_output=True, text=True, timeout=60)
-    assert (done.returncode, done.stdout) == (
-        0, 'kind:lesson label.craft.dispatch-lesson:test-value label.craft.repo:"acme/widgets"\n'
-    )
+    assert (done.returncode, done.stderr.splitlines()[-1]) == (2, "reason-code: usage")

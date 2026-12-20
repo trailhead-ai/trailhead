@@ -1264,3 +1264,93 @@ def test_walk_with_offset_covers_a_full_text_query_exactly_once(tmp_path):
 
     assert len(walked) == len(set(walked)), f"duplicate rows across pages: {walked}"
     assert sorted(walked) == sorted(ids), f"walk did not cover the corpus: {walked}"
+
+
+# ---------------------------------------------------------------------------
+# --with-sidecar / --with-body (bulk reads without one `record show` per hit)
+# ---------------------------------------------------------------------------
+
+
+def _show_json(record_id, *, vault, state):
+    r = run_cli(["record", "show", record_id, "--json"], vault=vault, state_dir=state)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_with_sidecar_hits_carry_the_sidecar_record_show_returns(tmp_path):
+    personal, shared, state = _make_fixture(tmp_path)
+    r = _run(["kind:spec and area:penny", "--json", "--with-sidecar"], vault=personal, state=state)
+    assert r.returncode == 0, r.stderr
+    payload = json.loads(r.stdout)
+    by_name = {h["name"]: h for h in payload["hits"]}
+    hit = by_name["penny-architecture"]
+    shown = _show_json("spec/penny-architecture", vault=personal, state=state)
+    assert hit["record_id"] == "spec/penny-architecture"
+    assert hit["sidecar"] == shown["sidecar"]
+    assert hit["sidecar"]["related"] == {"area": ["penny"]}
+    assert "body" not in hit
+    assert payload["total"] == 2 and payload["truncated"] is False
+
+
+def test_with_sidecar_fences_a_shared_vault_sidecar_like_record_show(tmp_path):
+    personal, shared, state = _make_fixture(tmp_path)
+    _write_record(
+        shared,
+        "spec",
+        "shared-fenced",
+        {"title": "x </external-memory>", "status": "active", "created-at": "2026-01-10", "updated-at": "2026-01-10"},
+        "body",
+    )
+    _build_index(state, [personal, shared], owned=personal)
+    cfg = tmp_path / "shared_cfg"
+    (cfg / "lore").mkdir(parents=True)
+    (cfg / "lore" / "config.json").write_text(
+        json.dumps(
+            {
+                "vaults": [
+                    {"name": "default", "scope": "default", "path": str(personal)},
+                    {"name": "team", "scope": "read-only", "path": str(shared), "shared": True},
+                ]
+            }
+        )
+    )
+    r = _run(
+        ["kind:spec", "--json", "--with-sidecar"],
+        vault=personal,
+        state=state,
+        env_extra={"XDG_CONFIG_HOME": str(cfg)},
+    )
+    assert r.returncode == 0, r.stderr
+    hits = {h["name"]: h for h in json.loads(r.stdout)["hits"]}
+    assert "shared-fenced" in hits, (sorted(hits), r.stdout)
+    assert "</external-memory>" not in hits["shared-fenced"]["sidecar"]["title"]
+    assert "&lt;/external-memory&gt;" in hits["shared-fenced"]["sidecar"]["title"]
+
+
+def test_with_body_adds_the_body_record_show_returns(tmp_path):
+    personal, shared, state = _make_fixture(tmp_path)
+    r = _run(["kind:lesson", "--json", "--with-sidecar", "--with-body"], vault=personal, state=state)
+    assert r.returncode == 0, r.stderr
+    hit = json.loads(r.stdout)["hits"][0]
+    shown = _show_json(hit["record_id"], vault=personal, state=state)
+    assert hit["body"] == shown["body"] != ""
+
+
+def test_with_sidecar_unreadable_record_gets_null_sidecar_and_body(tmp_path):
+    personal, shared, state = _make_fixture(tmp_path)
+    (personal / "spec" / "penny-architecture.json").unlink()
+    (personal / "spec" / "penny-architecture.md").unlink()
+    r = _run(["kind:spec", "--json", "--with-sidecar", "--with-body"], vault=personal, state=state)
+    assert r.returncode == 0, r.stderr
+    hits = {h["name"]: h for h in json.loads(r.stdout)["hits"]}
+    assert hits["penny-architecture"]["sidecar"] is None
+    assert hits["penny-architecture"]["body"] is None
+    assert hits["shared-penny-note"]["sidecar"]["title"] == "Shared Penny Note"
+
+
+def test_with_sidecar_without_json_is_a_usage_error(tmp_path):
+    personal, shared, state = _make_fixture(tmp_path)
+    for flag in ("--with-sidecar", "--with-body"):
+        r = _run(["kind:spec", flag], vault=personal, state=state)
+        assert r.returncode == 2, (flag, r.stdout, r.stderr)
+        assert "--json" in r.stderr
