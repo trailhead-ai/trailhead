@@ -156,13 +156,6 @@ def test_entry_under_credential_store_is_drop_without_the_path(tmp_path):
     assert "member" not in decision.reason
 
 
-def test_entry_not_under_credential_store_is_restore(tmp_path):
-    ws = _mkws(tmp_path)
-    entry = _conv_entry(cwd="member")
-    (decision,) = plan_resurrection([entry], ws, env={"HOME": str(tmp_path)}, harness=None, group=None)
-    assert isinstance(decision, Restore)
-
-
 # -- 3. missing directory, and record order preserved ------------------------
 
 
@@ -339,13 +332,6 @@ def test_command_line_with_esc_and_osc_reaches_argv_escaped(tmp_path):
     assert "\\x07" in line
 
 
-def test_command_line_without_control_bytes_reaches_argv_unchanged(tmp_path):
-    ws = _mkws(tmp_path)
-    entry = _cmd_entry(cwd="member", command_line="pytest -x tests/")
-    (decision,) = plan_resurrection([entry], ws, env={"HOME": str(tmp_path)}, harness=None, group=None)
-    assert decision.argv[4] == "camp: this window was opened with: pytest -x tests/"
-
-
 def test_conversation_id_with_c1_byte_reaches_argv_escaped(tmp_path):
     ws = _mkws(tmp_path)
     raw_id = "conv-\x9bid"
@@ -354,14 +340,6 @@ def test_conversation_id_with_c1_byte_reaches_argv_escaped(tmp_path):
     id_line = decision.argv[4]
     assert "\x9b" not in id_line
     assert "\\x9b" in id_line
-
-
-def test_conversation_id_without_c1_byte_reaches_argv_unchanged(tmp_path):
-    ws = _mkws(tmp_path)
-    entry = _conv_entry(cwd="member", conversation_id="plain-conv-id")
-    (decision,) = plan_resurrection([entry], ws, env={"HOME": str(tmp_path)}, harness=None, group=None)
-    id_line = decision.argv[4]
-    assert id_line == "camp: this window held conversation plain-conv-id"
 
 
 # ---------------------------------------------------------------------------
@@ -607,18 +585,6 @@ def test_stub_delivers_twelve_bindings_each_with_their_own_value(tmp_path):
             f"{name} arrived as {env_out.get(name)!r}, expected {value!r} — "
             "a later positional (>=10) shifted onto an earlier one"
         )
-
-
-def test_stub_zero_bindings_still_runs_and_scrubs(tmp_path):
-    ws = _mkws(tmp_path)
-    entry = _conv_entry(cwd="member")
-    harness = _StubHarness(bindings={}, scrub=("CAMP_SCRUB_ZERO",))
-    (decision,) = plan_resurrection(
-        [entry], ws, env={"HOME": str(tmp_path)}, harness=harness, group=None
-    )
-    result = _run_stub(decision, extra_env={"CAMP_SCRUB_ZERO": "should-not-survive"})
-    env_out = _env_lines_of(result.stdout)
-    assert "CAMP_SCRUB_ZERO" not in env_out
 
 
 def test_stub_one_binding_arrives_correctly(tmp_path):

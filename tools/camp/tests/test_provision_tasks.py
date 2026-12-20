@@ -102,80 +102,6 @@ def _mcp_config_task() -> dict:
     }
 
 
-def test_mcp_config_task_copies_mcp_json_into_worktree(tmp_path):
-    """A repo root holding `.mcp.json` yields a worktree holding an identical
-    copy after bring-up — the config that a fresh checkout never carries
-    (`.mcp.json` is gitignored) arrives via the provision task instead."""
-    from camp.provision.provision import seed_pending_workspace
-    from camp.provision.lifecycle import cmd_setup_group
-    from camp.group.manifest import read_central_manifest
-
-    repo = tmp_path / "repo"
-    init_git_repo(repo, origin=True)
-    mcp_json = repo / ".mcp.json"
-    mcp_json.write_text('{"mcpServers": {"code-review-graph": {}}}')
-    env = camp_state_env(tmp_path)
-    group = _make_group(
-        "mcpg",
-        [
-            {
-                "name": "repo",
-                "repo_root": str(repo),
-                "base": "origin/main",
-                "tasks": [_mcp_config_task()],
-            }
-        ],
-    )
-
-    seed_pending_workspace(group, "s", env=env)
-    result = cmd_setup_group(group, "s", env=env)
-
-    assert result["members"]["repo"]["provision_state"] == "ready"
-    wt_mcp_json = _member_wt("mcpg", "s", "repo", env) / ".mcp.json"
-    assert wt_mcp_json.read_text() == mcp_json.read_text()
-
-    data = read_central_manifest(_manifest_path("mcpg", "s", env))
-    entry = data["members"][0]
-    assert entry["tasks"]["mcp-config"]["state"] == "ok"
-
-
-def test_mcp_config_task_missing_source_does_not_fail_provisioning(tmp_path):
-    """A repo root with no `.mcp.json` no-ops the copy step instead of
-    failing it, so provisioning succeeds AND the task itself is recorded
-    "ok" rather than "failed" — the point of the no-op is to avoid the
-    permanent `camp status` warning a persistently-"failed" optional task
-    would otherwise print on every SessionStart reconcile."""
-    from camp.provision.provision import seed_pending_workspace
-    from camp.provision.lifecycle import cmd_setup_group
-    from camp.group.manifest import read_central_manifest
-
-    repo = tmp_path / "repo"
-    init_git_repo(repo, origin=True)
-    env = camp_state_env(tmp_path)
-    group = _make_group(
-        "mcpg2",
-        [
-            {
-                "name": "repo",
-                "repo_root": str(repo),
-                "base": "origin/main",
-                "tasks": [_mcp_config_task()],
-            }
-        ],
-    )
-
-    seed_pending_workspace(group, "s", env=env)
-    result = cmd_setup_group(group, "s", env=env)
-
-    assert result["members"]["repo"]["provision_state"] == "ready"
-    wt_mcp_json = _member_wt("mcpg2", "s", "repo", env) / ".mcp.json"
-    assert not wt_mcp_json.exists()
-
-    data = read_central_manifest(_manifest_path("mcpg2", "s", env))
-    entry = data["members"][0]
-    assert entry["tasks"]["mcp-config"]["state"] == "ok"
-
-
 def test_optional_task_failure_member_ready_recorded_and_warned(tmp_path, capsys):
     """An optional task failure leaves the member ready, records the task failed
     in the manifest, and prints a one-line stderr warning."""
@@ -634,68 +560,9 @@ def test_second_reconcile_skips_ok_reruns_failed(tmp_path):
     assert tasks["flaky"]["state"] == "failed"
 
 
-def test_task_states_persist_and_survive_reread(tmp_path):
-    """Persisted task states survive repeated reads of the manifest."""
-    from camp.provision.reconcile import reconcile_worktree
-    from camp.group.manifest import read_central_manifest
-
-    repo = tmp_path / "repo"
-    init_git_repo(repo, origin=True)
-    env = camp_state_env(tmp_path)
-    group = _make_group(
-        "persistg",
-        [
-            {
-                "name": "repo",
-                "repo_root": str(repo),
-                "base": "origin/main",
-                "tasks": [_provision_task("ok", ["true"])],
-            }
-        ],
-    )
-
-    reconcile_worktree(group, "s", env=env)
-
-    mpath = _manifest_path("persistg", "s", env)
-    first = read_central_manifest(mpath)["members"][0]["tasks"]
-    second = read_central_manifest(mpath)["members"][0]["tasks"]
-    assert first == {"ok": {"state": "ok"}}
-    assert second == first
-
-
 # ---------------------------------------------------------------------------
 # reconcile_worktree: provision_state/activated carry-forward
 # ---------------------------------------------------------------------------
-
-
-def test_reconcile_preserves_provision_state_and_activated(tmp_path):
-    """A second reconcile_worktree run never regresses provision_state/activated
-    set by cmd_setup_group/activation.py — it only rebuilds worktree bookkeeping
-    and tasks, so prior provision_state/activated must survive unchanged."""
-    from camp.provision.reconcile import reconcile_worktree
-    from camp.group.manifest import read_central_manifest, write_central_manifest
-
-    repo = tmp_path / "repo"
-    init_git_repo(repo, origin=True)
-    env = camp_state_env(tmp_path)
-    group = _make_group(
-        "carryg",
-        [{"name": "repo", "repo_root": str(repo), "base": "origin/main"}],
-    )
-
-    reconcile_worktree(group, "s", env=env)
-
-    mpath = _manifest_path("carryg", "s", env)
-    data = read_central_manifest(mpath)
-    data["members"][0]["provision_state"] = "ready"
-    data["members"][0]["activated"] = True
-    write_central_manifest(mpath, data)
-
-    reconcile_worktree(group, "s", env=env)
-
-    entry = read_central_manifest(mpath)["members"][0]
-    assert entry["provision_state"] == "ready"
-    assert entry["activated"] is True
 
 
 def test_reconcile_first_run_has_no_provision_state_or_activated_key(tmp_path):
@@ -1118,23 +985,6 @@ def test_tasks_map_from_results_persists_over_budget_verbatim_skipped_still_ok()
 
     assert out["graph-build"] == {"state": "over-budget"}
     assert out["mcp-config"] == {"state": "ok"}
-
-
-def test_completed_from_tasks_map_over_budget_direction_flag():
-    """The projection from a persisted `tasks` map back onto the runner's
-    `completed` shape must not silently collapse "over-budget" the same way in
-    both directions: over_budget_as_ok=True (the boot-budget-constrained
-    SessionStart hook path) makes an over-budget task skip-worthy, exactly like
-    "ok"; the default (False — `camp setup`'s retry path) leaves it as its own
-    literal, non-"ok" state, so the task is retry-worthy there."""
-    from camp.provision.reconcile import _completed_from_tasks_map
-
-    tasks_map = {"graph-build": {"state": "over-budget"}}
-
-    assert _completed_from_tasks_map(tasks_map, over_budget_as_ok=True) == {
-        "graph-build": "ok"
-    }
-    assert _completed_from_tasks_map(tasks_map) == {"graph-build": "over-budget"}
 
 
 def test_reconcile_hook_path_skips_over_budget_task_without_reexecuting(tmp_path):

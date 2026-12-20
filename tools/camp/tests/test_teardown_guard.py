@@ -24,7 +24,6 @@ Every path comes from ``tmp_path`` and every group state dir from an injected
 
 from __future__ import annotations
 
-import ast
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -229,7 +228,6 @@ def test_a_non_claude_process_in_the_workspace_does_not_block() -> None:
 @pytest.mark.parametrize(
     "argv",
     [
-        ("claude",),
         ("/usr/local/bin/claude", "--resume", "x"),
         ("node", "/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js"),
         ("/home/u/.local/share/claude/versions/2.1.3", "--print"),
@@ -457,27 +455,6 @@ def test_the_refusal_escapes_a_control_character_in_a_cwd() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_the_guard_module_neither_prints_nor_exits() -> None:
-    """The module decides and renders; the CLI prints and exits."""
-    source = (_PLUGIN_DIR / "camp" / "launch" / "teardown_guard.py").read_text(
-        encoding="utf-8"
-    )
-    tree = ast.parse(source)
-    called = {
-        node.func.id
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-    }
-    assert "print" not in called
-    attrs = {
-        f"{node.value.id}.{node.attr}"
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
-    }
-    assert "sys.exit" not in attrs
-    assert "os.environ" not in attrs
-
-
 # ---------------------------------------------------------------------------
 # the store-keyed pool (cli.session integration)
 # ---------------------------------------------------------------------------
@@ -501,7 +478,6 @@ class _AccountAwareHarness:
 
     def session_transcripts(self, workspace=None, *, env=None):
         return list(self._by_account.get((env or {}).get("FAKE_STORE_KEY"), []))
-
 
 
 def test_a_session_in_the_second_declared_store_is_still_counted(

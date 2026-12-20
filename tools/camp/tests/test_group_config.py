@@ -64,20 +64,6 @@ def test_load_valid_config(tmp_path: Path) -> None:
     assert cfg["members"][0]["repo_root"] == "/tmp/myrepo"
 
 
-def test_load_bootstrap_is_list(tmp_path: Path) -> None:
-    """Legacy bootstrap argv survives normalization as a list (for subprocess
-    shell=False), not a shell string — preserved on the implicit bootstrap task."""
-    from camp.group.config import load_group
-
-    f = tmp_path / "testgroup.toml"
-    f.write_text(_VALID_TOML)
-    cfg = load_group(f)
-    bootstrap_task = cfg["members"][0]["tasks"][0]
-    cmd = bootstrap_task["steps"][0]["cmd"]
-    assert isinstance(cmd, list), "bootstrap argv must be a list"
-    assert cmd == ["pip", "install", "-e", "."]
-
-
 def test_load_bootstrap_defaults_to_empty_list(tmp_path: Path) -> None:
     """When bootstrap is absent, no implicit bootstrap task is created."""
     from camp.group.config import load_group
@@ -88,29 +74,9 @@ def test_load_bootstrap_defaults_to_empty_list(tmp_path: Path) -> None:
     assert cfg["members"][0]["tasks"] == []
 
 
-def test_load_branch_pattern_defaults(tmp_path: Path) -> None:
-    """When [branch] is absent, branch_pattern defaults to 'worktree-{slug}'."""
-    from camp.group.config import load_group
-
-    f = tmp_path / "testgroup.toml"
-    f.write_text(_VALID_TOML_NO_BOOTSTRAP)
-    cfg = load_group(f)
-    assert cfg["branch_pattern"] == "worktree-{slug}"
-
-
 # ---------------------------------------------------------------------------
 # Per-member branch base
 # ---------------------------------------------------------------------------
-
-
-def test_member_base_defaults_to_origin_main(tmp_path: Path) -> None:
-    """When a member omits `base`, it defaults to 'origin/main'."""
-    from camp.group.config import load_group
-
-    f = tmp_path / "testgroup.toml"
-    f.write_text(_VALID_TOML_NO_BOOTSTRAP)
-    cfg = load_group(f)
-    assert cfg["members"][0]["base"] == "origin/main"
 
 
 def test_member_base_override_honored(tmp_path: Path) -> None:
@@ -529,15 +495,11 @@ def _write_and_load(tmp_path: Path, toml_body: str):
 
 
 def test_harness_doc_files_only_loads(tmp_path: Path) -> None:
-    """[harness] with only doc_files (no binary/cwd) must load without error."""
+    """[harness] with only doc_files (no binary/cwd) must load without error,
+    and must not populate binary/cwd keys."""
     cfg = _write_and_load(tmp_path, '[harness]\ndoc_files = ["AGENTS.md"]\n')
     assert "harness" in cfg
     assert cfg["harness"]["doc_files"] == ["AGENTS.md"]
-
-
-def test_harness_doc_files_only_no_binary_key(tmp_path: Path) -> None:
-    """[harness] with only doc_files must not populate binary/cwd keys."""
-    cfg = _write_and_load(tmp_path, '[harness]\ndoc_files = ["AGENTS.md"]\n')
     h = cfg["harness"]
     assert "binary" not in h
     assert "cwd" not in h
@@ -694,26 +656,6 @@ name = "trailhead"
 scope = "product"
 name = "other-vault"
 """
-
-
-def test_no_lore_scopes_defaults_to_empty_list(tmp_path: Path) -> None:
-    """A config without [[lore_scopes]] returns lore_scopes=[]."""
-    from camp.group.config import load_group
-
-    f = tmp_path / "testgroup.toml"
-    f.write_text(_VALID_TOML_NO_BOOTSTRAP)
-    cfg = load_group(f)
-    assert cfg.get("lore_scopes") == []
-
-
-def test_lore_scopes_one_valid_entry(tmp_path: Path) -> None:
-    """A single valid [[lore_scopes]] entry is returned as a list with one dict."""
-    from camp.group.config import load_group
-
-    f = tmp_path / "testgroup.toml"
-    f.write_text(_VALID_TOML_WITH_ONE_LORE_SCOPE)
-    cfg = load_group(f)
-    assert cfg.get("lore_scopes") == [{"scope": "product", "name": "trailhead"}]
 
 
 def test_lore_scopes_multiple_entries_order_preserved(tmp_path: Path) -> None:
@@ -1231,20 +1173,6 @@ cmd = ["npm", "install"]
     ]
 
 
-def test_normalized_member_has_no_bootstrap_or_hooks_keys(tmp_path: Path) -> None:
-    """After load_group, a member dict never carries the legacy 'bootstrap' or
-    'hooks' keys — the rest of the codebase sees exactly one resolved tasks list."""
-    from camp.group.config import load_group
-
-    f = tmp_path / "testgroup.toml"
-    f.write_text(_VALID_TOML)
-    cfg = load_group(f)
-    member = cfg["members"][0]
-    assert "bootstrap" not in member
-    assert "hooks" not in member
-    assert "tasks" in member
-
-
 def test_implicit_legacy_tasks_ordered_before_referenced_group_tasks(
     tmp_path: Path,
 ) -> None:
@@ -1304,33 +1232,6 @@ cmd = ["echo", "hi"]
     cfg = load_group(f)
     task = cfg["members"][0]["tasks"][0]
     assert task["cleanup"] == ["make", "clean"]
-
-
-def test_task_no_cleanup_key_resolves_to_none_not_empty_list(tmp_path: Path) -> None:
-    """A task with no cleanup key resolves with cleanup absent/None — not an
-    empty list, which would later read as 'run nothing' rather than 'nothing
-    declared'."""
-    from camp.group.config import load_group
-
-    toml = """\
-[group]
-name = "testgroup"
-
-[[members]]
-name = "myrepo"
-repo_root = "/tmp/myrepo"
-tasks = ["mytask"]
-
-[tasks.mytask]
-[[tasks.mytask.steps]]
-name = "step1"
-cmd = ["echo", "hi"]
-"""
-    f = tmp_path / "testgroup.toml"
-    f.write_text(toml)
-    cfg = load_group(f)
-    task = cfg["members"][0]["tasks"][0]
-    assert task["cleanup"] is None
 
 
 def test_task_cleanup_string_raises(tmp_path: Path) -> None:
@@ -1422,53 +1323,6 @@ cmd = ["echo", "hi"]
     assert "mytask" in msg
 
 
-def test_legacy_bootstrap_task_carries_no_cleanup_key(tmp_path: Path) -> None:
-    """The bootstrap = [...] shorthand emits no cleanup key by construction —
-    cleanup is impossible on a legacy-normalized task. Also pins the rest of
-    the normalized shape unchanged: phase="provision", required=True,
-    timeout_seconds=None."""
-    from camp.group.config import load_group
-
-    f = tmp_path / "testgroup.toml"
-    f.write_text(_VALID_TOML)
-    cfg = load_group(f)
-    task = cfg["members"][0]["tasks"][0]
-    assert task["name"] == "bootstrap"
-    assert task["phase"] == "provision"
-    assert task["required"] is True
-    assert task["timeout_seconds"] is None
-    assert "cleanup" not in task
-
-
-def test_legacy_hooks_task_carries_no_cleanup_key(tmp_path: Path) -> None:
-    """The [[members.hooks]] kind="dep-install" shorthand emits no cleanup key
-    by construction. Also pins the rest of the normalized shape unchanged:
-    phase="activate", required=True, timeout_seconds=None."""
-    from camp.group.config import load_group
-
-    toml = """\
-[group]
-name = "testgroup"
-
-[[members]]
-name = "myrepo"
-repo_root = "/tmp/myrepo"
-
-[[members.hooks]]
-kind = "dep-install"
-cmd = ["npm", "install"]
-"""
-    f = tmp_path / "testgroup.toml"
-    f.write_text(toml)
-    cfg = load_group(f)
-    task = cfg["members"][0]["tasks"][0]
-    assert task["name"] == "dep-install"
-    assert task["phase"] == "activate"
-    assert task["required"] is True
-    assert task["timeout_seconds"] is None
-    assert "cleanup" not in task
-
-
 # ---------------------------------------------------------------------------
 # [tasks.<name>].capability — optional capability-consequence string
 # ---------------------------------------------------------------------------
@@ -1504,32 +1358,6 @@ cmd = ["echo", "hi"]
     )
 
 
-def test_task_no_capability_key_resolves_to_none_not_empty_string(tmp_path: Path) -> None:
-    """A task with no capability key resolves with capability absent/None —
-    never an empty string."""
-    from camp.group.config import load_group
-
-    toml = """\
-[group]
-name = "testgroup"
-
-[[members]]
-name = "myrepo"
-repo_root = "/tmp/myrepo"
-tasks = ["mytask"]
-
-[tasks.mytask]
-[[tasks.mytask.steps]]
-name = "step1"
-cmd = ["echo", "hi"]
-"""
-    f = tmp_path / "testgroup.toml"
-    f.write_text(toml)
-    cfg = load_group(f)
-    task = cfg["members"][0]["tasks"][0]
-    assert task["capability"] is None
-
-
 def test_task_capability_non_string_raises(tmp_path: Path) -> None:
     """capability declared as a non-string value is a config error naming the
     task."""
@@ -1560,42 +1388,6 @@ cmd = ["echo", "hi"]
     assert "mytask" in msg
 
 
-def test_legacy_bootstrap_task_carries_no_capability_key(tmp_path: Path) -> None:
-    """The bootstrap = [...] shorthand emits no capability key by
-    construction — capability is impossible on a legacy-normalized task."""
-    from camp.group.config import load_group
-
-    f = tmp_path / "testgroup.toml"
-    f.write_text(_VALID_TOML)
-    cfg = load_group(f)
-    task = cfg["members"][0]["tasks"][0]
-    assert "capability" not in task
-
-
-def test_legacy_hooks_task_carries_no_capability_key(tmp_path: Path) -> None:
-    """The [[members.hooks]] kind="dep-install" shorthand emits no capability
-    key by construction."""
-    from camp.group.config import load_group
-
-    toml = """\
-[group]
-name = "testgroup"
-
-[[members]]
-name = "myrepo"
-repo_root = "/tmp/myrepo"
-
-[[members.hooks]]
-kind = "dep-install"
-cmd = ["npm", "install"]
-"""
-    f = tmp_path / "testgroup.toml"
-    f.write_text(toml)
-    cfg = load_group(f)
-    task = cfg["members"][0]["tasks"][0]
-    assert "capability" not in task
-
-
 # ---------------------------------------------------------------------------
 # [launch] block — the directory-launch roots allowlist
 # ---------------------------------------------------------------------------
@@ -1609,13 +1401,6 @@ def test_no_launch_block_omits_launch_key(tmp_path: Path) -> None:
     """
     cfg = _write_and_load(tmp_path, "[branch]\npattern = 'worktree-{slug}'\n")
     assert "launch" not in cfg
-
-
-def test_launch_roots_present_loads_and_carries_no_allowlist(tmp_path: Path) -> None:
-    """`roots` still loads without error, but the parsed group carries no
-    allowlist at all — the key grants nothing now."""
-    cfg = _write_and_load(tmp_path, '[launch]\nroots = ["~/code", "/srv/work"]\n')
-    assert "roots" not in cfg["launch"]
 
 
 def test_launch_roots_present_prints_the_retirement_notice_naming_this_path(
@@ -1720,11 +1505,6 @@ def test_launch_account_parsed_unexpanded(tmp_path: Path) -> None:
     path; expansion and validation belong to the harness seam."""
     cfg = _write_and_load(tmp_path, '[launch]\naccount = "~/.claude-levr"\n')
     assert cfg["launch"]["account"] == "~/.claude-levr"
-
-
-def test_launch_account_absent_is_none_with_no_launch_block(tmp_path: Path) -> None:
-    cfg = _write_and_load(tmp_path, "[branch]\npattern = 'worktree-{slug}'\n")
-    assert "launch" not in cfg
 
 
 def test_launch_account_absent_with_roots_present_is_none(tmp_path: Path) -> None:

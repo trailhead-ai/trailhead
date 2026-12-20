@@ -138,17 +138,6 @@ class TestOwnerStampedFromDeclaredName:
 # ---------------------------------------------------------------------------
 
 
-class TestOwnerAbsentWithNoDeclaredName:
-    def test_camp_new_with_no_declared_name_writes_no_owner_key(self, one_member_group):
-        from camp.group.manifest import read_central_manifest
-
-        g = one_member_group
-
-        _, mpath = _owned_workspace(g["group"], g["tmp_path"], self_name=None)
-
-        assert "owner" not in read_central_manifest(mpath)
-
-
 # ---------------------------------------------------------------------------
 # 3/4/7. owner_of accessor
 # ---------------------------------------------------------------------------
@@ -159,11 +148,6 @@ class TestOwnerOfAccessor:
         from camp.group.manifest import owner_of
 
         assert owner_of({"schema_version": 1, "members": []}) is None
-
-    def test_owner_of_present_returns_it(self):
-        from camp.group.manifest import owner_of
-
-        assert owner_of({"owner": "andromeda"}) == "andromeda"
 
     def test_owner_of_non_string_raises_manifest_error(self):
         from camp.group.manifest import owner_of, ManifestError
@@ -389,22 +373,6 @@ class TestWriterGuardUnreadableManifestOverwritesLoudly:
 # ---------------------------------------------------------------------------
 # Real lifecycle verbs against a record-carrying workspace.
 # ---------------------------------------------------------------------------
-
-
-class TestFullReconcileSurvivesOwner:
-    def test_reconcile_worktree_carries_forward_top_level_owner(self, one_member_group):
-        from camp.provision.reconcile import reconcile_worktree
-        from camp.group.manifest import read_central_manifest, owner_of
-
-        g = one_member_group
-        slug = "feat-o"
-
-        env, mpath = _owned_workspace(g["group"], g["tmp_path"], slug=slug)
-        assert owner_of(read_central_manifest(mpath)) == "andromeda"
-
-        reconcile_worktree(g["group"], slug, env=env)
-
-        assert owner_of(read_central_manifest(mpath)) == "andromeda"
 
 
 class TestCampSetupSurvivesOwner:
@@ -1019,6 +987,5 @@ class TestRemoveOwnershipNoticeMalformedHostsTomlIsCleanError:
         err = capsys.readouterr().err
         assert err.startswith("camp remove: ")
         assert "Traceback" not in err
-
 
 

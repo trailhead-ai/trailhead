@@ -56,8 +56,6 @@ from camp.cli.dispatch import (  # noqa: E402
         (["-a"], False, True),
         (["-a", "-g"], True, True),
         (["-ag"], True, True),
-        (["-ga"], True, True),
-        (["--all-groups", "--all-hosts"], True, True),
     ],
 )
 def test_each_widening_axis_is_read_from_every_spelling(

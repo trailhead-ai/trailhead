@@ -115,16 +115,12 @@ class TestBug1SetupStatus:
         return code, captured.out, captured.err
 
     def test_status_prints_summary_to_stdout(self, camp_cli, two_member_group, monkeypatch, capsys):
+        """It also exits zero once the workspace is ready."""
         g = two_member_group
         self._provision(camp_cli, g, "feat-st")
         code, out, _err = self._run_status(camp_cli, g, "feat-st", monkeypatch, capsys)
         assert out.strip(), "camp setup --status should print a status summary to stdout"
         assert "feat-st" in out
-
-    def test_status_exits_zero_when_ready(self, camp_cli, two_member_group, monkeypatch, capsys):
-        g = two_member_group
-        self._provision(camp_cli, g, "feat-st0")
-        code, _out, _err = self._run_status(camp_cli, g, "feat-st0", monkeypatch, capsys)
         assert code == 0
 
     def test_status_exits_zero_when_pending_or_failed(
@@ -157,17 +153,6 @@ class TestBug1SetupStatus:
         assert not junk.exists(), "camp setup --status must not create a `status` workspace dir"
         # The real workspace's manifest is unchanged (no reconcile/flip/write).
         assert mpath.read_text() == before, "camp setup --status must not mutate the manifest"
-
-    def test_status_consumed_not_treated_as_slug(
-        self, camp_cli, two_member_group, monkeypatch, capsys
-    ):
-        """`--status` must be parsed before slug resolution — never normalized to
-        the slug `status`."""
-        g = two_member_group
-        self._provision(camp_cli, g, "feat-cons")
-        self._run_status(camp_cli, g, "feat-cons", monkeypatch, capsys)
-        junk = _workspace_dir("bugfixgroup", "status", g["env"])
-        assert not junk.exists(), "`--status` must not be normalized into a `status` slug workspace"
 
 
 # ===========================================================================

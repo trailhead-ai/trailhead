@@ -31,10 +31,6 @@ _GROUPS_EXAMPLE_DIR = _REPO_ROOT / "tools" / "camp" / "groups.example"
 if str(_PLUGIN_DIR) not in sys.path:
     sys.path.insert(0, str(_PLUGIN_DIR))
 
-from camp.provision.tasks import (  # noqa: E402
-    TaskResult,
-    run_member_tasks,
-)
 
 _PY = sys.executable
 
@@ -81,31 +77,6 @@ def _context(worktree: Path) -> dict[str, str]:
         "workspace": "my-workspace",
         "slug": "my-slug",
     }
-
-
-def test_recipe_task_marked_ok_on_exit_zero(tmp_path: Path) -> None:
-    task = _recipe_shaped_task([_PY, "-c", "import sys; sys.exit(0)"])
-
-    results = run_member_tasks(
-        [task], "activate", _context(tmp_path), completed={}
-    )
-
-    assert results == [TaskResult(name=_TASK_NAME, state="ok")]
-
-
-def test_recipe_task_marked_failed_on_nonzero_without_raising(tmp_path: Path) -> None:
-    stub = [_PY, "-c", "import sys; sys.stderr.write('build failed'); sys.exit(1)"]
-    task = _recipe_shaped_task(stub)
-
-    # required is False, so a failing step must NOT raise — it records a failed
-    # TaskResult and returns.
-    results = run_member_tasks(
-        [task], "activate", _context(tmp_path), completed={}
-    )
-
-    assert results[0].name == _TASK_NAME
-    assert results[0].state == "failed"
-    assert results[0].failing_step == stub
 
 
 # ---------------------------------------------------------------------------

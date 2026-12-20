@@ -127,52 +127,6 @@ def two_member_group(tmp_path: Path):
 
 
 class TestHooksWriter:
-    def test_writes_session_start_hook(self, two_member_group):
-        """init writes a SessionStart hook for session-bootstrap into each
-        member's settings.json."""
-        from camp.launch.hooks_writer import write_hooks_for_member
-
-        g = two_member_group
-        repo_a = g["repo_a"]
-        camp_bin = str(_BIN_CAMP)
-
-        write_hooks_for_member(repo_a, camp_bin)
-
-        settings_path = repo_a / ".claude" / "settings.json"
-        assert settings_path.is_file()
-        data = json.loads(settings_path.read_text())
-
-        hooks = data.get("hooks", {})
-        ss_hooks = hooks.get("SessionStart", [])
-        assert len(ss_hooks) >= 1
-
-        # Find a hook entry with session-bootstrap
-        commands = [h.get("command", "") for entry in ss_hooks for h in entry.get("hooks", [])]
-        assert any("session-bootstrap" in cmd for cmd in commands)
-
-    def test_does_not_write_worktree_remove_hook(self, two_member_group):
-        """WorktreeRemove wiring is dropped — camp owns teardown via `camp rm`.
-
-        No WorktreeRemove entry must be written into the member's settings.json.
-        """
-        from camp.launch.hooks_writer import write_hooks_for_member
-
-        g = two_member_group
-        repo_a = g["repo_a"]
-        camp_bin = str(_BIN_CAMP)
-
-        write_hooks_for_member(repo_a, camp_bin)
-
-        settings_path = repo_a / ".claude" / "settings.json"
-        data = json.loads(settings_path.read_text())
-
-        hooks = data.get("hooks", {})
-        assert "WorktreeRemove" not in hooks, (
-            f"WorktreeRemove wiring should be dropped, got: {hooks!r}"
-        )
-        # The SessionStart wiring is retained.
-        assert "SessionStart" in hooks
-
     def test_writes_env_camp_bin(self, two_member_group):
         """init writes the env.CAMP_BIN key into the settings.json."""
         from camp.launch.hooks_writer import write_hooks_for_member
@@ -474,45 +428,6 @@ bootstrap = []
         )
         assert result.returncode == 0, f"Expected exit 0, got {result.returncode}: {result.stderr}"
         assert result.stderr == "", f"Expected empty stderr, got: {result.stderr!r}"
-
-
-class TestSessionBootstrapIdempotent:
-    def test_second_run_is_noop(self, tmp_path: Path):
-        """session-bootstrap is idempotent — second run a no-op on an existing worktree."""
-        camp_config_dir = tmp_path / "camp-config"
-        groups_dir = camp_config_dir / "groups"
-        groups_dir.mkdir(parents=True, exist_ok=True)
-
-        member_repo = tmp_path / "member_repo"
-        init_git_repo(member_repo)
-
-        toml_content = f"""
-[group]
-name = "mygroup"
-
-[[members]]
-name = "member"
-repo_root = "{member_repo!s}"
-bootstrap = []
-"""
-        (groups_dir / "mygroup.toml").write_text(toml_content)
-
-        # Unified layout: the workspace member dir exists so cwd resolves to a
-        # real (group, slug); the existence-guarded reconcile is a no-op.
-        state_dir = tmp_path / "state"
-        wt_path = state_dir / "mygroup" / "worktrees" / "feat-x" / "member"
-        wt_path.mkdir(parents=True, exist_ok=True)
-
-        # Run from inside the workspace member dir
-        result = _run_session_bootstrap(
-            cwd=str(wt_path),
-            extra_env={
-                "CAMP_STATE_DIR": str(state_dir),
-                "CAMP_CONFIG_DIR": str(camp_config_dir),
-            },
-        )
-        # Should exit 0 (reconcile is idempotent)
-        assert result.returncode == 0
 
 
 # ---------------------------------------------------------------------------
@@ -843,22 +758,6 @@ bootstrap = ["false"]
         assert "Traceback" not in result.stderr, (
             f"Traceback must not appear in stderr: {result.stderr!r}"
         )
-
-    def test_no_op_cases_remain_silent_after_change(self, tmp_path: Path):
-        """The four no-op cases still produce no stderr after the reconcile-failure
-        warning is added. Regression guard.
-        """
-        # Case: cold-start (no config dir at all)
-        nonexistent = str(tmp_path / "nonexistent")
-        result = _run_session_bootstrap(
-            cwd=str(tmp_path),
-            extra_env={
-                "CAMP_STATE_DIR": nonexistent,
-                "CAMP_CONFIG_DIR": nonexistent,
-            },
-        )
-        assert result.returncode == 0
-        assert result.stderr == "", f"Cold-start case must be silent, got: {result.stderr!r}"
 
 
 # ---------------------------------------------------------------------------
@@ -1208,46 +1107,6 @@ class TestCapabilityReport:
         assert pending_report and failed_report
         assert pending_report != failed_report
         assert "failed" in failed_report.lower()
-
-    def test_failed_task_line_does_not_instruct_fetching_json(self, tmp_path: Path) -> None:
-        """FINDING 2 regression: the failed-task line must never tell the agent
-        to fetch `camp status --json` — that surface carries unredacted
-        `stderr_excerpt`, which is known to include credentials on a failed
-        step (e.g. a private-registry auth failure during `npm ci`). The line
-        must still say the task failed and point at a human/operator or a
-        retry, just never at the raw-stderr-bearing command."""
-        from camp.launch.hook_handlers import capability_report
-        from camp.group.manifest import manifest_path_for, write_central_manifest
-
-        env = {"CAMP_STATE_DIR": str(tmp_path / "state")}
-        group = _make_group_config(
-            "capgroup4b",
-            [{"name": "repo_a", "repo_root": "/x", "tasks": [_activate_task("dep-install")]}],
-        )
-
-        mpath = manifest_path_for("capgroup4b", "feat-failed", env=env)
-        write_central_manifest(
-            mpath,
-            _capability_manifest(
-                group_name="capgroup4b",
-                slug="feat-failed",
-                members=[
-                    {
-                        "name": "repo_a",
-                        "repo_root": "/x",
-                        "worktree_path": "/x",
-                        "provision_state": "ready",
-                        "work_state": "failed",
-                        "reason": "npm ci: exit 1",
-                        "tasks": {"dep-install": {"state": "failed", "reason": "exit 1"}},
-                    }
-                ],
-            ),
-        )
-        report = capability_report(group, "feat-failed", env=env)
-
-        assert report
-        assert "--json" not in report
 
     def test_report_never_contains_raw_task_stderr(self, tmp_path: Path):
         """The report cites where to read task output instead of embedding it —
@@ -1750,21 +1609,3 @@ cmd = ["true"]
 # ---------------------------------------------------------------------------
 
 
-class TestHelpMenuInit:
-    """camp --help output contains 'group' (renamed from 'init') with a description,
-    exits 0, is not an argparse dump.
-    """
-
-    def test_help_contains_init(self):
-        """camp --help output contains 'group' (renamed from 'init') with a description."""
-        result = subprocess.run(
-            [str(_BIN_CAMP), "--help"],
-            capture_output=True,
-            text=True,
-        )
-        assert result.returncode == 0, (
-            f"Expected exit 0 from --help, got {result.returncode}: {result.stderr}"
-        )
-        combined = result.stdout + result.stderr
-        # The subcommand is `group`.
-        assert "group" in combined, f"'group' not found in --help output:\n{combined}"

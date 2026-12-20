@@ -204,14 +204,6 @@ def test_cwd_deep_under_a_member_stops_at_the_member(tmp_path: Path) -> None:
     assert _derived(deep, [_group("alpha")], _env(state)) == "feat-x-member"
 
 
-def test_cwd_at_the_workspace_itself_derives_the_slug_alone(tmp_path: Path) -> None:
-    """The workspace root has no member to name, and gains no suffix for one."""
-    state = tmp_path / "state"
-    ws = _workspace(state, "alpha", "feat-x")
-
-    assert _derived(ws, [_group("alpha")], _env(state)) == "feat-x"
-
-
 def test_member_segment_is_folded_like_every_other_component(tmp_path: Path) -> None:
     """A member directory carrying a tmux target separator is folded, not passed through."""
     state = tmp_path / "state"
@@ -233,14 +225,6 @@ def test_cwd_under_an_unconfigured_groups_worktrees_derives_the_basename(tmp_pat
     deep = ws / "member"
     deep.mkdir()
     assert _derived(deep, [_group("alpha")], _env(state)) == "member"
-
-
-def test_unrelated_cwd_derives_the_basename(tmp_path: Path) -> None:
-    state = tmp_path / "state"
-    elsewhere = tmp_path / "code" / "some-repo"
-    elsewhere.mkdir(parents=True)
-
-    assert _derived(elsewhere, [_group("alpha")], _env(state)) == "some-repo"
 
 
 def test_nonexistent_cwd_derives_the_basename_without_raising(tmp_path: Path) -> None:

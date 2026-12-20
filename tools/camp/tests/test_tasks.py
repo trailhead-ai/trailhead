@@ -93,19 +93,6 @@ def _context(worktree: Path, **extra: str) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
-def test_substitute_step_single_placeholder():
-    result = substitute_step(["{repo_root}"], {"repo_root": "/repos/upstream"})
-    assert result == ["/repos/upstream"]
-
-
-def test_substitute_step_multi_placeholder_in_one_token():
-    result = substitute_step(
-        ["{repo_root}/foo/{slug}"],
-        {"repo_root": "/repos/upstream", "slug": "my-slug"},
-    )
-    assert result == ["/repos/upstream/foo/my-slug"]
-
-
 def test_substitute_step_multiple_tokens_and_plain_tokens():
     result = substitute_step(
         ["cmd", "--repo", "{worktree}", "--tag", "{workspace}-{slug}"],

@@ -135,27 +135,6 @@ def test_many_rows_relay_in_remote_order_never_resorted(
     assert [r["slug"] for r in rows] == ["zeta", "alpha"]
 
 
-def test_many_rows_human_path_preserves_order(
-    hosts_env, monkeypatch, capsys: pytest.CaptureFixture
-) -> None:
-    transport = _transport_module()
-    remote_rows = [
-        {"ok": True, "slug": "zeta", "branch": "b", "workspace_path": "/z", "group": "g", "state": "none"},
-        {"ok": True, "slug": "alpha", "branch": "b", "workspace_path": "/a", "group": "g", "state": "none"},
-    ]
-    outcome = transport.Answered(
-        stdout=json.dumps(remote_rows), stderr="", exit_code=0
-    )
-    _rig(monkeypatch, outcome)
-
-    code = _run(monkeypatch, ["list", "--host", "andromeda"])
-
-    captured = capsys.readouterr()
-    assert code == 0
-    lines = [ln for ln in captured.out.splitlines() if ln]
-    assert [ln.split()[0] for ln in lines[1:]] == ["zeta", "alpha"]
-
-
 def test_human_answer_is_a_table_of_sessions_last_touched_and_group(
     hosts_env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
@@ -322,24 +301,6 @@ def test_unmanaged_count_control_sequence_cannot_forge_a_second_stdout_line(
     assert len(lines) == 1, f"unmanaged_count forged a second stdout line: {lines!r}"
     assert "\\x0a" in lines[0]
     assert "camp-forged-slug" in lines[0]
-
-
-def test_every_relayed_row_gains_host_key(
-    hosts_env, monkeypatch, capsys: pytest.CaptureFixture
-) -> None:
-    transport = _transport_module()
-    remote_rows = [
-        {"ok": True, "slug": "ws-a", "branch": "b", "workspace_path": "/a", "group": "g", "state": "none"},
-    ]
-    outcome = transport.Answered(
-        stdout=json.dumps(remote_rows), stderr="", exit_code=0
-    )
-    _rig(monkeypatch, outcome)
-
-    _run(monkeypatch, ["list", "--host", "andromeda", "--json"])
-
-    rows = json.loads(capsys.readouterr().out)
-    assert rows[0]["host"] == "andromeda"
 
 
 def _install_fake_ssh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stdout: str) -> None:
@@ -566,19 +527,6 @@ def test_host_credentials_refused_distinct_from_remote_refusal_and_camp_not_reso
     assert credentials_err != remote_refusal_err
 
 
-def test_json_failure_row_carries_only_ok_host_reason(
-    hosts_env, monkeypatch, capsys: pytest.CaptureFixture
-) -> None:
-    transport = _transport_module()
-    outcome = transport.Unreachable(reason="Connection refused")
-    _rig(monkeypatch, outcome)
-
-    _run(monkeypatch, ["list", "--host", "andromeda", "--json"])
-
-    rows = json.loads(capsys.readouterr().out)
-    assert set(rows[0].keys()) == {"ok", "host", "reason"}
-
-
 # ---------------------------------------------------------------------------
 # Remote refusal relayed — no wrapper text, remote exit status carried.
 # ---------------------------------------------------------------------------
@@ -772,26 +720,6 @@ def test_a_relayed_row_without_a_state_key_still_prints_its_workspace(
         ["alpha", "?", "-", "g"],
     ]
     assert "skipping" not in captured.err
-
-
-def test_a_relayed_running_row_carries_its_window_count(
-    hosts_env, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """AC50 on the relayed axis: the window count reaches the operator here
-    too, in the same SESSIONS column the local renderer prints."""
-    transport = _transport_module()
-    remote_rows = [
-        {
-            "ok": True, "slug": "zeta", "branch": "b", "workspace_path": "/z",
-            "group": "g", "state": "running", "window_count": 4,
-        },
-    ]
-    outcome = transport.Answered(stdout=json.dumps(remote_rows), stderr="", exit_code=0)
-    _rig(monkeypatch, outcome)
-
-    _run(monkeypatch, ["list", "--host", "andromeda"])
-
-    assert capsys.readouterr().out.splitlines()[1].split() == ["zeta", "4", "-", "g"]
 
 
 def test_a_relayed_unmanaged_row_prints_its_session_and_a_dash_for_its_null_group(

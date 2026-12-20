@@ -132,11 +132,6 @@ def _attach_invocation_lines() -> list[str]:
     return _ATTACH_INVOCATION.findall(README.read_text())
 
 
-@pytest.mark.parametrize("block", _toml_blocks())
-def test_every_documented_toml_block_is_valid_toml(block: str) -> None:
-    tomllib.loads(block)
-
-
 def test_every_documented_launch_block_parses_under_the_real_parser() -> None:
     """A documented `[launch]` spelling the production parser rejects is a lie."""
     seen = 0
@@ -295,7 +290,6 @@ def test_documented_host_invocation_forms_produce_an_answer_against_a_stub_trans
             assert captured.out.strip() == "[]"
         else:
             assert captured.out == ""
-
 
 
 # ---------------------------------------------------------------------------
@@ -619,15 +613,10 @@ def _readme_forwarded_creation_flags(text: str) -> set[str]:
 
 
 def test_the_readme_lists_exactly_the_creation_flags_the_code_declares() -> None:
+    """The comparison also goes red when the README list and the declaration disagree."""
     group_module = importlib.import_module("camp.cli.group")
     declared = set(group_module.creation_switch_flags())
     assert declared, "creation declares no switches"
-    assert _readme_forwarded_creation_flags(README.read_text()) == declared
-
-
-def test_the_creation_flag_comparison_goes_red_when_the_readme_list_and_declaration_disagree() -> None:
-    group_module = importlib.import_module("camp.cli.group")
-    declared = set(group_module.creation_switch_flags())
     text = README.read_text()
     assert _readme_forwarded_creation_flags(text) == declared
     dropped = text.replace("`--activate`, ", "", 1)

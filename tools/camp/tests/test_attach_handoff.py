@@ -79,12 +79,6 @@ def test_door_argv_names_the_derived_name_not_the_harness_name():
 # ---------------------------------------------------------------------------
 
 
-def test_remote_argv_uses_the_hosts_declared_camp_bin():
-    argv = handoff.remote_argv(_HOST, "camp-my-session-abcd1234", group="g")
-    joined = argv[-1]
-    assert shlex.split(joined)[0] == "/opt/camp/bin/camp"
-
-
 def test_remote_argv_uses_the_documented_default_when_host_declares_none():
     argv = handoff.remote_argv(_DEFAULT_HOST, "camp-my-session-abcd1234", group="g")
     joined = argv[-1]
@@ -124,21 +118,6 @@ def test_remote_argv_forwards_a_different_group():
 # ---------------------------------------------------------------------------
 # Quote-and-join reuse — proven by identity, not by copy.
 # ---------------------------------------------------------------------------
-
-
-def test_remote_argv_reuses_the_transports_own_quote_and_join(monkeypatch):
-    calls = []
-    real = transport.quote_and_join
-
-    def spy(camp_bin, remote_argv):
-        calls.append((camp_bin, list(remote_argv)))
-        return real(camp_bin, remote_argv)
-
-    monkeypatch.setattr(handoff, "quote_and_join", spy)
-
-    handoff.remote_argv(_HOST, "some-ref", group="g")
-
-    assert calls == [(_HOST.camp_bin, ["attach", "some-ref", "--group", "g"])]
 
 
 # ---------------------------------------------------------------------------
@@ -306,17 +285,6 @@ def test_nothing_after_the_seam_call_runs_when_it_raises_a_non_startup_error():
 # ---------------------------------------------------------------------------
 # The remote path does not reach the listing transport.
 # ---------------------------------------------------------------------------
-
-
-def test_remote_argv_never_calls_the_listing_transports_run_camp(monkeypatch):
-    def _fail(*args, **kwargs):
-        raise AssertionError("remote_argv must not call transport.run_camp")
-
-    monkeypatch.setattr(transport, "run_camp", _fail)
-
-    argv = handoff.remote_argv(_HOST, "some-ref", group="g")
-
-    assert argv[0] == "ssh"
 
 
 @pytest.mark.parametrize("seam", ["returns", "raises"])

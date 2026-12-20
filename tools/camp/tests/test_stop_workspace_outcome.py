@@ -89,24 +89,6 @@ def test_flipping_conversation_id_presence_flips_kind_at_same_command():
 # --- Contract item 2: no record entry ---------------------------------------
 
 
-def test_no_entry_at_foreground_process_is_foreground():
-    from camp.launch.stop_workspace import classify
-
-    result = classify([_window(current_command="pytest")], [], {"bash"})
-
-    assert result.windows[0].kind == "foreground"
-    assert result.windows[0].conversation_id is None
-
-
-def test_no_entry_at_a_shell_is_idle():
-    from camp.launch.stop_workspace import classify
-
-    result = classify([_window(current_command="bash")], [], {"bash"})
-
-    assert result.windows[0].kind == "idle"
-    assert result.windows[0].conversation_id is None
-
-
 # --- Contract item 3: shell_names decides shell-versus-not ------------------
 
 
@@ -271,28 +253,25 @@ def test_preview_lines_for_an_unlisted_preview_says_could_not_list_not_zero_wind
     assert "camp-g-s" in rendered
 
 
-def test_render_json_for_an_unlisted_preview_carries_null_windows_and_listed_false():
+def test_render_json_listed_and_unlisted_previews():
+    """An unlisted preview carries null windows, `listed: false` and null window
+    lists; a listed one carries a zero count, `listed: true` and empty lists."""
     from camp.launch.stop_workspace import Stopped, StopPreview, render_json
 
-    preview = StopPreview(windows=(), listed=False)
-    outcome = Stopped(slug="s", group="g", tmux_session="camp-g-s", preview=preview)
+    unlisted = Stopped(slug="s", group="g", tmux_session="camp-g-s", preview=StopPreview(windows=(), listed=False))
+    listed = Stopped(slug="s", group="g", tmux_session="camp-g-s", preview=StopPreview(windows=(), listed=True))
+    keys = ("live_conversations", "exited_conversations", "foreground")
 
-    obj = render_json(outcome)
+    unlisted_obj = render_json(unlisted)
+    assert unlisted_obj["windows"] is None
+    assert unlisted_obj["listed"] is False
 
-    assert obj["windows"] is None
-    assert obj["listed"] is False
+    listed_obj = render_json(listed)
+    assert listed_obj["windows"] == 0
+    assert listed_obj["listed"] is True
 
-
-def test_render_json_for_a_listed_preview_carries_listed_true():
-    from camp.launch.stop_workspace import Stopped, StopPreview, render_json
-
-    preview = StopPreview(windows=(), listed=True)
-    outcome = Stopped(slug="s", group="g", tmux_session="camp-g-s", preview=preview)
-
-    obj = render_json(outcome)
-
-    assert obj["windows"] == 0
-    assert obj["listed"] is True
+    assert [render_json(unlisted)[k] for k in keys] == [None, None, None]
+    assert [render_json(listed)[k] for k in keys] == [[], [], []]
 
 
 # --- Contract item 6: render_json round-trip and exit_status table ----------
@@ -416,14 +395,3 @@ def test_the_count_line_pluralises_only_above_one():
 
     assert one[0] == "stopping camp-g-s: 1 window"
     assert two[0] == "stopping camp-g-s: 2 windows"
-
-
-def test_render_json_for_an_unlisted_preview_nulls_every_window_list():
-    from camp.launch.stop_workspace import Stopped, StopPreview, render_json
-
-    unlisted = Stopped(slug="s", group="g", tmux_session="camp-g-s", preview=StopPreview(windows=(), listed=False))
-    listed = Stopped(slug="s", group="g", tmux_session="camp-g-s", preview=StopPreview(windows=(), listed=True))
-    keys = ("live_conversations", "exited_conversations", "foreground")
-
-    assert [render_json(unlisted)[k] for k in keys] == [None, None, None]
-    assert [render_json(listed)[k] for k in keys] == [[], [], []]

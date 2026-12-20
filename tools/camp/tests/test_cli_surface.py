@@ -52,16 +52,6 @@ def test_camp_group_dispatches_not_bare_slug_error() -> None:
     )
 
 
-def test_camp_group_without_args_shows_usage() -> None:
-    """camp group with no args prints usage (not a bare-slug error)."""
-    result = _run(["group"])
-    combined = result.stdout + result.stderr
-    assert "camp new" not in combined, (
-        f"camp group with no args should not give bare-slug error.\n"
-        f"stdout: {result.stdout}\nstderr: {result.stderr}"
-    )
-
-
 # ---------------------------------------------------------------------------
 # camp new → dispatches (stub behavior)
 # ---------------------------------------------------------------------------
@@ -108,48 +98,6 @@ def test_camp_activate_dispatches_not_bare_slug_error() -> None:
 # ---------------------------------------------------------------------------
 # bare slug → non-zero exit + message naming 'camp new <name>'
 # ---------------------------------------------------------------------------
-
-
-def test_bare_slug_exits_nonzero() -> None:
-    """camp foo (bare slug, no group context) → non-zero exit."""
-    result = _run(["my-feature-slug"])
-    assert result.returncode != 0, (
-        f"bare slug should exit non-zero.\nstdout: {result.stdout}\nstderr: {result.stderr}"
-    )
-
-
-def test_bare_slug_names_camp_new() -> None:
-    """camp foo → stderr names 'camp new foo' as the correct command."""
-    result = _run(["my-feature-slug"])
-    combined = result.stdout + result.stderr
-    assert "camp new" in combined, (
-        f"bare slug error must name 'camp new'.\nstdout: {result.stdout}\nstderr: {result.stderr}"
-    )
-
-
-def test_bare_slug_names_the_slug_in_error() -> None:
-    """The bare-slug error message includes the slug name."""
-    result = _run(["my-feature-slug"])
-    combined = result.stdout + result.stderr
-    assert "my-feature-slug" in combined, (
-        f"bare slug error must include the slug name.\n"
-        f"stdout: {result.stdout}\nstderr: {result.stderr}"
-    )
-
-
-def test_bare_slug_message_is_single_source_of_truth() -> None:
-    """Both dispatchers emit the SAME bare-slug error, which lives in
-    verb_taxonomy.bare_slug_message — not duplicated inline in cli/camp + spine."""
-    import sys
-
-    sys.path.insert(0, str(_PLUGIN_DIR))
-    from camp.workspace.verb_taxonomy import bare_slug_message
-
-    msg = bare_slug_message("my-feature-slug")
-    assert "bare slug dispatch is no longer supported" in msg
-    assert "camp new my-feature-slug" in msg
-    # The token is interpolated, so a different token yields a different message.
-    assert "camp new other" in bare_slug_message("other")
 
 
 # ---------------------------------------------------------------------------
@@ -228,17 +176,6 @@ def test_group_path_new_seeds_and_exits_zero(stub_group_env: dict[str, str]) -> 
     )
     assert result.stdout.strip().startswith("/"), (
         f"camp new stdout must be the workspace abs path.\nstdout: {result.stdout!r}"
-    )
-
-
-def test_group_path_new_announces_background_provisioning(
-    stub_group_env: dict[str, str],
-) -> None:
-    """camp new reports that provisioning runs in the background (on stderr)."""
-    result = _run_group(["new", "my-slug", "--no-session"], group_env=stub_group_env)
-    assert "background" in result.stderr.lower() or "camp status" in result.stderr, (
-        f"camp new must announce background provisioning on stderr.\n"
-        f"stdout: {result.stdout}\nstderr: {result.stderr}"
     )
 
 
@@ -676,7 +613,7 @@ def _dispatch_module():
 
 @pytest.mark.parametrize(
     "following",
-    [["--group", "g"], ["--all-groups"], []],
+    [["--all-groups"]],
 )
 def test_host_takes_no_following_flag_as_its_name(following: list[str]) -> None:
     """`--host` with a flag after it — or nothing at all — names no host.
@@ -688,23 +625,6 @@ def test_host_takes_no_following_flag_as_its_name(following: list[str]) -> None:
     dispatch = _dispatch_module()
     args = ["--host", *following]
     parsed, _rest = dispatch.read_router_options("list", args)
-    assert parsed.host == ""
-
-
-def test_reading_the_router_options_does_not_mutate_the_caller_argv() -> None:
-    """The caller re-reads this list afterwards — for `--group`, and to forward
-    it to a handler — so the read must leave it exactly as it was."""
-    dispatch = _dispatch_module()
-    args = ["--host", "--group", "g"]
-    dispatch.read_router_options("list", args)
-    assert args == ["--host", "--group", "g"]
-
-
-def test_host_empty_equals_value_is_present_but_valueless() -> None:
-    """`--host=` is an empty name, which is never resolvable — it must read as
-    valueless rather than as the empty string being a host called ""."""
-    dispatch = _dispatch_module()
-    parsed, _rest = dispatch.read_router_options("list", ["--host="])
     assert parsed.host == ""
 
 

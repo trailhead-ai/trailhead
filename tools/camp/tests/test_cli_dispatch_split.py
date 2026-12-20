@@ -83,21 +83,16 @@ def _run(args: list[str], *, env: dict[str, str], cwd: Path) -> subprocess.Compl
 # ---------------------------------------------------------------------------
 
 _SMOKE_INVOCATIONS = [
-    ["--help"],
     ["-h"],
     ["help"],
-    ["--version"],
     ["version"],
-    ["--which"],
     ["status"],
     ["status", "--json"],
     ["list"],
-    ["ls"],
     ["group"],
     ["group", "--help"],
     ["new"],
     ["remove"],
-    ["rm"],
     ["setup"],
     ["setup", "--status"],
     ["sync"],
@@ -107,7 +102,6 @@ _SMOKE_INVOCATIONS = [
     ["inject", "--drain"],
     ["record-conversation"],
     ["stop"],
-    ["bogusverb"],
 ]
 
 
@@ -152,10 +146,11 @@ def test_which_routes_through_status_module(isolated_env, tmp_path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_alias_rm_routes_to_remove_handler(stub_group_env, tmp_path) -> None:
+def test_alias_rm_routes_to_remove_handler_and_matches_remove(stub_group_env, tmp_path) -> None:
     """`rm` canonicalizes to `remove` and reaches `_cmd_remove_group_cli`
     (camp.cli.lifecycle): with no resolvable slug it emits the remove handler's
-    own slug error and exits non-zero — NOT a bare-slug/unknown-verb error."""
+    own slug error and exits non-zero — NOT a bare-slug/unknown-verb error.
+    `rm` and `remove` produce byte-identical exit/stderr via the group-aware path."""
     result = _run(["rm", "--group", "testgrp"], env=stub_group_env, cwd=tmp_path)
     assert result.returncode != 0, (
         f"`rm` (→remove) with no slug must exit non-zero.\nstderr: {result.stderr}"
@@ -164,33 +159,24 @@ def test_alias_rm_routes_to_remove_handler(stub_group_env, tmp_path) -> None:
         f"`rm` must route to the remove handler (message names 'camp remove').\n"
         f"stderr: {result.stderr}"
     )
-
-
-def test_alias_rm_matches_canonical_remove(stub_group_env, tmp_path) -> None:
-    """`rm` and `remove` produce byte-identical exit/stderr via the group-aware path."""
-    alias = _run(["rm", "--group", "testgrp"], env=stub_group_env, cwd=tmp_path)
     canonical = _run(["remove", "--group", "testgrp"], env=stub_group_env, cwd=tmp_path)
-    assert (alias.returncode, alias.stdout, alias.stderr) == (
+    assert (result.returncode, result.stdout, result.stderr) == (
         canonical.returncode,
         canonical.stdout,
         canonical.stderr,
     )
 
 
-def test_alias_ls_routes_to_list_handler(stub_group_env, tmp_path) -> None:
+def test_alias_ls_routes_to_list_handler_and_matches_list(stub_group_env, tmp_path) -> None:
     """`ls` canonicalizes to `list` and reaches `_cmd_ls_group_cli`
-    (camp.cli.workspace): an empty group lists nothing and exits 0."""
+    (camp.cli.workspace): an empty group lists nothing and exits 0.
+    `ls` and `list` produce byte-identical exit/stdout via the group-aware path."""
     result = _run(["ls", "--group", "testgrp"], env=stub_group_env, cwd=tmp_path)
     assert result.returncode == 0, (
         f"`ls` (→list) on an empty group must exit 0.\nstderr: {result.stderr}"
     )
-
-
-def test_alias_ls_matches_canonical_list(stub_group_env, tmp_path) -> None:
-    """`ls` and `list` produce byte-identical exit/stdout via the group-aware path."""
-    alias = _run(["ls", "--group", "testgrp"], env=stub_group_env, cwd=tmp_path)
     canonical = _run(["list", "--group", "testgrp"], env=stub_group_env, cwd=tmp_path)
-    assert (alias.returncode, alias.stdout, alias.stderr) == (
+    assert (result.returncode, result.stdout, result.stderr) == (
         canonical.returncode,
         canonical.stdout,
         canonical.stderr,

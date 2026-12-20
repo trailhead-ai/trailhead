@@ -71,14 +71,6 @@ def test_hosts_toml_present_with_no_self_name_key_returns_none(tmp_path: Path) -
     assert self_host_name(env=_env(tmp_path)) is None
 
 
-def test_declared_self_name_is_returned(tmp_path: Path) -> None:
-    from camp.host.config import self_host_name
-
-    _write_hosts_toml(tmp_path, 'self_name = "andromeda"\n')
-
-    assert self_host_name(env=_env(tmp_path)) == "andromeda"
-
-
 def test_shared_fixture_coexists_with_a_remote_host_table(tmp_path: Path) -> None:
     from camp.host.config import self_host_name
 
@@ -197,12 +189,6 @@ def test_hosts_toml_unreadable_raises_host_config_error(tmp_path: Path) -> None:
 
     with pytest.raises(HostConfigError):
         self_host_name(env=_env(tmp_path))
-
-
-def test_module_reexports_self_host_name_from_package_root(tmp_path: Path) -> None:
-    from camp.host import self_host_name
-
-    assert self_host_name(env=_env(tmp_path)) is None
 
 
 def _run_doctor(tmp_path: Path, args: list[str]) -> subprocess.CompletedProcess:

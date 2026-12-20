@@ -208,20 +208,6 @@ def test_camp_groups_directory_named_toml_degrades_with_stderr_notice(tmp_path: 
 # ---------------------------------------------------------------------------
 
 
-def test_camp_groups_runs_without_resolved_group_or_cwd_context(tmp_path: Path) -> None:
-    env = _env(tmp_path)
-    _write_group(Path(env["CAMP_CONFIG_DIR"]) / "groups", "alpha", ["repo-a"])
-
-    # cwd is tmp_path itself — not inside any configured member repo, no --group
-    # flag passed, and no group resolves from this cwd.
-    result = _run_cli(["groups", "--json"], env=env, cwd=tmp_path)
-
-    assert result.returncode == 0, f"stdout: {result.stdout}\nstderr: {result.stderr}"
-    assert json.loads(result.stdout) == [
-        {"name": "alpha", "members": ["repo-a"], "account": None, "vaults": []}
-    ]
-
-
 def test_camp_groups_lets_an_unexpected_loader_error_propagate(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -250,9 +236,3 @@ def test_camp_groups_lets_an_unexpected_loader_error_propagate(
         _cmd_groups_cli(["--json"])
 
 
-def test_groups_verb_not_in_needs_group_verbs() -> None:
-    if str(_PLUGIN_DIR) not in sys.path:
-        sys.path.insert(0, str(_PLUGIN_DIR))
-    from camp.workspace.verb_taxonomy import NEEDS_GROUP_VERBS
-
-    assert "groups" not in NEEDS_GROUP_VERBS

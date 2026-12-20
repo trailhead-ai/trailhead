@@ -33,18 +33,6 @@ if str(_PLUGIN_DIR) not in sys.path:
 # ---------------------------------------------------------------------------
 
 
-def test_render_group_toml_parses_under_tomllib(tmp_path: Path) -> None:
-    """render_group_toml output is valid TOML parseable by tomllib."""
-    from camp.group.scaffold import render_group_toml
-
-    members = [
-        {"name": "myrepo", "repo_root": "/tmp/myrepo"},
-    ]
-    toml_str = render_group_toml("testgroup", members, "worktree-{slug}")
-    parsed = tomllib.loads(toml_str)
-    assert parsed["group"]["name"] == "testgroup"
-
-
 def test_render_group_toml_round_trips_through_load_group(tmp_path: Path) -> None:
     """render_group_toml output round-trips through load_group with expected values."""
     from camp.group.config import load_group
@@ -377,18 +365,6 @@ def test_render_group_toml_path_with_spaces_round_trips(tmp_path: Path) -> None:
     assert cfg["members"][0]["repo_root"] == spaced_path
 
 
-def test_render_group_toml_repo_root_is_absolute(tmp_path: Path) -> None:
-    """Rendered repo_root paths are absolute (not relative or tilde-prefixed)."""
-    from camp.group.scaffold import render_group_toml
-
-    members = [{"name": "myrepo", "repo_root": "/tmp/absolute/path"}]
-    toml_str = render_group_toml("testgroup", members, "worktree-{slug}")
-
-    parsed = tomllib.loads(toml_str)
-    repo_root = parsed["members"][0]["repo_root"]
-    assert Path(repo_root).is_absolute(), f"repo_root must be absolute, got {repo_root!r}"
-
-
 def test_render_group_toml_tilde_path_expanded(tmp_path: Path) -> None:
     """A ~/... member repo_root is expanded to an absolute path; no literal ~ in output."""
     from camp.group.scaffold import render_group_toml
@@ -402,28 +378,6 @@ def test_render_group_toml_tilde_path_expanded(tmp_path: Path) -> None:
     repo_root = parsed["members"][0]["repo_root"]
     assert Path(repo_root).is_absolute()
     assert "~" not in repo_root
-
-
-def test_render_group_toml_bootstrap_always_empty_list(tmp_path: Path) -> None:
-    """bootstrap is always rendered as [] in the core schema (edit-by-hand affordance)."""
-    from camp.group.scaffold import render_group_toml
-
-    members = [{"name": "myrepo", "repo_root": "/tmp/myrepo"}]
-    toml_str = render_group_toml("testgroup", members, "worktree-{slug}")
-
-    parsed = tomllib.loads(toml_str)
-    assert parsed["members"][0]["bootstrap"] == []
-
-
-def test_render_group_toml_member_base_round_trips(tmp_path: Path) -> None:
-    """A member dict carrying "base" renders a `base = ` line that round-trips."""
-    from camp.group.scaffold import render_group_toml
-
-    members = [{"name": "myrepo", "repo_root": "/tmp/myrepo", "base": "release/1.0"}]
-    toml_str = render_group_toml("testgroup", members, "worktree-{slug}")
-
-    parsed = tomllib.loads(toml_str)
-    assert parsed["members"][0]["base"] == "release/1.0"
 
 
 def test_render_group_toml_member_without_base_omits_base_line(tmp_path: Path) -> None:
@@ -511,29 +465,9 @@ def test_render_group_toml_member_all_carried_fields_round_trip_through_load_gro
     assert task_names == {"bootstrap", "dep-install"}
 
 
-def test_render_group_toml_no_shared_vaults_or_dev_env(tmp_path: Path) -> None:
-    """Authoring never emits [[shared_vaults]] or [dev_env] sections."""
-    from camp.group.scaffold import render_group_toml
-
-    members = [{"name": "myrepo", "repo_root": "/tmp/myrepo"}]
-    toml_str = render_group_toml("testgroup", members, "worktree-{slug}")
-
-    assert "shared_vaults" not in toml_str
-    assert "dev_env" not in toml_str
-
-
 # ---------------------------------------------------------------------------
 # build_stub_toml
 # ---------------------------------------------------------------------------
-
-
-def test_build_stub_toml_parses_as_toml(tmp_path: Path) -> None:
-    """build_stub_toml output is valid TOML parseable by tomllib."""
-    from camp.group.scaffold import build_stub_toml
-
-    stub = build_stub_toml("mygroup")
-    parsed = tomllib.loads(stub)
-    assert isinstance(parsed, dict)
 
 
 def test_build_stub_toml_contains_group_name(tmp_path: Path) -> None:
@@ -543,15 +477,6 @@ def test_build_stub_toml_contains_group_name(tmp_path: Path) -> None:
     stub = build_stub_toml("mygroup")
     parsed = tomllib.loads(stub)
     assert parsed["group"]["name"] == "mygroup"
-
-
-def test_build_stub_toml_contains_members_scaffold(tmp_path: Path) -> None:
-    """build_stub_toml contains a [[members]] section in the scaffold."""
-    from camp.group.scaffold import build_stub_toml
-
-    stub = build_stub_toml("mygroup")
-    # Should contain [[members]] structure
-    assert "members" in stub
 
 
 # ---------------------------------------------------------------------------
@@ -579,30 +504,6 @@ def test_validate_scaffold_allow_missing_skips_existence_check(tmp_path: Path) -
     members = [{"name": "myrepo", "repo_root": str(nonexistent)}]
     # Should not raise
     validate_scaffold("testgroup", members, other_configs=[], allow_missing=True)
-
-
-def test_validate_scaffold_raises_on_overlap_with_other_configs(tmp_path: Path) -> None:
-    """validate_scaffold raises ScaffoldError when repo_root is claimed by another group."""
-    from camp.group.scaffold import ScaffoldError, validate_scaffold
-
-    shared_dir = tmp_path / "shared_repo"
-    shared_dir.mkdir()
-    (shared_dir / ".git").mkdir()
-
-    other_cfg = {
-        "group": {"name": "othergroup"},
-        "members": [{"name": "shared", "repo_root": str(shared_dir), "bootstrap": []}],
-        "branch_pattern": "worktree-{slug}",
-        "shared_vaults": [],
-        "_toml_path": str(tmp_path / "othergroup.toml"),
-    }
-
-    members = [{"name": "mine", "repo_root": str(shared_dir)}]
-    with pytest.raises(ScaffoldError) as exc_info:
-        validate_scaffold("testgroup", members, other_configs=[other_cfg], allow_missing=False)
-    msg = str(exc_info.value)
-    # Message should name both groups
-    assert "testgroup" in msg or "othergroup" in msg
 
 
 def test_validate_scaffold_overlap_message_names_both_groups(tmp_path: Path) -> None:

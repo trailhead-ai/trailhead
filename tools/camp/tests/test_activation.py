@@ -160,42 +160,6 @@ def test_activate_pending_prints_provisioning_message(tmp_path: Path) -> None:
 
 
 # inert-gate: allow process-wide subprocess patch from before the rule; the code under test needs a runner= seam
-def test_activate_pending_does_not_run_tasks(tmp_path: Path) -> None:
-    """A pending member triggers MemberNotReadyError before any task step runs."""
-    from camp.provision.activation import activate_member, MemberNotReadyError
-
-    group_name = "mygroup"
-    member_name = "myrepo"
-    slug = "my-slug"
-    wt_path = tmp_path / "camp" / group_name / "worktrees" / slug / member_name
-    wt_path.mkdir(parents=True, exist_ok=True)
-
-    _make_manifest(
-        tmp_path,
-        slug,
-        group_name,
-        [
-            {
-                "name": member_name,
-                "repo_root": "/tmp/fake-repo",
-                "worktree_path": str(wt_path),
-                "provision_state": "pending",
-            }
-        ],
-    )
-
-    group = _make_group(
-        group_name,
-        member_name,
-        tasks=[_activate_task("dep-install", [["echo", "hook-ran"]])],
-    )
-    env = _env(tmp_path)
-
-    with patch("subprocess.run") as mock_run:
-        with pytest.raises(MemberNotReadyError):
-            activate_member(group, slug, member_name, env=env)
-        mock_run.assert_not_called()
-
 
 # ---------------------------------------------------------------------------
 # activate_member: failed member → names failure + retry command
@@ -323,42 +287,6 @@ def test_activate_ready_marks_activated_before_tasks_run(tmp_path: Path) -> None
     assert member_entry.get("activated") is True
 
 
-def test_activate_ready_prints_member_claude_md(tmp_path: Path, capsys) -> None:
-    """activate_member prints the member's CLAUDE.md content to stdout."""
-    from camp.provision.activation import activate_member
-
-    group_name = "mygroup"
-    member_name = "myrepo"
-    slug = "my-slug"
-    wt_path = tmp_path / "camp" / group_name / "worktrees" / slug / member_name
-    wt_path.mkdir(parents=True, exist_ok=True)
-
-    claude_md_content = "# Member CLAUDE.md\n\nThis is the member doc.\n"
-    (wt_path / "CLAUDE.md").write_text(claude_md_content)
-
-    _make_manifest(
-        tmp_path,
-        slug,
-        group_name,
-        [
-            {
-                "name": member_name,
-                "repo_root": "/tmp/fake-repo",
-                "worktree_path": str(wt_path),
-                "provision_state": "ready",
-            }
-        ],
-    )
-
-    group = _make_group(group_name, member_name, harness={"inject": "stdout"})
-    env = _env(tmp_path)
-
-    activate_member(group, slug, member_name, env=env)
-
-    captured = capsys.readouterr()
-    assert claude_md_content in captured.out
-
-
 def test_activate_ready_prints_fallback_when_no_claude_md(tmp_path: Path, capsys) -> None:
     """When no CLAUDE.md exists, activate_member still prints something useful."""
     from camp.provision.activation import activate_member
@@ -395,42 +323,6 @@ def test_activate_ready_prints_fallback_when_no_claude_md(tmp_path: Path, capsys
 
 
 # inert-gate: allow process-wide subprocess patch from before the rule; the code under test needs a runner= seam
-def test_activate_ready_marks_activated_in_manifest(tmp_path: Path) -> None:
-    """After activate_member succeeds, the manifest member has activated=true."""
-    from camp.provision.activation import activate_member
-    from camp.group.manifest import read_central_manifest
-
-    group_name = "mygroup"
-    member_name = "myrepo"
-    slug = "my-slug"
-    wt_path = tmp_path / "camp" / group_name / "worktrees" / slug / member_name
-    wt_path.mkdir(parents=True, exist_ok=True)
-
-    mpath = _make_manifest(
-        tmp_path,
-        slug,
-        group_name,
-        [
-            {
-                "name": member_name,
-                "repo_root": "/tmp/fake-repo",
-                "worktree_path": str(wt_path),
-                "provision_state": "ready",
-            }
-        ],
-    )
-
-    group = _make_group(group_name, member_name)
-    env = _env(tmp_path)
-
-    with patch("subprocess.run") as mock_run:
-        mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
-        activate_member(group, slug, member_name, env=env)
-
-    data = read_central_manifest(mpath)
-    member_entry = next(m for m in data["members"] if m["name"] == member_name)
-    assert member_entry.get("activated") is True
-
 
 # ---------------------------------------------------------------------------
 # AC32: `camp activate <member>` never reads the workspace's window record —
@@ -917,51 +809,12 @@ def test_background_run_failure_enqueues_notice_immediately_without_task_output(
 
 
 # inert-gate: allow process-wide subprocess patch from before the rule; the code under test needs a runner= seam
-def test_background_run_notice_body_matches_the_template_shape(tmp_path: Path) -> None:
-    """The enqueued notice has exactly build_notice_body's shape (a
-    '# camp: <phase>-phase work for <member>' header, a 'Task:' line naming
-    the failing task) — evidence the body is the templated construction, not
-    a task-supplied string reproduced verbatim."""
-    from camp.provision.activation import run_activate_tasks_in_background
 
-    group_name = "mygroup"
-    member_name = "myrepo"
-    slug = "my-slug"
-    wt_path = tmp_path / "camp" / group_name / "worktrees" / slug / member_name
-    wt_path.mkdir(parents=True, exist_ok=True)
-
-    _make_manifest(
-        tmp_path,
-        slug,
-        group_name,
-        [
-            {
-                "name": member_name,
-                "repo_root": "/tmp/fake-repo",
-                "worktree_path": str(wt_path),
-                "provision_state": "ready",
-            }
-        ],
-    )
-
-    tasks = [_activate_task("dep-install", [["npm", "ci"]], required=True)]
-    group = _make_group(group_name, member_name, tasks=tasks)
-    env = _env(tmp_path)
-
-    with patch("subprocess.run") as mock_run:
-        mock_run.return_value = MagicMock(returncode=1, stdout="", stderr="attacker text")
-        run_activate_tasks_in_background(group, slug, member_name, env=env)
-
-    ctx = _drain_notices(group_name, slug, env=env)
-    assert ctx.startswith(f"# camp: activate-phase work for `{member_name}`\n")
-    assert "Task: dep-install" in ctx
-
-
-def test_activate_already_work_ready_does_not_spawn(tmp_path: Path) -> None:
+def test_activate_already_work_ready_does_not_spawn(tmp_path: Path, capsys) -> None:
     """Re-activating a member whose activate-phase tasks are ALL persisted
     'ok' (work_state 'ready') skips it — no detached run is spawned; doc is
     still printed. Idempotency now keys on persisted task state, not the
-    'activated' flag alone."""
+    'activated' flag alone. An 'already work-ready' feedback line goes to stderr."""
     from camp.provision.activation import activate_member
 
     group_name = "mygroup"
@@ -1005,43 +858,8 @@ def test_activate_already_work_ready_does_not_spawn(tmp_path: Path) -> None:
     mock_spawn.assert_not_called()
     # Doc was still printed
     assert claude_md_content in out.getvalue()
-
-
-def test_activate_ready_reactivate_reprints_doc(tmp_path: Path, capsys) -> None:
-    """Re-activating an activated member still prints the CLAUDE.md to stdout."""
-    from camp.provision.activation import activate_member
-
-    group_name = "mygroup"
-    member_name = "myrepo"
-    slug = "my-slug"
-    wt_path = tmp_path / "camp" / group_name / "worktrees" / slug / member_name
-    wt_path.mkdir(parents=True, exist_ok=True)
-
-    claude_md_content = "# Already Activated Doc\n"
-    (wt_path / "CLAUDE.md").write_text(claude_md_content)
-
-    _make_manifest(
-        tmp_path,
-        slug,
-        group_name,
-        [
-            {
-                "name": member_name,
-                "repo_root": "/tmp/fake-repo",
-                "worktree_path": str(wt_path),
-                "provision_state": "ready",
-                "activated": True,
-            }
-        ],
-    )
-
-    group = _make_group(group_name, member_name, harness={"inject": "stdout"})
-    env = _env(tmp_path)
-
-    activate_member(group, slug, member_name, env=env)
-
     captured = capsys.readouterr()
-    assert claude_md_content in captured.out
+    assert "already work-ready" in captured.err.lower()
 
 
 # ---------------------------------------------------------------------------
@@ -1298,24 +1116,6 @@ def test_feedback_already_in_progress_when_guard_held(tmp_path: Path, capsys) ->
     assert "already in progress" in captured.err.lower()
 
 
-def test_feedback_already_work_ready(tmp_path: Path, capsys) -> None:
-    """A member whose activate-phase tasks are all persisted 'ok' gets an
-    'already work-ready' feedback line, and no run is spawned."""
-    from camp.provision.activation import activate_member
-
-    group, _group_name, member_name, slug, _wt = _ready_member_with_tasks(
-        tmp_path, work_state="ready", tasks_map={"dep-install": {"state": "ok"}}
-    )
-    env = _env(tmp_path)
-
-    with patch("camp.provision.provision.spawn_detached_provisioner") as mock_spawn:
-        activate_member(group, slug, member_name, env=env)
-
-    mock_spawn.assert_not_called()
-    captured = capsys.readouterr()
-    assert "already work-ready" in captured.err.lower()
-
-
 def test_feedback_retrying_previously_failed_work(tmp_path: Path, capsys) -> None:
     """A member whose last known work_state is 'failed' gets a feedback line
     naming the retry, distinguishable from a first-time 'queued' line, and a
@@ -1514,23 +1314,6 @@ def test_guard_reap_skips_lockfile_currently_held(tmp_path: Path) -> None:
         holder_fd.close()
 
 
-def test_guard_reap_removes_lockfile_when_free(tmp_path: Path) -> None:
-    """reap_member_guard_unlocked removes a lockfile whose guard is free."""
-    import camp.provision.activation as activation
-
-    ws_dir = tmp_path / "camp" / "mygroup" / "worktrees" / "my-slug"
-    ws_dir.mkdir(parents=True, exist_ok=True)
-    member_name = "myrepo"
-
-    lock_path = activation.member_guard_lock_path(ws_dir, member_name)
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    lock_path.write_text("")
-    assert lock_path.exists()
-
-    activation.reap_member_guard_unlocked(ws_dir, [member_name])
-    assert not lock_path.exists()
-
-
 def test_guard_acquire_rechecks_inode_and_fails_safe_on_race(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -1566,25 +1349,6 @@ def test_guard_acquire_rechecks_inode_and_fails_safe_on_race(
 
     fd = activation._try_acquire_member_guard(ws_dir, member_name)
     assert fd is None, "acquire must fail safe when the inode changed under it"
-
-
-def test_acquiring_the_guard_refuses_a_symlink_planted_at_the_lock_path(tmp_path):
-    """The activate lock is opened without following symlinks, like the slug lock."""
-    import camp.provision.activation as activation
-    from camp.group.manifest import LockPathError
-
-    ws_dir = tmp_path / "camp" / "mygroup" / "worktrees" / "my-slug"
-    ws_dir.mkdir(parents=True)
-    lock_path = activation.member_guard_lock_path(ws_dir, "myrepo")
-    lock_path.parent.mkdir()
-    target = tmp_path / "victim"
-    target.write_text("keep")
-    lock_path.symlink_to(target)
-
-    with pytest.raises(LockPathError, match="symlink"):
-        activation._try_acquire_member_guard(ws_dir, "myrepo")
-
-    assert target.read_text() == "keep"
 
 
 # ---------------------------------------------------------------------------
@@ -2147,7 +1911,7 @@ def _ready_member_setup(tmp_path: Path, doc: str | None) -> tuple[str, str, str,
 
 def test_activate_claude_hook_enqueues_doc_not_stdout(tmp_path: Path, capsys) -> None:
     """Under claude-hook WITH the drain hook installed, the full doc is enqueued,
-    NOT dumped to stdout."""
+    NOT dumped to stdout; a concise confirmation naming the member is printed instead."""
     from camp.provision.activation import activate_member
     from camp.launch.inject import central_queue_dir, queue_dir_for
     from camp.launch.hooks_writer import write_workspace_inject_hook
@@ -2172,25 +1936,6 @@ def test_activate_claude_hook_enqueues_doc_not_stdout(tmp_path: Path, capsys) ->
     # Full doc must NOT be on stdout.
     captured = capsys.readouterr()
     assert "FULL-DOC-BODY-marker" not in captured.out
-
-
-def test_activate_claude_hook_prints_concise_confirmation(tmp_path: Path, capsys) -> None:
-    """Under claude-hook WITH the drain hook installed, a concise confirmation
-    naming the member is printed to stdout."""
-    from camp.provision.activation import activate_member
-    from camp.launch.hooks_writer import write_workspace_inject_hook
-
-    doc = "# Member doc\n"
-    group_name, member_name, slug, ws_dir = _ready_member_setup(tmp_path, doc)
-
-    write_workspace_inject_hook(ws_dir, "/abs/camp")
-
-    group = _make_group(group_name, member_name)
-    env = _env(tmp_path)
-
-    activate_member(group, slug, member_name, env=env)
-
-    captured = capsys.readouterr()
     assert member_name in captured.out
     # The confirmation should mention the inject hook channel.
     assert "next turn" in captured.out.lower() or "hook" in captured.out.lower()

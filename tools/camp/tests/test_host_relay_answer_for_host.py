@@ -63,22 +63,6 @@ def _answer(monkeypatch, outcome):
 # ---------------------------------------------------------------------------
 
 
-def test_answered_zero_rows(monkeypatch) -> None:
-    transport = _transport_module()
-    answer = _answer(monkeypatch, transport.Answered(stdout="[]", stderr="", exit_code=0))
-    assert answer.rows == []
-    assert answer.exit_code == 0
-
-
-def test_answered_one_row_stamped_with_host(monkeypatch) -> None:
-    transport = _transport_module()
-    answer = _answer(
-        monkeypatch,
-        transport.Answered(stdout='[{"ok": true, "slug": "ws-a", "workspace_path": "/a"}]', stderr="", exit_code=0),
-    )
-    assert answer.rows == [{"ok": True, "slug": "ws-a", "workspace_path": "/a", "host": "andromeda"}]
-
-
 def test_answered_many_rows_order_preserved_not_resorted(monkeypatch) -> None:
     transport = _transport_module()
     stdout = '[{"ok": true, "slug": "zeta"}, {"ok": true, "slug": "alpha"}]'
@@ -222,12 +206,13 @@ def test_remote_refusal_relayed_row_and_exit_code(monkeypatch) -> None:
     assert answer.exit_code == 255
 
 
-def test_unparsable_json_array_of_non_objects_row(monkeypatch) -> None:
+def test_unparsable_json_array_of_non_objects_yields_unparsed_row_and_nonzero_exit(monkeypatch) -> None:
     transport = _transport_module()
     answer = _answer(monkeypatch, transport.Answered(stdout='["oops", "not", "objects"]', stderr="", exit_code=0))
     assert answer.rows == [
         {"ok": False, "host": "andromeda", "reason": "remote answer could not be parsed"}
     ]
+    assert answer.exit_code != 0
 
 
 def test_empty_stdout_with_remote_status_zero_yields_nonzero_exit(monkeypatch) -> None:
@@ -240,15 +225,6 @@ def test_empty_stdout_with_remote_status_zero_yields_nonzero_exit(monkeypatch) -
     assert answer.rows == [
         {"ok": False, "host": "andromeda", "reason": "remote answer could not be parsed"}
     ]
-    assert answer.exit_code != 0
-
-
-def test_unparsable_json_array_of_non_objects_yields_nonzero_exit(monkeypatch) -> None:
-    transport = _transport_module()
-    answer = _answer(
-        monkeypatch,
-        transport.Answered(stdout='["oops", "not", "objects"]', stderr="", exit_code=0),
-    )
     assert answer.exit_code != 0
 
 

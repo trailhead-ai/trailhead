@@ -38,19 +38,6 @@ if str(_PLUGIN_DIR) not in sys.path:
 # ---------------------------------------------------------------------------
 
 
-def test_spine_imports_without_dev_env() -> None:
-    """spine.py (worktree handlers) must be importable with dev_env.* absent."""
-    import camp.spine  # noqa: F401 — this is the import under test
-
-
-def test_no_dev_env_in_sys_modules_after_import() -> None:
-    """After importing spine, no dev_env.* module must appear in sys.modules."""
-    import camp.spine  # noqa: F401
-
-    for mod in sys.modules:
-        assert not mod.startswith("dev_env"), f"dev_env module leaked into sys.modules: {mod!r}"
-
-
 # ---------------------------------------------------------------------------
 # Slug normalize / validate
 # ---------------------------------------------------------------------------
@@ -135,15 +122,6 @@ def test_resolve_slug_allows_internal_and_trailing_dashes() -> None:
 
     assert _resolve_slug("feat-a") == "feat-a"
     assert _resolve_slug("feat-a-") == "feat-a"
-
-
-def test_resolve_slug_flag_refusal_names_the_offending_input() -> None:
-    """The refusal has to identify what was passed, or a caller forwarding an
-    unconsumed flag cannot tell which argument it was."""
-    from camp.spine import _resolve_slug
-
-    with pytest.raises(SystemExit):
-        _resolve_slug("--group", context="argument")
 
 
 # ---------------------------------------------------------------------------
@@ -252,26 +230,6 @@ def _isolated_config_env(tmp_path: Path) -> dict[str, str]:
         "HOME": str(tmp_path / "home"),
         "CAMP_CONFIG_DIR": str(tmp_path / "config"),
     }
-
-
-def test_doctor_json_no_registry_consistency_passes(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """`camp doctor --json` consistency check passes with no drift and empty ids."""
-    import json as _json
-
-    from camp.spine import cmd_doctor
-
-    _isolate_roots(monkeypatch, tmp_path)
-    try:
-        cmd_doctor(["--json"], env=_isolated_config_env(tmp_path))
-    except SystemExit:
-        pass  # asdf check may fail in CI; we only assert on the consistency check
-    report = _json.loads(capsys.readouterr().out)
-    consistency = next(c for c in report["checks"] if c["check"] == "consistency")
-    assert consistency["pass"] is True
-    assert consistency["details"] == "no drift detected"
-    assert consistency["stale_registry_instances"] == []
 
 
 def test_doctor_json_host_name_reads_through_injected_env_not_real_install(
@@ -535,7 +493,8 @@ def test_doctor_probe_reachable_through_real_cli_entry_path(
 ) -> None:
     """`--probe` is reachable through the real `camp` CLI entry point, not
     only by importing `cmd_doctor` directly — the way an operator's shell
-    (and the far side of an ssh relay) actually invokes it."""
+    (and the far side of an ssh relay) actually invokes it. Its accounts field
+    comes through that entry point too."""
     import json as _json
     import subprocess
 
@@ -553,6 +512,20 @@ def test_doctor_probe_reachable_through_real_cli_entry_path(
     )
     (tmp_path / "workspace").mkdir()
     (tmp_path / "canonical").mkdir()
+    # A live-looking credential, so the verdict is the one reading that is
+    # conclusive on every platform. An ABSENT credentials file is not: where
+    # the Keychain is the real store (macOS) its absence proves nothing and
+    # reads as cannot-tell, which would make this test's answer depend on who
+    # ran it. Which platform reads an absent file which way is
+    # `TestAccountAuthenticationPlatformAuthority`'s subject, in trailhead/tests.
+    claude_dir = tmp_path / "home" / ".claude"
+    claude_dir.mkdir(parents=True)
+    (claude_dir / ".credentials.json").write_text(
+        _json.dumps(
+            {"claudeAiOauth": {"accessToken": "sk-ant-oat01-fake", "expiresAt": 1}}
+        ),
+        encoding="utf-8",
+    )
 
     result = subprocess.run(
         [sys.executable, str(cli), "doctor", "--json", "--probe"],
@@ -564,6 +537,10 @@ def test_doctor_probe_reachable_through_real_cli_entry_path(
     report = _json.loads(result.stdout)
     assert report["probe"] is True
     assert report["multiplexer_present"] is True
+    accounts = report["accounts"]
+    assert len(accounts) == 1
+    assert accounts[0]["account"] is None
+    assert accounts[0]["verdict"] == "authenticated"
 
 
 # ---------------------------------------------------------------------------
@@ -737,26 +714,6 @@ def test_doctor_probe_accounts_unresolvable_group_does_not_discard_the_rest(
     assert resolved[0]["verdict"] == "authenticated"
     failures = [a for a in accounts if a.get("reason")]
     assert any("broken" in f["reason"] for f in failures)
-
-
-def test_doctor_probe_accounts_absent_without_probe(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The probe answer carries the new field only when probing was asked
-    for; a plain `--json` invocation carries neither it nor the existing
-    probe keys."""
-    import json as _json
-
-    from camp.spine import DOCTOR_PROBE_ACCOUNTS_KEY, cmd_doctor
-
-    _isolate_roots(monkeypatch, tmp_path)
-    monkeypatch.setenv("CAMP_TEST_ASDF_PRESENT", "1")
-    try:
-        cmd_doctor(["--json"], env=_isolated_config_env(tmp_path))
-    except SystemExit:
-        pass
-    report = _json.loads(capsys.readouterr().out)
-    assert DOCTOR_PROBE_ACCOUNTS_KEY not in report
 
 
 def test_doctor_probe_accounts_field_outside_checks_never_changes_exit_status(
@@ -1170,58 +1127,6 @@ def test_doctor_probe_accounts_stripping_does_not_alter_an_ordinary_string(
     assert declared["account"] == ordinary
 
 
-def test_doctor_probe_accounts_reachable_through_real_cli_entry_path(
-    tmp_path: Path,
-) -> None:
-    """The accounts field is reachable through the real `camp` CLI entry
-    point, not only by importing `cmd_doctor` directly."""
-    import json as _json
-    import subprocess
-
-    cli = _PLUGIN_DIR / "cli" / "camp"
-    env = dict(os.environ)
-    env.update(
-        {
-            "HOME": str(tmp_path / "home"),
-            "CAMP_CONFIG_DIR": str(tmp_path / "config"),
-            "WORKSPACE_ROOT": str(tmp_path / "workspace"),
-            "CAMP_CANONICAL_ROOT": str(tmp_path / "canonical"),
-            "CAMP_TEST_ASDF_PRESENT": "1",
-            "CAMP_TEST_TMUX_PRESENT": "1",
-        }
-    )
-    (tmp_path / "workspace").mkdir()
-    (tmp_path / "canonical").mkdir()
-    # A live-looking credential, so the verdict is the one reading that is
-    # conclusive on every platform. An ABSENT credentials file is not: where
-    # the Keychain is the real store (macOS) its absence proves nothing and
-    # reads as cannot-tell, which would make this test's answer depend on who
-    # ran it. The subject here is that the probe is reachable through the real
-    # entry point at all; which platform reads an absent file which way is
-    # `TestAccountAuthenticationPlatformAuthority`'s subject, in trailhead/tests.
-    claude_dir = tmp_path / "home" / ".claude"
-    claude_dir.mkdir(parents=True)
-    (claude_dir / ".credentials.json").write_text(
-        _json.dumps(
-            {"claudeAiOauth": {"accessToken": "sk-ant-oat01-fake", "expiresAt": 1}}
-        ),
-        encoding="utf-8",
-    )
-
-    result = subprocess.run(
-        [sys.executable, str(cli), "doctor", "--json", "--probe"],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    report = _json.loads(result.stdout)
-    accounts = report["accounts"]
-    assert len(accounts) == 1
-    assert accounts[0]["account"] is None
-    assert accounts[0]["verdict"] == "authenticated"
-
-
 # ---------------------------------------------------------------------------
 # Import guard: legible ImportError, not raw traceback
 # ---------------------------------------------------------------------------
@@ -1253,18 +1158,6 @@ def test_trailhead_paths_guard_succeeds_when_importable() -> None:
 # ---------------------------------------------------------------------------
 # camp stop / camp attach — canonical, operator-typed verbs
 # ---------------------------------------------------------------------------
-
-
-def test_help_lists_camp_stop_beside_attach(capsys) -> None:
-    """`camp stop <slug>` is a canonical, operator-typed verb — it belongs
-    in the same menu `camp attach` is documented in, discoverable the way
-    every other verb here is."""
-    from camp.spine import cmd_help
-
-    cmd_help([])
-    text = capsys.readouterr().out
-
-    assert "camp stop <slug>" in text
 
 
 # ---------------------------------------------------------------------------

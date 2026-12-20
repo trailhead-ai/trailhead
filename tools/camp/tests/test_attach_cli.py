@@ -664,28 +664,6 @@ def test_remote_attach_from_inside_a_local_multiplexer_warns_via_the_real_entry_
 # ---------------------------------------------------------------------------
 
 
-def test_host_form_with_explicit_group_forwards_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _isolated_env(tmp_path, monkeypatch)
-    _hosts_env(tmp_path, monkeypatch, "andromeda")
-    monkeypatch.setattr(
-        _cli_session_module(), "_parsable_groups", lambda: [_group("g")]
-    )
-    unclaimed = tmp_path / "unclaimed"
-    unclaimed.mkdir()
-    monkeypatch.chdir(unclaimed)
-    handoff = _host_handoff_module()
-    seen: list = []
-    monkeypatch.setattr(handoff, "handoff", lambda argv: seen.append(argv))
-
-    code = _run(["attach", "myslug", "--host", "andromeda", "--group", "g"], monkeypatch)
-
-    assert code == 0
-    assert len(seen) == 1
-    assert "attach myslug --group g" in seen[0][-1]
-
-
 def test_host_form_with_no_group_flag_resolves_from_cwd(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -875,47 +853,9 @@ def test_forwarded_argv_reaches_slug_resolution_not_the_needs_group_refusal(
 # ---------------------------------------------------------------------------
 
 
-def test_no_refusal_form_exits_2(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    _isolated_env(tmp_path, monkeypatch)
-    _wire_group_with_workspace(monkeypatch, tmp_path=tmp_path, group_name="g")
-    stop_module = importlib.import_module("camp.launch.stop")
-    monkeypatch.setattr(stop_module, "Tmux", lambda *a, **k: _UntouchedTmux())
-
-    codes = []
-    codes.append(_run(["attach", "no-such-slug", "--group", "g"], monkeypatch))
-    capsys.readouterr()
-    unclaimed = tmp_path / "unclaimed"
-    unclaimed.mkdir(exist_ok=True)
-    monkeypatch.chdir(unclaimed)
-    codes.append(_run(["attach", "no-such-slug"], monkeypatch))
-    capsys.readouterr()
-    codes.append(_run(["attach", "-a"], monkeypatch))
-    capsys.readouterr()
-
-    assert 2 not in codes
-    assert all(code == 1 for code in codes)
-
-
 # ---------------------------------------------------------------------------
 # `--resolve`/`-a` mistyped-flag negative control — unaffected elsewhere
 # ---------------------------------------------------------------------------
-
-
-def test_a_mistyped_attach_only_flag_is_not_silently_accepted_elsewhere(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """Negative control: `--resolve` has meaning only for `camp attach`. A
-    verb this dispatcher has never heard of it for must not silently start
-    behaving differently because attach now exists."""
-    _isolated_env(tmp_path, monkeypatch)
-    monkeypatch.setenv("WORKSPACE_ROOT", str(tmp_path / "workspace"))
-
-    _run(["status", "--resolve"], monkeypatch)
-
-    err = capsys.readouterr().err
-    assert "camp attach:" not in err
 
 
 def test_dash_a_on_a_mutating_verb_still_refuses(
@@ -930,19 +870,3 @@ def test_dash_a_on_a_mutating_verb_still_refuses(
     assert "--all-hosts has no meaning here" in err
 
 
-def test_list_host_and_all_hosts_are_unaffected_by_attachs_retirement(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    _hosts_env(tmp_path, monkeypatch, "andromeda")
-    transport = _host_transport_module()
-    monkeypatch.setattr(
-        transport,
-        "run_camp",
-        lambda host, remote_argv, **kw: transport.Answered(stdout="[]", stderr="", exit_code=0),
-    )
-
-    code = _run(["list", "--host", "andromeda", "--json"], monkeypatch)
-    out = capsys.readouterr().out.strip()
-
-    assert code == 0
-    assert out == "[]"

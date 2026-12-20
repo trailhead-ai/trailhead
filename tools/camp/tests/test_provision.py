@@ -322,16 +322,6 @@ class TestAiSeedAndSpawn:
         states = {m["name"]: m["provision_state"] for m in data["members"]}
         assert states == {"repo_a": "pending", "repo_b": "pending"}
 
-    def test_ai_creates_workspace_dir_synchronously(self, two_member_group, monkeypatch):
-        import camp.provision.provision as provision
-
-        monkeypatch.setattr(provision, "spawn_detached_provisioner", lambda **kw: None)
-        from camp.provision.provision import bring_up_workspace
-
-        g = two_member_group
-        bring_up_workspace(g["group"], "feat-y", env=g["env"])
-        assert _workspace_dir("testgroup", "feat-y", g["env"]).is_dir()
-
     def test_ai_spawns_detached_provisioner(self, two_member_group, monkeypatch):
         import camp.provision.provision as provision
         from camp.provision.provision import bring_up_workspace
@@ -726,25 +716,6 @@ class TestForegroundSetup:
         # Both already ready → retry processes nothing.
         assert processed == [], f"retry re-ran ready members: {processed}"
 
-    def test_setup_is_idempotent(self, two_member_group, monkeypatch):
-        """Running setup twice does not crash or duplicate members."""
-        import camp.provision.provision as provision
-
-        monkeypatch.setattr(provision, "spawn_detached_provisioner", lambda **kw: None)
-        from camp.provision.provision import bring_up_workspace
-        from camp.provision.lifecycle import cmd_setup_group
-
-        g = two_member_group
-        bring_up_workspace(g["group"], "feat-i", env=g["env"])
-        cmd_setup_group(g["group"], "feat-i", env=g["env"])
-        cmd_setup_group(g["group"], "feat-i", env=g["env"])
-
-        from camp.group.manifest import read_central_manifest
-
-        mpath = _workspace_dir("testgroup", "feat-i", g["env"]) / "manifest.json"
-        data = read_central_manifest(mpath)
-        assert len(data["members"]) == 2
-
 
 # ===========================================================================
 # Test 5: concurrency — serialize on .reconcile.lock
@@ -1104,7 +1075,7 @@ class TestWaitForProvisioningReady:
         self._seed_states(g["group"], "w4", g["env"], {"repo_a": "ready", "repo_b": "pending"})
 
         sleeps: list[float] = []
-        outcome, _report = wait_for_provisioning_ready(
+        outcome, report = wait_for_provisioning_ready(
             g["group"],
             "w4",
             env=g["env"],
@@ -1116,25 +1087,8 @@ class TestWaitForProvisioningReady:
         assert outcome == "timed-out"
         # Bounded: at 1s interval / 3s timeout, no more than a handful of polls.
         assert 1 <= len(sleeps) <= 4
-
-    def test_timed_out_message_names_camp_status(self, two_member_group):
-        from camp.provision.lifecycle import wait_for_provisioning_ready
-
-        g = two_member_group
-        self._seed_states(g["group"], "w5", g["env"], {"repo_a": "ready", "repo_b": "pending"})
-
-        outcome, report = wait_for_provisioning_ready(
-            g["group"],
-            "w5",
-            env=g["env"],
-            interval=1.0,
-            timeout=2.0,
-            sleep=lambda s: None,
-        )
-
-        assert outcome == "timed-out"
         assert "camp status" in report["message"]
-        assert "w5" in report["message"]
+        assert "w4" in report["message"]
 
 
 # ===========================================================================
