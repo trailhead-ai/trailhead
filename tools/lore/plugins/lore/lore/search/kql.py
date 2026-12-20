@@ -106,6 +106,7 @@ _FACET_ALIASES = frozenset(
         "keyword",
         "related-area",
         "related-phases",
+        "related-urls",
         "keywords",
         "supersedes",
         "superseded-by",
