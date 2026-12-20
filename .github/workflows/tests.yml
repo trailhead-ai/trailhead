@@ -72,7 +72,7 @@ jobs:
           # rest's ceiling counts the docket row of the hooks-wiring test, which skips because
           # docket declares no hooks_json.
           - area: rest
-            baseline: 3928
+            baseline: 3908
             max_skipped: 29
             budget: 100
     steps:
