@@ -168,7 +168,8 @@ fallback, no GNU `readlink -f`, macOS-safe).
   runs outside it because the operator's settings exclude it. Put its absolute path, unquoted,
   first in the command, with nothing chained to it, from the plain Bash tool, and read the
   verdict from `wait` (see `docs/eval-protocol.md`, the agent route). From a Code Mode REPL
-  script the exclusion has not been seen to hold in any calling form. Inside the sandbox `start`
+  script, measurements disagree on whether the exclusion holds, so try the same command form
+  there (a `$` template, the shim's absolute path first) before falling back. Inside the sandbox `start`
   stops before any case runs: `runner-broken` when it cannot create its request (the sandbox
   makes the eval state read-only), or `could-not-sign-in` when its worker cannot sign in. Either
   way, report the case as not run and give the operator the `run from a host terminal:` command

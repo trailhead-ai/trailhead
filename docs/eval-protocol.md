@@ -84,9 +84,13 @@ from a session only when the operator's harness settings exclude it from the san
 (in Claude Code, `sandbox.excludedCommands` naming the shim's path and that path
 followed by ` *`). The exclusion matches the command's text, so the shim's absolute
 path must be the command's first word, unquoted, from the plain Bash tool. From a Code
-Mode REPL script the exclusion has not been seen to hold, whatever the calling form: the
-shim path as a plain string, with a `cd` prefix, with a leading `~`, through `Bash({command})`,
-and the plain `portage eval` name all ran inside the sandbox.
+Mode REPL script, measurements disagree. In one, 18 of 18 calls stayed inside the sandbox
+across six calling forms: the shim path as a plain string, with a `cd` prefix, with a
+leading `~`, through `Bash({command})`, and the plain `portage eval` name. In a later
+session (2026-12-20), every `start` and `wait` called as a `$` template with the shim's
+absolute path first and nothing chained ran its cases. What differs between the two is not
+known; the vault task on agents running evals without the operator tracks it. So from a
+REPL script, try that form first and fall back as below when `start` stops.
 
 Inside the sandbox, `start` stops before any case runs and says so within seconds: the
 case is not run `runner-broken` with a `cause:` line when the request cannot be created
