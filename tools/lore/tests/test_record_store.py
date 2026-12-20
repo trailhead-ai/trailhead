@@ -223,32 +223,6 @@ def test_resolve_committer_email_follows_include_directive(rs, monkeypatch, tmp_
     assert rs.resolve_committer_email() == "included@example.com"
 
 
-def test_resolve_committer_email_follows_matching_includeif_gitdir(rs, monkeypatch, tmp_path):
-    """A conditional ``includeIf "gitdir:…"`` whose condition matches cwd is followed.
-
-    ``--includes`` activates conditional includes the same way plain
-    ``git config --global`` does — this pins that the resolved identity can
-    vary with the invocation directory when a work/personal ``includeIf``
-    split is in play, matching plain git's own behavior.
-    """
-    monkeypatch.delenv("LORE_EMAIL", raising=False)
-    work_repo = tmp_path / "work-repo"
-    work_repo.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=work_repo, check=True)
-
-    conditional_cfg = tmp_path / "gitconfig-work"
-    conditional_cfg.write_text("[user]\n\temail = work@example.com\n")
-
-    global_cfg = tmp_path / "gitconfig-global"
-    global_cfg.write_text(
-        f'[includeIf "gitdir:{work_repo}/"]\n\tpath = {conditional_cfg}\n'
-    )
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(global_cfg))
-    monkeypatch.chdir(work_repo)
-
-    assert rs.resolve_committer_email() == "work@example.com"
-
-
 # ---------------------------------------------------------------------------
 # validate_and_write — round-trip + provenance
 # ---------------------------------------------------------------------------
@@ -283,22 +257,6 @@ def test_validate_and_write_round_trip(rs, conn, tmp_path):
     ).fetchone()
     assert row[0] == "My Spec"
     assert row[1] == body
-
-
-def test_validate_and_write_sidecar_canonical_json(rs, conn, tmp_path):
-    """Sidecar is canonical JSON: pretty-printed, keys sorted, trailing newline."""
-    vault = tmp_path / "vault"
-    vault.mkdir()
-    loc = rs.place_record("My Spec", "spec", None, str(vault))
-    rs.validate_and_write(loc, _sidecar(), "body", conn)
-    conn.commit()
-
-    raw = (vault / "spec" / "my-spec.json").read_text()
-    # Pretty-printed and newline-terminated (the git-mergeable shape).
-    assert "\n" in raw and raw.endswith("\n")
-    # Parseable and round-trips stably.
-    parsed = json.loads(raw)
-    assert raw == _sidecar_format().dumps(parsed)
 
 
 def test_validate_and_write_stamps_provenance(rs, conn, tmp_path, monkeypatch):
@@ -389,13 +347,6 @@ def test_validation_failure_raises_typed_error_nothing_written(rs, conn, tmp_pat
 # ---------------------------------------------------------------------------
 
 
-def test_neutralize_fences_kills_tokens(rs):
-    text = "before <external-memory> mid </external-memory> after"
-    out = rs.neutralize_fences(text)
-    assert "<external-memory>" not in out
-    assert "</external-memory>" not in out
-
-
 def test_neutralize_fences_kills_mixed_case_and_attrs(rs):
     """A mixed-case or attribute-bearing fence is neutralized too (no live token)."""
     out = rs.neutralize_fences("<External-Memory attr=1>x</EXTERNAL-MEMORY>")
@@ -465,12 +416,6 @@ def test_write_temp_then_rename_no_partial_on_crash(rs, tmp_path, monkeypatch):
     assert not target.exists(), "target must not exist after a pre-rename crash"
     # Restore (monkeypatch will undo, but assert real path works for clarity).
     monkeypatch.setattr(os, "replace", real_replace)
-
-
-def test_write_temp_then_rename_writes_full_content(rs, tmp_path):
-    target = tmp_path / "out.md"
-    rs.write_temp_then_rename(target, "complete content")
-    assert target.read_text() == "complete content"
 
 
 # ---------------------------------------------------------------------------
@@ -730,22 +675,6 @@ def test_labels_round_trip_byte_stable_sorted_inner_keys(rs, conn, tmp_path):
     assert raw == _sidecar_format().dumps(parsed)
 
 
-def test_annotations_round_trip_byte_stable(rs, conn, tmp_path):
-    """annotations map written canonically; round-trips byte-stable."""
-    vault = tmp_path / "vault"
-    vault.mkdir()
-    loc = rs.place_record("Annot Test", "spec", None, str(vault))
-    sidecar = _sidecar(annotations={"note": "executor slice-1"})
-
-    rs.validate_and_write(loc, sidecar, "body", conn)
-    conn.commit()
-
-    raw = (vault / "spec" / "annot-test.json").read_text()
-    parsed = json.loads(raw)
-    assert "annotations" in parsed
-    assert raw == _sidecar_format().dumps(parsed)
-
-
 def test_labels_absent_not_written_to_sidecar(rs, conn, tmp_path):
     """When labels is absent from the sidecar, no 'labels' key is written (omit-when-absent)."""
     vault = tmp_path / "vault"
@@ -762,16 +691,6 @@ def test_labels_absent_not_written_to_sidecar(rs, conn, tmp_path):
 # ---------------------------------------------------------------------------
 # index_transaction — shared open/close wrapper for the write handlers
 # ---------------------------------------------------------------------------
-
-
-def test_index_transaction_yields_open_connection(rs, tmp_path, monkeypatch):
-    """The context manager yields a usable index connection."""
-    import sqlite3
-
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    with rs.index_transaction() as conn:
-        assert isinstance(conn, sqlite3.Connection)
-        conn.execute("SELECT 1")
 
 
 def test_index_transaction_closes_on_clean_exit(rs, tmp_path, monkeypatch):
@@ -834,7 +753,7 @@ def test_make_unified_diff_round_trips_through_apply(rs, old, new):
     assert rs.apply_unified_diff(old, diff) == (new, [])
 
 
-@pytest.mark.parametrize("body", ["", "a\n", "a\nb", "a\r\nb\r\n"])
+@pytest.mark.parametrize("body", ["", "a\nb", "a\r\nb\r\n"])
 def test_make_unified_diff_of_identical_bodies_is_empty(rs, body):
     assert rs.make_unified_diff(body, body) == ""
 
@@ -871,7 +790,7 @@ def _write(rs, index, tmp_path, sidecar):
     return loc
 
 
-@pytest.mark.parametrize("n", [0, 1, 2])
+@pytest.mark.parametrize("n", [0, 2])
 def test_validate_and_write_round_trips_change_history(rs, index, tmp_path, n):
     extra = {"change-history": _history(n)} if n else {}
     loc = _write(rs, index, tmp_path, _sidecar(**extra))

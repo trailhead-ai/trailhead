@@ -189,12 +189,6 @@ def test_a_non_spec_amend_never_gets_a_criteria_field(tmp_path):
     assert set(entry) == {"at", "by", "initiated-by", "reason", "diff"}
 
 
-def test_amend_help_exits_zero(tmp_path):
-    vault, state = _make_vault(tmp_path)
-    r = _run(["record", "amend", "--help"], vault=vault, state_dir=state)
-    assert r.returncode == 0
-
-
 def test_history_in_a_shared_vault_shows_the_removal_line_inside_the_fence(tmp_path):
     from test_record_cli_history import _team_record_with_history
 

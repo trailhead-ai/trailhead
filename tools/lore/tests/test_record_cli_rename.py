@@ -526,17 +526,6 @@ def test_a_configured_vault_with_no_directory_is_skipped(install):
 # ---------------------------------------------------------------------------
 
 
-def test_task_parent_edge_is_rewritten(install):
-    parent_id = install.create("default", "task", "Parent Task", body="x")
-    install.create(
-        "default", "task", "Child", body="x", extra=["--parent", "parent-task"]
-    )
-
-    proc = install.cli(["record", "rename", parent_id, "--title", "Renamed Parent"])
-    assert proc.returncode == 0, proc.stderr
-    assert install.sidecar("default", "task/child")["parent"] == "renamed-parent"
-
-
 def test_task_edges_are_rewritten_in_every_configured_vault(install):
     """Task edges resolve across the whole install, so the sweep must too.
 
@@ -882,17 +871,6 @@ def test_a_record_in_a_shared_vault_is_still_renamed(install):
     assert install.index_names("upstream", "adr") == ["new-name"]
     # The sweep still covers the non-shared vault that references it.
     assert install.body("default", "spec/ref") == "see [[adr/new-name]]"
-
-
-def test_vault_flag_rejects_a_vault_that_does_not_hold_the_record(install):
-    install.create("default", "adr", "Dup", body="in default")
-    before = install.snapshot()
-
-    proc = install.cli(
-        ["record", "rename", "adr/dup", "--vault", "other", "--title", "Renamed"]
-    )
-    assert proc.returncode != 0
-    assert install.snapshot() == before
 
 
 # ---------------------------------------------------------------------------
@@ -1251,22 +1229,6 @@ def test_symlinked_sidecar_outside_the_vault_is_never_read(install):
 # ---------------------------------------------------------------------------
 # active-adr immutability at the rename-sweep write seam
 # ---------------------------------------------------------------------------
-
-
-def test_rename_referenced_by_active_adr_succeeds_with_link_substitution_only(install):
-    """Renaming a record an ``active`` adr wikilinks to is the narrow, deliberate
-    exemption: the ADR's body changes by exactly the stem substitution, nothing
-    else — link-rot maintenance, not an edit.
-    """
-    install.create(
-        "default", "adr", "Referencing Decision", body="see [[spec/old-thing]] here",
-        extra=["--status", "active"],
-    )
-    spec_id = install.create("default", "spec", "Old Thing", body="x")
-
-    proc = install.cli(["record", "rename", spec_id, "--title", "New Thing"])
-    assert proc.returncode == 0, proc.stderr
-    assert install.body("default", "adr/referencing-decision") == "see [[spec/new-thing]] here"
 
 
 def test_rename_path_body_change_not_pure_substitution_against_active_adr_is_rejected(

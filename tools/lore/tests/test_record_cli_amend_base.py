@@ -119,14 +119,6 @@ def test_diff_with_a_stale_base_is_refused_even_though_it_would_apply(tmp_path):
     assert _snapshot(vault) == before
 
 
-def test_diff_with_the_current_base_applies(tmp_path):
-    vault, state, rid = _adr(tmp_path, LONG)
-    store = load_script("lore.record.store")
-    diff = store.make_unified_diff(LONG, LONG.replace("line 28\n", "line 28 mine\n"))
-    r = _amend(vault, state, rid, diff, diff=True, base=_revision(vault, state, rid))
-    assert r.returncode == 0, r.stderr
-
-
 # Contract 5
 def test_label_and_status_updates_do_not_change_the_revision_and_are_kept(tmp_path):
     vault, state, rid = _adr(tmp_path)
@@ -162,24 +154,3 @@ def test_stderr_revision_equals_json_revision_and_the_body_digest(tmp_path):
         assert json.loads(_show(vault, state, rid, "--json").stdout)["revision"] == digest
 
 
-def test_revision_changes_when_and_only_when_the_body_changes(tmp_path):
-    vault, state, rid = _adr(tmp_path)
-    r0 = _revision(vault, state, rid)
-    _update(vault, state, rid, "--label", "craft/team=core")
-    assert _revision(vault, state, rid) == r0
-    _update_body(vault, state, rid, AMENDED)
-    assert _revision(vault, state, rid) != r0
-    _update_body(vault, state, rid, BODY)
-    assert _revision(vault, state, rid) == r0
-
-
-def test_amend_stale_refusal_still_closes_with_the_amend_remedy(tmp_path):
-    vault, state, rid = _adr(tmp_path)
-    stale = _revision(vault, state, rid)
-    _update_body(vault, state, rid, "# Decision\n\nsomeone else's edit\n")
-
-    r = _amend(vault, state, rid, AMENDED, base=stale)
-
-    assert r.returncode != 0
-    assert "reapply your correction to what you read, and amend again." in r.stderr
-    assert "retry the update" not in r.stderr

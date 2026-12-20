@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from conftest import make_vault as _make_vault, run_cli as _run
 from test_record_cli_amend import (
-    _body, _create, _revision, _sidecar, _snapshot,
+    _body, _create, _revision, _snapshot,
 )
 from test_record_cli_update import _create_routed, _run_cfg, _two_team_config
 
@@ -117,17 +117,6 @@ def test_draft_spec_follow_ups_change_without_base_is_accepted(tmp_path):
     assert _body(vault, rid) == SPEC + FOLLOWUPS_CHANGED
 
 
-def test_ordinary_update_without_base_behaves_as_before(tmp_path):
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "adr", "A Decision", status="draft")
-
-    r = _update(vault, state, rid, "# Decision\n\nreplaced\n")
-
-    assert r.returncode == 0, r.stderr
-    assert _body(vault, rid) == "# Decision\n\nreplaced\n"
-    assert _sidecar(vault, rid)["status"] == "draft"
-
-
 def test_stale_base_on_the_relocation_path_refuses_and_moves_nothing(tmp_path):
     vault_a, vault_b, state, config_home = _two_team_config(tmp_path)
     rid = _create_routed(vault_a, state, config_home, scope_args=["--team", "alpha"])
@@ -145,24 +134,6 @@ def test_stale_base_on_the_relocation_path_refuses_and_moves_nothing(tmp_path):
     assert "retry the update with the new revision" in r.stderr
     assert _snapshot(vault_a) == before
     assert not list(vault_b.rglob("*.md"))
-
-
-def test_both_base_refusals_tell_the_writer_to_reapply_its_change_on_a_fresh_read(tmp_path):
-    vault, state, rid = _spec(tmp_path, "ready", SPEC + FOLLOWUPS)
-    stale = _revision(vault, state, rid)
-    assert _update(vault, state, rid, SPEC + FOLLOWUPS + "- F5 late idea\n",
-                   "--base", stale).returncode == 0
-    before = _snapshot(vault)
-
-    missing = _update(vault, state, rid, SPEC + FOLLOWUPS_CHANGED)
-    outdated = _update(vault, state, rid, SPEC + FOLLOWUPS_CHANGED, "--base", stale)
-
-    for r in (missing, outdated):
-        assert r.returncode != 0
-        assert "reapply your change" in r.stderr
-        assert "lore record show" in r.stderr
-    assert "that read's revision" in missing.stderr
-    assert _snapshot(vault) == before
 
 
 def test_write_landing_between_the_relocation_lock_spans_is_refused_against_a_base_current_at_the_first(

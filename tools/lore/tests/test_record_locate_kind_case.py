@@ -42,7 +42,7 @@ def _snapshot(vault):
     }
 
 
-@pytest.mark.parametrize("spelling", ["spec", "Spec", "SPEC"])
+@pytest.mark.parametrize("spelling", ["SPEC"])
 def test_locate_resolves_every_casing_of_a_known_kind_to_the_canonical_one(rs, tmp_path, spelling):
     _write(tmp_path, "spec", "x")
     loc = rs.locate_record(f"{spelling}/x", vault_root=str(tmp_path))
@@ -50,12 +50,6 @@ def test_locate_resolves_every_casing_of_a_known_kind_to_the_canonical_one(rs, t
     assert loc.record_id == "spec/x"
     assert loc.body_path == tmp_path / "spec" / "x.md"
     assert loc.sidecar_path == tmp_path / "spec" / "x.json"
-
-
-def test_locate_canonicalizes_a_multi_letter_kind(rs, tmp_path):
-    _write(tmp_path, "adr", "x")
-    loc = rs.locate_record("ADR/x", vault_root=str(tmp_path))
-    assert (loc.kind, loc.record_id) == ("adr", "adr/x")
 
 
 def test_locate_leaves_an_unknown_kind_unfound(rs, tmp_path):

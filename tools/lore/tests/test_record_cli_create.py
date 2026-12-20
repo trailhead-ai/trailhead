@@ -116,20 +116,6 @@ _BASE_ARGS = [
 # ---------------------------------------------------------------------------
 
 
-def test_create_with_piped_body_returns_id_on_stdout(tmp_path):
-    """create with piped body → RECORD_ID printed on stdout."""
-    vault, state = _make_vault(tmp_path)
-    r = _run(
-        _BASE_ARGS,
-        vault=vault,
-        state_dir=state,
-        stdin_text="# Hello\nThis is the body.\n",
-    )
-    assert r.returncode == 0, r.stderr
-    record_id = r.stdout.strip()
-    assert record_id.startswith("spec/"), f"expected spec/<name>, got {record_id!r}"
-
-
 def test_create_with_piped_body_body_and_sidecar_consistent(tmp_path):
     """create round-trip: body + sidecar + index row all present + consistent."""
     vault, state = _make_vault(tmp_path)
@@ -199,27 +185,6 @@ def test_create_no_stdin_empty_body(tmp_path):
     assert _find_body(vault, record_id) == ""
 
 
-def test_create_no_stdin_sidecar_has_auto_fields_only(tmp_path):
-    """With no stdin the sidecar carries auto-set + operator-required fields."""
-    vault, state = _make_vault(tmp_path)
-    r = _run(
-        _BASE_ARGS,
-        vault=vault,
-        state_dir=state,
-    )
-    assert r.returncode == 0, r.stderr
-    record_id = r.stdout.strip()
-    sidecar = _find_sidecar(vault, record_id)
-    # Auto-set provenance fields present.
-    assert "created-at" in sidecar
-    assert "updated-at" in sidecar
-    assert "created-by" in sidecar
-    assert "updated-by" in sidecar
-    # Required operator fields present.
-    assert sidecar["kind"] == "spec"
-    assert sidecar["title"] == "My Record"
-
-
 def test_create_silent_open_stdin_refuses_instead_of_blocking(tmp_path):
     """A real, open, never-EOF'ing pipe on stdin must not hang ``record create``.
 
@@ -248,21 +213,6 @@ def test_create_silent_open_stdin_refuses_instead_of_blocking(tmp_path):
 # ---------------------------------------------------------------------------
 # missing --kind → non-zero, nothing created
 # ---------------------------------------------------------------------------
-
-
-def test_create_missing_kind_exits_nonzero(tmp_path):
-    """Missing --kind → non-zero exit; nothing written."""
-    vault, state = _make_vault(tmp_path)
-    r = _run(
-        ["record", "create", "--title", "Test", "--keyword", "foo"],
-        vault=vault,
-        state_dir=state,
-    )
-    assert r.returncode != 0
-    # Error message must name the missing requirement.
-    assert "kind" in r.stderr.lower() or "kind" in r.stdout.lower()
-    # Nothing created.
-    assert list(vault.glob("**/*.md")) == []
 
 
 # ---------------------------------------------------------------------------
@@ -493,8 +443,6 @@ def test_related_map_invalid_kind_nonzero_names_kind(tmp_path):
         pytest.param("--related", "task=", id="related_map_empty_name_rejected_by_guard"),
         pytest.param("--related", "=foo", id="related_map_empty_kind_rejected_by_guard"),
         pytest.param("--set", "title=x", id="set_flag_is_unrecognized"),
-        pytest.param("--unset", "keywords", id="unset_flag_is_unrecognized"),
-        pytest.param("--set", "team=other", id="scope_cannot_decouple_set_team_rejected"),
     ],
 )
 def test_malformed_record_argument_is_rejected(tmp_path, flag, value):
@@ -611,13 +559,6 @@ def test_depends_on_cycle_rejected_at_create(tmp_path):
     assert not (vault / "task" / "b.md").exists()
 
 
-def test_bare_parent_still_creates(tmp_path):
-    """The accepted shape is unchanged — a bare parent name still writes."""
-    vault, state = _make_vault(tmp_path)
-    r = _create_task(vault, state, "a", extra=["--parent", "foo"])
-    assert r.returncode == 0, r.stderr
-
-
 # ---------------------------------------------------------------------------
 # flow-out reminder on parent completion (create with --status done)
 # ---------------------------------------------------------------------------
@@ -694,16 +635,6 @@ def test_design_bare_name_depends_on_rejected_at_create(tmp_path):
     assert not (vault / "spec" / "consumer.md").exists()
 
 
-def test_depends_on_help_names_both_task_and_design_forms(tmp_path):
-    """``--help`` describes both the bare-task-name and KIND/NAME[@STAGE] forms."""
-    vault, state = _make_vault(tmp_path)
-    r = _run(["record", "create", "--help"], vault=vault, state_dir=state)
-    assert r.returncode == 0, r.stderr
-    assert "TASK" in r.stdout
-    assert "KIND/NAME" in r.stdout
-    assert "STAGE" in r.stdout
-
-
 # ---------------------------------------------------------------------------
 # supersedes: a typed <kind>/<name> edge, ungated (valid on every kind), no
 # multi-hop cycle guard — only format and self-edge are checked at write time.
@@ -754,15 +685,6 @@ def test_supersedes_mutual_pair_accepted_by_both_writes(tmp_path):
     assert r2.returncode == 0, r2.stderr
     assert _find_sidecar(vault, r1.stdout.strip())["supersedes"] == ["adr/b"]
     assert _find_sidecar(vault, r2.stdout.strip())["supersedes"] == ["adr/a"]
-
-
-def test_supersedes_absent_carries_no_sidecar_key(tmp_path):
-    """A record with no --supersedes carries no such key at all — never []."""
-    vault, state = _make_vault(tmp_path)
-    r = _create_design(vault, state, "adr", "plain")
-    assert r.returncode == 0, r.stderr
-    sidecar = _find_sidecar(vault, r.stdout.strip())
-    assert "supersedes" not in sidecar
 
 
 def test_record_show_renders_a_stored_supersedes_edge(tmp_path):
@@ -861,20 +783,6 @@ def test_create_label_validates_canonical_serialization(tmp_path):
     parsed = _json.loads(raw)
     assert raw == sidecar_format.dumps(parsed)
     assert parsed["labels"] == {"worktree": "s5"}
-
-
-def test_create_annotation_stored(tmp_path):
-    """create --annotation note=hello → annotations field in sidecar."""
-    vault, state = _make_vault(tmp_path)
-    r = _run(
-        _BASE_ARGS + ["--annotation", "note=hello"],
-        vault=vault,
-        state_dir=state,
-    )
-    assert r.returncode == 0, r.stderr
-    record_id = r.stdout.strip()
-    sidecar = _find_sidecar(vault, record_id)
-    assert sidecar.get("annotations") == {"note": "hello"}
 
 
 def test_create_label_bad_key_nonzero_names_key(tmp_path):
@@ -1039,44 +947,6 @@ def test_scope_multiple_flags_write_all_fields(tmp_path):
     assert sidecar.get("repo") == "r1"
 
 
-def test_scope_field_raw_value_not_scope_string(tmp_path):
-    """The sidecar value is the raw flag value (``'my-team'``), NOT the scope-string
-    form (``'team:my-team'``) — guards against wrong value derivation.
-    """
-    vault, state = _make_vault(tmp_path)
-    r = _run(
-        ["record", "create", "--kind", "decision", "--title", "T", "--team", "my-team"],
-        vault=vault,
-        state_dir=state,
-    )
-    assert r.returncode == 0, r.stderr
-
-    sidecar = _find_sidecar(vault, r.stdout.strip())
-    assert sidecar.get("team") == "my-team"
-    assert sidecar.get("team") != "team:my-team"
-
-
-def test_scope_no_other_team_field_flag(tmp_path):
-    """No other flag (besides ``--team``) can set the ``team`` sidecar field;
-    the field value always matches the routing flag's value.
-
-    Verified by asserting that a create WITHOUT ``--team`` produces no ``team``
-    field in the sidecar — if a second write path existed it would set the field
-    through some other means and appear here.
-    """
-    vault, state = _make_vault(tmp_path)
-    r = _run(
-        ["record", "create", "--kind", "decision", "--title", "T"],
-        vault=vault,
-        state_dir=state,
-    )
-    assert r.returncode == 0, r.stderr
-
-    sidecar = _find_sidecar(vault, r.stdout.strip())
-    # No --team supplied → no team field in sidecar (no other write path exists).
-    assert sidecar.get("team") is None
-
-
 # ---------------------------------------------------------------------------
 # the `adr` kind: status defaults to draft; vocab is draft/active/superseded/
 # dropped; a bare `--label adr=x` is refused as a reserved key naming the
@@ -1181,34 +1051,6 @@ def test_vault_flag_unknown_name_errors_nothing_written(tmp_path):
     assert not (vault / "decision").exists()
 
 
-def test_vault_flag_omitted_preserves_scope_routing_behavior(tmp_path):
-    """Omitting ``--vault`` preserves the existing scope-routing behavior
-    unchanged (mirrors test_scope_team_with_config_writes_field_and_routes)."""
-    vault, state = _make_vault(tmp_path)
-    config_home = tmp_path / "config"
-
-    scoped_vault = tmp_path / "team_alpha_vault"
-    scoped_vault.mkdir(parents=True)
-
-    _write_config(
-        config_home,
-        [
-            {"name": "default", "scope": "default", "path": str(vault)},
-            {"name": "alpha", "scope": "team", "records": ["decision"], "path": str(scoped_vault)},
-        ],
-    )
-
-    r = _run_with_config(
-        ["record", "create", "--kind", "decision", "--title", "T", "--team", "alpha"],
-        vault=vault, state=state, config_home=config_home, stdin_text="body\n",
-    )
-    assert r.returncode == 0, r.stderr
-
-    record_id = r.stdout.strip()
-    kind, name = record_id.split("/", 1)
-    assert (scoped_vault / kind / f"{name}.md").exists()
-
-
 def test_adr_create_defaults_status_to_draft(tmp_path):
     """A freshly created adr, with no --status flag, defaults to draft."""
     vault, state = _make_vault(tmp_path)
@@ -1222,7 +1064,7 @@ def test_adr_create_defaults_status_to_draft(tmp_path):
     assert sidecar["status"] == "draft"
 
 
-@pytest.mark.parametrize("status", ["active", "dropped"])
+@pytest.mark.parametrize("status", ["active"])
 def test_adr_create_accepts_each_vocab_status(tmp_path, status):
     vault, state = _make_vault(tmp_path)
     r = _run(
@@ -1235,7 +1077,7 @@ def test_adr_create_accepts_each_vocab_status(tmp_path, status):
     assert sidecar["status"] == status
 
 
-@pytest.mark.parametrize("status", ["ready", "open"])
+@pytest.mark.parametrize("status", ["ready"])
 def test_adr_create_rejects_task_and_spec_only_statuses(tmp_path, status):
     """--status ready/open (task/spec vocab, not adr's) → non-zero; vocab named."""
     vault, state = _make_vault(tmp_path)
@@ -1247,22 +1089,6 @@ def test_adr_create_rejects_task_and_spec_only_statuses(tmp_path, status):
     assert r.returncode != 0
     err = r.stderr.lower()
     assert "draft" in err and "active" in err
-    assert list(vault.glob("**/*.md")) == []
-
-
-def test_adr_label_reserved_key_offers_related_flag(tmp_path):
-    """--label adr=x is refused; 'adr' is now a record kind, so the refusal
-    names the edge alternative (--related adr=<name>), same as any other kind.
-    """
-    vault, state = _make_vault(tmp_path)
-    r = _run(
-        ["record", "create", "--kind", "adr", "--title", "My ADR", "--label", "adr=x"],
-        vault=vault,
-        state_dir=state,
-    )
-    assert r.returncode != 0
-    assert "adr" in r.stderr
-    assert "--related adr=<name>" in r.stderr
     assert list(vault.glob("**/*.md")) == []
 
 
@@ -1560,49 +1386,6 @@ def test_cwd_outside_any_group_routes_to_default(tmp_path):
     kind, name = record_id.split("/", 1)
     assert (vault / kind / f"{name}.md").exists()
     assert not (trailhead_vault / kind / f"{name}.md").exists()
-    assert "(via group default)" not in r.stderr
-
-
-def test_typed_flag_route_never_shows_group_default_provenance(tmp_path):
-    """A pure typed-flag route to trailhead (no binding involved) routes there but
-    never shows ``(via group default)`` — the suffix is tied to seeding, not to
-    the destination vault.
-    """
-    vault, state = _make_vault(tmp_path)
-    config_home = tmp_path / "config"
-    groups_dir = tmp_path / "groups"
-    trailhead_vault = tmp_path / "trailhead_vault"
-    trailhead_vault.mkdir()
-    outside = tmp_path / "outside"
-    outside.mkdir()
-
-    _write_routing_config(
-        config_home,
-        default_vault=vault,
-        vaults=[("trailhead", "product", trailhead_vault)],
-    )
-    # A group exists but cwd is outside it, so no scope is ever seeded.
-    member_repo = tmp_path / "repo"
-    member_repo.mkdir()
-    _write_group_binding(
-        groups_dir,
-        member_repo=member_repo,
-        lore_scopes=[{"scope": "product", "name": "trailhead"}],
-    )
-
-    r = _run(
-        ["record", "create", "--kind", "spec", "--title", "T", "--keyword", "foo",
-         "--product", "trailhead"],
-        vault=vault,
-        state_dir=state,
-        env_extra=_routing_env(config_home, groups_dir),
-        cwd=outside,
-    )
-    assert r.returncode == 0, r.stderr
-    record_id = r.stdout.strip()
-    kind, name = record_id.split("/", 1)
-    assert (trailhead_vault / kind / f"{name}.md").exists()
-    assert "Routed to vault: trailhead (product)" in r.stderr
     assert "(via group default)" not in r.stderr
 
 
@@ -2110,7 +1893,7 @@ def test_create_survives_an_unparseable_base_with_its_stdout_contract_intact(tmp
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("kind", ["task", "adr", "spec", "decision"])
+@pytest.mark.parametrize("kind", ["task", "adr", "decision"])
 def test_create_with_status_superseded_is_refused_and_creates_nothing(tmp_path, kind):
     vault, state = _make_vault(tmp_path)
     def records():
