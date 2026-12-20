@@ -441,6 +441,40 @@ def cmd_record(args) -> int:
     return 1
 
 
+def _fenced_sidecar_and_body(loc, body: str, shared: bool) -> tuple[dict[str, Any], str]:
+    """The sidecar dict and body ``record show --json`` reports for a located record.
+
+    Shared by ``record show`` and ``lore search --with-sidecar`` so the two
+    cannot drift: an unreadable sidecar reads as ``{}``, and a shared-vault
+    record has every string entity-escaped.
+    """
+    from ..search import xml_escape
+
+    sidecar: dict[str, Any] = {}
+    if loc.sidecar_path.exists():
+        try:
+            sidecar = json.loads(loc.sidecar_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            sidecar = {}
+    if shared:
+        body = xml_escape.xml_body_escape(body)
+        sidecar = xml_escape.map_strings(sidecar, xml_escape.xml_body_escape)
+    return sidecar, body
+
+
+def read_record_for_search(record_id: str, vault_root: str) -> tuple[dict[str, Any], str] | None:
+    """``(sidecar, body)`` for ``record_id`` in ``vault_root``, or ``None`` when unreadable."""
+    from ..record import store as record_store_mod
+
+    try:
+        loc = record_store_mod.locate_record(record_id, vault_root=vault_root)
+        _, shared_flag = _vault_trust(vault_root)
+        body, _ = record_store_mod.read_stored_body(loc.body_path)
+    except Exception:
+        return None
+    return _fenced_sidecar_and_body(loc, body, shared_flag != 0)
+
+
 def _render_record(
     record_id: str,
     vault_root: str,
@@ -525,15 +559,7 @@ def _render_record(
     body, revision = record_store_mod.read_stored_body(loc.body_path)
 
     if as_json:
-        sidecar: dict[str, Any] = {}
-        if loc.sidecar_path.exists():
-            try:
-                sidecar = json.loads(loc.sidecar_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                sidecar = {}
-        if shared:
-            body = xml_escape.xml_body_escape(body)
-            sidecar = xml_escape.map_strings(sidecar, xml_escape.xml_body_escape)
+        sidecar, body = _fenced_sidecar_and_body(loc, body, shared)
         payload = {
             "record_id": record_id,
             "kind": loc.kind,
