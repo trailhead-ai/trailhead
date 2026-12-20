@@ -489,12 +489,9 @@ class TestArgv:
         for flag in ("--scaffold", "--trust-plugin", "--no-publish"):
             assert flag in argv
 
-    @pytest.mark.parametrize("tier,model", [("merge", "opus"), ("push", "sonnet")])
-    def test_the_runner_gets_the_plan_entrys_model_not_its_push_or_merge_model(
-            self, env, tier, model):
-        env.cases[0].update(
-            runs=5, pass_at=4, push_model="haiku-p", merge_model="haiku-m",
-            runner={**RUNNER, "model": model, "push_model": "haiku-r"})
+    @pytest.mark.parametrize("model", ["opus", "sonnet"])
+    def test_the_runner_gets_the_plan_entrys_model(self, env, model):
+        env.cases[0].update(runs=5, pass_at=4, runner={**RUNNER, "model": model})
         env.fake(pool=_result([PASS, PASS, PASS, FAIL, FAIL], costUsd=0.1))
         env.decide()
         assert [env.asked(c, "--model") for c in env.case_calls] == [model] * len(env.case_calls)

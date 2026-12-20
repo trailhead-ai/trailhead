@@ -54,11 +54,11 @@ A review that runs only the one reader on a spec that states Sensitive fails
 
 ## Run log
 
-All runs through `portage-eval start` from a session, on the push model (claude-sonnet-5-5);
+All runs through `portage-eval start` from a session, on claude-sonnet-5-5;
 "current prose" is skill fingerprint `8e3060f27f7be707b07e46afec45ccaefd2db4c1` and reader
 `53f56f065ba6bdd80203e04eaf2e64452e2d690b`.
 
 | Date | Prose | Runs | Result |
 |---|---|---|---|
-| 2026-12-15 | earlier prose | 1 | pass 1 of 1 (push tier) |
+| 2026-12-15 | earlier prose | 1 | pass 1 of 1 (one run) |
 | 2026-12-15 | current prose | 2 | pass 2 of 2 (bar met) |

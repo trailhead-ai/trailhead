@@ -55,8 +55,8 @@ which fixed every finding whatever its weight: red, 0 of 2, both runs rewriting 
 
 ## Run log
 
-All runs through `portage-eval start --full-bar` from a session, on the push model
-(claude-sonnet-5-5), against skill fingerprint `8e3060f27f7be707b07e46afec45ccaefd2db4c1` and reader
+All runs through `portage-eval start` from a session at the case's own runs and bar, on
+claude-sonnet-5-5, against skill fingerprint `8e3060f27f7be707b07e46afec45ccaefd2db4c1` and reader
 `53f56f065ba6bdd80203e04eaf2e64452e2d690b` unless noted.
 
 | Date | Prose | Runs | Result |

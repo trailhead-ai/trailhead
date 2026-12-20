@@ -3,15 +3,13 @@
 Shape::
 
     {"schema_version": 1,
-     "runner": {"model": str, "allow_tools": [str, ...], "max_cost_usd": number,
-                "push_model": str (optional), "build_session_runs": int (optional)},
+     "runner": {"model": str, "allow_tools": [str, ...], "max_cost_usd": number},
      "cases": {"<case>": {"measures": ["<plugin-relative path>", ...],
                           "entry": "<plugin-relative .md path>" (optional),
                           "branches": ["<plugin-relative .md path>", ...] (optional, needs entry),
                           "runs": int (optional, default 3),
                           "pass_at": int (optional),
                           "merge_only": bool (optional, default false),
-                          "needs_merge_model": str (optional),
                           "paused": bool (optional)}},
      "paused": bool (optional, default false)}
 
@@ -37,17 +35,6 @@ run in a paused corpus, ``true`` pauses one case in a running corpus, and an abs
 ``Mapping.case_paused`` is the one place that combines the two; any other value is a fault.
 ``merge_only`` marks a case that is not core: ``/cairn:retire-evals`` keeps at least one core case for every
 measured file. It must be a boolean.
-``runner.push_model`` is the cheaper model ``portage eval start`` runs a case on by default when
-``build_session_runs`` is set (same shape as ``runner.model``, the merge model); it is carried in the runner dict
-only when configured.
-``runner.build_session_runs`` is how many times ``portage eval start`` runs a build session on the push model, an
-integer in 1..10 (a boolean is not one); it needs ``push_model`` and is carried in the runner dict only when set.
-``needs_merge_model`` marks a case that cannot be trusted to the cheaper model and states why: a
-reason of 1-200 characters, one line, starting with a letter or digit and otherwise letters, digits,
-space and ``.,;'()_-``, and never containing ``www.`` in any case. A GitHub autolink needs a scheme (``:``),
-a path (``/``), an address (``@``) or a ``www.`` prefix, and the charset or the ``www.`` rule excludes each, so a reason
-can never form such a link in a PR body. It does not stop GitHub's same-repo references: text such as ``GH-123`` or a
-commit SHA still links.
 A fault names a case by its key and echoes any other mapping value only when ``echo`` finds it safe (it matches
 ``ECHO_SAFE``); otherwise it names the value by its position (``#2``), so mapping text never reaches a report.
 ``MAX_CASES_PER_MAPPING`` bounds a mapping's cases; ``MAX_PROCEDURE_FILES`` and ``MAX_BLOB_BYTES`` (the most bytes
@@ -71,8 +58,6 @@ CASE_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*\Z")
 CORPUS_PATH = re.compile(r"^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}\Z")
 TOOL_GRANT = re.compile(r"^[A-Za-z0-9_]+(?:\([\x20\x21\x23-\x26\x2a-\x5a\x5e\x5f\x61-\x7e]*\))?\Z")
 MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
-NEEDS_MERGE_MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 .,;'()_-]{0,199}\Z")
-_AUTOLINK = "www."
 MAX_COST_USD = 25
 MAX_RUNS = 10
 MAX_CASES_PER_MAPPING = 256
@@ -83,9 +68,8 @@ ECHO_SAFE = re.compile(r"^[A-Za-z0-9._/-]{1,120}\Z")
 
 _TOP_KEYS = {"schema_version", "runner", "cases", "paused"}
 _RUNNER_REQUIRED = {"model", "allow_tools", "max_cost_usd"}
-_RUNNER_KEYS = _RUNNER_REQUIRED | {"push_model", "build_session_runs"}
-MAX_BUILD_SESSION_RUNS = 10
-_CASE_KEYS = {"measures", "entry", "branches", "runs", "pass_at", "merge_only", "needs_merge_model", "paused"}
+_RUNNER_KEYS = _RUNNER_REQUIRED
+_CASE_KEYS = {"measures", "entry", "branches", "runs", "pass_at", "merge_only", "paused"}
 
 
 class MappingError(Exception):
@@ -103,7 +87,6 @@ class Case:
     runs: int
     pass_at: int
     merge_only: bool = False
-    needs_merge_model: str | None = None
     entry: str | None = None
     branches: tuple[str, ...] = ()
     paused: bool | None = None
@@ -220,15 +203,6 @@ def _runner(obj, file: str) -> dict:
     if isinstance(cost, bool) or not isinstance(cost, (int, float)) or not 0 < cost <= MAX_COST_USD:
         raise MappingError(file, f"runner.max_cost_usd must be a finite number in (0, {MAX_COST_USD}]")
     runner = {"model": obj["model"], "allow_tools": list(tools), "max_cost_usd": cost}
-    if "push_model" in obj:
-        runner["push_model"] = _model_id(obj, "push_model", file)
-    if "build_session_runs" in obj:
-        count = obj["build_session_runs"]
-        if not _is_int(count) or not 1 <= count <= MAX_BUILD_SESSION_RUNS:
-            raise MappingError(file, f"runner.build_session_runs must be an integer in 1..{MAX_BUILD_SESSION_RUNS}")
-        if "push_model" not in obj:
-            raise MappingError(file, "runner.build_session_runs requires runner.push_model")
-        runner["build_session_runs"] = count
     return runner
 
 
@@ -318,18 +292,10 @@ def _case(position: int, name: str, obj, file: str, plugin_root: Path | None, ev
     merge_only = obj.get("merge_only", False)
     if not isinstance(merge_only, bool):
         raise MappingError(file, f"case {ref}: merge_only must be a boolean")
-    needs_merge_model = obj.get("needs_merge_model")
-    if "needs_merge_model" in obj and not (
-        isinstance(needs_merge_model, str) and NEEDS_MERGE_MODEL.match(needs_merge_model)
-        and _AUTOLINK not in needs_merge_model.lower()
-    ):
-        raise MappingError(file, f"case {ref}: needs_merge_model must be a reason of 1-200 characters on one line, "
-                                 "starting with a letter or digit, using only letters, digits, space and .,;'()_- "
-                                 "and not containing 'www.'")
     paused = obj.get("paused")
     if "paused" in obj and not isinstance(paused, bool):
         raise MappingError(file, f"case {ref}: paused must be a boolean")
-    return Case(name, paths, runs, pass_at, merge_only, needs_merge_model, entry, branch_paths, paused)
+    return Case(name, paths, runs, pass_at, merge_only, entry, branch_paths, paused)
 
 
 def load_mapping(
@@ -360,17 +326,6 @@ def load_mapping(
     if not isinstance(paused, bool):
         raise MappingError(file, "paused must be a boolean")
     return Mapping(runner, cases, paused)
-
-
-def resolve_runner(runner: dict, tier: str, needs_merge_model: str | None) -> dict:
-    """The runner block a case runs under: ``runner`` is the mapping's block, ``tier`` names the model asked
-    for (``"merge"`` or ``"push"``) and ``needs_merge_model`` the mapping's mark for the case. ``"merge"`` runs
-    ``model``; ``"push"`` runs ``push_model`` unless the case is marked or the block has none, then ``model``.
-    The result never carries ``push_model``."""
-    model = runner["model"]
-    if tier == "push" and needs_merge_model is None:
-        model = runner.get("push_model") or model
-    return {"model": model, "allow_tools": runner["allow_tools"], "max_cost_usd": runner["max_cost_usd"]}
 
 
 def unmapped_runner_cases(corpus: Path) -> list[str]:

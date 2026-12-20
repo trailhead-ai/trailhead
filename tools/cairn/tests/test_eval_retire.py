@@ -101,12 +101,13 @@ def test_retire_deletes_the_cases_and_their_entries_and_writes_the_mapping_back_
 ):
     files = ["skills/a/SKILL.md"]
     cases = {
-        "first": {"measures": files, "needs_merge_model": "caf\xe9"},
+        "first": {"measures": files},
         "x": {"measures": files, "merge_only": True},
         "last": {"measures": files},
         "y": {"measures": files},
     }
-    doc = {"schema_version": 1, "cases": cases}
+    runner = {"model": "caf\xe9"}
+    doc = {"schema_version": 1, "runner": runner, "cases": cases}
     evals = _corpus(tmp_path, "craft", cases, files=files,
                     raw=json.dumps(doc, indent=4, ensure_ascii=False) + "\n")
     code = eval_retire.main(["retire", "--root", str(tmp_path), "--plugin", "craft",
@@ -116,7 +117,7 @@ def test_retire_deletes_the_cases_and_their_entries_and_writes_the_mapping_back_
     assert out.splitlines() == ["retired: craft/x | duplicates first", "retired: craft/y | dup last"]
     assert not (evals / "x").exists() and not (evals / "y").exists()
     assert (evals / "first" / "case.yaml").is_file()
-    left = {"schema_version": 1, "cases": {"first": cases["first"], "last": cases["last"]}}
+    left = {"schema_version": 1, "runner": runner, "cases": {"first": cases["first"], "last": cases["last"]}}
     assert (evals / "eval-gate.json").read_text() == json.dumps(left, indent=4, ensure_ascii=False) + "\n"
 
 

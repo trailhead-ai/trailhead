@@ -123,13 +123,8 @@ is not inside the repository, pass `--repo <absolute repo path>` rather than
   version this protocol is written against.
 - `--plugin` is the plugin root relative to the repository. `--case` names a case
   that the plugin's `evals/eval-gate.json` declares and may repeat to batch cases;
-  it is a name, not a glob. The runner grants and cost cap come from the mapping.
-  Runs and model come from the mapping too, except in a plugin whose mapping sets
-  `build_session_runs`: there each case runs that many times (craft: once) on the
-  push model, and a case marked `needs_merge_model` still runs on the merge model.
-  Two optional flags ask for more than that default; see
-  [The default form and when to ask for more](#the-default-form-and-when-to-ask-for-more).
-  Plugins without the setting, and the terminal route, are unchanged.
+  it is a name, not a glob. The runner grants, cost cap and model come from the
+  mapping, and each case runs its own runs against its own pass bar.
 - `start` waits for its worker's sign-in check (seconds; at most a minute), prints
   `request: <id>` and `wait: <command>` and returns; the cases run in the background by
   design. Exit 0 means started, 3 means the
@@ -200,8 +195,7 @@ follow, however it is phrased.
 **Dispatching helpers.** A session that sends a helper to take a baseline or a
 check puts this agent route in the helper's prompt: the absolute shim path, the
 `--require-version 3` flag, the bare-command rule, and the stop-and-report rule
-for refusals. The prompt carries the exact `start` command, including any
-`--merge-model` or `--full-bar` the dispatcher chose, and the helper adds no flag of
+for refusals. The prompt carries the exact `start` command, and the helper adds no flag of
 its own. A helper that is not told gets no route and will improvise one.
 
 **Lore-state diff.** For a case that drives lore, the real-lore-state diff around
@@ -210,34 +204,6 @@ a batch (see
 applies to the agent route as well: snapshot before `start` and diff after the
 last `wait` returns. A request is not complete while `wait` still reports it
 running.
-
-### The default form and when to ask for more
-
-In a plugin whose mapping sets `build_session_runs`, the default `start` (no
-extra flag) is the cheap form: each case runs min(`build_session_runs`, the
-case's own runs) times on the push model, and the pass bar equals that count. Two
-request options ask for more, and each matters only in such a plugin:
-
-- `--merge-model` runs on the merge model instead of the push model.
-- `--full-bar` keeps the case's own runs and pass bar.
-
-**Reading a reduced report.** `wait` names `model: <model>` for each case. For a
-case whose runs were reduced it also prints `runs: <n> of the mapping's <m>` and
-`pass bar not tested: <k> of <m>`. A pass on a reduced run means every run passed
-every grader; it does not mean the case's bar of `k` of `m` was met. A reduced-run
-pass is a screening result and is never recorded as the case's bar being met.
-
-**When to ask for more.** Stay in the default form unless one of these holds:
-
-- Add `--merge-model` when a push-model result is about to be acted on as a
-  finding about the prose and the model, not the prose, could explain it: a fail
-  on a case whose measured prose your change did not touch; a result that
-  disagrees with the case's own recorded result on unchanged prose; a red baseline
-  expected red that comes back green.
-- Add `--full-bar` together with `--merge-model` (the case's own runs and bar on
-  the merge model) when the result is recorded and relied on as the case's verdict: a new or reshaped case's first recorded green against its own bar, or a
-  removal or mutation check that a criterion depends on.
-- Everything else in a build session stays in the default form.
 
 ## The terminal route: a person running the runner directly
 
@@ -323,9 +289,7 @@ writing in.
 An agent runs a batch with `start --require-version 3 --plugin <root> --case <name>`
 (repeat `--case` for more cases) and `wait`, as in [the agent route](#the-agent-route);
 runs, model, grants and cost cap come from the plugin's `eval-gate.json`, not from
-flags, except that a plugin whose mapping sets `build_session_runs` runs each case
-that many times on the push model unless `--merge-model` or `--full-bar` asks for
-more ([when to ask for more](#the-default-form-and-when-to-ask-for-more)). The rest of this section is the terminal route's `claude plugin eval` command
+flags. The rest of this section is the terminal route's `claude plugin eval` command
 from the step-by-step path above. What each flag is for:
 
 - `--scaffold` runs each case's `scaffold_script`; without it the runner skips
@@ -486,9 +450,8 @@ because ignoring it produced a wrong read at least once.
 - **Write the expected verdict first**, and commit it before any run.
 - **More than one run.** Agent behaviour varies between runs. A single run is an
   anecdote; the failure mode that matters is usually inconsistency, which one run
-  cannot show. A case's bar is 2 of 3 by default. In a build session the
-  default eval-command run is one run, which screens; a result recorded as a case's
-  verdict takes the full bar (`--full-bar` with `--merge-model`).
+  cannot show. A case's bar is 2 of 3 by default, and every run of the eval
+  command is held to the case's own bar.
 - **Check the fixture for contamination.** If the fixture reproduces the prose's
   own worked example, a run can score full marks by recall rather than reasoning.
   Vary the surface cues against the answers, and confirm the fixture is

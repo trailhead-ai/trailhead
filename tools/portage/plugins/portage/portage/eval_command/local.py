@@ -237,25 +237,11 @@ def _score(run: dict) -> str:
     return f"score {run.get('score')} {status}"
 
 
-def _reduction(case: dict) -> tuple[int, int] | None:
-    """The mapping's (runs, pass_at) for a case whose runs were reduced, or None when absent or off-shape."""
-    m_runs, m_pass = case.get("mapping_runs"), case.get("mapping_pass_at")
-    if any(not isinstance(v, int) or isinstance(v, bool) for v in (m_runs, m_pass)):
-        return None
-    return (m_runs, m_pass) if 1 <= m_pass <= m_runs else None
-
-
 def _request_lines(request_case: dict | None) -> list[str]:
     if not isinstance(request_case, dict):
         return []
     runner = request_case.get("runner")
-    lines = [f"  model: {runner['model']}"] if isinstance(runner, dict) and "model" in runner else []
-    reduction = _reduction(request_case)
-    used = request_case.get("runs")
-    if reduction and isinstance(used, int) and used < reduction[0]:
-        mapped, bar = reduction
-        lines += [f"  runs: {used} of the mapping's {mapped}", f"  pass bar not tested: {bar} of {mapped}"]
-    return lines
+    return [f"  model: {runner['model']}"] if isinstance(runner, dict) and "model" in runner else []
 
 
 def _render(request_id: str, cases: list[dict], out, request_cases: list[dict]) -> int:

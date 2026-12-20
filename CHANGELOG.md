@@ -11,6 +11,9 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   than refused. A call that passes `--operator-directed` fails as an unknown argument; drop the flag.
   `~/.local/state/portage/holds/` is no longer read and can be deleted. The VCS provider library
   keeps only `pr.merge`.
+- `portage eval start` no longer takes `--merge-model` or `--full-bar`, and an eval mapping no
+  longer accepts `runner.push_model`, `runner.build_session_runs` or a case's `needs_merge_model`:
+  every run holds each case to its own runs and pass bar on the mapping's one model.
 - `trailhead update` now rewrites each plugin's always-loaded rules file (such as
   `~/.claude/rules/trailhead-outpost.md`), as `trailhead install` does, so a rule changed upstream
   reaches a host on the next update instead of waiting for a reinstall.
