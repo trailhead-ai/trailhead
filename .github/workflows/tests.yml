@@ -66,7 +66,7 @@ jobs:
             max_skipped: 2
             budget: 200
           - area: lore-camp
-            baseline: 6618
+            baseline: 6228
             max_skipped: 8
             budget: 210
           # rest's ceiling counts the docket row of the hooks-wiring test, which skips because
