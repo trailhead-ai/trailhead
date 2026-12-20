@@ -415,19 +415,12 @@ def test_status_stale_cleans_pidfile(outpost):
 # ---------------------------------------------------------------------------
 
 
-def test_missing_config_raises_named_error(tmp_path):
-    env = {
-        "OUTPOST_CONFIG_DIR": str(tmp_path / "empty-cfg"),
-        "OUTPOST_STATE_DIR": str(tmp_path / "state"),
-    }
-    with pytest.raises(OutpostLifecycleError):
-        outpost_lifecycle.start(env=env, node_bin=sys.executable, port=_free_port())
-
-
-def test_missing_checkout_key_raises_named_error(tmp_path):
+@pytest.mark.parametrize("config_text", [None, "port = 7313\n"], ids=["no-config", "no-checkout-key"])
+def test_start_without_a_usable_config_raises_named_error(tmp_path, config_text):
     cfg = tmp_path / "cfg"
-    cfg.mkdir()
-    (cfg / "config.toml").write_text("port = 7313\n")
+    if config_text is not None:
+        cfg.mkdir()
+        (cfg / "config.toml").write_text(config_text)
     env = {
         "OUTPOST_CONFIG_DIR": str(cfg),
         "OUTPOST_STATE_DIR": str(tmp_path / "state"),
@@ -729,27 +722,22 @@ def test_a_lifecycle_error_reaches_the_operator_as_one_clean_line(monkeypatch, c
 # ---------------------------------------------------------------------------
 
 
-def test_settle_window_defaults_to_a_fraction_of_the_health_timeout():
-    """A caller declaring a generous health tolerance is declaring a slow machine."""
+@pytest.mark.parametrize(
+    ("explicit", "health", "expected"),
+    [
+        # A caller declaring a generous health tolerance is declaring a slow machine.
+        (None, 30.0, 30.0 * outpost_lifecycle._PID_SETTLE_FRACTION),
+        # A short health timeout must not shrink the window below the fixed floor.
+        (None, 1.0, outpost_lifecycle._PID_SETTLE_SECONDS),
+        (7.5, 30.0, 7.5),
+    ],
+    ids=["derived", "floor", "explicit"],
+)
+def test_the_settle_window_resolves_from_the_health_timeout(explicit, health, expected):
     resolved = outpost_lifecycle._resolve_pid_settle_timeout(
-        pid_settle_timeout=None, restart_health_timeout=30.0
+        pid_settle_timeout=explicit, restart_health_timeout=health
     )
-    assert resolved == pytest.approx(30.0 * outpost_lifecycle._PID_SETTLE_FRACTION)
-
-
-def test_settle_window_never_shrinks_below_the_floor():
-    """A short health timeout must not shrink the window below the fixed floor."""
-    resolved = outpost_lifecycle._resolve_pid_settle_timeout(
-        pid_settle_timeout=None, restart_health_timeout=1.0
-    )
-    assert resolved == outpost_lifecycle._PID_SETTLE_SECONDS
-
-
-def test_an_explicit_settle_window_wins_over_the_derivation():
-    resolved = outpost_lifecycle._resolve_pid_settle_timeout(
-        pid_settle_timeout=7.5, restart_health_timeout=30.0
-    )
-    assert resolved == 7.5
+    assert resolved == pytest.approx(expected)
 
 
 def _stub_restart_up_to_the_pid_check(monkeypatch, tmp_path, recorder):
@@ -776,32 +764,25 @@ def _stub_restart_up_to_the_pid_check(monkeypatch, tmp_path, recorder):
     monkeypatch.setattr(outpost_lifecycle, "_settled_pid_alive", _record)
 
 
-def test_restart_hands_the_derived_window_to_the_liveness_check(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("explicit", "expected"),
+    [(None, 30.0 * outpost_lifecycle._PID_SETTLE_FRACTION), (7.5, 7.5)],
+    ids=["derived", "explicit"],
+)
+def test_restart_hands_the_settle_window_to_the_liveness_check(monkeypatch, tmp_path, explicit, expected):
     """The wiring pin: restart must not keep using the bare module constant."""
     seen: list[float] = []
     _stub_restart_up_to_the_pid_check(monkeypatch, tmp_path, seen)
 
+    kwargs = {} if explicit is None else {"pid_settle_timeout": explicit}
     outpost_lifecycle.restart(
         build_cmd=["true"],
         restart_health_timeout=30.0,
         supervisor_dir=tmp_path / "supervisor",
+        **kwargs,
     )
 
-    assert seen == [pytest.approx(30.0 * outpost_lifecycle._PID_SETTLE_FRACTION)]
-
-
-def test_restart_hands_an_explicit_window_to_the_liveness_check(monkeypatch, tmp_path):
-    seen: list[float] = []
-    _stub_restart_up_to_the_pid_check(monkeypatch, tmp_path, seen)
-
-    outpost_lifecycle.restart(
-        build_cmd=["true"],
-        restart_health_timeout=30.0,
-        pid_settle_timeout=7.5,
-        supervisor_dir=tmp_path / "supervisor",
-    )
-
-    assert seen == [7.5]
+    assert seen == [pytest.approx(expected)]
 
 
 # ---------------------------------------------------------------------------
@@ -1170,7 +1151,7 @@ def test_supervised_status_running_reports_exit_running(outpost, health_server):
     assert rc == EXIT_RUNNING
 
 
-def test_supervised_status_restarting_reports_exit_restarting_with_count(outpost):
+def test_supervised_status_restarting_reports_exit_restarting_with_count(outpost, capsys):
     _write_supervisor_entry(outpost, "linux")
     runner = _RecordingRunner(
         stdout_by_prefix={
@@ -1191,68 +1172,23 @@ def test_supervised_status_restarting_reports_exit_restarting_with_count(outpost
     )
 
     assert rc == EXIT_RESTARTING
-
-
-def test_supervised_status_restarting_message_names_the_restart_count(outpost, capsys):
-    _write_supervisor_entry(outpost, "linux")
-    runner = _RecordingRunner(
-        stdout_by_prefix={
-            ("systemctl", "--user", "show"): _systemd_show(
-                active_state="activating", sub_state="auto-restart", n_restarts="3"
-            ),
-            ("loginctl",): "yes\n",
-        }
-    )
-
-    outpost_lifecycle.status(
-        env=outpost.env,
-        port=outpost.port,
-        platform="linux",
-        supervisor_dir=outpost.supervisor_dir,
-        runner=runner,
-        user="alice",
-    )
-
     assert "3" in capsys.readouterr().out
 
 
-def test_supervised_status_failed_linux_reports_exit_failed_with_recovery_command(outpost, capsys):
-    _write_supervisor_entry(outpost, "linux")
-    runner = _RecordingRunner(
-        stdout_by_prefix={
-            ("systemctl", "--user", "show"): _systemd_show(
-                active_state="failed", sub_state="dead", result="start-limit-hit", n_restarts="5"
-            ),
-            ("loginctl",): "yes\n",
-        }
-    )
-
-    rc = outpost_lifecycle.status(
-        env=outpost.env,
-        port=outpost.port,
-        platform="linux",
-        supervisor_dir=outpost.supervisor_dir,
-        runner=runner,
-        user="alice",
-    )
-
-    assert rc == EXIT_FAILED
-    out = capsys.readouterr().out
-    assert "reset-failed" in out
-
-
-def test_supervised_status_failed_linux_active_state_failed_without_start_limit_hit_reports_exit_failed(
-    outpost, capsys
+# A unit can land in ActiveState=failed (e.g. its RestartSec exhausted a non-start-limit
+# failure path) without systemd ever setting Result=start-limit-hit. That must still surface
+# as EXIT_FAILED, not the stopped default.
+@pytest.mark.parametrize(
+    ("result", "n_restarts"), [("start-limit-hit", "5"), ("", "1")], ids=["start-limit-hit", "plain-failed"]
+)
+def test_supervised_status_failed_linux_reports_exit_failed_with_recovery_command(
+    outpost, capsys, result, n_restarts
 ):
-    # A unit can land in ActiveState=failed (e.g. its RestartSec exhausted a
-    # non-start-limit failure path) without systemd ever setting
-    # Result=start-limit-hit. That must still surface as EXIT_FAILED, not the
-    # stopped default.
     _write_supervisor_entry(outpost, "linux")
     runner = _RecordingRunner(
         stdout_by_prefix={
             ("systemctl", "--user", "show"): _systemd_show(
-                active_state="failed", sub_state="dead", result="", n_restarts="1"
+                active_state="failed", sub_state="dead", result=result, n_restarts=n_restarts
             ),
             ("loginctl",): "yes\n",
         }
@@ -1661,21 +1597,20 @@ class TestConfiguredCheckout:
         env = _cfg_env(tmp_path, f'checkout = "{checkout}"\n')
         assert outpost_lifecycle.configured_checkout(env=env) == checkout.resolve()
 
-    def test_relative_checkout_is_a_named_error(self, tmp_path):
-        env = _cfg_env(tmp_path, 'checkout = "outpost"\n')
-        with pytest.raises(OutpostLifecycleError, match="absolute"):
+    @pytest.mark.parametrize(
+        ("body", "match"),
+        [
+            ('checkout = "outpost"\n', "absolute"),
+            ("checkout = {gone}\n", "does not exist"),
+            ("checkout = \n", "unreadable"),
+            ("checkout = 1\n", "absolute path"),
+        ],
+        ids=["relative", "missing-directory", "malformed", "non-string"],
+    )
+    def test_a_bad_checkout_value_is_a_named_error(self, tmp_path, body, match):
+        env = _cfg_env(tmp_path, body.replace("{gone}", f'"{tmp_path / "gone"}"'))
+        with pytest.raises(OutpostLifecycleError, match=match):
             outpost_lifecycle.configured_checkout(env=env)
-
-    def test_missing_checkout_directory_is_a_named_error(self, tmp_path):
-        env = _cfg_env(tmp_path, f'checkout = "{tmp_path / "gone"}"\n')
-        with pytest.raises(OutpostLifecycleError, match="does not exist"):
-            outpost_lifecycle.configured_checkout(env=env)
-
-    def test_malformed_config_is_a_named_error(self, tmp_path):
-        env = _cfg_env(tmp_path, "checkout = \n")
-        with pytest.raises(OutpostLifecycleError, match="unreadable"):
-            outpost_lifecycle.configured_checkout(env=env)
-
 
 def _marker_cmd(tmp_path: Path, name: str, exit_code: int = 0) -> list[str]:
     """A command that records its cwd into <cwd>/<name>.ran, then exits."""
@@ -1736,11 +1671,6 @@ class TestIsAnswering:
 
 
 class TestConfiguredCheckoutNeverRaisesAnUnnamedError:
-    def test_a_non_string_checkout_is_a_named_error(self, tmp_path):
-        env = _cfg_env(tmp_path, "checkout = 1\n")
-        with pytest.raises(OutpostLifecycleError, match="absolute path"):
-            outpost_lifecycle.configured_checkout(env=env)
-
     def test_an_unresolvable_config_dir_is_a_named_error(self, tmp_path):
         env = {"OUTPOST_CONFIG_DIR": "relative/dir"}
         with pytest.raises(OutpostLifecycleError):

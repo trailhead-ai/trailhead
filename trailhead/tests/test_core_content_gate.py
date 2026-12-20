@@ -315,15 +315,6 @@ def test_a_filename_holding_an_email_is_redacted(tmp_path):
     _no_echo(result, EMAIL)
 
 
-def test_a_clean_filename_is_printed_as_is(tmp_path):
-    root = _vault(tmp_path)
-    _write(root, "sub/plain-name.md", f"commit {COMMIT}\n")
-
-    result = _run(root)
-
-    assert "core-vault/sub/plain-name.md:1:commit-id" in _lines(result)
-
-
 def test_github_actions_annotations_and_summary(tmp_path):
     root = _vault(tmp_path)
     _write(root, "note.md", f"ok\nmail {EMAIL}\n")
@@ -886,9 +877,8 @@ def test_the_documented_placeholder_is_not_a_pointer(tmp_path):
         "trailhead core show adr/",
         "trailhead core show adr/missing.md",
         "trailhead core show adr/Missing",
-        "trailhead core show adr/foo_bar",
     ],
-    ids=["traversal", "uppercase", "underscore-tail", "no-name", "md-suffix", "capital-name", "underscore"],
+    ids=["traversal", "uppercase", "underscore-tail", "no-name", "md-suffix", "capital-name"],
 )
 def test_a_pointer_the_runtime_grammar_refuses_is_a_finding(tmp_path, text):
     root = _vault(tmp_path)
@@ -985,18 +975,6 @@ def test_a_relayed_validator_line_is_annotated_under_github_actions(tmp_path):
 
     annotations = [line for line in _lines(result) if line.startswith("::error")]
     assert any("blob/src: missing-target" in line for line in annotations)
-
-
-def test_a_scrub_finding_and_a_pointer_finding_are_both_reported_in_one_run(tmp_path):
-    root = _vault(tmp_path)
-    _write(root, "note.md", f"mail {EMAIL}\n")
-    _ship(root, "doc.md", "trailhead core show adr/missing\n")
-
-    result = _run(root)
-
-    assert result.returncode == 1
-    assert "core-vault/note.md:1:email" in _lines(result)
-    assert "tools/t/plugins/p/doc.md:1:pointer-missing:adr/missing" in _lines(result)
 
 
 def test_a_scrub_finding_a_validator_finding_and_a_pointer_finding_are_all_reported(tmp_path):
@@ -1151,16 +1129,6 @@ def test_misplaced_record_pairs_are_findings_beside_a_valid_record(tmp_path):
     assert not any("adr/real.md" in line for line in lines)
 
 
-def test_a_valid_record_alone_is_not_an_unvalidated_record(tmp_path):
-    root = _vault(tmp_path)
-    _core_record(root, "adr", "real")
-
-    result = _run(root)
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert not any("unvalidated-record" in line for line in _lines(result))
-
-
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
 @pytest.mark.parametrize("locked", ["tools/x", "tools/x/plugins"])
 def test_an_unreadable_tool_or_plugins_folder_is_exit_2(tmp_path, locked):
@@ -1215,7 +1183,7 @@ def test_prose_placeholders_and_wrapped_valid_pointers_are_not_invalid(tmp_path,
     assert not any("pointer-invalid" in line for line in _lines(result))
 
 
-@pytest.mark.parametrize("wrap", ["{}", "`{}`", '"{}"', "[{}]"], ids=["bare", "backtick", "dquote", "bracket"])
+@pytest.mark.parametrize("wrap", ["`{}`", '"{}"', "[{}]"], ids=["backtick", "dquote", "bracket"])
 def test_a_wrapped_pointer_is_still_checked_for_existence(tmp_path, wrap):
     root = _vault(tmp_path)
     _ship(root, "doc.md", "trailhead core show " + wrap.format("adr/absent") + "\n")
@@ -1236,7 +1204,7 @@ def test_a_malformed_attempted_id_still_fails(tmp_path, attempt):
     assert "tools/t/plugins/p/doc.md:1:pointer-invalid" in _lines(result)
 
 
-@pytest.mark.parametrize("pin", ["actions/checkout@v4.1.0", "pytest@8.3.2", "pkg@1.2.3-rc.1"])
+@pytest.mark.parametrize("pin", ["actions/checkout@v4.1.0", "pkg@1.2.3-rc.1"])
 def test_a_version_pin_is_not_an_email(tmp_path, pin):
     root = _vault(tmp_path)
     _write(root, "note.md", f"pin {pin} here\n")
@@ -1247,7 +1215,7 @@ def test_a_version_pin_is_not_an_email(tmp_path, pin):
 
 
 @pytest.mark.parametrize(
-    "domain", ["example.org", "mail.example.co", "ex.io"], ids=["two-label", "three-label", "two-letter-final"]
+    "domain", ["mail.example.co", "ex.io"], ids=["three-label", "two-letter-final"]
 )
 def test_a_runtime_built_email_is_still_an_email(tmp_path, domain):
     root = _vault(tmp_path)

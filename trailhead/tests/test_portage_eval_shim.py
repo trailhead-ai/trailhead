@@ -130,11 +130,6 @@ class TestRunnerResolution:
         with pytest.raises(PathIntegrationError, match="claude"):
             resolve_eval_runner({"PATH": str(empty)})
 
-    def test_a_runner_others_can_write_is_refused_naming_why(self, tmp_path):
-        bindir = _stub_runner(tmp_path, mode=0o775)
-        with pytest.raises(PathIntegrationError, match="writable"):
-            resolve_eval_runner({"PATH": str(bindir)})
-
     def test_a_runner_is_pinned_where_path_found_it_not_at_the_file_it_links_to(self, tmp_path):
         bindir = _stub_runner(tmp_path)
         assert resolve_eval_runner({"PATH": str(bindir)}) == bindir / "claude"

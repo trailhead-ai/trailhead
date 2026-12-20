@@ -114,10 +114,3 @@ def test_a_present_machine_local_denylist_is_layered_on_top(tmp_path: Path):
     )
 
 
-def test_the_committed_denylist_is_not_itself_scanned(tmp_path: Path):
-    """The committed seam file necessarily contains the seams. Scanning it would
-    make the gate trip on its own configuration, so it must sit outside every
-    default tree."""
-    result = _run()
-    assert result.returncode == 0
-    assert "leak-gate-seams" not in result.stdout

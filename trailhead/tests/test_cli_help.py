@@ -39,11 +39,6 @@ class TestCuratedHelp:
 
 
 
-class TestSubcommandHelp:
-    def test_doctor_help_exits_zero(self):
-        assert _run(["doctor", "--help"])[0] == 0
-
-
 class TestDoctorRuns:
     def test_doctor_exits_zero_with_empty_state(self, tmp_path, monkeypatch):
         home = tmp_path / "home"

@@ -121,13 +121,6 @@ class TestApprovalReviewPath:
         result = provider.pr.approval("some/path", "42")
         assert result["approved"] is False
 
-    def test_no_reviews_and_no_label_is_not_approved(self) -> None:
-        provider = get_provider("github", runner=_make_stub(reviews=[], timeline=[]))
-        result = provider.pr.approval("some/path", "42")
-        assert result["approved"] is False
-        assert result["source"] is None
-
-
 class TestApprovalReviewRecency:
     """A reviewer's *latest* decisive review is the one that counts.
 

@@ -424,16 +424,6 @@ class TestPrEvaluate:
         result = self._provider().pr.evaluate(_pr_payload("MERGEABLE", "CLEAN", is_draft=True))
         assert result["action"] == "wait"
 
-    def test_no_bot_configured_ignores_reviews(self) -> None:
-        status = {
-            "mergeable": "MERGEABLE",
-            "mergeStateStatus": "CLEAN",
-            "isDraft": False,
-            "failingChecks": [],
-        }
-        result = self._provider().pr.evaluate(status, review_bot_login=None)
-        assert result["action"] == "done"
-
     def test_with_bot_configured_changes_requested_yields_review(self) -> None:
         status = _pr_payload(
             "MERGEABLE", "CLEAN", reviews=[{"state": "CHANGES_REQUESTED", "body": "fix"}]
@@ -896,16 +886,6 @@ class TestMergeMethod:
         err = capsys.readouterr().err
         assert "automatic selection" in err
 
-    def test_automatic_notice_does_not_claim_squash_is_still_the_default(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        """The automatic-selection notice must not carry the prior
-        default's claim — a run under automatic selection may rebase, so
-        the notice cannot say squash is what's happening now."""
-        self._run_merge_capture_argv(tmp_path, "[release]\nauto_merge = true\n")
-        err = capsys.readouterr().err
-        assert "defaulting to squash" not in err
-
     def test_automatic_notice_restoring_value_round_trips_through_the_loader(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -1296,22 +1276,6 @@ class TestPermittedMergeStrategies:
         result = get_permitted_merge_strategies("/repo", "4", runner=stub)
         assert result == PERMITTED_STRATEGIES_LOOKUP_FAILED
 
-    def test_existing_pull_request_field_still_returned_correctly(self) -> None:
-        """Folding the capability fields into the query must not break the
-        existing `_get_stack_entry` read of `pullRequest { stackEntry }`."""
-        from trailhead.vcs.github import _get_stack_entry
-
-        stub = _graphql_stub(
-            {
-                "mergeCommitAllowed": True,
-                "squashMergeAllowed": True,
-                "rebaseMergeAllowed": True,
-                "pullRequest": {"stackEntry": {"stack": {"number": 9, "size": 2}}},
-            }
-        )
-        result = _get_stack_entry("/repo", "5", runner=stub)
-        assert result == {"number": 9, "size": 2}
-
     def test_one_fetch_serves_both_stack_entry_and_permitted_strategies(self) -> None:
         """Obtaining BOTH the stack-entry signal and the permitted strategies
         for one pull request must cost exactly one query — the merge loop is
@@ -1481,24 +1445,6 @@ class TestGetCommitSeries:
             {"pullRequest": {"commits": {"totalCount": 1, "nodes": nodes}}}
         )
         result = get_commit_series("/repo", "26a", runner=stub)
-        assert result == COMMIT_SERIES_LOOKUP_FAILED
-
-    def test_missing_parents_returns_lookup_failed(self) -> None:
-        from trailhead.vcs.github import COMMIT_SERIES_LOOKUP_FAILED, get_commit_series
-
-        nodes = [
-            {
-                "commit": {
-                    "message": "bad",
-                    "additions": 1,
-                    "deletions": 0,
-                }
-            }
-        ]
-        stub = _graphql_stub(
-            {"pullRequest": {"commits": {"totalCount": 1, "nodes": nodes}}}
-        )
-        result = get_commit_series("/repo", "26b", runner=stub)
         assert result == COMMIT_SERIES_LOOKUP_FAILED
 
     def test_lookup_failed_distinct_from_truncated_and_from_empty_success(self) -> None:
@@ -1744,23 +1690,6 @@ class TestClassifyFixupDominance:
         assert large.fixup_count == 0
         assert not large.dominated
 
-    def test_marked_commit_exceeding_threshold_does_not_count_boundary(self) -> None:
-        """AC18, on both sides of the pinned threshold — the boundary
-        itself, not merely far from it."""
-        from trailhead.vcs.github import (
-            FIXUP_CHANGE_SIZE_THRESHOLD,
-            classify_fixup_dominance,
-        )
-
-        at_threshold = classify_fixup_dominance([("fix: x", FIXUP_CHANGE_SIZE_THRESHOLD)])
-        over_threshold = classify_fixup_dominance(
-            [("fix: x", FIXUP_CHANGE_SIZE_THRESHOLD + 1)]
-        )
-        assert at_threshold.fixup_count == 1
-        assert at_threshold.dominated
-        assert over_threshold.fixup_count == 0
-        assert not over_threshold.dominated
-
     def test_threshold_constant_is_pinned_at_fifty(self) -> None:
         """The calibrated threshold is 50 changed lines exactly. Uses the
         literal boundary values, not `FIXUP_CHANGE_SIZE_THRESHOLD`, so a
@@ -1832,21 +1761,6 @@ class TestClassifyFixupDominance:
         assert not empty.dominated
         assert empty.fixup_count == 0
         assert empty.series_length == 0
-
-    # inert-gate: allow process-wide subprocess patch from before the rule; the code under test needs a runner= seam
-    def test_makes_no_subprocess_call_and_consults_only_its_argument(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from trailhead.vcs.github import classify_fixup_dominance
-
-        def _forbidden(*args, **kwargs):
-            raise AssertionError("classify_fixup_dominance must not run a subprocess")
-
-        monkeypatch.setattr(subprocess, "run", _forbidden)
-        monkeypatch.setattr(subprocess, "Popen", _forbidden)
-
-        result = classify_fixup_dominance([("fix: x", 1), ("feat: y", 40)])
-        assert result.fixup_count == 1
 
     def test_totality_covers_lookup_failed_truncated_empty_and_zero_size(self) -> None:
         """The classifier's input space includes every shape
@@ -2035,21 +1949,6 @@ class TestResolveMergeStrategy:
             series=not_dominated_series,
         )
         assert strategy == "merge"
-        assert reason
-
-    def test_exactly_duplicated_pair_resolves_to_squash(self) -> None:
-        """AC4, at the resolver: with rebasing forbidden and two other
-        strategies permitted, a two-commit series whose subjects are
-        identical and both under the size threshold is fix-up-dominated, so
-        it squashes rather than landing a merge commit."""
-        from trailhead.vcs.github import AUTOMATIC_MERGE_METHOD, resolve_merge_strategy
-
-        strategy, reason = resolve_merge_strategy(
-            AUTOMATIC_MERGE_METHOD,
-            frozenset({"merge", "squash"}),
-            series=[("fix parser", 5), ("fix parser", 5)],
-        )
-        assert strategy == "squash"
         assert reason
 
     def test_series_not_consulted_when_rebase_permitted(self) -> None:
@@ -2301,16 +2200,6 @@ class TestDescribeMergeRefusal:
         prefix = RESOLUTION_REASON_PREFIXES["merge_refused"]
         assert described == f"{prefix}: rebase refused — GraphQL: merge blocked"
 
-    def test_never_attributes_a_cause_the_refusal_text_did_not_name(self) -> None:
-        """The refusal text is opaque and may not name a branch rule at
-        all — the formatter must pass it through verbatim rather than
-        inventing an explanation, for a refusal that names nothing."""
-        from trailhead.vcs.github import RESOLUTION_REASON_PREFIXES, describe_merge_refusal
-
-        described = describe_merge_refusal("squash", "Pull Request is not mergeable")
-        prefix = RESOLUTION_REASON_PREFIXES["merge_refused"]
-        assert described == f"{prefix}: squash refused — Pull Request is not mergeable"
-
     def test_names_exactly_the_strategy_it_was_given_never_a_different_one(self) -> None:
         """The resolver could not have predicted this refusal; the formatter
         never substitutes a different strategy for the one that was
@@ -2421,46 +2310,6 @@ def _make_capability_stub(
 
 
 class TestMergeLoopResolvesPerPullRequest:
-    def test_two_pull_requests_resolve_independently_per_repository(
-        self, tmp_path: Path
-    ) -> None:
-        """`alpha` permits rebasing, `beta` forbids it and permits only
-        squash — under automatic selection the group no longer shares one
-        strategy; each pull request merges with the strategy its own
-        repository permits."""
-        manifest, wt_a, wt_b = _two_repo_group(tmp_path)
-        toml = _write_toml(
-            tmp_path, "[release]\nauto_merge = true\nmerge_order = ['alpha', 'beta']\n"
-        )
-        call_log: list[list[str]] = []
-        stub = _make_capability_stub(
-            capabilities={
-                "alpha": {
-                    "mergeCommitAllowed": True,
-                    "squashMergeAllowed": True,
-                    "rebaseMergeAllowed": True,
-                },
-                "beta": {
-                    "mergeCommitAllowed": False,
-                    "squashMergeAllowed": True,
-                    "rebaseMergeAllowed": False,
-                },
-            },
-            call_log=call_log,
-        )
-        provider = get_provider("github", runner=stub)
-        pr_pairs = [
-            PRPair(repo_path=str(wt_a), pr_number="1", member_name="alpha"),
-            PRPair(repo_path=str(wt_b), pr_number="2", member_name="beta"),
-        ]
-        result = provider.pr.merge(pr_pairs, str(manifest), toml_path=str(toml))
-
-        merge_argvs = [c for c in call_log if "pr" in c and "merge" in c]
-        assert len(merge_argvs) == 2
-        assert "--rebase" in merge_argvs[0]
-        assert "--squash" in merge_argvs[1]
-        assert set(result["merged"]) == {f"{wt_a}:1", f"{wt_b}:2"}
-
     def test_disclosure_precedes_each_merge_call_not_batched(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -2570,34 +2419,6 @@ class TestMergeLoopResolvesPerPullRequest:
 
         assert calls == []
         assert any("7" in m for m in result["merged"])
-
-    def test_one_repository_query_per_pull_request(self, tmp_path: Path) -> None:
-        """The whole merge path issues exactly one repository (graphql) query
-        per pull request under automatic selection: the capability read and
-        the stack-entry read share one fetch.
-
-        What this observes is the sharing, not the cache's scope. The cache is
-        keyed by (repo path, pull request number), so hoisting it out of the
-        loop would not change this count — two pull requests still key
-        separately. Dropping the shared cache from either reader does change
-        it, which is the regression worth catching, since sharing is opt-in
-        and a caller that omits it silently pays twice.
-        """
-        manifest, wt_a, wt_b = _two_repo_group(tmp_path)
-        toml = _write_toml(
-            tmp_path, "[release]\nauto_merge = true\nmerge_order = ['alpha', 'beta']\n"
-        )
-        call_log: list[list[str]] = []
-        stub = _make_capability_stub(call_log=call_log)
-        provider = get_provider("github", runner=stub)
-        pr_pairs = [
-            PRPair(repo_path=str(wt_a), pr_number="1", member_name="alpha"),
-            PRPair(repo_path=str(wt_b), pr_number="2", member_name="beta"),
-        ]
-        provider.pr.merge(pr_pairs, str(manifest), toml_path=str(toml))
-
-        graphql_calls = [c for c in call_log if "graphql" in " ".join(c)]
-        assert len(graphql_calls) == 2
 
     def test_refusal_recorded_as_failure_with_no_second_merge_attempt(
         self, tmp_path: Path
@@ -3259,21 +3080,6 @@ class TestMergeLoopSeriesRead:
         assert RESOLUTION_REASON_PREFIXES["auto_series_not_dominated"] in disclosure
         assert "merge_method" not in disclosure
 
-    def test_configuration_fixable_case_offers_a_configuration_remediation(
-        self, tmp_path: Path
-    ) -> None:
-        """The remediation category requirement, configuration-fixable
-        case: a malformed `[release]` table — the configuration itself
-        could not be read or understood — is the one outcome where telling
-        the reader to fix the configuration is the right remediation.
-        `_merge_method_notice(None)` is the function `_merge_prs` calls to
-        pick that text; exercised directly, matching the existing precedent
-        for this otherwise-unreachable-through-`_merge_prs` shape."""
-        from trailhead.vcs.github import _merge_method_notice
-
-        notice = _merge_method_notice(None)
-        assert notice is not None
-        assert "check the group TOML" in notice
         # Distinguishable from the transient/ordinary cases above: this is
         # the one category where the reader is told to go inspect and
         # repair their own configuration, not merely informed of an

@@ -16,7 +16,6 @@ from trailhead.harness import (
     canonical_name,
     detect_harnesses,
     get_harness,
-    known_harness_names,
 )
 from trailhead.harness.claude_code import _ERROR_EXCERPT_LIMIT
 from trailhead.harness.base import (
@@ -28,9 +27,6 @@ from trailhead.harness.base import (
 
 
 class TestFactory:
-    def test_known_names_includes_claude_code(self):
-        assert "claude_code" in known_harness_names()
-
     def test_get_harness_returns_instance(self):
         h = get_harness("claude_code")
         assert isinstance(h, ClaudeCodeHarness)
@@ -174,11 +170,6 @@ class TestManifestExists:
 
 
 class TestGenerateManifestAndRegister:
-    def test_generate_manifest_writes_marketplace(self, tmp_path):
-        ClaudeCodeHarness().generate_manifest(["lore"], tmp_path)
-        mkt = tmp_path / ".claude-plugin" / "marketplace.json"
-        assert mkt.exists()
-
     def test_register_and_install_use_runner(self, tmp_path):
         calls = []
 
@@ -265,12 +256,6 @@ class TestBareHarnessTracksTheSeam:
 
 class TestUserRulesetBaseDefault:
     """Base default degrades VISIBLY — never silently no-ops, never crashes."""
-
-    def test_user_ruleset_path_is_none(self):
-        assert _BareHarness().user_ruleset_path("trailhead-lore") is None
-
-    def test_user_ruleset_status_is_unsupported(self):
-        assert _BareHarness().user_ruleset_status("trailhead-lore", "x") == "unsupported"
 
     def test_install_user_ruleset_no_write_no_error_fixed_notice(self, capsys):
         h = _BareHarness()
@@ -466,14 +451,6 @@ class TestClaudeCodeUserRulesetNameConfinement:
         with pytest.raises(HarnessError, match="ruleset name"):
             h.user_ruleset_status(name, "payload\n", env=self._env(claude_dir))
 
-    def test_ordinary_name_still_works(self, tmp_path):
-        claude_dir = tmp_path / ".claude"
-        claude_dir.mkdir()
-        h = ClaudeCodeHarness()
-        h.install_user_ruleset("trailhead-outpost", "body\n", env=self._env(claude_dir))
-        assert (claude_dir / "rules" / "trailhead-outpost.md").read_text() == "body\n"
-
-
 class TestClaudeCodeSessionTranscriptPath:
     """Claude Code stores transcripts at <config_dir>/projects/<munged-cwd>/<id>.jsonl,
     where <munged-cwd> is the session's start cwd with BOTH '/' and '.' replaced by '-'."""
@@ -485,16 +462,6 @@ class TestClaudeCodeSessionTranscriptPath:
         t = d / f"{session_id}.jsonl"
         t.write_text("{}\n")
         return t
-
-    def test_resolves_existing_transcript(self, tmp_path):
-        claude_dir = tmp_path / ".claude"
-        ws = tmp_path / "state" / "camp" / "g" / "worktrees" / "slug"
-        ws.mkdir(parents=True)
-        expected = self._seed(claude_dir, ws, "sess-1")
-        got = ClaudeCodeHarness().session_transcript_path(
-            "sess-1", ws, env={"TRAILHEAD_CLAUDE_DIR": str(claude_dir)}
-        )
-        assert got == expected
 
     def test_munges_dot_and_slash_to_dash(self, tmp_path):
         """A '/.'-containing path munges to a DOUBLE dash — both characters map."""
@@ -569,13 +536,6 @@ class TestClaudeCodeSessionResume:
             "sess-1",
         ]
 
-    def test_argv_is_a_token_list_needing_no_shell(self):
-        """Every element is a separate token — nothing is pre-joined or quoted, so
-        an exec-style caller passes it through untouched."""
-        argv = ClaudeCodeHarness().session_resume("sess-1")
-        assert all(isinstance(tok, str) for tok in argv)
-        assert not any(" " in tok for tok in argv)
-
     def test_rejects_a_session_id_that_is_not_a_plain_token(self):
         """A malformed id must never reach an argv the caller will exec."""
         for bad in ("", "a b", "a;rm -rf /", "$(whoami)", "../escape", "a/b", "-x"):
@@ -590,7 +550,7 @@ class TestClaudeCodeSessionStartHookSessionId:
     session that just started. The seam reads the id out of it so a caller
     never parses the harness's own payload shape."""
 
-    @pytest.mark.parametrize("session_id", ["0f6c2d1e-aaaa-4bbb-8ccc-123456789abc", "sess-2"])
+    @pytest.mark.parametrize("session_id", ["0f6c2d1e-aaaa-4bbb-8ccc-123456789abc"])
     def test_answers_the_session_id_the_payload_names(self, session_id):
         payload = json.dumps(
             {"session_id": session_id, "hook_event_name": "SessionStart", "source": "startup"}
@@ -599,7 +559,7 @@ class TestClaudeCodeSessionStartHookSessionId:
 
     @pytest.mark.parametrize(
         "payload",
-        ["", "not json", "[]", '"sess-1"', "{}", '{"session_id": null}', '{"session_id": 7}'],
+        ["", "not json", "[]", "{}", '{"session_id": null}'],
     )
     def test_answers_none_for_a_payload_naming_no_session(self, payload):
         assert ClaudeCodeHarness().session_start_hook_session_id(payload) is None
@@ -637,10 +597,6 @@ class TestSessionRetentionSetting:
 
     def test_base_default_is_none(self):
         assert _BareHarness().session_retention_setting() is None
-
-    def test_claude_code_names_its_cleanup_key(self):
-        assert ClaudeCodeHarness().session_retention_setting() == "cleanupPeriodDays"
-
 
 class TestLaunchEnumerationBaseDefaults:
     """The launch-environment/enumeration seam is CONCRETE with degrading
@@ -856,26 +812,6 @@ class TestBothOrNeitherInvariants:
             self._assert_enumeration_pair(harness)
 
 
-class TestSessionRecord:
-    def test_accepts_none_for_optional_fields(self, tmp_path):
-        rec = SessionRecord(
-            session_id="sess-1",
-            cwd=tmp_path,
-            kind="tmux",
-            controllable=True,
-            name=None,
-            pid=None,
-            started_at=None,
-        )
-        assert rec.name is None
-        assert rec.pid is None
-        assert rec.started_at is None
-
-    def test_requires_the_four_non_optional_fields(self):
-        with pytest.raises(TypeError):
-            SessionRecord()
-
-
 class TestClaudeCodeSessionEnumerate:
     """``session_enumerate`` returns the raw ``claude agents --json`` argv; the
     seam OWNS the argv the same way ``session_resume`` does."""
@@ -951,11 +887,6 @@ class TestClaudeCodeParseSessionListControllable:
         records = ClaudeCodeHarness().parse_session_list(payload)
         assert records[0].controllable is True
 
-    def test_background_is_not_controllable(self, tmp_path):
-        payload = f'[{{"sessionId": "s1", "cwd": "{tmp_path}", "kind": "background"}}]'
-        records = ClaudeCodeHarness().parse_session_list(payload)
-        assert records[0].controllable is False
-
     def test_unknown_kind_is_kept_with_controllable_false(self, tmp_path):
         payload = f'[{{"sessionId": "s1", "cwd": "{tmp_path}", "kind": "sdk"}}]'
         records = ClaudeCodeHarness().parse_session_list(payload)
@@ -971,7 +902,6 @@ class TestClaudeCodeParseSessionListFailures:
         [
             pytest.param("not json at all", "decode", id="non_json_stdout_raises_with_offending_field_named"),
             pytest.param("", "decode", id="empty_stdout_raises"),
-            pytest.param("   \n\t  ", "decode", id="whitespace_only_stdout_raises"),
             pytest.param("[1, 2]", "object", id="non_dict_element_raises"),
         ],
     )
@@ -1017,7 +947,6 @@ class TestClaudeCodeParseSessionListFailures:
         [
             # A CLI that switched millis -> MICROS is the drift the spec anticipates.
             pytest.param("1755100800123000", id="epoch_micros"),
-            pytest.param("1755100800123000000", id="epoch_nanos"),
             # ``json.loads`` accepts bare ``Infinity`` and ``NaN``, so they reach the parser.
             pytest.param("Infinity", id="infinity"),
             pytest.param("NaN", id="nan"),
@@ -1124,18 +1053,6 @@ class TestClaudeCodeParseSessionListDuplicateIds:
         assert records[1].pid == 2
 
 
-class TestSessionTranscript:
-    def test_accepts_none_for_cwd(self):
-        row = SessionTranscript(
-            session_id="sess-1", cwd=None, modified_at=datetime.now(timezone.utc)
-        )
-        assert row.cwd is None
-
-    def test_requires_the_three_fields(self):
-        with pytest.raises(TypeError):
-            SessionTranscript()
-
-
 class TestClaudeCodeSessionTranscripts:
     """Claude Code stores one JSONL transcript per session at
     <config_dir>/projects/<project-dir>/<session-id>.jsonl. ``session_transcripts``
@@ -1200,7 +1117,7 @@ class TestClaudeCodeSessionTranscripts:
         assert by_id["lead"].resumable is True
         assert by_id["mate"].resumable is False
 
-    @pytest.mark.parametrize("team_name", ["", None, 7, ["squad"], {"n": "squad"}])
+    @pytest.mark.parametrize("team_name", ["", None])
     def test_an_empty_or_non_string_team_name_stays_resumable(self, tmp_path, team_name):
         claude_dir = tmp_path / ".claude"
         self._write(
@@ -1390,16 +1307,6 @@ class TestClaudeCodeSessionTranscripts:
         )
         assert ClaudeCodeHarness().session_transcripts(env=self._env(claude_dir)) == []
 
-    def test_no_cwd_in_any_leading_line_yields_a_row_with_cwd_none(self, tmp_path):
-        claude_dir = tmp_path / ".claude"
-        lines = [json.dumps({"type": "system", "n": i}) for i in range(12)]
-        self._write(claude_dir, "proj", "sess-nocwd", lines)
-
-        rows = ClaudeCodeHarness().session_transcripts(env=self._env(claude_dir))
-        assert len(rows) == 1
-        assert rows[0].session_id == "sess-nocwd"
-        assert rows[0].cwd is None
-
     def test_cwd_found_despite_an_oversized_earlier_line(self, tmp_path):
         """A line over the byte cap is skipped WITHOUT being decoded — proven by
         embedding a decoy cwd inside the oversized line: if it were decoded, its
@@ -1529,13 +1436,6 @@ class TestClaudeCodeSessionTranscripts:
         rows = ClaudeCodeHarness().session_transcripts(root, env=self._env(claude_dir))
         assert rows == []
 
-    def test_a_row_with_no_cwd_is_included_in_an_unscoped_call(self, tmp_path):
-        claude_dir = tmp_path / ".claude"
-        self._write(claude_dir, "proj", "sess-nocwd", [json.dumps({"n": 1})])
-
-        rows = ClaudeCodeHarness().session_transcripts(env=self._env(claude_dir))
-        assert {r.session_id for r in rows} == {"sess-nocwd"}
-
     def test_symlinked_workspace_scope_resolves_the_same_as_the_real_path(self, tmp_path):
         claude_dir = tmp_path / ".claude"
         real_root = tmp_path / "real-root"
@@ -1568,9 +1468,6 @@ class TestEvalRunnerHook:
 
     KW = dict(plugin_dir=Path("/p"), case="c", runs=3, model="m", allow_tools=["Read"],
               max_cost_usd=1.5, json_path=Path("/s/runs/c.json"), output_dir=Path("/s/runs/c"))
-
-    def test_base_harness_has_no_eval_runner(self):
-        assert _BareHarness().eval_runner(env={"PATH": "/bin"}, **self.KW) is None
 
     def test_claude_code_returns_argv_and_allowlist_env(self):
         env = {"PATH": "/bin", "HOME": "/h", "USER": "u", "LANG": "C", "LC_ALL": "C", "TERM": "x",

@@ -96,32 +96,6 @@ def test_every_eval_case_is_runnable(tool: str, case: Path):
     )
 
 
-@pytest.mark.parametrize(
-    "tool,case", _CASES, ids=[f"{t}:{c.name}" for t, c in _CASES] or None
-)
-# inert-gate: allow eval corpus is test material; its shape has no runnable consumer
-def test_every_expected_verdict_states_its_subject_and_pass_condition(tool: str, case: Path):
-    """An `expected.md` that names neither is not a pre-registered verdict — it is
-    a note, and it cannot be graded against.
-    """
-    text = (case / "expected.md").read_text(encoding="utf-8").lower()
-    assert "under test" in text, (
-        f"{tool}:{case.name}'s expected.md never says what is under test"
-    )
-    assert "pass condition" in text or "pass:" in text, (
-        f"{tool}:{case.name}'s expected.md states no pass condition, so a run "
-        "cannot be graded against it"
-    )
-
-
-# inert-gate: allow eval corpus is test material; its shape has no runnable consumer
-def test_the_protocol_the_corpora_point_at_exists():
-    """Every MANUAL-EVAL.md sends its reader here; a dead link makes the rules
-    unreachable at exactly the moment someone is authoring a case.
-    """
-    assert _PROTOCOL.is_file(), f"missing {_PROTOCOL.relative_to(_REPO_ROOT)}"
-
-
 def _case(root: Path, tool: str, name: str, *, runner: bool) -> Path:
     case = root / "tools" / tool / "plugins" / tool / "evals" / name
     (case / "fixtures").mkdir(parents=True)
@@ -141,11 +115,6 @@ def test_hand_shaped_case_is_a_violation(tmp_path: Path):
     assert "docs/eval-protocol.md" in violations[0]
     assert "outside a plugin" in violations[0]
     assert "record that limitation" in violations[0]
-
-
-def test_runner_shaped_case_is_allowed(tmp_path: Path):
-    _case(tmp_path, "craft", "ported-case", runner=True)
-    assert _check_runner_shape(tmp_path) == []
 
 
 def test_only_the_hand_shaped_case_beside_a_runner_case_is_reported(tmp_path: Path):

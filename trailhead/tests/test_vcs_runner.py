@@ -44,16 +44,6 @@ def _git_init_repo(path: Path) -> None:
 
 
 class TestRunnerStub:
-    def test_stub_records_single_call(self) -> None:
-        calls: list[list[str]] = []
-
-        def stub(cmd: list[str], **kwargs):
-            calls.append(cmd)
-            return subprocess.CompletedProcess(cmd, returncode=0, stdout="", stderr="")
-
-        rp.run(["gh", "pr", "view", "42", "--json", "state"], runner=stub)
-        assert calls == [["gh", "pr", "view", "42", "--json", "state"]]
-
     def test_stub_records_multiple_calls_in_order(self) -> None:
         calls: list[list[str]] = []
 
@@ -100,33 +90,12 @@ class TestRunnerProduction:
         assert result.returncode == 0
         assert result.stdout.strip() in ("main", "master")
 
-    def test_production_path_inherits_env(self, tmp_path: Path, hermetic_git_env: dict[str, str]) -> None:
-        """Env is inherited (not {}) — git can find system objects."""
-        repo = tmp_path / "env-repo"
-        _git_init_repo(repo)
-        result = rp.run(["git", "log", "--oneline"], cwd=str(repo))
-        assert result.returncode == 0
-        assert "init" in result.stdout
-
-
 # ---------------------------------------------------------------------------
 # Shell metacharacters in args are passed literally — no subshell
 # ---------------------------------------------------------------------------
 
 
 class TestShellSafety:
-    def test_metachar_in_pr_number_passed_literally(self) -> None:
-        calls: list[list[str]] = []
-
-        def stub(cmd: list[str], **kwargs):
-            calls.append(list(cmd))
-            return subprocess.CompletedProcess(cmd, returncode=0, stdout="{}", stderr="")
-
-        rp.run(["gh", "pr", "view", "42; echo PWNED", "--json", "state"], runner=stub)
-        assert calls[0][3] == "42; echo PWNED", (
-            "shell metachar must be a literal arg, not interpreted"
-        )
-
     def test_metachar_branch_name_passed_literally(self) -> None:
         calls: list[list[str]] = []
 

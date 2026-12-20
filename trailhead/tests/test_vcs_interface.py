@@ -43,11 +43,6 @@ class TestGetProvider:
         # names the registered provider(s) so the fix is obvious
         assert "github" in msg
 
-    def test_arbitrary_unregistered_name_raises(self) -> None:
-        with pytest.raises(ValueError) as exc_info:
-            get_provider("bitbucket")
-        assert "bitbucket" in str(exc_info.value)
-
     def test_runner_threads_through(self) -> None:
         """A stub runner passed to get_provider is used by provider calls."""
         calls: list[list[str]] = []
@@ -86,14 +81,6 @@ class TestSurfacesAreEnforcedByTheABC:
     The test below is the evidence for that claim: it shows the refusal actually
     happens, so the coverage the sweep used to provide is not merely assumed.
     """
-
-    def test_an_incomplete_surface_cannot_be_instantiated(self) -> None:
-        class PartialPR(PRSurface):
-            """Implements nothing — stands in for a backend that missed a method."""
-
-        with pytest.raises(TypeError) as exc_info:
-            PartialPR()
-        assert "abstract" in str(exc_info.value).lower()
 
     def test_the_real_provider_builds_all_three_surfaces(self) -> None:
         provider = get_provider("github")

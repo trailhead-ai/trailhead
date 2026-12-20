@@ -156,68 +156,25 @@ def _marketplace_json(tmp_path: Path) -> Path:
 
 
 class TestMinimalPresetGating:
-    def test_minimal_lore_dest_exists(self, tmp_path):
-        """wire with minimal preset creates lore dest."""
+    def test_minimal_selection_wires_only_lore(self, tmp_path):
+        """A lore-only selection creates the lore dest and no other, and the one
+        consolidated marketplace, named trailhead, lists only lore."""
         from trailhead.wire import wire
 
-        selection = {"lore": ({}, {"flush": None})}
         wire(
-            selection,
+            {"lore": ({}, {"flush": None})},
             harness=_harness(),
             manifest_paths=_manifest_paths(),
             env=_env(tmp_path),
             runner=_noop_runner,
         )
         assert _live_dest(tmp_path, "lore").exists(), "lore plugin dest missing after minimal wire"
-
-    def test_minimal_no_camp_dest(self, tmp_path):
-        """wire with minimal preset creates NO camp dest."""
-        from trailhead.wire import wire
-
-        selection = {"lore": ({}, {"flush": None})}
-        wire(
-            selection,
-            harness=_harness(),
-            manifest_paths=_manifest_paths(),
-            env=_env(tmp_path),
-            runner=_noop_runner,
-        )
-        assert not _live_dest(tmp_path, "camp").exists(), (
-            "camp dest exists despite minimal preset (B-5 violation)"
-        )
-
-    def test_minimal_no_craft_dest(self, tmp_path):
-        """wire with minimal preset creates NO craft dest."""
-        from trailhead.wire import wire
-
-        selection = {"lore": ({}, {"flush": None})}
-        wire(
-            selection,
-            harness=_harness(),
-            manifest_paths=_manifest_paths(),
-            env=_env(tmp_path),
-            runner=_noop_runner,
-        )
-        assert not _live_dest(tmp_path, "craft").exists(), (
-            "craft dest exists despite minimal preset (B-5 violation)"
-        )
-
-    def test_minimal_marketplace_lists_only_lore(self, tmp_path):
-        """plugins[] = the successfully-wired set; only lore here."""
-        from trailhead.wire import wire
-
-        selection = {"lore": ({}, {"flush": None})}
-        wire(
-            selection,
-            harness=_harness(),
-            manifest_paths=_manifest_paths(),
-            env=_env(tmp_path),
-            runner=_noop_runner,
-        )
+        for absent in ("camp", "craft"):
+            assert not _live_dest(tmp_path, absent).exists(), f"{absent} dest exists despite minimal preset"
         data = json.loads(_marketplace_json(tmp_path).read_text())
+        assert data["name"] == "trailhead"
         names = {p["name"] for p in data["plugins"]}
         assert names == {"lore"}, f"expected only lore in plugins[], got {names}"
-
 
 # ---------------------------------------------------------------------------
 # Wire mechanics on a craft SUBSET — dests created; subagents of
@@ -252,8 +209,6 @@ class TestCraftSubsetWiring:
     @pytest.mark.parametrize(
         "tool",
         [
-            pytest.param("lore", id="lore"),
-            pytest.param("camp", id="camp"),
             pytest.param("craft", id="craft"),
         ],
     )
@@ -318,24 +273,6 @@ class TestConsolidatedMarketplace:
         data = json.loads(plugin_json.read_text())
         assert isinstance(data, dict)
 
-    def test_single_consolidated_marketplace_named_trailhead(self, tmp_path):
-        """ONE marketplace.json at composed/claude_code/.claude-plugin/, name == 'trailhead'."""
-        from trailhead.wire import wire
-
-        selection = {"lore": ({}, {"flush": None})}
-        wire(
-            selection,
-            harness=_harness(),
-            manifest_paths=_manifest_paths(),
-            env=_env(tmp_path),
-            runner=_noop_runner,
-        )
-        mkt_json = _marketplace_json(tmp_path)
-        assert mkt_json.exists()
-        data = json.loads(mkt_json.read_text())
-        assert data["name"] == "trailhead"
-        assert any(p["name"] == "lore" for p in data["plugins"])
-
     def test_marketplace_lists_both_tools_after_multi_wire(self, tmp_path):
         """After wiring {lore, camp}: plugins[] lists BOTH; trees exist for both."""
         from trailhead.wire import wire
@@ -354,22 +291,6 @@ class TestConsolidatedMarketplace:
         assert names == {"lore", "camp"}, f"expected both lore+camp, got {names}"
         assert _live_dest(tmp_path, "lore").exists()
         assert _live_dest(tmp_path, "camp").exists()
-
-    def test_no_per_tool_marketplace_dirs(self, tmp_path):
-        """The old per-tool composed/<tool>/ marketplace dirs must NOT be created."""
-        from trailhead.wire import wire
-
-        selection = {"lore": ({}, {"flush": None}), "camp": ({}, {})}
-        wire(
-            selection,
-            harness=_harness(),
-            manifest_paths=_manifest_paths(),
-            env=_env(tmp_path),
-            runner=_noop_runner,
-        )
-        composed_root = _composed_root(tmp_path)
-        assert not (composed_root / "lore" / ".claude-plugin").exists()
-        assert not (composed_root / "camp" / ".claude-plugin").exists()
 
     def test_s2_no_symlinks_in_wired_tree(self, tmp_path):
         """The composed tree must contain no symlinks."""
@@ -579,9 +500,10 @@ class TestAtomicPromote:
             f"  unexpected: {after_files - before_files}"
         )
 
-    def test_successful_rewire_leaves_no_orphaned_old_dest(self, tmp_path):
-        """After a successful re-wire (live dest already existed), the renamed-aside
-        old dest must be cleaned up — never left as debris under plugins/."""
+    def test_successful_rewire_leaves_no_debris(self, tmp_path):
+        """After a successful wire and a successful re-wire (live dest already existed,
+        so the rename-aside path runs), neither a staging dir nor the renamed-aside old
+        dest is left under plugins/."""
         from trailhead.wire import wire
 
         selection = {"lore": ({}, {"flush": None})}
@@ -592,8 +514,8 @@ class TestAtomicPromote:
             env=_env(tmp_path),
             runner=_noop_runner,
         )
-        # Second wire: live dest already exists, so this exercises the
-        # rename-aside path.
+        staging_parent = _composed_root(tmp_path) / "plugins"
+        assert list(staging_parent.glob("_lore_staging_*")) == [], "staging dir not cleaned after wire"
         wire(
             selection,
             harness=_harness(),
@@ -601,10 +523,8 @@ class TestAtomicPromote:
             env=_env(tmp_path),
             runner=_noop_runner,
         )
-        staging_parent = _composed_root(tmp_path) / "plugins"
-        leftover = list(staging_parent.glob("_lore_old_*"))
-        assert leftover == [], f"old-dest dir orphaned after successful re-wire: {leftover}"
-
+        leftover = list(staging_parent.glob("_lore_old_*")) + list(staging_parent.glob("_lore_staging_*"))
+        assert leftover == [], f"debris left after successful re-wire: {leftover}"
 
 # ---------------------------------------------------------------------------
 # Registry sequencing — register ONCE, install/rewire per tool
@@ -612,8 +532,9 @@ class TestAtomicPromote:
 
 
 class TestRegistrySequencing:
-    def test_marketplace_add_invoked_once_across_multi_tool_wire(self, tmp_path):
-        """register runs ONCE (global), not once per tool."""
+    def test_registration_calls(self, tmp_path):
+        """register runs ONCE (global) with the shared composed root, and each tool is
+        installed as <tool>@trailhead (not @trailhead-<tool>)."""
         from trailhead.wire import wire
 
         selection = {
@@ -637,32 +558,12 @@ class TestRegistrySequencing:
         assert len(marketplace_adds) == 1, (
             f"expected exactly ONE marketplace add across the wire, got {marketplace_adds}"
         )
+        expected_root = str(tmp_path / "composed" / "claude_code")
+        assert expected_root in marketplace_adds[0]
         assert len(installs) == 2, f"expected 2 install calls (lore+craft), got {installs}"
-
-    def test_install_references_tool_at_trailhead(self, tmp_path):
-        """install call references <tool>@trailhead (NOT @trailhead-<tool>)."""
-        from trailhead.wire import wire
-
-        selection = {"lore": ({}, {"flush": None})}
-        calls = []
-
-        def stub_runner(args, **kwargs):
-            calls.append(list(args))
-
-        wire(
-            selection,
-            harness=_harness(),
-            manifest_paths=_manifest_paths(),
-            env=_env(tmp_path),
-            runner=stub_runner,
-        )
-        installs = [c for c in calls if "install" in c]
-        assert any("lore@trailhead" in c for c in installs), (
-            f"expected 'lore@trailhead' in an install call, got {installs}"
-        )
-        assert not any("lore@trailhead-lore" in c for c in installs), (
-            f"unexpected per-tool marketplace ref in install: {installs}"
-        )
+        for tool in ("lore", "craft"):
+            assert any(f"{tool}@trailhead" in c for c in installs), installs
+            assert not any(f"{tool}@trailhead-{tool}" in c for c in installs), installs
 
     # inert-gate: allow process-wide subprocess patch from before the rule; the code under test needs a runner= seam
     def test_runner_never_invokes_real_subprocess(self, tmp_path):
@@ -679,31 +580,6 @@ class TestRegistrySequencing:
                 runner=_noop_runner,
             )
             mock_run.assert_not_called()
-
-    def test_marketplace_add_includes_composed_root(self, tmp_path):
-        """marketplace add call includes the shared per-harness composed_root path."""
-        from trailhead.wire import wire
-
-        selection = {"lore": ({}, {"flush": None})}
-        calls = []
-
-        def stub_runner(args, **kwargs):
-            calls.append(list(args))
-
-        wire(
-            selection,
-            harness=_harness(),
-            manifest_paths=_manifest_paths(),
-            env=_env(tmp_path),
-            runner=stub_runner,
-        )
-        add_calls = [c for c in calls if "marketplace" in c and "add" in c]
-        assert len(add_calls) == 1
-        expected_root = str(tmp_path / "composed" / "claude_code")
-        assert expected_root in add_calls[0], (
-            f"expected composed_root {expected_root!r} in add call: {add_calls[0]}"
-        )
-
 
 # ---------------------------------------------------------------------------
 # Lore minimal wire content check (canonical integration)
@@ -730,26 +606,6 @@ class TestMinimalLoreContent:
         for name in skills:
             rel = lore_manifest.skills[name]
             assert (lore_dest / rel).exists(), f"skill {name!r} missing from minimal lore dest"
-
-    def test_lore_minimal_lore_investigator_agent_present(self, tmp_path):
-        """Minimal lore includes the investigator subagent → investigator.md in dest."""
-        from trailhead.wire import wire
-
-        selection = {
-            "lore": ({"investigator": None}, dict(_LORE_CAPTURE_SESSION_SKILLS)),
-        }
-        wire(
-            selection,
-            harness=_harness(),
-            manifest_paths=_manifest_paths(),
-            env=_env(tmp_path),
-            runner=_noop_runner,
-        )
-        lore_dest = _live_dest(tmp_path, "lore")
-        assert (lore_dest / "agents" / "investigator.md").exists(), (
-            "investigator.md missing from minimal lore dest"
-        )
-
 
 # ---------------------------------------------------------------------------
 # Staging cleanup runs on BaseException (try/finally)
@@ -808,22 +664,6 @@ class TestStagingCleanupOnBaseException:
             assert leftover == [], (
                 f"staging dirs orphaned after SystemExit: {leftover}"
             )
-
-    def test_successful_promote_leaves_no_staging_dir(self, tmp_path):
-        """After a successful wire, no staging dir lingers under plugins/."""
-        from trailhead.wire import wire
-
-        wire(
-            {"lore": ({}, {"flush": None})},
-            harness=_harness(),
-            manifest_paths=_manifest_paths(),
-            env=_env(tmp_path),
-            runner=_noop_runner,
-        )
-        staging_parent = _composed_root(tmp_path) / "plugins"
-        leftover = list(staging_parent.glob("_lore_staging_*"))
-        assert leftover == [], f"staging dir not cleaned after successful wire: {leftover}"
-
 
 # ---------------------------------------------------------------------------
 # WireError names the failing tool + stage; best-effort

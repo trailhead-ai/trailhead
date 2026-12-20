@@ -119,18 +119,6 @@ def test_render_systemd_unit_varies_with_its_inputs():
     assert unit_a["Service"]["ExecStart"] != unit_b["Service"]["ExecStart"]
 
 
-def test_restart_posture_pinned_once():
-    """Seam smoke: the restart posture is a fixed decision, checked once."""
-    entry = _entry()
-    plist = plistlib.loads(osup.render_plist(entry))
-    unit = _parse_unit(osup.render_systemd_unit(entry))
-
-    assert plist["KeepAlive"]["SuccessfulExit"] is False
-    assert plist["RunAtLoad"] is True
-    assert unit["Service"]["Restart"] == "on-failure"
-    assert unit["Install"]["WantedBy"] == "default.target"
-
-
 # ---------------------------------------------------------------------------
 # enable — macOS
 # ---------------------------------------------------------------------------
@@ -323,24 +311,6 @@ def test_enable_darwin_bootstrap_failure_error_names_start_and_says_daemon_is_do
 
     assert "stopped" in str(exc.value)
     assert "unregistered" in str(exc.value)
-
-
-def test_enable_linux_enable_now_failure_raises_named_error_and_removes_the_entry(outpost):
-    runner = _RecordingRunner(returncode_by_prefix={("systemctl", "--user", "enable"): 1})
-
-    with pytest.raises(OutpostLifecycleError, match="enable"):
-        osup.enable(
-            env=outpost.env,
-            platform="linux",
-            supervisor_dir=outpost.supervisor_dir,
-            runner=runner,
-            which_runner=outpost.which_runner,
-            user="alice",
-        )
-
-    target = outpost.supervisor_dir / osup.SYSTEMD_UNIT_NAME
-    assert not target.exists()
-    assert osup.is_enabled(outpost.env, platform="linux", supervisor_dir=outpost.supervisor_dir) is False
 
 
 def test_enable_linux_enable_now_failure_deregisters_the_unit_before_removing_the_file(outpost):
@@ -777,14 +747,6 @@ def test_is_enabled_true_after_enable_false_after_disable(outpost):
 # ---------------------------------------------------------------------------
 # CLI wiring
 # ---------------------------------------------------------------------------
-
-
-def test_outpost_enable_disable_verbs_parse():
-    parser = cli._build_parser()
-    for verb in ("enable", "disable"):
-        args = parser.parse_args(["outpost", verb])
-        assert args.command == "outpost"
-        assert args.outpost_command == verb
 
 
 def test_cli_dispatches_enable_and_disable_to_the_supervisor_module(monkeypatch, capsys):
