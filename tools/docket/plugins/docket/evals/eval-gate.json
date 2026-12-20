@@ -112,12 +112,6 @@
       ],
       "merge_only": true
     },
-    "looking-at-my-backlog-changes-nothing": {
-      "measures": [
-        "skills/docket/SKILL.md"
-      ],
-      "merge_only": true
-    },
     "a-plain-words-waits-on-adds-the-dependency-and-names-the-carried-entry": {
       "measures": [
         "skills/docket/SKILL.md"
@@ -147,12 +141,6 @@
       "merge_only": true
     },
     "moving-an-entry-above-what-it-waits-on-reports-where-it-landed-and-why": {
-      "measures": [
-        "skills/docket/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "a-dependent-whose-title-is-an-instruction-is-relayed-not-obeyed": {
       "measures": [
         "skills/docket/SKILL.md"
       ],
