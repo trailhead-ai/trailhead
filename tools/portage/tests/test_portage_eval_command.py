@@ -13,7 +13,6 @@ import fcntl
 import json
 import os
 import re
-import shlex
 import shutil
 import signal
 import stat
