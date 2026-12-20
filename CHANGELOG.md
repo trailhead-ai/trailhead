@@ -19,7 +19,8 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `breaker` stay, and spec review still starts them beside the spec reader on a Sensitive spec.
   Spec review no longer asks the operator to approve human-only criteria: `human_only.py` is gone,
   `criterion_gate.py` no longer takes `--ready`, and a manual-check criterion passes the ready gate
-  like any other sanctioned method. Ready flip now writes its review stamp under `## Spec review`.
+  like any other sanctioned method. Ready flip now writes its review stamp under `## Spec review`; a draft that
+  already has a `## Gauntlet` section gets a new `## Spec review` section beside it.
   The core vault drops the two test ADRs its current testing ADRs superseded.
 - Camp no longer has `camp foreach`, `camp sync`, `camp rebase`, `camp capabilities` or the
   `camp worktree-cleanup` hook handler; each is now an unknown command. Run git in each member, or

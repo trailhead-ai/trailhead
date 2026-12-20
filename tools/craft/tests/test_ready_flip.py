@@ -52,7 +52,7 @@ def _flip(runner, capsys):
     return code, out.out, out.err
 
 
-STAMP = "- Adversarial spec review (gauntlet, 2026-12-01): 8 passes."
+STAMP = "- Adversarial spec review (2026-12-01): 8 passes."
 
 
 def _flip_stamped(runner, capsys, tmp_path):
@@ -172,7 +172,7 @@ def test_a_spec_that_is_not_a_draft_is_refused_and_unchanged(runner, capsys):
     assert _show(runner)["revision"] == before["revision"]
 
 
-def test_a_spec_predating_criterion_identifiers_flips_as_the_gauntlet_carve_out_allows(runner, capsys):
+def test_a_spec_predating_criterion_identifiers_flips_under_the_carve_out_for_specs_without_them(runner, capsys):
     _make_spec(runner, "# Old spec\n\n## Acceptance Criteria\n\n- It works.\n")
     code, _out, _err = _flip(runner, capsys)
     assert code == 0

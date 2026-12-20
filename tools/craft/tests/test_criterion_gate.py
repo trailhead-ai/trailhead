@@ -484,7 +484,7 @@ def test_all_clean_spec_pairs_each_identifier_with_its_own_method():
 # subscript) place no character restriction on part of their match, so a raw
 # ESC byte is legal input. The threat is two-fold: terminal-escape injection
 # into a human's terminal, and prompt injection into the operator agent the
-# gauntlet skill directs to re-quote the offending span verbatim.
+# spec-review skill re-quotes the offending span verbatim.
 
 
 def test_control_bytes_in_a_refused_call_syntax_span_are_neutralized():

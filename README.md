@@ -170,7 +170,7 @@ name = "codex"
     # Map form: pick specific subagents/skills (omit a key to mean "all").
     [[harness.plugins]]
     name = "craft"
-    subagents = ["advocate", "breaker"]
+    subagents = ["attacker", "breaker"]
     skills = ["build"]
 
     # Override form: point a subagent/skill at your own file or directory.
