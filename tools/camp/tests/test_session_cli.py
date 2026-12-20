@@ -7,10 +7,9 @@ camp's own code:
 - a `FakeHarness` registered into trailhead's harness registry from a
   `sitecustomize.py` on PYTHONPATH, selected by `[harness] binary = "fakeharness"`
   in the group config.
-- a `tmux` stub earlier on PATH that appends a registered session's id to a
-  sessions file, and suppressing the append (CAMP_FAKE_TMUX_NO_REGISTER)
-  reproduces the never-registers failure without any in-process patching. It
-  also logs every argv it was handed, so a test can read the exact `-s` name
+- a `tmux` stub earlier on PATH that keeps a session table, and suppressing
+  the registration (CAMP_FAKE_TMUX_NO_REGISTER) reproduces the never-registers
+  failure without any in-process patching. It also logs every argv it was handed, so a test can read the exact `-s` name
   and `-c` directory camp asked tmux for.
 
 Test contract:
@@ -77,24 +76,6 @@ class FakeHarness(ClaudeCodeHarness):
     def session_launch_env_unset(self):
         return []
 
-    def session_launch_env_set(self, account, *, env=None):
-        """Bind CAMP_FAKE_SESSIONS_FILE to a per-account file alongside the
-        real CLAUDE_CONFIG_DIR binding, so two groups declaring different
-        accounts really do read and write two different fake session tables
-        — the same way two accounts read and write two different real Claude
-        Code config dirs.
-        """
-        binding = dict(super().session_launch_env_set(account, env=env))
-        config_dir = binding.get("CLAUDE_CONFIG_DIR")
-        if config_dir is not None:
-            account_dir = Path(config_dir)
-            account_dir.mkdir(parents=True, exist_ok=True)
-            sessions_file = account_dir / "sessions.tsv"
-            if not sessions_file.exists():
-                sessions_file.write_text("", encoding="utf-8")
-            binding["CAMP_FAKE_SESSIONS_FILE"] = str(sessions_file)
-        return binding
-
     def session_transcripts(self, workspace=None, *, env=None):
         mode = os.environ.get("CAMP_FAKE_TRANSCRIPTS")
         if mode == "none":
@@ -126,8 +107,7 @@ _registry._HARNESSES["claude_code"] = FakeHarness
 _TMUX_STUB = '''#!/usr/bin/env python3
 """tmux stand-in: a tiny session table backed by two files.
 
-`new-session` registers the session id for harness enumeration AND records the
-pane's start command under the tmux name, so an ownership check
+`new-session` records the pane's start command under the tmux name, so an ownership check
 reads a command a real launch actually composed. `has-session`,
 `list-panes`, and `kill-session` answer from that same table, which is what
 lets a launch/kill pair be exercised end to end without a real tmux.
@@ -175,17 +155,13 @@ def _target():
 
 
 if args and args[0] == "new-session" and not os.environ.get("CAMP_FAKE_TMUX_NO_REGISTER"):
-    launch_dir = ""
     name = ""
     pane_at = len(args)
     for i, arg in enumerate(args):
         if arg == "-c" and i + 1 < len(args):
-            launch_dir = args[i + 1]
             pane_at = i + 2
         if arg == "-s" and i + 1 < len(args):
             name = args[i + 1]
-    with open(os.environ["CAMP_FAKE_SESSIONS_FILE"], "a") as handle:
-        handle.write(f"{args[-1]}\\t{launch_dir}\\n")
     if _TABLE:
         table = _table()
         table[name] = " ".join(args[pane_at:])
@@ -201,18 +177,8 @@ elif args and args[0] == "list-panes":
 elif args and args[0] == "kill-session":
     table = _table()
     if not os.environ.get("CAMP_FAKE_TMUX_UNDEAD"):
-        pane = table.pop(_target(), None)
+        table.pop(_target(), None)
         _write(table)
-        # Killing the tmux session hangs up the pane, so the harness process it
-        # was running stops enumerating too. The pane command ends in the
-        # session id, which is what ties the two files together.
-        if pane:
-            dead = pane.split()[-1]
-            rows_path = os.environ["CAMP_FAKE_SESSIONS_FILE"]
-            with open(rows_path) as handle:
-                rows = [r for r in handle.read().splitlines() if r.split("\\t")[0] != dead]
-            with open(rows_path, "w") as handle:
-                handle.write("".join(f"{r}\\n" for r in rows))
 elif args and args[0] == "list-sessions":
     fail_mode = os.environ.get("CAMP_FAKE_TMUX_LIST_SESSIONS_FAIL")
     if fail_mode == "no-server":
@@ -272,8 +238,6 @@ def cli_env(tmp_path: Path):
     tmux.write_text(_TMUX_STUB, encoding="utf-8")
     tmux.chmod(0o755)
 
-    sessions_file = tmp_path / "sessions.tsv"
-    sessions_file.write_text("", encoding="utf-8")
     tmux_argv_file = tmp_path / "tmux-argv.tsv"
     tmux_argv_file.write_text("", encoding="utf-8")
     tmux_table_file = tmp_path / "tmux-table.json"
@@ -296,7 +260,6 @@ def cli_env(tmp_path: Path):
     # needs, not a measured floor: raise it first if these ever go flaky
     # under heavy parallelism.
     env["CAMP_TEST_TMUX_TIMEOUT_SECONDS"] = "2"
-    env["CAMP_FAKE_SESSIONS_FILE"] = str(sessions_file)
     env["TRAILHEAD_CLAUDE_DIR"] = str(tmp_path / "claude")
     env["CAMP_FAKE_TMUX_ARGV_FILE"] = str(tmux_argv_file)
     env["CAMP_FAKE_TMUX_TABLE_FILE"] = str(tmux_table_file)
@@ -320,7 +283,6 @@ def cli_env(tmp_path: Path):
     return {
         "env": env,
         "config_dir": config_dir,
-        "sessions_file": sessions_file,
         "state_dir": state_dir,
         "tmux_argv_file": tmux_argv_file,
         "tmux_table_file": tmux_table_file,

@@ -19,9 +19,8 @@ separate seam.
 
 resolve_harness_profile answers what the CONFIG says; harness_for takes the next
 step and turns that configured binary name into the trailhead harness object whose
-seam answers transcript, resume, enumeration, and retention questions. Every camp
-surface that needs a harness — launch confirmation, session enumeration, resume —
-starts there.
+seam answers transcript and resume questions. Every camp surface that needs a
+harness — launch confirmation, transcript listing, resume — starts there.
 
 harness_store_for takes one step further: a group names a HARNESS, but the
 session queries every read surface performs (listing, resume, kill, remove)

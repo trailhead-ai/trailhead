@@ -582,7 +582,7 @@ class TestClaudeCodeSessionLaunchEnvUnset:
             assert var in unset
 
 
-class TestLaunchEnumerationBaseDefaults:
+class TestLaunchEnvBaseDefaults:
     """The launch-environment seam is CONCRETE with degrading defaults: a
     harness with no launch concept answers None for both, never raises, and
     never requires implementing anything to instantiate."""

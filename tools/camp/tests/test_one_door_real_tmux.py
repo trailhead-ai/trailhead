@@ -73,11 +73,8 @@ pytestmark = pytest.mark.real_home  # this test intentionally talks to a real tm
 
 _CLAUDE_STUB = (
     "#!/usr/bin/env python3\n"
-    "import sys, time\n"
-    "if 'agents' in sys.argv:\n"
-    "    print('[]')\n"
-    "else:\n"
-    "    time.sleep(30)\n"
+    "import time\n"
+    "time.sleep(30)\n"
 )
 
 

@@ -571,8 +571,7 @@ class Harness(ABC):
 
         Returns TRANSCRIPTS, not "resumable sessions" — the pool this method
         returns may include sessions that are still live. A caller wanting an
-        operator-facing recoverable listing must subtract the live set itself
-        (using whatever this harness's own live-enumeration seam reports);
+        operator-facing recoverable listing must subtract the live set itself;
         this method makes no liveness judgment of its own.
 
         ``workspace``, when given, scopes the listing to rows whose extracted

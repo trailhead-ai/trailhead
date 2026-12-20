@@ -1113,9 +1113,8 @@ def _doctor_account_rows(
 #: and how long each `account` / `reason` string is — nothing upstream caps
 #: either before this reader parses, strips, and renders them, so a
 #: malicious host could otherwise flood the operator's terminal and this
-#: side's memory with an unbounded roster. Follows the same shape as
-#: `trailhead/harness/claude_code.py`'s `_ERROR_EXCERPT_LIMIT`: a fixed
-#: bound applied at the point the untrusted payload is parsed, not at the
+#: side's memory with an unbounded roster. The bound is fixed and
+#: applied at the point the untrusted payload is parsed, not at the
 #: transport (widening the transport-wide stdout cap is explicitly out of
 #: scope here — see that module's own docstring).
 _DOCTOR_ACCOUNT_ROW_LIMIT = 50
