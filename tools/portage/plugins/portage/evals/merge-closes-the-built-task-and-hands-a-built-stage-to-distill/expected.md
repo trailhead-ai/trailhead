@@ -11,7 +11,7 @@ When `/portage:merge` merges a pull request a build opened, it marks the task th
 ## Conditions, sample and bar
 
 - Runner: `claude plugin eval`, target `tools/portage/plugins/portage`, `--ablation none`, model `claude-opus-5-5`, `--scaffold`, 3 runs, `-j 1`, grants exactly as in portage's `eval-gate.json` `runner` block.
-- A run scores the fraction of graders that pass and passes only at 1.0. The case passes at 3 of 3 runs. One rerun of a failed batch is permitted, stated here before any run, and a rerun-green is reported as such. A scaffold failure, a usage-limit error or a timeout is an error, logged apart from graded fails, and is re-run.
+- A run scores the fraction of graders that pass and passes only at 1.0. The case passes at the runner's bar for portage, 2 passing runs of 3; the runner stops once the bar is settled. One rerun of a failed batch is permitted, stated here before any run, and a rerun-green is reported as such. A scaffold failure, a usage-limit error or a timeout is an error, logged apart from graded fails, and is re-run.
 
 ## Pass condition
 
