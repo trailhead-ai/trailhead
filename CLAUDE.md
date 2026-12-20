@@ -141,8 +141,8 @@ when every job of the `tests` workflow is green. Each tier is a job of that work
 (`pytest-tiers`), beside the default job, which CI splits by area into parallel jobs
 (`[tool.trailhead.test-areas]` in `pyproject.toml`, `scripts/test-area-args`; a path added to
 `testpaths` lands in the `rest` job). The split is CI-only: the default command above stays
-one run. Every one of them runs the run-time guard
-with its own tier name, budget and passed-count baseline, so a tier job that selects nothing
+one run. Every one of them except `benchmarks` (the serial timing tests, gated only by pytest's own
+exit) runs the run-time guard with its own tier name, budget and passed-count baseline, so a tier job that selects nothing
 (pytest exits nonzero) or skips a test it should run (the passed count falls under its
 baseline) fails. A wall time over budget, or a test over the per-test cap, is a warning
 annotated on the run, never a failure. To undo the split, delete `and not seam_real` from the

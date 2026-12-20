@@ -7,9 +7,12 @@ pyproject.toml names the paths of each explicit area; the area `rest` is everyth
 lands in `rest`, so a test under it cannot fall between jobs. Prints the arguments
 space-separated, for `pytest -c pyproject.toml $(...)`.
 
-`--shard I/N` narrows an area to its I-th of N shards: the area's test files (`test_*.py` under its
-paths) split by a CRC-32 of each file's name, so a file stays in its shard as files are added around
-it and the N shards of an area together select exactly the area's files.
+`--shard I/N` narrows an area to its I-th of N shards. The area's test files (named by the config's
+`python_files`, pytest's `test_*.py` and `*_test.py` by default) are split by a CRC-32 of each file's
+name, so a file keeps its shard as files are added around it, and the shard is printed as the area's
+paths plus an `--ignore` for every file in another shard. Pytest still collects the directories, so
+its own collection rules (`python_files`, a conftest's ignore hook) apply unchanged, a file this
+listing misses runs in every shard rather than none, and a shard left with no tests fails its run.
 
 `--tier NAME` prints instead the paths the opt-in tier's CI job collects, from
 `[tool.trailhead.test-tiers]`. A test carrying the tier's marker outside those paths would run in
@@ -37,11 +40,18 @@ def area_args(areas: dict[str, list[str]], testpaths: list[str], area: str) -> l
     return list(areas[area])
 
 
-def shard_args(paths: list[str], root: Path, index: int, count: int) -> list[str]:
+def shard_args(paths: list[str], root: Path, patterns: list[str], index: int, count: int) -> list[str]:
     files = sorted(
-        str(test.relative_to(root)) for path in paths for test in (root / path).rglob("test_*.py") if test.is_file()
+        {
+            str(test.relative_to(root))
+            for path in paths
+            for pattern in patterns
+            for test in (root / path).rglob(pattern)
+            if test.is_file()
+        }
     )
-    return [f for f in files if zlib.crc32(Path(f).name.encode()) % count == index - 1]
+    others = [f for f in files if zlib.crc32(Path(f).name.encode()) % count != index - 1]
+    return [*paths, *(f"--ignore={f}" for f in others)]
 
 
 def parse_shard(text: str) -> tuple[int, int]:
@@ -76,7 +86,10 @@ def main(argv: list[str]) -> int:
         else:
             paths = area_args(tool["trailhead"]["test-areas"], testpaths, args.area)
             if args.shard:
-                paths = shard_args(paths, args.config.resolve().parent, *args.shard)
+                patterns = tool["pytest"]["ini_options"].get("python_files", ["test_*.py", "*_test.py"])
+                if isinstance(patterns, str):
+                    patterns = patterns.split()
+                paths = shard_args(paths, args.config.resolve().parent, patterns, *args.shard)
             print(" ".join(paths))
     except (OSError, KeyError, tomllib.TOMLDecodeError) as exc:
         print(f"test-area-args: {exc}", file=sys.stderr)

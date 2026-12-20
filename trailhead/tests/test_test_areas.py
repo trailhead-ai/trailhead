@@ -55,6 +55,7 @@ def test_the_shards_of_an_area_together_select_each_of_its_files_exactly_once(tm
         nested = tmp_path / "one" / f"sub_{name}"
         nested.mkdir()
         (nested / f"test_{name}.py").write_text(f"def test_{name}():\n    pass\n")
+    (tmp_path / "one" / "suffix_test.py").write_text("def test_suffix():\n    pass\n")
     shards = [_selected(tmp_path, config, "first", "--shard", f"{i}/3") for i in (1, 2, 3)]
     assert sum(len(shard) for shard in shards) == len(set().union(*shards))
     assert set().union(*shards) == _selected(tmp_path, config, "first")
