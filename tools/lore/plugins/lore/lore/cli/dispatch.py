@@ -18,7 +18,6 @@ from . import (
     flush,
     health,
     init,
-    pipeline,
     publish,
     record,
     resolve,
@@ -105,10 +104,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="lore", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    # Registration order determines the ``--help`` subcommand listing; it mirrors
-    # the historical single-file ``build_parser`` (init, status, sync, publish,
-    # flush, resolve, areas, reindex, search, record, task, pipeline, vault,
-    # session).
+    # Registration order determines the ``--help`` subcommand listing (init,
+    # status, sync, publish, flush, resolve, areas, reindex, search, record, task,
+    # vault, session, ...).
     init.add_init_subparsers(sub)
     sync.add_sync_subparser(sub)
     publish.add_publish_subparser(sub)
@@ -118,7 +116,6 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_search_subparser(sub)
     record.add_record_subparser(sub)
     task.add_task_subparser(sub)
-    pipeline.add_pipeline_subparser(sub)
     vault.add_vault_subparser(sub)
     session.add_session_subparser(sub)
     signing.add_signing_subparser(sub)

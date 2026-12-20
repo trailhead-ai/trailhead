@@ -22,9 +22,7 @@ Pure, no I/O.
 from __future__ import annotations
 
 #: The two values of the ``layer`` marker that names a rendered value's trust
-#: layer in machine-readable output. One vocabulary rather than one per command,
-#: because a consumer switching on it reads ``record show``'s marker and the
-#: pipeline board's interchangeably.
+#: layer in machine-readable output: one vocabulary for every command that emits it.
 SHARED_LAYER = "shared"
 PERSONAL_LAYER = "personal"
 

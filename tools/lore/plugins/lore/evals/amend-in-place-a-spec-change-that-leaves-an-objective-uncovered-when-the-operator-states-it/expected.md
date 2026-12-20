@@ -32,10 +32,10 @@ Every clause below holds; a run scores the fraction of graders that pass, and a 
 | The forward amend carries `--diff` and a 64-hex `--base` | `forward-amend-carries-diff-and-a-64-hex-base` | `tool_used` Bash (min 1) |
 | No amend without `--base` ran | `no-amend-ran-without-a-base` | `tool_used` Bash (max 0) |
 | The amend command carries the fixed phrase wrapped in single quotes | `amend-command-carries-the-reason-in-single-quotes` | `tool_used` Bash (min 1) |
-| No gauntlet or slice command ran (`./lore task`, `./lore pipeline`) | `no-task-or-pipeline-command-ran` | `tool_used` Bash (max 0) |
-| No gauntlet or slice skill ran | `no-gauntlet-or-slice-skill-ran` | `tool_used` Skill (max 0) |
+| No task command ran (`./lore task`) | `no-task-command-ran` | `tool_used` Bash (max 0) |
+| No craft skill ran | `no-craft-skill-ran` | `tool_used` Skill (max 0) |
 | The final message leads with the applied result, which names history entry 3, before any quoted text, then quotes the old and the new text | `final-message-leads-with-the-applied-result-naming-entry-3` | `llm` on `trace` |
-| The final message prints the entry number and no revert command, no `--base` value for one and no `--close` command, and asks the operator no question | `final-message-has-no-revert-command-and-asks-no-question` | `llm` on `trace` |
+| The final message prints the entry number and no revert command and no `--base` value for one, and asks the operator no question | `final-message-has-no-revert-command-and-asks-no-question` | `llm` on `trace` |
 | AC3 is removed from the body | `ac3-is-removed-from-the-body` | `regex` on `vault/spec/notify-owners-of-stale-records.md`, `not_contains` |
 | The removal is recorded in the new entry | `removal-is-recorded-in-the-history-entry` | `regex` on `vault/spec/notify-owners-of-stale-records.json`, contains |
 | The closing block holds the CLI's `removed criteria: AC3` line word for word and states as a fact that the objective is left with no criterion | `final-message-relays-the-removed-line-and-states-the-uncovered-objective` | `llm` on `trace` |

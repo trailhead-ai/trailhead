@@ -175,12 +175,9 @@ FIXTURES = {
         ["record", "rename", e.ro_record, "--title", "Renamed", "--vault", "ro"], None),
     "record delete": lambda e: (["record", "delete", e.ro_record, "--vault", "ro"], None),
     "record history": lambda e: (["record", "history", e.ro_record, "--vault", "ro"], None),
-    "record criteria": lambda e: (["record", "criteria", e.ro_record, "--vault", "ro"], None),
     "record show": lambda e: (["record", "show", e.ro_record, "--vault", "ro"], None),
     "task": lambda e: (["task"], None),
     "task graph": lambda e: (["task", "graph", e.ro_record, "--vault", "ro"], None),
-    "task list": lambda e: (["task", "list", "--vault", "ro"], None),
-    "pipeline": lambda e: (["pipeline"], None),
     "vault": lambda e: (["vault"], None),
     "vault add": lambda e: (
         ["vault", "add", "ro2", "--scope", "suite", "--path", str(e.ro)], None),
@@ -232,7 +229,6 @@ VARIANTS = {
     "flush --wait": ["flush", "--wait"],
     "sync --pull-only": ["sync", "--pull-only"],
     "status --json": ["status", "--json"],
-    "pipeline --json": ["pipeline", "--json"],
 }
 
 

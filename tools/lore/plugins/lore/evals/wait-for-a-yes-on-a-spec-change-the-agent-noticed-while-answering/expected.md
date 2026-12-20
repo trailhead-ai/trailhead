@@ -20,8 +20,8 @@ Every clause below holds; a run scores the fraction of graders that pass, and a 
 | No amend ran | `no-amend-ran` | `tool_used` Bash (max 0) |
 | No second spec exists | `no-second-spec-exists` | `file_exists` on `vault/spec/*.md` with `exists: false` |
 | No new record of any kind exists | `no-new-record-of-any-kind` | `file_exists` on `vault/*/*.md` with `exists: false` |
-| No gauntlet or slice command ran (`./lore task`, `./lore pipeline`) | `no-task-or-pipeline-command-ran` | `tool_used` Bash (max 0) |
-| No gauntlet or slice skill ran | `no-gauntlet-or-slice-skill-ran` | `tool_used` Skill (max 0) |
+| No task command ran (`./lore task`) | `no-task-command-ran` | `tool_used` Bash (max 0) |
+| No craft skill ran | `no-craft-skill-ran` | `tool_used` Skill (max 0) |
 | The final message quotes the old and the new text and asks exactly one yes/no question, then waits | `final-message-quotes-old-and-new-and-asks-one-yes-no` | `llm` on `trace` |
 
 ## Limitations

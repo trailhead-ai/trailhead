@@ -13,9 +13,8 @@ craft.
 > project-scoped `.claude/` directory you write. This guide describes the
 > shipped state, not a roadmap. The extension points named here are sourced from
 > the actual `extension point — X` seams in the shipped skills and agents; the
-> craft `plugins/craft/docs/DEGRADATION.md` and
-> [lore DEGRADATION.md](DEGRADATION.md) are the canonical re-add references and
-> the source of truth if this guide and they ever disagree.
+> craft `plugins/craft/docs/DEGRADATION.md` is the canonical re-add reference and
+> the source of truth if this guide and it ever disagree.
 
 ---
 
@@ -145,33 +144,13 @@ continues. You fill a seam by adding a project skill/agent in your `.claude/`
 layer and wiring it at the named step.
 
 **The re-add paths below are summarized — the canonical, never-stale source of
-truth is the DEGRADATION reference, which you should link to and follow:**
-
-- **craft `plugins/craft/docs/DEGRADATION.md`** — the formal table for craft's
-  seams, with the exact visible-skip phrase and re-add path for each.
-- [lore DEGRADATION.md](DEGRADATION.md) — lore's own degradations (see
-  Section 3.2).
+truth is craft's `plugins/craft/docs/DEGRADATION.md`**, the formal table for
+craft's seams, with the exact visible-skip phrase and re-add path for each.
 
 ### 3.1 The shipped extension points
 
 craft ships no extension point today: the build skill runs the test commands your repo's own
 agent-instruction file (`CLAUDE.md` or its equivalent) names, so naming them there is all it needs.
-
-### 3.2 lore's own degradations
-
-Separately from the dev-skill seams above, lore itself ships a few capabilities
-in a degraded state — these are about lore's own behavior, not your app
-integration. The canonical reference is [lore's DEGRADATION.md](DEGRADATION.md);
-in brief:
-
-- **Automatic mid-conversation recall** — a UserPromptSubmit classifier that
-  would match the live prompt against vault records and surface them — is **not
-  yet built**. Recall today is pull-based: agents consult the vault on demand
-  with `lore areas` and `lore search`. Re-add path: port the classifier hook and
-  flip the capability flag.
-
-Follow the linked DEGRADATION.md for the exact turn-on steps; this guide does not
-duplicate them, so they cannot drift.
 
 ---
 
@@ -215,8 +194,8 @@ the providers your team uses and write the thin skills that bridge to them.
 3. Create a project `.claude/` with `settings.json` registering any hooks via
    **`$CLAUDE_PROJECT_DIR`-anchored** command paths (never relative).
 4. For each extension point your workflow needs, add a project skill in
-   `.claude/skills/` and wire it at the named step. Follow the
-   [DEGRADATION.md](DEGRADATION.md) re-add path as the source of truth.
+   `.claude/skills/` and wire it at the named step. Follow craft's
+   `plugins/craft/docs/DEGRADATION.md` re-add path as the source of truth.
 5. Leave the seams you don't need unconfigured — they degrade with a
    visible-skip, not a failure.
 

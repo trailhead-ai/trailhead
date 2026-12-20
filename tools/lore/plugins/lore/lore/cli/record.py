@@ -408,7 +408,7 @@ def _vault_name_for_root(vault_root) -> str | None:
 
 
 def cmd_record(args) -> int:
-    """Dispatch ``lore record <action>`` — create / update / amend / delete / show / history / criteria / rename.
+    """Dispatch ``lore record <action>`` — create / update / amend / delete / show / history / rename.
 
     Thin shell over ``record_store``. Routes to the appropriate handler
     by ``record_action``; all handlers are argv→library adapters with no
@@ -429,15 +429,13 @@ def cmd_record(args) -> int:
         return _cmd_record_show(args)
     if action == "history":
         return _cmd_record_history(args)
-    if action == "criteria":
-        return _cmd_record_criteria(args)
     if action == "rename":
         return _cmd_record_rename(args)
     print(
         f"lore record: unknown action {action!r}. "
         f"Use 'lore record create', 'lore record update', "
         f"'lore record amend', 'lore record supersede', 'lore record rename', 'lore record delete', "
-        f"'lore record history', 'lore record criteria', or 'lore record show'.",
+        f"'lore record history', or 'lore record show'.",
         file=sys.stderr,
     )
     return 1
@@ -467,7 +465,7 @@ def _render_record(
     **The shared-layer trust fence.** A record read out of a ``shared: true``
     vault is content this operator did not author, on its way into an agent's
     context, and this is the command a bulk-processing caller must use to get a
-    full body — so the marker ``lore search`` and the pipeline board apply to
+    full body — so the marker ``lore search`` applies to
     shared content applies here too, by the same two-mode contract. Human mode
     splices the body into the ``<external-memory layer="shared" source="…">``
     data channel, which entity-escapes what it wraps. ``--json`` carries a
@@ -747,84 +745,6 @@ def _cmd_record_history(args) -> int:
     if shared_flag != 0:
         lines = xml_escape.wrap_shared(trust_name, lines)
     sys.stdout.write("\n".join(lines) + "\n")
-    return 0
-
-
-def _cmd_record_criteria(args) -> int:
-    """``lore record criteria <spec-id> [--vault NAME]`` — a spec's criteria state.
-
-    Prints one JSON object, ``{"record": "spec/<name>", "declared": [...],
-    "removed": [...]}``, computed by :func:`lore.record.criteria.criteria_state`
-    from the stored body and the sidecar's ``change-history``: ``declared`` is the
-    identifiers the body declares in document order, ``removed`` the identifiers a
-    history entry recorded as removed in numeric order. A spec whose criteria
-    section declares no identifiers prints two empty lists. ``reopened`` and
-    ``closed`` (from :func:`~lore.record.criteria.criteria_state`) are printed only
-    when non-empty, so a spec with no marks prints exactly the three keys above.
-
-    Read-only: it takes no vault lock and writes no journal entry, so it follows
-    ``record history``'s read path, including ``--vault`` resolution. A record
-    that is not a spec, a missing record or malformed id, a missing or duplicated
-    criteria heading, or a stored history that is not a list or whose
-    ``criteria`` object is malformed → non-zero + ``lore: <msg>`` on stderr, no
-    traceback, nothing on stdout. A stored sidecar is validated only on the write
-    path, so this command fails closed on a hand-corrupted one.
-    """
-    from ..record import criteria as criteria_mod
-    from ..record import journal
-    from ..record import store as record_store_mod
-
-    record_id = args.record_id
-
-    vault_name = getattr(args, "vault", None)
-    if vault_name:
-        named_vault = _resolve_named_vault(vault_name)
-        if named_vault is None:
-            return 1
-        vault_root = str(named_vault.path)
-    else:
-        try:
-            vault_root = _resolve_record_op_vault(record_id, args)
-        except record_store_mod.InvalidRecordIdError as exc:
-            print(f"lore: {exc}", file=sys.stderr)
-            return 1
-
-    journal.recover_if_pending(vault_root)
-    try:
-        loc = record_store_mod.locate_record(record_id, vault_root=vault_root)
-    except (
-        record_store_mod.RecordNotFoundError,
-        record_store_mod.InvalidRecordIdError,
-    ) as exc:
-        print(f"lore: {exc}", file=sys.stderr)
-        return 1
-    except Exception as exc:
-        print(f"lore: record criteria failed: {exc}", file=sys.stderr)
-        return 1
-
-    if loc.kind != "spec":
-        print(
-            f"lore: {loc.record_id} is a {loc.kind}, not a spec: only a spec "
-            "declares acceptance criteria",
-            file=sys.stderr,
-        )
-        return 1
-
-    body = (
-        loc.body_path.read_text(encoding="utf-8") if loc.body_path.exists() else ""
-    )
-    try:
-        history = record_store_mod.read_stored_change_history_strict(loc.sidecar_path)
-        state = criteria_mod.criteria_state(body, history)
-    except record_store_mod.SidecarUnreadableError as exc:
-        print(f"lore: {loc.record_id}: {exc}", file=sys.stderr)
-        return 1
-    except criteria_mod.CriteriaError as exc:
-        print(f"lore: {loc.record_id}: {exc}", file=sys.stderr)
-        return 1
-
-    shown = {k: v for k, v in state.items() if v or k in ("declared", "removed")}
-    sys.stdout.write(json.dumps({"record": loc.record_id, **shown}) + "\n")
     return 0
 
 
@@ -1467,8 +1387,7 @@ def _resolve_named_vault(name: str):
 
     The single *locate-by-vault* path, shared by every verb that takes a
     ``--vault NAME`` argument (``record show``'s, ``record delete``'s, and
-    ``record update``'s current-location targeting, and ``lore task list``'s
-    per-vault listing — see ``cli/task.py:_cmd_task_list``): loads ``config.json`` via
+    and ``record update``'s current-location targeting): loads ``config.json`` via
     :func:`vault_config.load_config` and matches on the normalized name. An
     unreadable config or a name absent from it prints ``lore: <msg>`` to stderr
     and returns ``None`` — callers treat ``None`` as "stop, nothing located,
@@ -2612,26 +2531,6 @@ def _cmd_record_amend(args) -> int:
     entry carries ``criteria`` (reads are unaffected), the only recovery being to
     update lore.
 
-    **Criterion marks (spec records only).** ``--reopen ACn`` and ``--close ACn``
-    (each repeatable) record a human decision about a criterion in the entry's
-    ``criteria`` as ``reopened`` / ``closed``. A reopen voids the coverage
-    recorded before the amend: the entry stores ``ledger``, the task ids of the
-    ``## Slices`` entries in the *stored* body, read under the write lock — a
-    ledger line the new body adds is never part of the snapshot. A second reopen
-    is allowed (it voids what was recorded since); a second close is refused as
-    already closed; a close undoes a mistaken reopen. Reopening after a mistaken
-    close voids all earlier coverage, so the prior partial state returns only
-    when a slice records it again. With marks and no stdin the amend is
-    marks-only: the body is unchanged, the entry's diff is empty and ``--base``
-    is optional (checked if given). With marks and a body (full or ``--diff``)
-    one entry carries both. Marks on a non-spec record, marks with
-    ``--revert-to``, and every :func:`criteria.check_criteria_marks` refusal
-    print ``error: ...`` naming the ID, the problem and the fix, then
-    ``nothing was written``. Success prints ``reopened criteria: AC2 (voids
-    coverage from task/a, task/b)`` (or ``(nothing to void)``), ``closed
-    criteria: ...`` and the ``removed criteria:`` line. The reason is permanent
-    and must never hold secrets.
-
     **The revision handshake.** ``--base REVISION`` (the SHA-256 of the body as
     ``record show`` printed it) is required with a full-body stdin and optional
     with ``--diff``. Under the write lock, after the implicit pull, it is compared
@@ -2696,18 +2595,7 @@ def _cmd_record_amend(args) -> int:
     use_diff = bool(getattr(args, "diff", False))
     revert_raw = getattr(args, "revert_to", None)
     revert_to = None
-    reopen_ids = list(getattr(args, "reopen", None) or [])
-    close_ids = list(getattr(args, "close", None) or [])
-    has_marks = bool(reopen_ids or close_ids)
     if revert_raw is not None:
-        if has_marks:
-            print(
-                "error: --reopen/--close cannot be combined with --revert-to: a "
-                "revert restores an earlier body, so run the revert, then amend "
-                "again with the marks\nnothing was written",
-                file=sys.stderr,
-            )
-            return 1
         if use_diff:
             print(
                 "error: --revert-to cannot be combined with --diff: it computes "
@@ -2730,15 +2618,13 @@ def _cmd_record_amend(args) -> int:
             file=sys.stderr,
         )
         return 1
-    if stdin_text == "" and revert_to is None and not has_marks:
+    if stdin_text == "" and revert_to is None:
         print(
-            "error: no body on stdin: pipe the new body, pass --diff with a "
-            "unified diff, or pass --reopen/--close to mark criteria without "
-            "changing the body\nnothing was written",
+            "error: no body on stdin: pipe the new body, or pass --diff with a "
+            "unified diff\nnothing was written",
             file=sys.stderr,
         )
         return 1
-    marks_only = has_marks and stdin_text == ""
 
     _pull_before_write(record_id, named_vault)
 
@@ -2763,30 +2649,13 @@ def _cmd_record_amend(args) -> int:
                 )
                 raise _UpdateAborted()
 
-            if has_marks and location.kind.casefold() != "spec":
-                print(
-                    f"error: --reopen/--close apply only to spec records, and "
-                    f"{location.record_id} is a {location.kind}: drop the flag\n"
-                    "nothing was written",
-                    file=sys.stderr,
-                )
-                raise _UpdateAborted()
-
             locks.enter_context(locking_mod.vault_write_lock(location.vault_root))
 
             _check_base_revision(
                 location,
                 getattr(args, "base", None),
-                required=not use_diff and not marks_only,
+                required=not use_diff,
             )
-
-            if marks_only:
-                use_diff = False
-                stdin_text = (
-                    location.body_path.read_text(encoding="utf-8")
-                    if location.body_path.exists()
-                    else ""
-                )
 
             if revert_to is not None:
                 stdin_text = _reconstruct_from_stored(location, revert_to, "--revert-to")
@@ -2804,7 +2673,7 @@ def _cmd_record_amend(args) -> int:
 
             stored_before = record_store_mod.neutralize_fences(existing_body)
             stored_after = record_store_mod.neutralize_fences(new_body)
-            if stored_after == stored_before and not has_marks:
+            if stored_after == stored_before:
                 print(
                     "error: the new body is identical to the stored body: nothing to amend",
                     file=sys.stderr,
@@ -2860,34 +2729,6 @@ def _cmd_record_amend(args) -> int:
             criteria_entry: dict = {}
             if removed_now:
                 criteria_entry["removed"] = removed_now
-            voided: dict[str, list[str]] = {}
-            if has_marks:
-                try:
-                    voided, mark_refusals = criteria_mod.check_criteria_marks(
-                        stored_before, stored_after, stored_history, reopen_ids, close_ids
-                    )
-                except criteria_mod.CriteriaError as exc:
-                    print(
-                        f"error: {location.record_id} has a malformed change-history "
-                        f"criteria record ({exc}): marking criteria would lose track "
-                        "of earlier marks. Restore the field from the record's vault "
-                        f"git history (git log -p -- {location.kind}/{location.name}.json), "
-                        "then amend again\nnothing was written",
-                        file=sys.stderr,
-                    )
-                    raise _UpdateAborted()
-                if mark_refusals:
-                    for refusal in mark_refusals:
-                        print(f"error: {refusal}", file=sys.stderr)
-                    print("nothing was written", file=sys.stderr)
-                    raise _UpdateAborted()
-                if reopen_ids:
-                    criteria_entry["reopened"] = reopen_ids
-                    criteria_entry["ledger"] = list(dict.fromkeys(
-                        task for task, _, _ in criteria_mod.ledger_entries(stored_before)
-                    ))
-                if close_ids:
-                    criteria_entry["closed"] = close_ids
             if criteria_entry:
                 entry["criteria"] = criteria_entry
             sidecar["change-history"] = [*stored_history, entry]
@@ -2916,33 +2757,10 @@ def _cmd_record_amend(args) -> int:
     from . import publish as publish_mod
 
     publish_mod.request_publish(dest_root)
-    for ident in reopen_ids:
-        tasks = voided.get(ident)
-        effect = (
-            "voids coverage from " + ", ".join(f"task/{t}" for t in tasks)
-            if tasks
-            else "nothing to void"
-        )
-        print(f"reopened criteria: {ident} ({effect})")
-    if close_ids:
-        print("closed criteria: " + ", ".join(close_ids))
     if removed_now:
         print("removed criteria: " + ", ".join(removed_now))
     print(new_id)
     return 0
-
-
-_AMEND_MARKS_HELP = (
-    'Spec criteria marks. --reopen ACn (repeatable) voids the coverage recorded before the amend: the '
-    'snapshot is the ledger entries stored at the amend, never ones the new body adds. --close ACn '
-    '(repeatable) closes a criterion without a slice fully covering it, and undoes a mistaken reopen. A second '
-    'reopen is allowed (it voids what was recorded since); a second close is refused as already closed. '
-    'Reopening after a mistaken close voids all earlier coverage, so the prior partial state returns only'
-    ' when a slice records it again. With no stdin the amend is marks-only (body unchanged, --base '
-    'optional but checked if given); with a body (full or --diff) one entry carries both. Marks apply to '
-    'spec records only and cannot be combined with --revert-to. The reason is permanent: never put '
-    'secrets in it.'
-)
 
 
 # Stated once per parser description instead of restated in every --unset-<field>
@@ -3120,7 +2938,7 @@ def add_record_subparser(sub) -> None:
         help="Amend a record's body in place (even a frozen record), recording why",
         usage="lore record amend RECORD_ID --reason REASON --initiated-by "
               "{operator,agent} [--base REVISION] [--diff | --revert-to N] "
-              "[--reopen ACn] [--close ACn] [--vault NAME]",
+              "[--vault NAME]",
         description="Replace a record's body with the one piped on stdin (or, with "
                     "--diff, apply a unified diff to it) and append a "
                     "change-history entry: when, by whom, who asked, why, and the "
@@ -3158,7 +2976,7 @@ def add_record_subparser(sub) -> None:
                "removed outside amend (e.g. in a draft) is not recorded, so "
                "its number is not protected; an older lore refuses writes to a "
                "spec once an entry carries 'criteria' (reads still work), and "
-               "only updating lore recovers it. " + _AMEND_MARKS_HELP,
+               "only updating lore recovers it.",
     )
     p_record_amend.add_argument(
         "record_id",
@@ -3187,17 +3005,6 @@ def add_record_subparser(sub) -> None:
              "'revision' in --json, 'revision: <hex>' on stderr). Required with a "
              "full-body stdin; optional with --diff. The amend is refused, "
              "writing nothing, if the stored body's revision differs.",
-    )
-    p_record_amend.add_argument(
-        "--reopen", dest="reopen", action="append", default=None, metavar="ACn",
-        help="Reopen spec criterion ACn, voiding the coverage recorded before "
-             "this amend. Repeatable; spec records only; not with --revert-to.",
-    )
-    p_record_amend.add_argument(
-        "--close", dest="close", action="append", default=None, metavar="ACn",
-        help="Close spec criterion ACn without a slice fully covering it (also undoes "
-             "a mistaken reopen). Repeatable; refused if ACn is already closed "
-             "or no slice has covered or partially covered it; spec records only; not with --revert-to.",
     )
     p_record_amend.add_argument(
         "--revert-to", dest="revert_to", default=None, metavar="N",
@@ -3315,34 +3122,6 @@ def add_record_subparser(sub) -> None:
     p_record_history.add_argument("--suite", default=None, help=argparse.SUPPRESS)
     p_record_history.add_argument("--team", default=None, help=argparse.SUPPRESS)
     p_record_history.set_defaults(func=cmd_record)
-
-    p_record_criteria = p_record_sub.add_parser(
-        "criteria",
-        help="Print a spec's declared and removed acceptance criteria as JSON",
-        description="Print one JSON object, {\"record\", \"declared\", \"removed\"}: "
-                    "the criterion identifiers a spec's body declares (document "
-                    "order) and the ones its change-history recorded as removed "
-                    "(numeric order). Two more keys appear only when non-empty: "
-                    "\"reopened\" ({id: [the ledger task ids stored at the reopen; only "
-                    "those entries' coverage of that id stops counting]}) and "
-                    "\"closed\" ([ids] closed without a slice fully covering them). "
-                    "Read-only.",
-    )
-    p_record_criteria.add_argument(
-        "record_id",
-        metavar="RECORD_ID",
-        help="The spec ID to read (spec/<name>)",
-    )
-    p_record_criteria.add_argument(
-        "--vault", dest="vault", default=None, metavar="NAME",
-        help="Read the record from exactly this configured vault by name, "
-             "instead of scanning every vault in config order.",
-    )
-    p_record_criteria.add_argument("--repo", default=None, help=argparse.SUPPRESS)
-    p_record_criteria.add_argument("--product", default=None, help=argparse.SUPPRESS)
-    p_record_criteria.add_argument("--suite", default=None, help=argparse.SUPPRESS)
-    p_record_criteria.add_argument("--team", default=None, help=argparse.SUPPRESS)
-    p_record_criteria.set_defaults(func=cmd_record)
 
     p_record_show = p_record_sub.add_parser(
         "show",

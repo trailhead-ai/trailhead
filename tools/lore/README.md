@@ -79,7 +79,6 @@ lore search <query>       Query all records (KQL-subset: field:value, full-text,
 lore record show <id>     Read a record's body (add --json for the sidecar)
 lore record amend <id>    Correct a record's body in place, even a frozen record's, recording who/why/diff in its change-history (--reason, --initiated-by operator|agent, body on stdin or --diff)
 lore record history <id>  Print a record's change history, newest first, entries numbered (what amend recorded: when, by whom, who asked, why, the diff); --body-before N previews the body before entry N
-lore record criteria <spec-id>  Print, read-only, one JSON object `{record, declared, removed}`: the criterion IDs a spec's body declares (document order) and the ones its change-history recorded as removed (numeric order); refuses a non-spec, a missing or duplicate `## Acceptance Criteria` heading, or a malformed stored history
 lore validate             Check every record is well formed and every link resolves, one line per finding; exits non-zero on any (--vault <name> for one vault, --path <dir> for a bare directory, --max-scan-mib N to raise the per-vault read budget); read-only
 lore distill-queue        List, read-only, the specs waiting to be condensed into ADRs (oldest first) and the deferred specs no task links to; the same rule `lore health`'s `distill-queue` check reports; refuses when any vault could not be read or holds an unreadable or escaping spec or task record, naming each one (at most 10, then "and N more"); a vault over the read budget is refused with its size reason, and `--max-scan-mib N` raises the budget
 lore areas                List the area profiles across every configured non-shared vault
@@ -102,8 +101,8 @@ is frozen is judged on the record's status **before** the write:
 | `task` | `done`, `dropped`, `superseded` | metadata only |
 
 `lesson`, `area`, `collaboration`, `blob` and `session` are never frozen. Authored
-content is the body minus the kind's pipeline-maintained sections, so the slice
-ledger and the driver checkpoint stay writable. The refusal is
+content is the body minus the kind's pipeline-maintained sections, so a spec's
+`## Follow-ups` stays writable. The refusal is
 `graph-guard [frozen-body]`; it names the first authored line that differs and the
 exact amend command for that record. An `adr` or `spec` also cannot leave a frozen
 status for `draft` (`graph-guard [frozen-status]`); a `task` can be reopened with a

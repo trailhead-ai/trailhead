@@ -6,7 +6,7 @@ unknown-command hint machinery redirects an agent that types the old command to
 `lore search`. Every executable `lore recall` reference in `hooks/` + `cli/` is
 removed, and the SessionStart hook itself has been retired.
 
-The area-map path (`cmd_areas`, `build_area_map`, `render_area_pointer`,
+The area-map path (`cmd_areas`, `build_area_map`,
 `render_area_menu`, `AreaEntry`) is KEPT — it serves `lore areas`, not the
 recall command — and is covered by `test_area_map_core.py`.
 """
@@ -43,7 +43,3 @@ class TestRecallCommandRetired:
         assert r.returncode != 0, f"stdout={r.stdout!r} stderr={r.stderr!r}"
         assert "did you mean 'lore search'?" in r.stderr, r.stderr
 
-
-# ---------------------------------------------------------------------------
-# Call-site: area pointer references search not recall
-# ---------------------------------------------------------------------------

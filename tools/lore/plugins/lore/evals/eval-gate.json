@@ -239,12 +239,6 @@
         "skills/correct/SKILL.md"
       ]
     },
-    "leave-the-slice-ledger-alone-when-the-operator-rewords-a-criterion-no-slice-covers": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
-    },
     "no-to-dependent-fixes-leaves-every-record-as-it-was": {
       "measures": [
         "skills/correct/SKILL.md"
@@ -261,17 +255,6 @@
         "skills/correct/SKILL.md"
       ],
       "merge_only": true
-    },
-    "remove-a-covered-spec-criterion-and-name-what-pointed-at-the-old-text-when-the-operator-splits-it": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "reopen-a-covered-spec-criterion-and-name-what-pointed-at-the-old-text-when-the-operator-widens-it": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ]
     },
     "report-the-refusal-and-write-nothing-else-when-the-cli-refuses-an-in-place-spec-amend-because-a-hunk-does-not-apply": {
       "measures": [
@@ -338,12 +321,6 @@
       "merge_only": true
     },
     "write-nothing-when-the-operator-asks-a-what-if-or-a-question-about-a-spec-criterion": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "write-nothing-when-the-prompt-is-a-scheduled-computed-or-headless-one-that-states-a-spec-change": {
       "measures": [
         "skills/correct/SKILL.md"
       ],

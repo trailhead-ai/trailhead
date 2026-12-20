@@ -221,8 +221,8 @@ edged spec has already landed. When the cluster being distilled holds the last o
 every other edged spec is already terminal — which is exactly the moment absorption becomes correct.
 Resolve those other specs spec-side, off the forward facet —
 `lore search "kind:spec related-adr:<adr-id>"`, filtered to exclude the cluster's own membership —
-then read `TERMINAL_SPEC_STATUSES = {"complete", "superseded", "dropped"}`
-(`pipeline/derive.py:97`). **The edge is spec-side, never ADR-side**: a spec carries
+then count a spec as landed when its status is `complete`, `superseded` or `dropped`.
+**The edge is spec-side, never ADR-side**: a spec carries
 `related: adr=<adr-id>` when it descends from that decision, and distill writes
 `--related spec=<member>` on the ADR only on the backward path — so an ADR still waiting on its
 derived specs carries no `related: spec=` edge of its own, and an exclusion keyed on one would
