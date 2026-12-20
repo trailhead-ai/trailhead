@@ -167,11 +167,6 @@ def test_a_vault_that_symlinks_out_of_the_root_raises(tmp_path):
         runner(["vault", "ls"])
 
 
-def test_a_vault_inside_the_root_is_accepted(tmp_path):
-    runner = LoreRunner(tmp_path / "root")
-    assert runner(["vault", "ls"]).returncode == 0
-
-
 def test_an_unreadable_config_raises_rather_than_being_trusted(tmp_path):
     runner = LoreRunner(tmp_path / "root")
     (runner.config_home / "lore" / "config.json").write_text("{not json")

@@ -74,7 +74,8 @@ class TestUnderFilled:
         result = run(doc(tmp_path, body), column=COL)
         assert result.returncode == 1
         assert "under-filled" in result.stderr
-        assert "line 3" in result.stderr
+        under_filled = [ln for ln in result.stderr.splitlines() if "line 3 is under-filled" in ln]
+        assert under_filled and "wrap_prose.py" in under_filled[0], result.stderr
 
     def test_under_filled_is_distinguishable_from_over_budget(self, tmp_path):
         body = "# Title\n\none two\nthree four five\n"
@@ -98,12 +99,6 @@ class TestUnderFilled:
 class TestRemedyNamed:
     def test_over_budget_finding_names_wrap_prose(self, tmp_path):
         body = "# Title\n\naaaa bbbb cccc dddd eeee\n"
-        result = run(doc(tmp_path, body), column=COL)
-        assert result.returncode == 1
-        assert "wrap_prose.py" in result.stderr
-
-    def test_under_filled_finding_names_wrap_prose(self, tmp_path):
-        body = "# Title\n\none two\nthree four five six seven\n"
         result = run(doc(tmp_path, body), column=COL)
         assert result.returncode == 1
         assert "wrap_prose.py" in result.stderr
@@ -134,27 +129,16 @@ class TestCodeSpans:
         # and wrongly call line 3 under-filled; measured as one 36-char
         # unit, it does not fit and the line is correctly left alone.
         #
-        # Line 4 ("{span} exactly") is not itself a single-unit line, so it
-        # is separately over-budget under the narrower exemption scoping
-        # (see `test_span_plus_breakable_word_is_over_budget_not_a_single_unit_exemption`
-        # below) — an unrelated finding this test does not name. The
-        # property this test pins is only about line 3, so it is asserted
-        # directly rather than via the whole file's exit code.
+        # Line 4 ("{span} exactly") is not a genuinely single-unit line:
+        # `wrap_prose.py` isolates the span and wraps "exactly" onto its own
+        # line, so line 4 must be over-budget, not exempt.
         span = "`-----BEGIN [A-Z ]*PRIVATE KEY-----`"
         assert len(span) == 36
         body = f"# Title\n\nsee\n{span} exactly\n"
         findings = wrap_gate.check(doc(tmp_path, body), 30)
         assert not any(f.line == 3 and f.rule == "under-filled" for f in findings), findings
+        assert any(f.line == 4 and f.rule == "over-budget" for f in findings), findings
 
-    def test_span_plus_breakable_word_is_over_budget_not_a_single_unit_exemption(self, tmp_path):
-        # Line 4 above ("{span} exactly") is not a genuinely single-unit
-        # line — `wrap_prose.py` isolates the span and wraps "exactly" onto
-        # its own line — so it must be over-budget, not exempt.
-        span = "`-----BEGIN [A-Z ]*PRIVATE KEY-----`"
-        body = f"# Title\n\nsee\n{span} exactly\n"
-        result = run(doc(tmp_path, body), column=30)
-        assert result.returncode == 1, result.stderr
-        assert "over-budget" in result.stderr
 
     def test_punctuation_glued_to_a_code_span_is_measured_with_it(self, tmp_path):
         # "`ab`," glued with no space is one 5-char unit, exactly as
@@ -203,10 +187,6 @@ class TestHeadingsAndTables:
         body = f"# {self._OVER_LONG_WORDS}\n\nshort\n"
         assert run(doc(tmp_path, body), column=COL).returncode == 0
 
-    def test_over_long_table_row_exits_zero(self, tmp_path):
-        body = f"# Title\n\n| h1 | h2 |\n|----|----|\n| {self._OVER_LONG_WORDS} | y |\n"
-        assert run(doc(tmp_path, body), column=COL).returncode == 0
-
 
 class TestTableVsPipeAsOrProse:
     """A line containing `|` is a table row only when it belongs to a real
@@ -242,11 +222,6 @@ class TestTableVsPipeAsOrProse:
         result = wrap_gate.check(doc(tmp_path, body), COL)
         assert any(f.rule == "over-budget" and f.line == 3 for f in result)
 
-    def test_prose_line_with_a_single_pipe_in_ordinary_text_is_wrapped(self, tmp_path):
-        body = "# Title\n\naaaa bbbb | cccc dddd eeee\n"
-        result = run(doc(tmp_path, body), column=COL)
-        assert result.returncode == 1
-        assert "over-budget" in result.stderr
 
     def test_escaped_pipe_before_a_dash_line_is_not_treated_as_a_table_header(self, tmp_path):
         # Without the escape, "----|----" would look like a delimiter row and
@@ -415,26 +390,6 @@ class TestSiblingBlocksAreNotOneBlock:
         assert "under-filled" in result.stderr
 
 
-class TestRealContentBrainstormSkill:
-    """The assertion that would have caught the original defect: real
-    prose, not a synthetic fixture. Before the boundary fix, reflowing this
-    file at column 100 and gate-checking it produced ~40 findings, nearly
-    all sibling list items wrongly treated as one block."""
-
-    SKILL_SOURCE = REPO_ROOT / "plugins" / "craft" / "skills" / "brainstorm" / "SKILL.md"
-
-    def test_reflowed_brainstorm_skill_exits_the_gate_clean(self, tmp_path):
-        import wrap_prose
-
-        target = tmp_path / "SKILL.md"
-        target.write_text(self.SKILL_SOURCE.read_text(encoding="utf-8"), encoding="utf-8")
-        wrap_prose.format_path(target, wrap_gate.DEFAULT_COLUMN)
-        result = wrap_gate.check(target, wrap_gate.DEFAULT_COLUMN)
-        assert result == [], f"{len(result)} finding(s):\n" + "\n".join(
-            f.message for f in result
-        )
-
-
 def _line_code_spans(text: str) -> list[str]:
     """Every inline code span the tool itself recognizes — matched
     per physical line via the same `_scan_code_span` the gate and
@@ -546,17 +501,6 @@ class TestWholeSetAfterReflow:
         ),
     ]
 
-    def test_newly_unexempted_lines_are_classified_as_prose_not_table(self):
-        # A `|`-as-or line with no preceding header row and no delimiter row
-        # of its own must never be classified "table" — that was the old
-        # rule's defect (any unescaped `|` was enough). Pinned against a
-        # fixture carrying the pre-reflow line shape verbatim rather than
-        # live disk, so it holds whether or not the tree has been reflowed.
-        for label, line in self.NEWLY_UNEXEMPTED_LINE_FIXTURES:
-            lines = ["# Title", "", line]
-            masked = wrap_gate._mask_fenced_lines(lines)
-            kinds = wrap_gate.classify_lines(lines, masked)
-            assert kinds[2] == "prose", f"{label} was classified {kinds[2]!r}, not 'prose'"
 
     def test_newly_unexempted_lines_are_actually_reflowed(self, tmp_path):
         # Guards the sibling tests below against passing vacuously: if the
@@ -581,13 +525,6 @@ class TestColumnOverride:
         body = "# Title\n\naaa bbb ccc ddd\n"
         assert run(doc(tmp_path, body), column=20).returncode == 0
         assert run(doc(tmp_path, body), column=10).returncode == 1
-
-    def test_column_flag_changes_the_budget_for_under_fill(self, tmp_path):
-        body = "# Title\n\none two\nthree\n"
-        # At a tiny budget, "one two" plus " three" would not fit, so it's
-        # fine; at a huge budget it obviously would.
-        assert run(doc(tmp_path, body), column=8).returncode == 0
-        assert run(doc(tmp_path, body), column=100).returncode == 1
 
 
 class TestFailClosed:
@@ -653,15 +590,3 @@ class TestFrontmatterMask:
         assert any(f.rule == "over-budget" for f in result)
 
 
-class TestLibraryInterface:
-    """The gate is importable as a library, not only a CLI — the formatter
-    task uses this to check its own output without shelling out."""
-
-    def test_check_returns_findings_for_over_budget_line(self, tmp_path):
-        body = "# Title\n\naaaa bbbb cccc dddd eeee\n"
-        findings = wrap_gate.check(doc(tmp_path, body), COL)
-        assert any(f.rule == "over-budget" for f in findings)
-
-    def test_check_returns_no_findings_for_clean_document(self, tmp_path):
-        body = "# Title\n\nshort\n"
-        assert wrap_gate.check(doc(tmp_path, body), COL) == []

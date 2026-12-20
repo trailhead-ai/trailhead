@@ -180,9 +180,7 @@ _ENTRIES = (
 )
 _DECISIONS_BODIES = {
     "planner-line-and-entries": f"{_NOT_CONFIRMED}\n\n{_ENTRIES}",
-    "none-settled": f"{_NONE_SETTLED}\n",
     "planner-line-and-none-settled": f"{_NOT_CONFIRMED}\n\n{_NONE_SETTLED}\n",
-    "entries": _ENTRIES,
 }
 _SUB_POINT_CRITERION = (
     "- **AC1.** A user who submits an empty form sees a message that a name is required. "

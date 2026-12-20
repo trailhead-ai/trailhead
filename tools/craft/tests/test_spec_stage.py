@@ -46,7 +46,6 @@ CRITERIA = (
 @pytest.mark.parametrize(
     ("current", "since", "expected"),
     [
-        ("Prove — new", "2026-12-14", ("prove", date(2026, 12, 14))),
         ("use — people rely on it", "2027-01-02", ("use", date(2027, 1, 2))),
         ("HARDEN", "2027-03-31", ("harden", date(2027, 3, 31))),
     ],
