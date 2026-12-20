@@ -237,8 +237,8 @@ class TestCraftSubsetWiring:
             "lore": ({"investigator": None}, dict(_LORE_CAPTURE_SESSION_SKILLS)),
             "camp": ({}, {}),
             "craft": (
-                {"test-runner": None, "security-auditor": None, "code-reviewer": None},
-                {"consult": None, "review": None},
+                {"spec-reader": None, "security-auditor": None, "code-reviewer": None},
+                {"consult": None, "map-stage": None},
             ),
         }
         wire(
@@ -274,8 +274,8 @@ class TestCraftSubsetWiring:
             "lore": ({"investigator": None}, dict(_LORE_CAPTURE_SESSION_SKILLS)),
             "camp": ({}, {}),
             "craft": (
-                {"test-runner": None, "security-auditor": None, "code-reviewer": None},
-                {"consult": None, "review": None},
+                {"spec-reader": None, "security-auditor": None, "code-reviewer": None},
+                {"consult": None, "map-stage": None},
             ),
         }
         wire(
@@ -377,7 +377,7 @@ class TestConsolidatedMarketplace:
 
         selection = {
             "lore": ({"investigator": None}, {"flush": None}),
-            "craft": ({"test-runner": None}, {"consult": None}),
+            "craft": ({"spec-reader": None}, {"consult": None}),
         }
         wire(
             selection,
@@ -618,7 +618,7 @@ class TestRegistrySequencing:
 
         selection = {
             "lore": ({}, {"flush": None}),
-            "craft": ({"test-runner": None}, {"consult": None}),
+            "craft": ({"spec-reader": None}, {"consult": None}),
         }
         calls = []
 
@@ -849,7 +849,7 @@ class TestWireErrorIsolation:
                 wire(
                     {
                         "lore": ({}, {"flush": None}),
-                        "craft": ({"test-runner": None}, {"consult": None}),
+                        "craft": ({"spec-reader": None}, {"consult": None}),
                     },
                     harness=_harness(),
                     manifest_paths=_manifest_paths(),
@@ -876,7 +876,7 @@ class TestWireErrorIsolation:
 
         selection = {
             "lore": ({}, {"flush": None}),
-            "craft": ({"test-runner": None}, {"consult": None}),
+            "craft": ({"spec-reader": None}, {"consult": None}),
         }
         with patch.object(wire_mod, "compose_plan", side_effect=craft_failing_plan):
             with pytest.raises(WireError):
@@ -909,7 +909,7 @@ class TestWireErrorIsolation:
                 wire(
                     {
                         "lore": ({}, {"flush": None}),
-                        "craft": ({"test-runner": None}, {"consult": None}),
+                        "craft": ({"spec-reader": None}, {"consult": None}),
                     },
                     harness=_harness(),
                     manifest_paths=_manifest_paths(),
@@ -943,7 +943,7 @@ class TestWireErrorIsolation:
         # lore is processed before craft (ordered dict).
         selection = {
             "lore": ({}, {"flush": None}),
-            "craft": ({"test-runner": None}, {"consult": None}),
+            "craft": ({"spec-reader": None}, {"consult": None}),
         }
         with patch.object(wire_mod, "compose_plan", side_effect=craft_failing_plan):
             with pytest.raises(WireError):

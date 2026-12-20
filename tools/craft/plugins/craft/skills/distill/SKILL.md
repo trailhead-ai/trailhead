@@ -7,7 +7,7 @@ description: >
   has dispositioned every draft.
   TRIGGER when: the user says "distill", "run a distill sweep", "distill this spec", "turn this into
   an ADR", "what did we decide across these specs", "close out the spec lifecycle", or invokes
-  /craft:distill explicitly; also as the handoff review prints once a spec's stage is built.
+  /craft:distill explicitly; also as the handoff a merge prints once a spec's stage is built.
   DO NOT TRIGGER when: the work is still in flight (distillation is a post-hoc reading of finished
   work — the deferral rule would defer it anyway), the user wants to author a design decision BEFORE
   the work, or wants to record a single in-flight finding (both are lore's `decision` / `lesson`
@@ -22,7 +22,7 @@ they crystallize across several specs and only become legible once the work is d
 finished work and condenses it into the ADR log, then brings the `area` profiles that work touched
 back into agreement with it.
 
-It is the final stage of the pipeline: brainstorm → spec-review → (map-stage → build → review)* →
+It is the final stage of the pipeline: brainstorm → spec-review → (map-stage → build → merge)* →
 distill. The bracketed loop repeats once per stage; distill attaches each time a
 stage is built, which is when every task linked to the spec is `done` or `dropped` and at least one
 is `done`. It is also the **sole writer of a spec's completion edge** (`planned → complete` for

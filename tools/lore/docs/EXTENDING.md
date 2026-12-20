@@ -5,9 +5,8 @@ This is the adopter cookbook: how to take the two portable plugins — **lore**
 own project-specific layer on top, without forking either plugin.
 
 If you only want to install and use lore as-is, see the
-[README](../README.md). This guide is for when you want craft's planning and
-review skills to use *your* test/build commands, or to bolt a project-specific
-provider onto one of craft's seams.
+[README](../README.md). This guide is for when you want to bolt a project-specific layer onto lore and
+craft.
 
 > **Architecture as of 2026-06-04.** All three layers described below ship today:
 > lore and craft are published plugins, and the "app layer" pattern is a thin
@@ -31,7 +30,7 @@ Adoption is a stack of three layers with a strict, one-directional dependency:
 │                    app-specific tail                      │
 ├─────────────────────────────────────────────────────────┤
 │  craft           — portable dev agents (planning, review, │
-│                    subagent-driven dev, test-runner, …)   │
+│                    build, spec review, the council, …)   │
 ├─────────────────────────────────────────────────────────┤
 │  lore            — portable PKM (capture, session notes,  │
 │                    search, status guard, the `lore` CLI)  │
@@ -44,7 +43,7 @@ with a status guard. It has **no** dependency on craft and no knowledge of
 your app.
 
 **craft** is the dev-agent layer: planning, code review, subagent-driven
-development, and the helper agents (`test-runner`, `security-auditor`, the council). craft **may** use lore — several of
+development, and the helper agents (`security-auditor`, the council). craft **may** use lore — several of
 its skills and agents write durable notes to the vault through the `lore` CLI,
 and the council agents will consult lore's `investigator` if lore is
 installed. This dependency only ever points
@@ -155,12 +154,8 @@ truth is the DEGRADATION reference, which you should link to and follow:**
 
 ### 3.1 The shipped extension points
 
-| Extension point | What it gates | Default when unconfigured (visible-skip) | How you fill it |
-|---|---|---|---|
-| **`build_test_commands`** | The exact build/test/lint command the `test-runner` agent runs. The agent is stack-agnostic — it runs whatever command it is given. | (no provider banner — the caller simply supplies the command per invocation) | Pass your project's test runner, lint tool, or CI script as the command when you dispatch `test-runner`, or wrap it in an app skill that always supplies your stack's commands. |
-
-Describe these generically for your own stack: `build_test_commands` → *your*
-test/lint commands. There is nothing provider-specific baked into the plugins.
+craft ships no extension point today: the build skill runs the test commands your repo's own
+agent-instruction file (`CLAUDE.md` or its equivalent) names, so naming them there is all it needs.
 
 ### 3.2 lore's own degradations
 
@@ -201,9 +196,8 @@ your-app/
 
 What this adds, and where:
 
-- **`test-runner` invocation** — the adopter passes their stack's test/lint
-  command (the `build_test_commands` seam); no project skill is required, just
-  the right command.
+- **Test commands** — the adopter names their stack's test/lint commands in the
+  repo's agent-instruction file; no project skill is required.
 - **`app-context.py`** — a SessionStart hook (anchored at `$CLAUDE_PROJECT_DIR`)
   that injects app-specific context. This is the app-specific tail.
 
@@ -226,11 +220,3 @@ the providers your team uses and write the thin skills that bridge to them.
 5. Leave the seams you don't need unconfigured — they degrade with a
    visible-skip, not a failure.
 
-<!--
-Content-accuracy note: the extension points named in this guide
-(build_test_commands) are cross-checked against the shipped `extension point — X`
-seams by tests/test_extending_doc.py. If you add or rename a seam upstream,
-that test forces this guide to keep pace. The feature_flags, observability,
-issue_tracker, and design_mockup seams were removed from craft, so they no
-longer appear here.
--->

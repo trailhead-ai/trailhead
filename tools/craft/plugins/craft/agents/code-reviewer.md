@@ -10,7 +10,7 @@ description: |
 
   Bad fits:
   - Style, naming, or architecture-taste feedback (explicitly out of scope — this reviews correctness and requirements, not preferences)
-  - Running tests (dispatch `test-runner` instead)
+  - Running tests (the caller runs the repo's own test command)
   - Security-focused deep review on auth/crypto/secrets (dispatch `security-auditor` instead; this agent can flag but not deeply audit)
   - Fixing the issues it finds (caller's job)
 model: opus
@@ -83,7 +83,7 @@ Rules:
   your report and recommend the caller also dispatch `security-auditor`. Your review covers
   correctness and requirements; that one covers threat modeling.
 - **This review does not run tests.** If the caller needs confirmed pass/fail before merging, they
-  should dispatch `test-runner` separately — say so explicitly in your report.
+  run the repo's test command themselves — say so explicitly in your report.
 
 ## Reading the intent document
 

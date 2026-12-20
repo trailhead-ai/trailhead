@@ -127,10 +127,7 @@ class TestCraftInventory:
 
     def test_helper_subagents_discovered(self):
         m = load_manifest(_CRAFT_MANIFEST)
-        for name in (
-            "test-runner",
-            "security-auditor",
-        ):
+        for name in ("security-auditor",):
             assert name in m.subagents
 
     def test_shared_not_selectable(self):

@@ -60,7 +60,7 @@ class TestSubagentApply:
     def test_no_symlinks_in_tree(self, tmp_path):
         m = load_manifest(_CRAFT_MANIFEST)
         dest = tmp_path / "dest"
-        plan = compose_plan(m, {"builder": None, "test-runner": None}, {"review": None}, dest)
+        plan = compose_plan(m, {"builder": None, "spec-reader": None}, {"map-stage": None}, dest)
         apply_plan(plan)
         for path in dest.rglob("*"):
             assert not path.is_symlink()

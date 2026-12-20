@@ -12,15 +12,15 @@
 # path that is not there:
 #   - skills/_shared — council.md (the review-panel roster + dispatch contract), read
 #     by consult, review and agents/code-reviewer.md; and security.md
-#     (the safe-value rules for vault-sourced values), read by brainstorm, map-stage,
-#     distill and review. It has no SKILL.md, so it is never selectable.
+#     (the safe-value rules for vault-sourced values), read by brainstorm, map-stage
+#     and distill. It has no SKILL.md, so it is never selectable.
 #   - templates — the body templates, resolved at runtime through
 #     ${CLAUDE_PLUGIN_ROOT}/templates/<name>.md by brainstorm (spec.md), distill (adr.md,
 #     area.md). They are runtime inputs to those
 #     skills, not install-time scaffolding, which is why selection cannot drop them.
 #   - scripts — the helper scripts skills and agents resolve at runtime through
 #     ${CLAUDE_PLUGIN_ROOT}/scripts/<name>.py (mutation_check.py for the build skill's
-#     mutation checks, spec_stage.py, test_value.py, and the rest). Selecting a skill or
+#     mutation checks, spec_stage.py, and the rest). Selecting a skill or
 #     agent without this directory would leave that path unresolvable in a composed install.
 #
 # `ruleset` carries the always-loaded testing posture — what a test must do to be

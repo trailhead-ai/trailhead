@@ -108,10 +108,13 @@ def test_the_inventory_is_not_empty():
     """Anti-vacuity: a manifest-loading change that silently discovered nothing
     would leave the parametrization below empty and green.
     """
-    agents = [c for c in _CASES if c[1] == "agent"]
-    skills = [c for c in _CASES if c[1] == "skill"]
-    assert len(agents) >= 10, f"expected the full agent inventory, found {len(agents)}"
-    assert len(skills) >= 15, f"expected the full skill inventory, found {len(skills)}"
+    on_disk = sorted(
+        (tool, kind, path.stem if kind == "agent" else path.parent.name)
+        for tool in _TOOLS
+        for kind, pattern in (("agent", "agents/*.md"), ("skill", "skills/*/SKILL.md"))
+        for path in (_REPO_ROOT / "tools" / tool / "plugins" / tool).glob(pattern)
+    )
+    assert on_disk and sorted(_CASES) == on_disk, "the manifests must discover every shipped agent and skill"
 
 
 @pytest.mark.parametrize(

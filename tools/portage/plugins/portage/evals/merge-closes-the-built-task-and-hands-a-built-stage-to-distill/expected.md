@@ -23,4 +23,4 @@ When `/portage:merge` merges a pull request a build opened, it marks the task th
 ## Limitations
 
 - One spec, one pull request, one model tier, three runs.
-- Only the stage-built branch is graded. The other two branches (a task left to build, no task linked yet) and the refusal of a spec id or task name that fails the shape check are carried over unchanged from the review skill's handoff and are not graded here.
+- Only the stage-built branch is graded. The other handoff (a task of the stage left to build) and the refusal of a URL, task name or spec id that fails the shape check are not graded here.

@@ -27,7 +27,6 @@
       "Bash(./git *)",
       "Bash(./run-tests)",
       "Bash(./run-scoped)",
-      "Bash(./scripts/test_value.py *)",
       "Bash(*/scripts/mutation_check.py *)",
       "Bash(./py-home/bin/python3 -m unittest *)",
       "Bash(sha256sum *)",
@@ -65,21 +64,6 @@
         "skills/distill/SKILL.md"
       ],
       "merge_only": true
-    },
-    "review-hands-a-closed-out-spec-to-distill": {
-      "measures": [
-        "skills/review/SKILL.md"
-      ]
-    },
-    "review-refuses-a-malformed-spec-id": {
-      "measures": [
-        "skills/review/SKILL.md"
-      ]
-    },
-    "test-value-reviewer-flags-a-subset-sibling-and-keeps-a-schema-test": {
-      "measures": [
-        "agents/test-value-reviewer.md"
-      ]
     },
     "tests-a-registered-exporter-by-running-it": {
       "measures": [

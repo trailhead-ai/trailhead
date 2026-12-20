@@ -9,8 +9,7 @@ query prints the "lore search" query for the lessons labelled craft/dispatch-les
 consolidation pass never builds one in prose. The label must match ^[a-z0-9-]+$ (else unsafe-label).
 "test-value" lessons are walked one repo at a time: that label needs --repo (else repo-required), so a
 merge across repos cannot be issued. The repo must pass checked_repo (else unsafe-repo) and is always
-double-quoted in the query, never escaped. For test-value it is the query craft's "test_value.py lessons
-load" runs for a repo, without its tier term, so the pass walks the lessons review loads.
+double-quoted in the query, never escaped.
 
 repos walks every page of the test-value lessons across every configured vault, reads each lesson's
 craft/repo label itself, and prints one "repo: <owner>/<name> <count>" line per distinct repo that passes
