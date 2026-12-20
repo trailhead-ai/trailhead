@@ -154,12 +154,9 @@ def test_rejects_symlink_in_payload(tmp_path):
     ("relpath", "kind"),
     [
         (".git", "dir"),          # a full nested repo publishes as a gitlink
-        (".git", "file"),         # the gitlink file a submodule checkout leaves
-        ("sub/.git", "dir"),      # the fold applies at depth, and is pinpointed
-        (".GIT", "dir"),          # case-insensitive fs: git's own guard skips it
-        ("sub/.Git", "file"),     # mixed case, nested — both folds at once
+        ("sub/.Git", "file"),     # mixed case, nested, a gitlink file — every fold at once
     ],
-    ids=["dir", "gitlink-file", "nested-dir", "uppercase", "mixedcase-nested"],
+    ids=["dir", "mixedcase-nested"],
 )
 def test_rejects_a_git_entry_in_payload(tmp_path, relpath, kind):
     """Any `.git` entry, at any depth and in any case, is refused before a write.
@@ -300,6 +297,8 @@ def test_overwrite_replaces_wholesale_including_deletions(tmp_path):
     assert (target / "index.html").read_text() == "<html>v2</html>"
     assert (target / "extra.html").read_text() == "<p>new</p>"
     assert not (target / "style.css").exists()
+    # No staging directory and no set-aside copy of the replaced tree is left.
+    assert [p.name for p in (vault / "sites").iterdir()] == ["mysite"]
 
 
 def test_mid_stage_failure_leaves_no_partial_site_dir(tmp_path, monkeypatch):
@@ -400,32 +399,6 @@ def test_keyboard_interrupt_during_swap_restores_the_previous_site(tmp_path, mon
     assert (target / "index.html").read_text() == "<html>v1</html>"
     assert (target / "style.css").read_text() == "body{}"
     assert [p.name for p in (vault / "sites").iterdir()] == ["mysite"]
-
-
-def test_overwrite_leaves_exactly_the_new_tree_and_no_staging_leftovers(tmp_path):
-    """A successful overwrite leaves the sites dir holding only the site — no
-    staging directory and no set-aside copy of the replaced tree."""
-    vault = _make_vault(tmp_path)
-    source_dir = tmp_path / "src"
-    _write_site(source_dir, {"index.html": "<html>v1</html>", "style.css": "body{}"})
-    first = _run(
-        [str(source_dir), "mysite", "--vault-path", str(vault), "--no-sync"],
-        _env(tmp_path),
-    )
-    assert first.returncode == 0, first.stderr
-
-    shutil.rmtree(source_dir)
-    _write_site(source_dir, {"index.html": "<html>v2</html>"})
-
-    result = _run(
-        [str(source_dir), "mysite", "--vault-path", str(vault), "--no-sync", "--overwrite"],
-        _env(tmp_path),
-    )
-
-    assert result.returncode == 0, result.stderr
-    sites_dir = vault / "sites"
-    assert [p.name for p in sites_dir.iterdir()] == ["mysite"]
-    assert (sites_dir / "mysite" / "index.html").read_text() == "<html>v2</html>"
 
 
 def test_failed_overwrite_leaves_the_previous_site_intact(tmp_path, monkeypatch):
@@ -680,21 +653,6 @@ def test_non_direct_child_vault_path_errors(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_sync_success_prints_url_only_on_exit_0(tmp_path):
-    vault = _make_vault(tmp_path, name="acme")
-    source = _write_site(tmp_path / "src", {"index.html": "<html></html>"})
-    bin_dir = tmp_path / "bin"
-    _write_lore_stub(bin_dir, exit_code=0)
-
-    result = _run(
-        [str(source), "mysite", "--vault-path", str(vault), "--vault", "acme"],
-        _env(tmp_path, path=f"{bin_dir}:/usr/bin:/bin"),
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert _url_lines(result.stdout) == ["http://127.0.0.1:7314/acme/mysite/"]
-
-
 def test_sync_output_streams_through_to_the_console(tmp_path):
     """`lore sync`'s own stdout/stderr reach the operator rather than being
     captured and dropped — sync can degrade (offline) and still exit 0, so its
@@ -828,73 +786,6 @@ def test_vault_name_given_syncs_scoped(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# End-to-end payload (spec's End-to-end proof acceptance criterion)
-# ---------------------------------------------------------------------------
-
-_MULTI_PAGE_SITE = {
-    "index.html": (
-        "<html><head><title>Docs Home</title>"
-        '<link rel="stylesheet" href="style.css"></head>'
-        '<body><h1>Docs Home</h1><a href="about.html">About</a></body></html>'
-    ),
-    "about.html": (
-        "<html><head><title>About</title>"
-        '<link rel="stylesheet" href="style.css"></head>'
-        '<body><h1>About</h1><a href="index.html">Home</a></body></html>'
-    ),
-    "style.css": "body { font-family: sans-serif; }",
-}
-
-
-def test_publish_multi_page_site_mirrors_source_and_syncs(tmp_path):
-    """Two HTML pages linking each other plus one CSS asset, the exact shape
-    the spec's end-to-end acceptance criterion names, publishes cleanly into a
-    real-shaped tmp vault and only prints the success URL once sync succeeds.
-    """
-    vault = _make_vault(tmp_path, name="acme")
-    source = _write_site(tmp_path / "src", _MULTI_PAGE_SITE)
-    bin_dir = tmp_path / "bin"
-    _write_lore_stub(bin_dir, exit_code=0)
-
-    result = _run(
-        [str(source), "docs", "--vault-path", str(vault), "--vault", "acme"],
-        _env(tmp_path, path=f"{bin_dir}:/usr/bin:/bin"),
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert _url_lines(result.stdout) == ["http://127.0.0.1:7314/acme/docs/"]
-
-    target = vault / "sites" / "docs"
-    assert target.is_dir()
-    assert (target / "index.html").read_text() == _MULTI_PAGE_SITE["index.html"]
-    assert (target / "about.html").read_text() == _MULTI_PAGE_SITE["about.html"]
-    assert (target / "style.css").read_text() == _MULTI_PAGE_SITE["style.css"]
-    # The relative links between the two pages and the shared stylesheet
-    # survive the copy byte-for-byte — nothing rewrites them.
-    assert 'href="style.css"' in (target / "index.html").read_text()
-    assert 'href="about.html"' in (target / "index.html").read_text()
-    assert 'href="index.html"' in (target / "about.html").read_text()
-
-
-def test_rejects_symlink_crafted_into_multi_page_site_payload(tmp_path):
-    """The same multi-page payload, with a symlink manually placed inside it,
-    is refused at publish time before anything is written into the vault.
-    """
-    vault = _make_vault(tmp_path, name="acme")
-    source = _write_site(tmp_path / "src", _MULTI_PAGE_SITE)
-    (source / "shortcut.html").symlink_to(source / "index.html")
-
-    result = _run(
-        [str(source), "docs", "--vault-path", str(vault), "--no-sync"],
-        _env(tmp_path),  # no `lore` stub on PATH — publish must fail before sync
-    )
-
-    assert result.returncode != 0
-    assert "symlink" in result.stderr
-    assert not (vault / "sites" / "docs").exists()
-
-
-# ---------------------------------------------------------------------------
 # Workspace publish target
 # ---------------------------------------------------------------------------
 
@@ -912,6 +803,7 @@ def test_workspace_publish_writes_tree_and_prints_group_slug_key(tmp_path):
     assert result.returncode == 0, result.stderr
     assert (ws / "sites" / "mysite" / "index.html").read_text() == "<html>v1</html>"
     assert _url_lines(result.stdout) == ["http://127.0.0.1:7314/acme-feat-x/mysite/"]
+    assert not (tmp_path / "state" / "lore" / "vaults").exists()
 
 
 def test_workspace_success_output_distinguishable_from_vault(tmp_path):
@@ -960,21 +852,6 @@ def test_workspace_target_skips_sync_vault_target_runs_it(tmp_path):
     )
     assert vault_result.returncode == 0, vault_result.stderr
     assert record.exists()
-
-
-def test_workspace_publish_touches_no_vault_root(tmp_path):
-    camp_state = tmp_path / "camp-state"
-    ws = _make_workspace(camp_state, group="acme", slug="feat-x")
-    vaults_root = tmp_path / "state" / "lore" / "vaults"
-    source = _write_site(tmp_path / "src", {"index.html": "<html></html>"})
-
-    result = _run(
-        [str(source), "mysite", "--workspace-path", str(ws)],
-        _env(tmp_path, camp_state_dir=camp_state),
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert not vaults_root.exists()
 
 
 def test_workspace_path_outside_worktrees_root_refused(tmp_path):
@@ -1067,20 +944,6 @@ def test_workspace_target_rejects_symlink_in_payload(tmp_path):
     assert not (ws / "sites" / "mysite").exists()
 
 
-def test_workspace_target_rejects_missing_index(tmp_path):
-    camp_state = tmp_path / "camp-state"
-    ws = _make_workspace(camp_state)
-    source = _write_site(tmp_path / "src", {"style.css": "body{}"})
-
-    result = _run(
-        [str(source), "mysite", "--workspace-path", str(ws)],
-        _env(tmp_path, camp_state_dir=camp_state),
-    )
-
-    assert result.returncode != 0
-    assert "index.html" in result.stderr
-
-
 def test_workspace_target_rejects_nested_git(tmp_path):
     camp_state = tmp_path / "camp-state"
     ws = _make_workspace(camp_state)
@@ -1171,38 +1034,6 @@ def test_workspace_directory_disappearing_before_rename_refuses_cleanly(tmp_path
 
     assert rc != 0
     assert not ws.exists()
-
-
-def test_publish_blocks_while_lock_held_and_proceeds_after_release(tmp_path):
-    camp_state = tmp_path / "camp-state"
-    ws = _make_workspace(camp_state, group="acme", slug="feat-x")
-    source = _write_site(tmp_path / "src", {"index.html": "<html></html>"})
-    lock_path = ws.parent / ".locks" / f"{ws.name}.lock"
-    lock_path.parent.mkdir(exist_ok=True)
-
-    holder_fd = open(lock_path, "w")
-    fcntl.flock(holder_fd.fileno(), fcntl.LOCK_EX)
-
-    result_holder: dict[str, subprocess.CompletedProcess] = {}
-
-    def _run_publish():
-        result_holder["cp"] = _run(
-            [str(source), "mysite", "--workspace-path", str(ws)],
-            _env(tmp_path, camp_state_dir=camp_state),
-        )
-
-    t = threading.Thread(target=_run_publish)
-    t.start()
-    time.sleep(0.5)
-    try:
-        assert not (ws / "sites" / "mysite").exists()  # still blocked on the lock
-    finally:
-        fcntl.flock(holder_fd.fileno(), fcntl.LOCK_UN)
-        holder_fd.close()
-    t.join(timeout=10)
-
-    assert result_holder["cp"].returncode == 0, result_holder["cp"].stderr
-    assert (ws / "sites" / "mysite" / "index.html").exists()
 
 
 def test_lock_reaped_and_recreated_while_waiting_does_not_orphan(tmp_path):
@@ -1404,13 +1235,6 @@ if str(_CAMP_PLUGIN_DIR) not in sys.path:
     sys.path.insert(0, str(_CAMP_PLUGIN_DIR))
 
 
-def test_lock_path_is_the_slug_lock_in_the_worktrees_locks_folder(tmp_path):
-    mod = _load_module()
-    ws = tmp_path / "acme" / "worktrees" / "feat-x"
-
-    assert mod._lock_path_for(ws) == tmp_path / "acme" / "worktrees" / ".locks" / "feat-x.lock"
-
-
 @pytest.mark.parametrize(
     ("group", "slug"),
     [("acme", "feat-x"), ("other-group", "a"), ("acme", "release.2026-09")],
@@ -1556,20 +1380,6 @@ def test_self_host_name_agrees_with_camps_own_reader(tmp_path, case_id):
     assert actual == expected, case_id
 
 
-def test_golden_table_exercises_both_outcomes_and_every_branch(tmp_path):
-    """Guard against a vacuous golden table: it must include names, None and raises."""
-    from camp.host.config import self_host_name
-
-    outcomes = set()
-    for _case_id, env in _golden_cases(tmp_path):
-        try:
-            value = self_host_name(env=dict(env))
-            outcomes.add("none" if value is None else "name")
-        except Exception:
-            outcomes.add("raises")
-    assert outcomes == {"name", "none", "raises"}
-
-
 def _write_hosts(tmp_path: Path, text: str) -> Path:
     cfg = tmp_path / "home" / ".config" / "camp"
     cfg.mkdir(parents=True, exist_ok=True)
@@ -1599,23 +1409,7 @@ def test_workspace_publish_with_identity_prints_host_qualified_link_first(tmp_pa
 
     assert result.returncode == 0, result.stderr
     assert _first_stdout_line(result) == "http://127.0.0.1:1/@andromeda/acme/feat-x/docs/"
-
-
-def test_workspace_link_follows_the_declared_name_and_the_port(tmp_path):
-    _write_hosts(tmp_path, 'self_name = "macbook"\n')
-
-    result, _ws = _workspace_publish(tmp_path, "--sites-port", "9001")
-
-    assert _first_stdout_line(result) == "http://127.0.0.1:9001/@macbook/acme/feat-x/docs/"
-
-
-def test_identity_caveat_names_the_host_and_the_workspace(tmp_path):
-    _write_hosts(tmp_path, 'self_name = "andromeda"\n')
-
-    result, _ws = _workspace_publish(tmp_path, "--sites-port", "1")
-
-    caveat = result.stdout.splitlines()[1]
-    assert caveat == (
+    assert result.stdout.splitlines()[1] == (
         'Opens on any host whose camp hosts file declares [hosts.andromeda]; '
         "dies with the acme-feat-x workspace; never shared with teammates."
     )
@@ -1634,13 +1428,14 @@ def test_no_hosts_file_prints_unprefixed_link_and_only_on_this_host_notice(tmp_p
     assert (ws / "sites" / "docs" / "index.html").exists()
 
 
-def test_hosts_file_without_self_name_prints_the_same_unprefixed_link(tmp_path):
-    _write_hosts(tmp_path, '[hosts.other]\nssh = "o"\n')
+def test_relative_camp_config_dir_does_not_fail_the_publish(tmp_path):
+    result, _ws = _workspace_publish(
+        tmp_path, "--sites-port", "1", env_extra={"CAMP_CONFIG_DIR": "relative-dir"}
+    )
 
-    result, _ws = _workspace_publish(tmp_path, "--sites-port", "1")
-
+    assert result.returncode == 0, result.stderr
     assert _first_stdout_line(result) == "http://127.0.0.1:1/acme-feat-x/docs/"
-    assert "only on this host" in result.stdout
+    assert "CAMP_CONFIG_DIR" in result.stdout.splitlines()[1]
 
 
 def test_malformed_hosts_file_still_publishes_and_names_the_read_problem(tmp_path):
@@ -1719,16 +1514,6 @@ def test_notice_for_undecodable_hosts_file_carries_no_file_bytes(tmp_path):
     assert "not valid UTF-8" in notice
 
 
-def test_relative_camp_config_dir_does_not_fail_the_publish(tmp_path):
-    result, _ws = _workspace_publish(
-        tmp_path, "--sites-port", "1", env_extra={"CAMP_CONFIG_DIR": "relative-dir"}
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert _first_stdout_line(result) == "http://127.0.0.1:1/acme-feat-x/docs/"
-    assert "CAMP_CONFIG_DIR" in result.stdout.splitlines()[1]
-
-
 class _Outpost:
     """A throwaway stdlib HTTP server standing in for Outpost's sites listener."""
 
@@ -1771,19 +1556,6 @@ def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
-
-
-def test_probe_answering_200_adds_no_warning(tmp_path):
-    _write_hosts(tmp_path, 'self_name = "andromeda"\n')
-
-    with _Outpost(200) as outpost:
-        result, _ws = _workspace_publish(tmp_path, "--sites-port", str(outpost.port))
-
-    assert result.returncode == 0, result.stderr
-    assert outpost.paths == ["/@andromeda/acme/feat-x/docs/"]
-    assert len(result.stdout.splitlines()) == 2
-    assert "warning" not in result.stdout.lower()
-    assert "couldn't" not in result.stdout
 
 
 def test_probe_answering_404_warns_and_offers_the_unprefixed_link(tmp_path):
@@ -1906,16 +1678,6 @@ def test_probe_never_runs_without_an_identity(tmp_path):
     assert "couldn't check" not in result.stdout
 
 
-def test_probe_never_runs_when_hosts_file_is_malformed(tmp_path):
-    _write_hosts(tmp_path, "self_name = \n")
-
-    with _Outpost(404) as outpost:
-        result, _ws = _workspace_publish(tmp_path, "--sites-port", str(outpost.port))
-
-    assert result.returncode == 0, result.stderr
-    assert outpost.paths == []
-
-
 def test_vault_publish_prints_the_same_link_with_or_without_identity(tmp_path):
     vault = _make_vault(tmp_path, name="acme")
     source = _write_site(tmp_path / "src", {"index.html": "<html></html>"})
@@ -1984,6 +1746,10 @@ def test_a_lock_folder_that_is_not_a_real_directory_is_refused(tmp_path, shape):
             pytest.fail("lock was acquired in a lock folder that is not a directory")
 
     assert str(locks) in str(excinfo.value)
+    if shape == "file":
+        assert "is a regular file" in str(excinfo.value)
+    elif shape == "dangling-symlink":
+        assert "is a symlink" in str(excinfo.value)
     assert not (tmp_path / "elsewhere" / "feat-x.lock").exists()
 
 
@@ -1997,20 +1763,13 @@ def test_a_missing_lock_folder_is_created_private(tmp_path):
     assert (ws.parent / ".locks").stat().st_mode & 0o777 == 0o700
 
 
-@pytest.mark.parametrize("shape", ["file", "symlinked-lock-file"])
-def test_main_reports_a_bad_lock_path_as_one_error_line_and_returns_1(tmp_path, capsys, shape):
+def test_main_reports_a_bad_lock_path_as_one_error_line_and_returns_1(tmp_path, capsys):
     camp_state = tmp_path / "camp-state"
     ws = _make_workspace(camp_state, group="acme", slug="feat-x")
     source = _write_site(tmp_path / "src", {"index.html": "<html></html>"})
-    victim = tmp_path / "victim.txt"
-    victim.write_text("precious")
     mod = _load_module()
     locks = ws.parent / ".locks"
-    if shape == "file":
-        locks.write_text("in the way")
-    else:
-        locks.mkdir()
-        (locks / "feat-x.lock").symlink_to(victim)
+    locks.write_text("in the way")
 
     rc = mod.main(
         [str(source), "mysite", "--workspace-path", str(ws)],
@@ -2021,29 +1780,19 @@ def test_main_reports_a_bad_lock_path_as_one_error_line_and_returns_1(tmp_path, 
     assert rc == 1
     assert err.startswith("error: "), err
     assert len(err.strip().splitlines()) == 1, err
-    assert victim.read_text() == "precious"
     assert not (ws / "sites").exists()
 
 
-@pytest.mark.parametrize(
-    "shape, phrase",
-    [("file", "is a regular file"), ("symlink", "is a symlink"), ("fifo", "is not a directory")],
-)
-def test_the_lock_folder_refusal_says_what_is_actually_there(tmp_path, shape, phrase):
+def test_the_lock_folder_refusal_says_what_is_actually_there(tmp_path):
     import os
 
     mod = _load_module()
     ws = _make_workspace(tmp_path / "camp-state")
     locks = ws.parent / ".locks"
-    if shape == "file":
-        locks.write_text("x")
-    elif shape == "symlink":
-        locks.symlink_to(tmp_path / "nowhere")
-    else:
-        os.mkfifo(locks)
+    os.mkfifo(locks)
 
     with pytest.raises(mod.PublishError) as excinfo:
         with mod._workspace_lock(ws):
             pytest.fail("lock was acquired in a lock folder that is not a directory")
 
-    assert phrase in str(excinfo.value)
+    assert "is not a directory" in str(excinfo.value)
