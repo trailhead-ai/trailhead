@@ -23,7 +23,6 @@ from pathlib import Path
 
 import pytest
 
-from ._helpers import CLI_CAMP
 from .test_task_wrapper import Scenario
 
 pytestmark = pytest.mark.skipif(

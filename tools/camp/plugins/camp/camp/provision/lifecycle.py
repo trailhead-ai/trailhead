@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..gitutil import _git_branch_drift, _git_out, _git_repo_status
+from ..gitutil import _git_branch_drift, _git_repo_status
 from ..group.resolve import central_state_dir
 from ..group.manifest import (
     ManifestError,

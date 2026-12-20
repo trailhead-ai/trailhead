@@ -15,6 +15,8 @@ from .dispatch import _slug_from_name_or_cwd
 from .parser import group_verb_parser
 
 if TYPE_CHECKING:
+    import argparse
+
     from ..host.config import Host
 
 
