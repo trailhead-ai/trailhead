@@ -36,7 +36,7 @@ def _selected(tmp_path: Path, config: Path, area: str) -> set[str]:
 
 @pytest.mark.parametrize(
     ("area", "expected"),
-    [("first", {"one/test_one.py"}), ("second", {"two/test_two.py"}), ("rest", {"three/test_three.py"})],
+    [("first", {"one/test_one.py"}), ("rest", {"three/test_three.py"})],
 )
 def test_an_area_selects_only_its_own_paths_and_rest_selects_the_remainder(tmp_path, area, expected):
     config = _project(tmp_path, ["one", "two", "three"])

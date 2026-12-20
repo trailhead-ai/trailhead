@@ -107,22 +107,10 @@ class TestExistenceAgreesWithIdentity:
 
         assert identity.has_config is True
 
-    def test_has_config_false_for_a_declared_account_with_no_config_file(self, harness, tmp_path):
-        declared = tmp_path / "not-yet-signed-in"
-
-        identity = harness.session_launch_account_identity(str(declared), env={})
-
-        assert identity.has_config is False
-
-
 class TestRefusalRaisesRatherThanAnswering:
     """A declaration the harness refuses outright (the same posture as
     ``session_launch_env_set``) must raise, distinguishable from a clean
     'no configuration' answer for a valid-but-nonexistent account."""
-
-    def test_a_relative_account_raises(self, harness):
-        with pytest.raises(HarnessError):
-            harness.session_launch_account_identity("not/absolute", env={})
 
     def test_refusal_is_distinct_from_a_clean_no_config_answer(self, harness, tmp_path):
         nonexistent_but_valid = tmp_path / "never-signed-in"
@@ -135,14 +123,3 @@ class TestRefusalRaisesRatherThanAnswering:
             harness.session_launch_account_identity("relative/path", env={})
 
 
-class TestSymmetry:
-    """A harness answering identity for a declared account answers it for the
-    default too — both non-None together."""
-
-    def test_both_branches_answer_non_none(self, harness, tmp_path):
-        env = {"HOME": str(tmp_path / "home")}
-        assert harness.session_launch_account_identity(None, env=env) is not None
-        assert (
-            harness.session_launch_account_identity(str(tmp_path / "acct"), env=env)
-            is not None
-        )

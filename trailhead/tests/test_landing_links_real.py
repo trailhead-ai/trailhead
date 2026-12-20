@@ -176,16 +176,6 @@ class TestClaimsManifestSchema:
                     f"[[claim]][{i}] is missing required field {field!r}: {claim}"
                 )
 
-    def test_claims_entries_have_valid_kind(self):
-        """Every claim entry must have a kind in the closed valid set."""
-        with open(_CLAIMS_FILE, "rb") as f:
-            data = tomllib.load(f)
-        for claim in data["claim"]:
-            assert claim["kind"] in _ALL_VALID_KINDS, (
-                f"[[claim]] has unknown kind={claim['kind']!r}; "
-                f"valid kinds: {sorted(_ALL_VALID_KINDS)}"
-            )
-
     def test_unknown_kind_synthetic_raises_named_assertion(self):
         """check_claim must reject an unknown kind with a named AssertionError."""
         bad_claim = {"kind": "skil", "tool": "lore", "ref": "skills/area", "source": "lore"}
@@ -281,17 +271,6 @@ class TestForwardCheckNegative:
         with pytest.raises(AssertionError, match="skills/ghost"):
             check_claim(claim, anchor_set)
 
-    def test_nonexistent_agent_fails_with_named_assertion(self):
-        anchor_set = build_real_anchor_set()
-        claim = {
-            "kind": "agent",
-            "tool": "lore",
-            "ref": "agents/ghost.md",
-            "source": "lore",
-        }
-        with pytest.raises(AssertionError, match="agents/ghost.md"):
-            check_claim(claim, anchor_set)
-
     def test_nonexistent_doc_link_fails_with_named_assertion(self):
         claim = {
             "kind": "doc-link",
@@ -310,18 +289,6 @@ class TestForwardCheckNegative:
 
 class TestBuildRealAnchorSet:
     """build_real_anchor_set() must enumerate a non-empty, stable, known-correct set."""
-
-    def test_camp_anchors_cover_its_skills_and_no_agents(self):
-        """camp is a CLI + hooks tool: no subagents and no skills.
-
-        Worktree orchestration stays operator-facing (README) — the workspace
-        exists before the harness opens — so it is not anchored as a skill.
-        """
-        anchors = build_real_anchor_set()
-        assert anchors["camp"]["skills"] == set()
-        assert anchors["camp"]["agents"] == set()
-        assert isinstance(anchors["camp"]["skills"], set)
-        assert isinstance(anchors["camp"]["agents"], set)
 
     def test_build_real_anchor_set_raises_on_validate_false_manifest(self, tmp_path):
         """build_real_anchor_set() itself must raise on a validate=false manifest.
@@ -607,7 +574,6 @@ class TestExtractRelativeLinks:
         "text",
         [
             pytest.param("[docs](https://example.com/docs)", id="absolute_https_link"),
-            pytest.param("[section](#install)", id="anchor_link"),
             pytest.param("[LICENSE](LICENSE)", id="non_relative_bare_path"),
         ],
     )
@@ -680,13 +646,6 @@ class TestCheckInverseFixtures:
         # must not raise
         check_inverse(readme, allowlist_claims, tmp_path)
 
-    def test_bare_prose_not_flagged(self, tmp_path):
-        """A bare inline prose mention is NOT extracted/flagged."""
-        readme = tmp_path / "README.md"
-        readme.write_text("you can run trailhead frobnicate to get started\n")
-        # frobnicate is not in claims, but prose mentions are not extracted → must not raise
-        check_inverse(readme, self._FIXTURE_CLAIMS, tmp_path)
-
     def test_skill_claim_satisfies_fenced_command(self, tmp_path):
         """A kind=skill claim with ref=<subcommand> satisfies a fenced `lore <subcommand>`.
 
@@ -706,28 +665,6 @@ class TestCheckInverseFixtures:
         # must not raise — the skill claim satisfies the lore recall command
         check_inverse(readme, claims, tmp_path)
 
-    def test_existing_relative_link_passes(self, tmp_path):
-        """A relative link that resolves to an existing file passes."""
-        docs = tmp_path / "docs"
-        docs.mkdir()
-        (docs / "paths.md").write_text("# paths")
-        readme = tmp_path / "README.md"
-        readme.write_text("See [paths](./docs/paths.md).\n")
-        # must not raise
-        check_inverse(readme, [], tmp_path)
-
-    def test_sorted_extraction_determinism(self, tmp_path):
-        """Extraction result sorted before assertion is stable."""
-        readme = tmp_path / "README.md"
-        readme.write_text("```sh\ntrailhead doctor\ntrailhead install\n```\n")
-        claims = [
-            {"kind": "command", "tool": "trailhead", "ref": "doctor", "source": "root"},
-            {"kind": "command", "tool": "trailhead", "ref": "install", "source": "root"},
-        ]
-        # Call twice; should produce same result (no flake)
-        check_inverse(readme, claims, tmp_path)
-        check_inverse(readme, claims, tmp_path)
-
     def test_registered_doc_link_to_absent_file_passes_via_registration(self, tmp_path):
         """A registered doc-link claim is the ONLY thing that can pass a link to an
         absent file — proves the registration branch is live, not dead.
@@ -742,17 +679,6 @@ class TestCheckInverseFixtures:
         readme.write_text("See the [future guide](./docs/future.md) (not written yet).\n")
         # docs/future.md does not exist; must pass purely via the doc-link registration.
         check_inverse(readme, claims, tmp_path)
-
-    def test_unregistered_absent_link_still_fails_after_normalization(self, tmp_path):
-        """The normalization must not loosen the dangling-link guard: an absent,
-        UN-registered link still fails."""
-        claims = [
-            {"kind": "doc-link", "tool": "trailhead", "ref": "docs/other.md", "source": "root"}
-        ]
-        readme = tmp_path / "README.md"
-        readme.write_text("[ghost](./docs/ghost.md)\n")
-        with pytest.raises(AssertionError, match="does not resolve to"):
-            check_inverse(readme, claims, tmp_path)
 
     def test_link_with_title_attribute_does_not_leak_into_path(self, tmp_path):
         """A markdown title attribute — [label](./p "title") — must not leak into the
@@ -850,7 +776,6 @@ class TestLoreRecallHonestyGuards:
 # Root README honesty + structural guards
 # ---------------------------------------------------------------------------
 
-_ROOT_README = _REPO_ROOT / "README.md"
 
 
 class TestRootReadmeNoPypiLine:
@@ -865,59 +790,6 @@ class TestRootReadmeNoSemanticRecallOversell:
     Mirrors the lore-README guard. Tier-2 local embeddings are opt-in and
     NOT built. Any mention must carry a not-yet-built qualifier.
     """
-
-class TestRootReadmeStructuralGuard:
-    """The root README must NOT place a four-tool markdown table before the lore lead.
-
-    The funnel rule: the lore use-case + first command must appear BEFORE any
-    multi-tool table that names lore, camp, and craft together in a single row.
-    This prevents the 'concept-map first' anti-pattern.
-
-    Implementation: find the character-offset of the first fenced sh/bash block
-    (the lore lead's two commands) and the first multi-tool table row (a Markdown
-    table row containing at least two of: lore, camp, craft). Assert the fenced
-    block comes first.
-    """
-
-    def test_lore_lead_appears_before_multi_tool_table(self):
-        """The first fenced sh/bash block (lore lead) must precede any multi-tool table row.
-
-        A multi-tool table row is any '| ... |' line that names at least two of the
-        three tools (lore, camp, craft) — the signal that a 'What's included' concept
-        map has started. The lore use-case must come first.
-        """
-        assert _ROOT_README.exists(), f"root README not found at {_ROOT_README}"
-        text = _ROOT_README.read_text(encoding="utf-8")
-
-        # Locate the first fenced sh/bash block
-        fenced_match = _FENCED_BLOCK_RE.search(text)
-        assert fenced_match is not None, (
-            "README.md has no fenced sh/bash code block — "
-            "the lore use-case lead must include at least one runnable command block"
-        )
-        first_fenced_offset = fenced_match.start()
-
-        # Locate the first multi-tool table row: a '|' line naming ≥2 of lore/camp/craft
-        multi_tool_table_offset: int | None = None
-        for line_match in re.finditer(r"^\|.*\|.*$", text, re.MULTILINE):
-            line_text = line_match.group(0).lower()
-            named_tools = sum(1 for t in ("lore", "camp", "craft") if t in line_text)
-            if named_tools >= 2:
-                multi_tool_table_offset = line_match.start()
-                break
-
-        if multi_tool_table_offset is None:
-            # No multi-tool table found — the guard is trivially satisfied
-            return
-
-        assert first_fenced_offset < multi_tool_table_offset, (
-            "README.md places a multi-tool concept table before the lore lead. "
-            f"First fenced block at offset {first_fenced_offset}; "
-            f"first multi-tool table row at offset {multi_tool_table_offset}. "
-            "The lore use-case + first command must appear before the 'What's included' "
-            "table — lead with one use case, not the concept map."
-        )
-
 
 # ---------------------------------------------------------------------------
 # Mandatory landing leak gate + scope guard

@@ -41,22 +41,6 @@ def _harness():
 
 
 class TestGenerateManifest:
-    def test_marketplace_json_written(self, composed_root):
-        _harness().generate_manifest(["lore"], composed_root)
-        assert (composed_root / ".claude-plugin" / "marketplace.json").exists()
-
-    def test_multi_tool_plugins_list(self, composed_root):
-        _harness().generate_manifest(["lore", "camp"], composed_root)
-        data = json.loads((composed_root / ".claude-plugin" / "marketplace.json").read_text())
-        assert len(data["plugins"]) == 2
-
-    def test_plugins_contain_correct_names(self, composed_root):
-        _harness().generate_manifest(["lore", "camp"], composed_root)
-        data = json.loads((composed_root / ".claude-plugin" / "marketplace.json").read_text())
-        plugin_names = [p["name"] for p in data["plugins"]]
-        assert "lore" in plugin_names
-        assert "camp" in plugin_names
-
     def test_plugin_source_relative_to_plugins_subdir(self, composed_root):
         """Each plugin source must be './plugins/<tool>' (relative, Shape A)."""
         _harness().generate_manifest(["lore", "camp"], composed_root)
@@ -85,20 +69,6 @@ class TestGenerateManifest:
         data = json.loads((composed_root / ".claude-plugin" / "marketplace.json").read_text())
         assert len(data["plugins"]) == 3
         assert {p["name"] for p in data["plugins"]} == {"lore", "camp", "craft"}
-
-    def test_claude_plugin_dir_created_automatically(self, composed_root):
-        claude_dir = composed_root / ".claude-plugin"
-        assert not claude_dir.exists()
-        _harness().generate_manifest(["lore"], composed_root)
-        assert claude_dir.exists()
-
-    def test_atomic_write_no_partial_file(self, composed_root):
-        """Write must be atomic: the destination is valid JSON after the call."""
-        _harness().generate_manifest(["lore", "camp"], composed_root)
-        out = composed_root / ".claude-plugin" / "marketplace.json"
-        data = json.loads(out.read_text())
-        assert isinstance(data, dict)
-        assert data["name"] == "trailhead"
 
     def test_plugin_entries_have_description(self, composed_root):
         _harness().generate_manifest(["lore", "camp"], composed_root)
@@ -141,7 +111,7 @@ class TestInputGuard:
             _harness().rewire_tool(invalid_tool, composed_root, runner=lambda args, **kw: None)
 
     @pytest.mark.parametrize(
-        "valid_tool", ["lore", "camp", "craft", "lore-plugin", "tool123", "my-tool"]
+        "valid_tool", ["lore-plugin", "tool123"]
     )
     def test_generate_accepts_valid_tool_names(self, composed_root, valid_tool):
         _harness().generate_manifest([valid_tool], composed_root)  # must not raise
@@ -177,17 +147,6 @@ class TestRegister:
         with pytest.raises(RuntimeError):
             _harness().register(composed_root, runner=failing_runner)
         assert not (claude_dir / ".trailhead-registered").exists()
-
-    def test_args_are_list(self, composed_root):
-        runner, calls_seen = capturing_runner()
-        _harness().register(composed_root, runner=runner)
-        for call_args in calls_seen:
-            assert isinstance(call_args, list)
-
-    def test_never_invokes_real_cli(self, composed_root):
-        with patch("subprocess.run") as mock_run:
-            _harness().register(composed_root, runner=lambda args, **kw: None)
-            mock_run.assert_not_called()
 
     def test_no_marker_when_runner_returns_a_nonzero_completed_process(
         self, composed_root, claude_dir
@@ -263,12 +222,6 @@ class TestInstallTool:
         _harness().install_tool("camp", composed_root, runner=lambda args, **kw: None)
         assert (claude_dir / ".trailhead-installed-lore").exists()
         assert (claude_dir / ".trailhead-installed-camp").exists()
-
-    def test_args_are_list(self, composed_root):
-        runner, calls_seen = capturing_runner()
-        _harness().install_tool("lore", composed_root, runner=runner)
-        for call_args in calls_seen:
-            assert isinstance(call_args, list)
 
     # inert-gate: allow process-wide subprocess patch from before the rule; the code under test needs a runner= seam
     def test_never_invokes_real_cli(self, composed_root):

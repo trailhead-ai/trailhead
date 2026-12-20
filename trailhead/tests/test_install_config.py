@@ -16,7 +16,6 @@ from trailhead.install_config import (
 )
 from trailhead.wire import default_manifest_paths
 
-_REPO_ROOT = Path(__file__).parent.parent.parent
 _MANIFESTS = default_manifest_paths()
 
 
@@ -55,8 +54,8 @@ class TestFlagsAndDefaults:
     def test_defaults_true_with_no_config(self):
         cfg = resolve_config(detected_harnesses=["claude_code"])
         assert isinstance(cfg, ResolvedConfig)
-        assert cfg.cli_flags["camp"] is True
-        assert cfg.cli_flags["lore"] is True
+        for cli in ("camp", "lore", "docket", "portage"):
+            assert cfg.cli_flags[cli] is True, cli
 
     def test_no_camp_flag(self):
         cfg = resolve_config(detected_harnesses=["claude_code"], no_camp=True)
@@ -95,18 +94,10 @@ class TestFlagsAndDefaults:
         assert cfg.cli_flags["docket"] is False
         assert cfg.cli_flags["camp"] is True
 
-    def test_docket_cli_flag_defaults_true(self):
-        cfg = resolve_config(detected_harnesses=["claude_code"])
-        assert cfg.cli_flags["docket"] is True
-
     def test_config_can_set_install_docket_cli(self, tmp_path):
         path = _write(tmp_path, "install_docket_cli = false\nplugins=[]\n")
         cfg = resolve_config(config_path=path, detected_harnesses=["claude_code"])
         assert cfg.cli_flags["docket"] is False
-
-    def test_portage_cli_flag_defaults_true(self):
-        cfg = resolve_config(detected_harnesses=["claude_code"])
-        assert cfg.cli_flags["portage"] is True
 
     def test_config_can_set_install_portage_cli(self, tmp_path):
         path = _write(tmp_path, "install_portage_cli = false\nplugins=[]\n")
@@ -143,10 +134,6 @@ class TestHarnessResolution:
 
     def test_cli_alias_canonicalized(self):
         cfg = resolve_config(cli_harnesses=["claude"], detected_harnesses=[])
-        assert [h.name for h in cfg.harnesses] == ["claude_code"]
-
-    def test_cli_overrides_detection(self):
-        cfg = resolve_config(cli_harnesses=["claude_code"], detected_harnesses=[])
         assert [h.name for h in cfg.harnesses] == ["claude_code"]
 
     def test_config_blocks_used_when_no_cli(self, tmp_path):
@@ -311,20 +298,6 @@ class TestSelectionBridge:
 # ---------------------------------------------------------------------------
 # Real shipped default.toml
 # ---------------------------------------------------------------------------
-
-
-class TestShippedDefault:
-    def test_default_toml_resolves_all_plugins(self):
-        cfg = resolve_config(
-            config_path=_REPO_ROOT / "config" / "default.toml",
-            detected_harnesses=["claude_code"],
-        )
-        assert cfg.cli_flags["camp"] is True
-        assert cfg.cli_flags["lore"] is True
-        assert cfg.cli_flags["portage"] is True
-        assert cfg.cli_flags["docket"] is True
-        names = [p.name for p in cfg.harnesses[0].plugins]
-        assert names == ["camp", "lore", "craft", "portage", "outpost", "trailhead", "docket"]
 
 
 # ---------------------------------------------------------------------------

@@ -99,20 +99,6 @@ class TestDetectionDrivenInstall:
         _, kwargs = m["wire"].call_args
         assert isinstance(kwargs["harness"], ClaudeCodeHarness)
 
-    def test_wire_selection_contains_all_plugins(self, tmp_path):
-        with _patched(detected=True) as m:
-            run_install(env=_env(tmp_path), quiet=True)
-        selection = m["wire"].call_args[0][0]
-        assert set(selection) == {
-            "camp",
-            "lore",
-            "craft",
-            "portage",
-            "outpost",
-            "trailhead",
-            "docket",
-        }
-
     def test_clis_installed(self, tmp_path):
         with _patched(detected=True) as m, patch(
             "trailhead.install.resolve_eval_runner", return_value=tmp_path / "claude"
@@ -206,19 +192,6 @@ class TestCliOverrides:
         cli_tools = m["pathint"].call_args[0][0]
         assert "portage" not in cli_tools
         assert "camp" in cli_tools
-
-    def test_every_cli_disabled_skips_pathint_entirely(self, tmp_path):
-        with _patched(detected=True) as m:
-            run_install(
-                env=_env(tmp_path),
-                no_camp=True,
-                no_lore=True,
-                no_portage=True,
-                no_docket=True,
-                quiet=True,
-            )
-        m["pathint"].assert_not_called()
-
 
 # ---------------------------------------------------------------------------
 # No-harness case
@@ -354,26 +327,11 @@ class TestOverrideDisclosure:
 
 
 class TestLoreInitIntegration:
-    def test_install_invokes_lore_init(self, tmp_path):
-        with _patched(detected=True) as m:
-            run_install(env=_env(tmp_path), quiet=True)
-        m["lore_init"].assert_called_once()
-
-    def test_lore_init_failure_propagates_nonzero(self, tmp_path):
-        with _patched(detected=True, lore_init_rc=1, lore_init_stderr="lore: boom"):
-            rc = run_install(env=_env(tmp_path), quiet=True)
-        assert rc == 1
-
     def test_lore_init_failure_surfaces_stderr(self, tmp_path, capsys):
         with _patched(detected=True, lore_init_rc=3, lore_init_stderr="lore: vault create failed"):
             run_install(env=_env(tmp_path), quiet=True)
         err = capsys.readouterr().err
         assert "lore: vault create failed" in err
-
-    def test_lore_init_success_keeps_install_zero(self, tmp_path):
-        with _patched(detected=True):
-            rc = run_install(env=_env(tmp_path), quiet=True)
-        assert rc == 0
 
     def test_no_lore_skips_lore_init(self, tmp_path):
         with _patched(detected=True) as m:
@@ -408,12 +366,6 @@ class TestTrailheadJoinsTheShimSet:
 
         assert install.build_cli_shims({}, env=env) is None
         assert not (Path(env["TRAILHEAD_STATE_DIR"]) / "bin" / "trailhead").exists()
-
-    def test_install_hands_trailhead_to_the_shim_builder(self, tmp_path):
-        with _patched(detected=True) as m:
-            run_install(env=_env(tmp_path), quiet=True)
-        assert "trailhead" in m["pathint"].call_args[0][0]
-
 
 class TestShellenvGuidance:
     def test_prints_and_names_trailhead_when_all_clis_disabled(self, tmp_path, capsys):

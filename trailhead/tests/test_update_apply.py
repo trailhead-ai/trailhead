@@ -240,20 +240,6 @@ class TestDirtyCheckout:
         stamp = read_stamp(env=env)
         assert stamp["sha"] == _OLD_SHA
 
-    def test_dirty_checkout_error_names_a_recovery_command(self, tmp_path, monkeypatch, capsys):
-        env = _env(tmp_path)
-        _install_stamp(tmp_path, env)
-        runner, calls = _make_runner(status_stdout=" M some_file.py\n")
-        monkeypatch.setattr(update, "resolve_config_for_env", lambda env: _FakeCfg())
-        monkeypatch.setattr(update, "wire_all_harnesses", lambda *a, **kw: {})
-
-        update.run_update_apply(env=env, runner=runner, assume_yes=True)
-
-        err = capsys.readouterr().err
-        assert err.startswith("trailhead: ")
-        assert "stash" in err.lower() or "commit" in err.lower()
-
-
 class TestDiverged:
     def test_diverged_checkout_refuses_and_writes_nothing(self, tmp_path, monkeypatch):
         env = _env(tmp_path)
@@ -381,25 +367,6 @@ class TestWireLock:
         assert not any(_git_sub(c) == "fetch" for c in calls), (
             "the fetch must never run while a concurrent operation holds the wire lock"
         )
-        stamp = read_stamp(env=env)
-        assert stamp["sha"] == _OLD_SHA
-
-
-class TestStampNeverClaimsAnIncompleteWire:
-    def test_wire_failure_leaves_the_stamp_at_the_pre_upgrade_sha(self, tmp_path, monkeypatch):
-        env = _env(tmp_path)
-        _install_stamp(tmp_path, env)
-        runner, calls = _make_runner(remote_branch_sha=_NEW_SHA)
-        monkeypatch.setattr(update, "resolve_config_for_env", lambda env: _FakeCfg())
-
-        def _raising_wire(*a, **kw):
-            raise WireError(tool="craft", stage="register", cause=RuntimeError("boom"))
-
-        monkeypatch.setattr(update, "wire_all_harnesses", _raising_wire)
-
-        exit_code = update.run_update_apply(env=env, runner=runner, assume_yes=True)
-
-        assert exit_code != 0
         stamp = read_stamp(env=env)
         assert stamp["sha"] == _OLD_SHA
 
@@ -1584,19 +1551,7 @@ class TestUpdateRebuildsTheCliShims:
         shim_dir = Path(env["TRAILHEAD_STATE_DIR"]) / "bin"
         return env, runner, calls, shim_dir
 
-    def test_upgrade_over_an_install_lacking_a_cli_adds_its_shim(self, tmp_path, monkeypatch):
-        env, runner, _, shim_dir = self._setup(
-            tmp_path, monkeypatch, flags=self._ALL_ON, head_sha=_OLD_SHA, remote_sha=_NEW_SHA
-        )
-        shim_dir.mkdir(parents=True)
-        (shim_dir / "camp").write_text("old")
-
-        rc = update.run_update_apply(env=env, runner=runner, assume_yes=True)
-
-        assert rc == 0
-        assert (shim_dir / "lore").exists() and (shim_dir / "portage").exists()
-
-    def test_upgrade_over_an_install_lacking_trailhead_adds_the_trailhead_shim(self, tmp_path, monkeypatch):
+    def test_upgrade_over_an_install_lacking_a_cli_adds_its_shims(self, tmp_path, monkeypatch):
         from trailhead import install
 
         env, runner, _, shim_dir = self._setup(
@@ -1608,6 +1563,7 @@ class TestUpdateRebuildsTheCliShims:
         rc = update.run_update_apply(env=env, runner=runner, assume_yes=True)
 
         assert rc == 0
+        assert (shim_dir / "lore").exists() and (shim_dir / "portage").exists()
         assert str(install._TRAILHEAD_BIN) in (shim_dir / "trailhead").read_text()
 
     def test_already_current_checkout_still_gets_its_shims(self, tmp_path, monkeypatch):

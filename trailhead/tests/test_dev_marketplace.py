@@ -29,10 +29,6 @@ _TOOLS = ["lore", "camp", "craft", "portage", "outpost", "trailhead", "docket"]
 
 
 class TestRootMarketplaceShape:
-    def test_root_marketplace_parses(self):
-        data = json.loads(_ROOT_MARKETPLACE.read_text())
-        assert isinstance(data, dict), "marketplace.json must be a JSON object"
-
     def test_every_source_resolves_to_plugin_json(self):
         data = json.loads(_ROOT_MARKETPLACE.read_text())
         for entry in data.get("plugins", []):

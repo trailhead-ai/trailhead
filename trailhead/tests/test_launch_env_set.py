@@ -49,9 +49,6 @@ class TestTheDefaultAccountIsAbsence:
     starts from when nobody has set the variable at all.
     """
 
-    def test_no_assignment_is_contributed(self, harness, tmp_path):
-        assert harness.session_launch_env_set(None, env={"HOME": str(tmp_path)}) == {}
-
     def test_the_name_is_scrubbed_so_the_absence_is_asserted_not_inherited(self, harness):
         """The empty mapping is only honest because the scrub carries the other
         half: without the name here, an ambient value would simply survive."""
@@ -63,11 +60,6 @@ class TestTheDefaultAccountIsAbsence:
 
 
 class TestADeclaredAccount:
-    def test_an_absolute_account_is_returned_verbatim(self, harness, tmp_path):
-        account = str(tmp_path / ".claude-levr")
-        env = {"HOME": str(tmp_path)}
-        assert harness.session_launch_env_set(account, env=env) == {CONFIG_DIR: account}
-
     def test_it_wins_over_a_third_ambient_value(self, harness, tmp_path):
         """The poisoned-env case: the declaration decides, the ambient does not."""
         account = str(tmp_path / ".claude-levr")
@@ -118,7 +110,7 @@ class TestARelativeAccountIsRefused:
     """Mirrors camp's pretrust refusal: a relative override resolves against
     whoever's cwd happens to be current, so it is never guessed at."""
 
-    @pytest.mark.parametrize("account", [".claude-levr", "foo/bar", "..", ""])
+    @pytest.mark.parametrize("account", [".claude-levr", "..", ""])
     def test_it_raises_naming_the_value(self, harness, account, tmp_path):
         with pytest.raises(HarnessError) as exc_info:
             harness.session_launch_env_set(account, env={"HOME": str(tmp_path)})

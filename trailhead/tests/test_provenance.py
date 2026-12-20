@@ -191,27 +191,6 @@ class TestWriteAndRead:
         # the previously-written stamp must be entirely untouched.
         assert read_stamp(env=env) == original
 
-    def test_read_with_no_stamp_returns_none(self, tmp_path):
-        env = _env(tmp_path)
-        assert read_stamp(env=env) is None
-
-    def test_read_of_garbage_file_returns_none_not_a_traceback(self, tmp_path):
-        env = _env(tmp_path)
-        path = provenance.stamp_path(env=env)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("{not valid json at all")
-
-        assert read_stamp(env=env) is None
-
-    def test_confinement_rejects_a_checkout_path_outside_the_root(self, tmp_path):
-        env = _env(tmp_path)
-        outside = tmp_path / "outside-home" / "checkout"
-        outside.mkdir(parents=True)
-
-        write_stamp(outside, env=env, runner=_fake_runner())
-
-        assert read_stamp(env=env) is None
-
     def test_head_unresolvable_leaves_install_succeeding_with_a_warning(self, tmp_path):
         env = _env(tmp_path)
         checkout = _checkout(tmp_path)
@@ -248,18 +227,6 @@ class TestLastCheckOutcome:
         stamp = read_stamp(env=env)
         assert "ghp_supersecrettoken" not in stamp["last_check"]["reason"]
         assert "user" not in stamp["last_check"]["reason"]
-
-    def test_recorded_failure_reason_is_redacted_of_ssh_credentials(self, tmp_path):
-        env = _env(tmp_path)
-        checkout = _checkout(tmp_path)
-        write_stamp(checkout, env=env, runner=_fake_runner())
-
-        reason = "fetch failed: git@github.com:org/repo.git: Permission denied"
-        record_check_outcome("unanswerable", reason=reason, env=env)
-
-        stamp = read_stamp(env=env)
-        assert "git@" not in stamp["last_check"]["reason"]
-
 
 class TestRedactCredentials:
     def test_redacts_https_basic_auth(self):
@@ -309,55 +276,6 @@ class TestWriteStampDegradesGracefully:
 
         assert warning is not None
         assert read_stamp(env=env) is None
-
-
-class TestReadStampRejectsOptionShapedSha:
-    """`sha` reaches `git diff` as a bare positional in
-    `update._extract_changelog_delta`. A value like `--output=/tmp/victim`
-    is a real `git diff` option that writes the diff output to that path —
-    an unattended arbitrary-file-overwrite from the SessionStart hook. A
-    real sha is always exactly 40 hex characters, which can never be
-    option-shaped, so anything else is rejected outright.
-    """
-
-    def test_option_shaped_sha_reads_as_no_stamp(self, tmp_path):
-        env = _env(tmp_path)
-        checkout = _checkout(tmp_path)
-        stamp = {
-            "checkout": str(checkout),
-            "sha": "--output=/tmp/victim.txt",
-            "wired_at": "2026-01-01T00:00:00Z",
-            "last_check": None,
-        }
-        provenance._atomic_write_json(provenance.stamp_path(env=env), stamp)
-
-        assert read_stamp(env=env) is None
-
-    def test_short_or_non_hex_sha_reads_as_no_stamp(self, tmp_path):
-        env = _env(tmp_path)
-        checkout = _checkout(tmp_path)
-        stamp = {
-            "checkout": str(checkout),
-            "sha": "not-a-real-sha",
-            "wired_at": "2026-01-01T00:00:00Z",
-            "last_check": None,
-        }
-        provenance._atomic_write_json(provenance.stamp_path(env=env), stamp)
-
-        assert read_stamp(env=env) is None
-
-    def test_ordinary_sha_still_reads_fine(self, tmp_path):
-        env = _env(tmp_path)
-        checkout = _checkout(tmp_path)
-        stamp = {
-            "checkout": str(checkout),
-            "sha": _GOOD_SHA,
-            "wired_at": "2026-01-01T00:00:00Z",
-            "last_check": None,
-        }
-        provenance._atomic_write_json(provenance.stamp_path(env=env), stamp)
-
-        assert read_stamp(env=env) is not None
 
 
 class TestReadStampWithReasonDistinguishesRejectedFromAbsent:

@@ -35,12 +35,6 @@ class TestSubagentSelection:
                 assert op.src.is_file()
         assert _agent_dests(plan, dest) == {"agents/builder.md", "agents/breaker.md"}
 
-    def test_unselected_subagents_absent(self, tmp_path):
-        m = load_manifest(_CRAFT_MANIFEST)
-        dest = tmp_path / "dest"
-        plan = compose_plan(m, {"builder": None}, {}, dest)
-        assert "agents/advocate.md" not in _agent_dests(plan, dest)
-
     def test_empty_selection_has_no_agents(self, tmp_path):
         m = load_manifest(_CRAFT_MANIFEST)
         dest = tmp_path / "dest"

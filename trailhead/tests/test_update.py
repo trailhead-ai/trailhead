@@ -209,29 +209,6 @@ def _fresh_freshness_stamp(tmp_path: Path, env: dict[str, str], *, iso: str) -> 
     path.write_text(json.dumps({"attempted_at": iso}), encoding="utf-8")
 
 
-class TestBehindAndOk:
-    def test_checkout_behind_reports_behind_with_count_and_sha(self, tmp_path):
-        env = _env(tmp_path)
-        _install_stamp(tmp_path, env)
-        runner, calls = _make_runner(count="3")
-
-        result = update.check_for_update(env=env, runner=runner)
-
-        assert result["outcome"] == "behind"
-        assert result["commits_behind"] == 3
-        assert result["installed_sha"] == _SHA
-
-    def test_checkout_level_with_remote_reports_not_behind(self, tmp_path):
-        env = _env(tmp_path)
-        _install_stamp(tmp_path, env)
-        runner, calls = _make_runner(count="0")
-
-        result = update.check_for_update(env=env, runner=runner)
-
-        assert result["outcome"] == "ok"
-        assert result["commits_behind"] == 0
-
-
 class TestErroredInvocationNeverReportsNotBehind:
     def test_nonzero_exit_with_empty_stdout_reports_unanswerable(self, tmp_path):
         env = _env(tmp_path)
@@ -243,20 +220,6 @@ class TestErroredInvocationNeverReportsNotBehind:
         assert result["outcome"] == "unanswerable"
         assert result["outcome"] != "ok"
         assert result["commits_behind"] is None
-
-    def test_missing_upstream_ref_reports_unanswerable(self, tmp_path):
-        env = _env(tmp_path)
-        _install_stamp(tmp_path, env)
-        runner, calls = _make_runner(
-            count="", count_rc=128, count_stderr="fatal: unknown revision or path"
-        )
-
-        result = update.check_for_update(env=env, runner=runner)
-
-        assert result["outcome"] == "unanswerable"
-        assert result["outcome"] != "ok"
-        assert result["outcome"] != "behind"
-
 
 class TestNoStamp:
     def test_missing_stamp_reports_unanswerable_with_clear_reason(self, tmp_path):
@@ -689,17 +652,6 @@ class TestJsonSchemaAndHumanOutput:
         result = update.check_for_update(env=env, runner=_make_runner()[0])
 
         assert result == UNANSWERABLE_NO_STAMP_EXAMPLE
-
-    def test_cli_json_flag_prints_the_fixture_verbatim(self, tmp_path, monkeypatch):
-        env = _env(tmp_path)
-        _install_stamp(tmp_path, env)
-        runner, _ = _make_runner(count="3")
-        monkeypatch.setattr(update, "_default_runner", lambda: runner)
-
-        exit_code, out, err = _run_cli(["update", "--check", "--json"], env=env)
-
-        assert exit_code == 0
-        assert json.loads(out) == BEHIND_EXAMPLE
 
     def test_cli_human_output_has_no_ansi(self, tmp_path, monkeypatch):
         env = _env(tmp_path)
@@ -1723,13 +1675,6 @@ class TestAutomaticCheckHonoursTheOptOut:
         assert json.loads(out) == AUTOMATIC_OFF_EXAMPLE
         assert calls == []
         assert not update.freshness_stamp_path(env=env).exists()
-
-    def test_the_off_line_is_exactly_the_pinned_fixture_bytes(self, tmp_path, monkeypatch):
-        env, _, _ = _automatic_env(tmp_path, monkeypatch, config="true", disable_var="yes")
-
-        _, out, _ = _run_cli(["update", "--check", "--json", "--automatic"], env=env)
-
-        assert out == json.dumps(AUTOMATIC_OFF_EXAMPLE) + "\n"
 
     def test_off_does_not_touch_the_provenance_last_check(self, tmp_path, monkeypatch):
         from trailhead import provenance

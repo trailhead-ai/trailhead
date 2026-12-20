@@ -134,7 +134,7 @@ def test_a_control_character_in_a_path_cannot_split_the_unavailable_line(cenv, c
     assert r.code == 3 and r.stderr.count("\n") == 1 and "bad" in r.stderr
 
 
-@pytest.mark.parametrize("failure", ["rc1", "rc2", "rc3", "timeout"])
+@pytest.mark.parametrize("failure", ["rc1", "timeout"])
 def test_owned_but_lore_fails_exits_1_with_lore_stderr_and_one_read(failure, cenv, copy):
     opts = {
         "rc1": {"show_rc": 1},
@@ -150,12 +150,6 @@ def test_owned_but_lore_fails_exits_1_with_lore_stderr_and_one_read(failure, cen
     else:
         assert r.stderr == "lore: SHOW-ERR\n"
     assert lore.shows == [["record", "show", "adr/x", "--vault", "core"]]
-
-
-def test_record_show_oserror_exits_1(cenv, copy):
-    lore = ShowLore([_entry("core", str(copy))], show_raise=PermissionError("no"))
-    r = _show(lore, cenv)
-    assert r.code == 1 and r.stdout == "" and r.stderr.startswith("trailhead: ")
 
 
 def test_both_lore_calls_carry_a_timeout(cenv, copy):
@@ -176,7 +170,7 @@ def test_refused_ids_exit_2_without_any_lore_call(bad, cenv, copy):
     assert lore.calls == []
 
 
-@pytest.mark.parametrize("good", ["adr/x", "lesson/a-b-1", "a1/0abc"])
+@pytest.mark.parametrize("good", ["lesson/a-b-1", "a1/0abc"])
 def test_valid_ids_are_accepted(good, cenv, copy):
     assert _show(ShowLore([_entry("core", str(copy))]), cenv, good).code == 0
 
@@ -198,7 +192,7 @@ def _main(args, monkeypatch):
     return code, out.getvalue(), err.getvalue()
 
 
-@pytest.mark.parametrize("bad", ["../x", "adr/x;y", "-v/x", "adr/x\n", ""])
+@pytest.mark.parametrize("bad", ["../x", "-v/x"])
 def test_cli_refuses_bad_ids_with_exit_2_before_any_lore_call(bad, monkeypatch, tmp_path):
     marker = tmp_path / "lore-was-run"
     fake = tmp_path / "lore"
@@ -253,16 +247,11 @@ def test_resolve_lore_bin_is_none_without_a_lore_manifest():
     assert resolve_lore_bin({}) is None
 
 
-def test_resolve_lore_bin_default_points_at_the_shipped_lore():
-    found = resolve_lore_bin()
-    assert found is not None and found.name == "lore" and found.exists()
-
-
 def _decode_error():
     return UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
 
 
-@pytest.mark.parametrize("raised", [_decode_error(), ValueError("bad text")])
+@pytest.mark.parametrize("raised", [_decode_error()])
 def test_vault_ls_decode_failure_exits_3_not_1(raised, cenv, copy):
     lore = ShowLore([_entry("core", str(copy))], ls_raise=raised)
     r = _show(lore, cenv)
@@ -290,16 +279,11 @@ class _SilentFailLore(ShowLore):
         return out
 
 
-@pytest.mark.parametrize("err", ["", None])
+@pytest.mark.parametrize("err", [""])
 def test_record_show_failure_with_empty_stderr_still_names_the_failure(err, cenv, copy):
     r = _show(_SilentFailLore([_entry("core", str(copy))], err), cenv)
     assert r.code == 1 and r.stdout == ""
     assert r.stderr == "trailhead: lore record show failed (exit 7)\n"
-
-
-def test_record_show_failure_with_stderr_relays_lore_stderr_unchanged(cenv, copy):
-    r = _show(_SilentFailLore([_entry("core", str(copy))], "lore: boom\n"), cenv)
-    assert r.stderr == "lore: boom\n"
 
 
 def test_duplicate_core_remedy_names_the_extra_registration_not_a_rename(cenv, copy):

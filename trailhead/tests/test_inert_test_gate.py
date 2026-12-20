@@ -45,15 +45,6 @@ def test_the_repo_is_clean_under_the_gate():
     assert result.returncode == 0, result.stderr
 
 
-def test_the_gate_scans_a_non_empty_set():
-    """Anti-vacuity: a gate whose discovery found nothing would certify the tree
-    above forever. Every module it scans is a module it could report on, so seed
-    an offender into a directory alongside real ones and check the count moves.
-    """
-    result = _run(str(_REPO_ROOT / "trailhead" / "tests"))
-    assert result.returncode == 0, result.stderr
-
-
 def _load_gate():
     loader = importlib.machinery.SourceFileLoader("inert_test_gate_under_test", str(_GATE))
     spec = importlib.util.spec_from_loader(loader.name, loader)

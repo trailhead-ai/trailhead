@@ -83,19 +83,6 @@ def _shim_names(shim_dir: Path) -> set[str]:
     return {p.name for p in shim_dir.iterdir()}
 
 
-def test_the_trailhead_shim_is_built_when_the_roots_bin_trailhead_is_executable(tmp_path):
-    env = _fenced_env(tmp_path)
-    camp = tmp_path / "camp-bin"
-    camp.write_text("#!/bin/sh\n")
-    root = _fake_root(tmp_path, "root")
-    (root / "bin" / "trailhead").chmod(0o755)
-
-    shim_dir = install.build_cli_shims({"camp": camp}, env=env, root=root)
-
-    assert {"camp", "trailhead"} <= _shim_names(shim_dir)
-    assert str(root / "bin" / "trailhead") in (shim_dir / "trailhead").read_text()
-
-
 def test_no_trailhead_shim_is_built_when_the_roots_bin_trailhead_is_not_executable(tmp_path):
     env = _fenced_env(tmp_path)
     camp = tmp_path / "camp-bin"

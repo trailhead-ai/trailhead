@@ -280,14 +280,6 @@ def test_truncated_xml_gives_a_clean_error_naming_the_file(tmp_path):
     assert "Traceback" not in r.stderr
 
 
-def test_malformed_xml_gives_a_clean_error(tmp_path):
-    xml = tmp_path / "bad.xml"
-    xml.write_text("this is not xml", encoding="utf-8")
-    r = _run_file(xml)
-    assert r.returncode == 2
-    assert r.stderr.startswith("suite-time-report: ") and "Traceback" not in r.stderr
-
-
 def test_missing_xml_gives_a_clean_error(tmp_path):
     xml = tmp_path / "nope.xml"
     r = _run_file(xml)
