@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "runner": {
+    "model": "claude-opus-5-5",
+    "allow_tools": [
+      "Write",
+      "Bash(./lore *)",
+      "Bash(*/scripts/curation.py *)"
+    ],
+    "max_cost_usd": 10
+  },
+  "cases": {
+    "consolidate-sitting-merges-a-duplicate-repoints-and-keeps-a-distinct-trigger": {
+      "measures": [
+        "skills/consolidate/SKILL.md",
+        "agents/curation-judge.md",
+        "agents/curation-reviewer.md",
+        "scripts/curation.py"
+      ]
+    }
+  }
+}
