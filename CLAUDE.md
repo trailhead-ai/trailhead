@@ -93,9 +93,7 @@ plus, when a tool's own files change (not its tests), every test file that names
 itself (`ROOT / "tools"`) and so reads every tool. A changed file under no area (the root config,
 `scripts/`, `docs/`) selects every area. References are followed one step only, and a test that
 reaches the tools directory without naming it (`Path(__file__).parents[2]`) is not seen, so those
-breaks show up in CI, not locally. This replaces,
-in this repository, the craft rule's full-suite run before handing work back; the full suite and
-every tier still run in CI before a merge.
+breaks show up in CI, not locally. The full suite and every tier run in CI before a merge.
 
 **Measuring test time.** `scripts/suite-measure --concurrency 3 --runs 2 --cold --label <name> -- <paths>`
 times a selection while three copies of it run at once, the load several workers on one machine put

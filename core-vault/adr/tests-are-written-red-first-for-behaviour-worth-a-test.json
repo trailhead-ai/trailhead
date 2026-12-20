@@ -1,10 +1,10 @@
 {
   "version": "v1",
   "kind": "adr",
-  "title": "Tests are written red first for behaviour worth a test: a failing test first, a blast-radius run, the full suite once at the end",
+  "title": "Tests are written red first for behaviour worth a test: a failing test first, a blast-radius run, the full suite at the end only where CI does not run it",
   "status": "active",
   "created-at": "2026-12-13T12:00:00Z",
-  "updated-at": "2026-12-13T12:00:00Z",
+  "updated-at": "2026-12-19T12:00:00Z",
   "created-by": "trailhead",
   "updated-by": "trailhead",
   "supersedes": [
