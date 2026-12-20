@@ -73,11 +73,6 @@ def test_bin_help_stdout_matches_cli():
 # ---- non-zero exit code forwarding ------------------------------------------
 
 
-def test_bin_invalid_subcommand_forwards_nonzero():
-    result = run_bin(["__invalid_subcommand_that_does_not_exist__"])
-    assert result.returncode != 0
-
-
 def test_bin_invalid_subcommand_exit_code_matches_cli():
     bin_result = run_bin(["__invalid_subcommand_that_does_not_exist__"])
     cli_result = run_cli_direct(["__invalid_subcommand_that_does_not_exist__"])

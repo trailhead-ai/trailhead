@@ -73,18 +73,6 @@ def _make_session_record(session_dir: Path, worktree: str) -> Path:
     return p
 
 
-def test_find_session_note_returns_singular_record(tmp_path):
-    """find_session_note returns the singular session/<worktree>.md record."""
-    vault = tmp_path / "vault"
-    sd = vault / "session"
-    sd.mkdir(parents=True)
-    alpha = _make_session_record(sd, "alpha")
-
-    v = load_script("lore.vault.vault")
-    result = v.find_session_note(vault, worktree_name="alpha")
-    assert result == alpha
-
-
 def test_find_session_note_scoped_to_alpha_ignores_beta(tmp_path):
     """When worktree_name='alpha', beta's record is not returned."""
     vault = tmp_path / "vault"

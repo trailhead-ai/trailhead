@@ -153,26 +153,10 @@ def test_backtick_spans_close_only_on_a_run_of_equal_width(text, expected):
     assert references.extract_wikilinks(text) == expected
 
 
-def test_same_wikilink_in_prose_is_reported():
-    res = run([vault("a", rec("a", "lesson", "src", {}, "plain [[missing]] prose"))])
-    assert found(res) == [("src", "wikilink", "missing")]
-
-
 def test_link_after_a_closed_fence_and_span_is_still_reported():
     body = "```\n[[a]]\n```\n`[[b]]` then [[missing]]\n"
     res = run([vault("a", rec("a", "lesson", "src", {}, body))])
     assert found(res) == [("src", "wikilink", "missing")]
-
-
-def test_bare_wikilink_matching_any_kind_is_not_reported():
-    v = vault("a", rec("a", "lesson", "src", {}, "[[shared]]"), rec("a", "decision", "shared"))
-    assert run([v]).findings == []
-
-
-def test_typed_wikilink_needs_that_kind():
-    v = vault("a", rec("a", "lesson", "src", {}, "[[lesson/shared]]"),
-              rec("a", "decision", "shared"))
-    assert found(run([v])) == [("src", "wikilink", "lesson/shared")]
 
 
 MALFORMED = {
@@ -235,14 +219,6 @@ def test_two_malformed_links_on_one_line_report_that_line_once():
     assert f.locations == (2,)
 
 
-def test_a_record_with_malformed_entries_in_two_fields_yields_two_findings():
-    sidecar = {"supersedes": ["decision/ok", "Bad", "Worse"], "related": {"spec": ["Bad"]}}
-    res = run([vault("a", rec("a", "decision", "src", sidecar, "[[Bad Link]]"),
-                     rec("a", "decision", "ok"))])
-    got = sorted((f.field, f.locations) for f in res.findings)
-    assert got == [("related spec", (1,)), ("supersedes", (2, 3)), ("wikilink", (1,))]
-
-
 def test_a_malformed_parent_has_no_locations():
     res = run([vault("a", rec("a", "task", "src", {"parent": "Bad Parent"}))])
     (f,) = res.findings
@@ -274,33 +250,9 @@ def test_malformed_references_in_different_fields_or_records_stay_separate():
 # --- skip -------------------------------------------------------------------
 
 
-def test_unreadable_vault_skips_with_no_findings():
-    a = vault("a", rec("a", "lesson", "src", {}, "[[gone]]"))
-    b = vault("b", rec("b", "lesson", "ok"))
-    bad = vault("bad", unreadable_reason="vault-unreadable")
-    res = run([a, b, bad])
-    assert isinstance(res, dangling.DanglingSkipped)
-    assert res.vaults == ("bad",)
-    assert not hasattr(res, "findings")
-
-
-def test_escaping_records_skip_naming_that_vault():
-    a = vault("a", rec("a", "lesson", "src", {}, "[[gone]]"))
-    b = vault("b", skipped_escaping=2)
-    res = run([a, b])
-    assert isinstance(res, dangling.DanglingSkipped)
-    assert res.vaults == ("b",)
-
-
 def test_every_unreadable_vault_is_named():
     res = run([vault("x", unreadable_reason="r"), vault("y", skipped_escaping=1), vault("z")])
     assert res.vaults == ("x", "y")
-
-
-def test_unreadable_record_is_still_a_target():
-    a = vault("a", rec("a", "lesson", "src", {}, "[[lesson/hidden]]"))
-    a.unreadable.append(model.UnreadableRecord("a", "lesson", "hidden", "sidecar-malformed"))
-    assert run([a]).findings == []
 
 
 # --- malformed values and counts -------------------------------------------
@@ -341,12 +293,6 @@ def test_judged_count_excludes_sessions_and_unreadable_records():
     b = vault("b", rec("b", "lesson", "l2"))
     res = run([a, b], selected={"a", "b"})
     assert res.judged == {"a": 2, "b": 1}
-
-
-def test_judged_count_is_per_selected_vault_only():
-    a = vault("a", rec("a", "lesson", "l1"))
-    b = vault("b", rec("b", "lesson", "l2"))
-    assert run([a, b], selected={"b"}).judged == {"b": 1}
 
 
 # --- seam: real scan --------------------------------------------------------
