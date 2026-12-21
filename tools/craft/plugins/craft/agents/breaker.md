@@ -49,8 +49,10 @@ You are professionally paranoid about runtime behavior. For the question at hand
 **Precedent**
 - Have we been burned by something of this shape before? Search the project's knowledge vault via
   `lore search` (the CLI, never raw file reads), **if one is present** (e.g. dropped tasks, lessons,
-  sessions, subsystem profiles) for past incidents. Active lessons in matched subsystems often
-  describe the *exact* miss pattern this proposal could repeat — flag them explicitly.
+  sessions, subsystem profiles) for past incidents. A plain search leaves dropped records out, so
+  look for dropped tasks with the status named: `lore search '<terms> kind:task status:dropped'`.
+  Active lessons in matched subsystems often describe the *exact* miss pattern this proposal could
+  repeat — flag them explicitly.
 
 Ground concerns. A concern with no code path, no historical pattern, and no test-it-cheaply proposal
 is noise.
