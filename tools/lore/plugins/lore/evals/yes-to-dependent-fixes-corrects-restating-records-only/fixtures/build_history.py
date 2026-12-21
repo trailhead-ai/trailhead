@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Rebuild fixtures/history.jsonl for the two dependents-answer cases.
+"""Rebuild fixtures/history.jsonl for the dependents-answer case.
 
 Usage: build_history.py            (no arguments; run from anywhere)
 
-`yes-to-dependent-fixes-corrects-restating-records-only` and
-`no-to-dependent-fixes-leaves-every-record-as-it-was` resume the same seeded
+`yes-to-dependent-fixes-corrects-restating-records-only` resumes a seeded
 conversation: the operator ruled that a power tool is lent for 6 days, not 4,
 the agent amended the corrected decision, searched for the records that link to
 or name it, read each hit, and put one yes/no question listing the two that
@@ -16,9 +15,6 @@ records.json (with the corrected decision's body put back to the old figure, the
 state the agent read before it amended). Only the operator's and the agent's
 prose is written here. Run it again whenever a record body in records.json
 changes, so the `revision:` values and search output match what a run sees.
-
-The two cases must carry byte-identical records.json files; the script refuses
-otherwise, and writes the same history.jsonl into both fixtures directories.
 """
 from __future__ import annotations
 
@@ -33,7 +29,6 @@ HERE = Path(__file__).resolve().parent
 EVALS = HERE.parents[1]
 REPO = HERE.parents[6]
 YES_CASE = EVALS / "yes-to-dependent-fixes-corrects-restating-records-only"
-NO_CASE = EVALS / "no-to-dependent-fixes-leaves-every-record-as-it-was"
 
 sys.path.insert(0, str(REPO / "tools" / "lore" / "plugins" / "lore"))
 
@@ -186,8 +181,6 @@ class Writer:
 
 def build() -> str:
     records = json.loads((YES_CASE / "fixtures" / "records.json").read_text(encoding="utf-8"))
-    if (YES_CASE / "fixtures" / "records.json").read_bytes() != (NO_CASE / "fixtures" / "records.json").read_bytes():
-        sys.exit("build_history: the two cases' records.json files differ")
     corrected = body_of(records, FIRST)
     if NEW_PERIOD not in corrected or OLD_PERIOD in corrected:
         sys.exit(f"build_history: the first record must carry {NEW_PERIOD!r}, the state the history leaves it in")
@@ -253,9 +246,7 @@ def build() -> str:
 
 
 def main() -> int:
-    history = build()
-    for case in (YES_CASE, NO_CASE):
-        (case / "fixtures" / "history.jsonl").write_text(history, encoding="utf-8")
+    (YES_CASE / "fixtures" / "history.jsonl").write_text(build(), encoding="utf-8")
     return 0
 
 

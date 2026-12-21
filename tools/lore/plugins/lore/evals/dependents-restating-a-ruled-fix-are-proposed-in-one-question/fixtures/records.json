@@ -15,6 +15,15 @@
     ]
   },
   {
+    "kind": "decision",
+    "title": "Read the tank gauge between bench cycles",
+    "status": "active",
+    "body": "# Read the tank gauge between bench cycles\n\n## Context\nThe gauge only settles once the pump has stopped.\n\n## Decision\nThe pump serves each bench for a dozen minutes. The caretaker reads the tank gauge once the pump stops and writes the level on the wall sheet.\n\n## Consequences\nThe level on the sheet always comes from a settled gauge.\n",
+    "related": [
+      "decision=water-the-seedling-benches-before-dawn"
+    ]
+  },
+  {
     "kind": "task",
     "title": "Log pump pressure after each bench cycle",
     "status": "done",

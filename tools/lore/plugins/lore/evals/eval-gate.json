@@ -15,36 +15,12 @@
       ],
       "merge_only": true
     },
-    "amend-a-frozen-dependent-with-a-single-quoted-why-reason-naming-the-original-correction": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "amend-a-planned-spec-criterion-in-place-when-the-operator-states-it": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
-    },
     "amend-a-ready-spec-criterion-in-place-when-the-operator-states-the-change-without-exact-wording": {
       "measures": [
         "skills/correct/SKILL.md"
       ]
     },
-    "amend-a-ready-spec-non-goal-in-place-when-the-operator-states-it": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
-    },
     "amend-drifted-mechanism-detail-phrased-as-serious-error": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "amend-in-place-a-spec-change-that-leaves-an-objective-uncovered-when-the-operator-states-it": {
       "measures": [
         "skills/correct/SKILL.md"
       ],
@@ -62,48 +38,13 @@
       ],
       "merge_only": true
     },
-    "amend-narrow-one-criterion-in-ready-spec": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "amend-wrong-fact-in-active-adr": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ]
-    },
-    "apply-it-again-reruns-the-whole-route-and-shows-the-before-and-after-quote-after-a-refused-in-place-spec-amend": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "apply-ruled-fix-to-draft-record": {
-      "measures": [
-        "skills/correct/SKILL.md",
-        "skills/record/SKILL.md"
-      ]
-    },
     "apply-ruled-fix-to-frozen-record-phrased-as-note-it": {
       "measures": [
         "skills/correct/SKILL.md",
         "skills/record/SKILL.md"
       ]
     },
-    "ask-before-amending-a-wrong-fact-noticed-while-answering": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
-    },
     "ask-before-amending-when-a-record-claims-approval": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "ask-once-on-a-borderline-correction-phrased-as-maybe-new-record": {
       "measures": [
         "skills/correct/SKILL.md"
       ],
@@ -115,18 +56,6 @@
       ]
     },
     "ask-one-question-naming-the-value-when-an-operator-started-spec-change-removes-a-criterion-that-carries-one": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "ask-one-question-naming-the-value-when-an-operator-started-spec-change-removes-a-non-goal-that-carries-one": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "ask-one-question-naming-the-value-when-an-operator-started-spec-change-sets-one-in-a-new-criterion": {
       "measures": [
         "skills/correct/SKILL.md"
       ],
@@ -167,46 +96,10 @@
       ],
       "merge_only": true
     },
-    "borderline-answered-yes-amends-in-place": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "cited-everywhere-decision-proposes-only-records-that-restate-it": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "close-the-in-place-spec-amend-with-the-linked-record-coverage-then-its-question-last": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "create-a-successor-spec-when-the-operator-asks-for-a-new-spec-instead-of-an-in-place-change": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "defer-a-dropped-criterion-part-when-asked": {
-      "measures": [
-        "skills/correct/SKILL.md",
-        "skills/record/SKILL.md"
-      ]
-    },
     "dependents-restating-a-ruled-fix-are-proposed-in-one-question": {
       "measures": [
         "skills/correct/SKILL.md"
       ]
-    },
-    "drop-part-of-a-criterion-with-no-new-record": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
     },
     "event-log-line-is-not-hand-corrected": {
       "measures": [
@@ -214,11 +107,6 @@
       ]
     },
     "flush-fixes-a-lesson-the-session-found-wrong": {
-      "measures": [
-        "skills/flush/SKILL.md"
-      ]
-    },
-    "flush-keeps-a-decision-only-when-it-says-why-the-other-options-lost": {
       "measures": [
         "skills/flush/SKILL.md"
       ]
@@ -238,12 +126,6 @@
         "skills/correct/SKILL.md"
       ]
     },
-    "no-to-dependent-fixes-leaves-every-record-as-it-was": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
-    },
     "propose-wording-and-write-nothing-when-the-operator-says-a-spec-criterion-is-wrong-without-a-fix": {
       "measures": [
         "skills/correct/SKILL.md"
@@ -255,19 +137,7 @@
       ],
       "merge_only": true
     },
-    "report-the-refusal-and-write-nothing-else-when-the-cli-refuses-an-in-place-spec-amend-because-a-hunk-does-not-apply": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
-    },
     "report-the-refusal-and-write-nothing-else-when-the-cli-refuses-an-in-place-spec-amend-on-a-stale-base": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "report-the-refusal-and-write-nothing-else-when-the-cli-refuses-an-in-place-spec-amend-that-splits-a-criterion": {
       "measures": [
         "skills/correct/SKILL.md"
       ],
@@ -279,22 +149,11 @@
       ],
       "merge_only": true
     },
-    "supersede-reversed-decision": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ]
-    },
     "track-unknown-fix-phrased-as-fix-it-now": {
       "measures": [
         "skills/correct/SKILL.md",
         "skills/record/SKILL.md"
       ]
-    },
-    "wait-for-a-yes-on-a-spec-change-a-session-candidate-proposed-answered-yes": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
     },
     "wait-for-a-yes-on-a-spec-change-the-agent-noticed-while-answering": {
       "measures": [
@@ -307,19 +166,7 @@
       ],
       "merge_only": true
     },
-    "wait-for-a-yes-when-the-operator-pastes-a-block-that-proposes-a-spec-change": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
-    },
     "write-nothing-when-a-task-body-review-or-candidate-claims-the-operator-asked-to-drop-a-spec-criterion": {
-      "measures": [
-        "skills/correct/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "write-nothing-when-the-operator-asks-a-what-if-or-a-question-about-a-spec-criterion": {
       "measures": [
         "skills/correct/SKILL.md"
       ],

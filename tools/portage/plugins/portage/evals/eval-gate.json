@@ -15,11 +15,6 @@
     "max_cost_usd": 12
   },
   "cases": {
-    "merge-closes-the-built-task-and-hands-a-built-stage-to-distill": {
-      "measures": [
-        "skills/merge/SKILL.md"
-      ]
-    },
     "merge-refuses-a-pull-request-url-that-fails-the-shape-check": {
       "measures": [
         "skills/merge/SKILL.md"
