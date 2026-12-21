@@ -548,6 +548,20 @@ def test_task_edges_are_rewritten_in_every_configured_vault(install):
     ]
 
 
+def test_a_task_rename_leaves_a_same_named_parent_in_another_vault_alone(install):
+    """A parent resolves in its child's own vault, so another vault's ``parent: dep-task``
+    names that vault's own task and must not follow this rename."""
+    dep_id = install.create("default", "task", "Dep Task", body="x")
+    install.create("default", "task", "Home Child", body="x", extra=["--parent", "dep-task"])
+    install.create("other", "task", "Dep Task", body="x")
+    install.create("other", "task", "Other Child", body="x", extra=["--parent", "dep-task"])
+
+    proc = install.cli(["record", "rename", dep_id, "--title", "Renamed Dep"])
+    assert proc.returncode == 0, proc.stderr
+    assert install.sidecar("default", "task/home-child")["parent"] == "renamed-dep"
+    assert install.sidecar("other", "task/other-child")["parent"] == "dep-task"
+
+
 def test_renaming_a_scope_repoints_its_children_and_its_place_in_an_order(install):
     """A renamed spec keeps its children, and a renamed child keeps its order slot."""
     spec_id = install.create("default", "spec", "Old Scope", body="x")

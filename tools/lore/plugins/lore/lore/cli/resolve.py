@@ -785,9 +785,14 @@ def write_record(vault: Path, record_id: str, sidecar: dict, body: str) -> None:
     # out of the pure graph layer — which must surface as a reported refusal, not
     # a traceback over a half-resolved vault.
     try:
+        # The merged parent and child-order are carried, not newly named: a
+        # parent that has since gone, or one whose sidecar is still conflicted
+        # (the loader skips it), must not hold the vault. The ancestor-loop and
+        # confinement checks still judge them.
         errors, _ = guards_mod.evaluate_graph_guards(
             kind=kind, name=name, sidecar=sidecar, body=body,
             vault_root=str(vault), status_set=None,
+            parent_supplied=False, child_order_supplied=False,
         )
     except (AttributeError, TypeError, ValueError, OSError) as exc:
         raise ResolveError(

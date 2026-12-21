@@ -345,15 +345,6 @@ def test_parent_traversal_still_reports_confinement_first(tmp_path):
     assert not any("parent-form" in e for e in errors)
 
 
-def test_stored_missing_parent_is_grandfathered_when_the_write_supplies_none(tmp_path):
-    """A record whose stored parent no longer exists stays updatable."""
-    g = _guards()
-    errors, notices = _scope_guards(
-        g, tmp_path, "a", {"parent": "task/legacy"}, parent_supplied=False
-    )
-    assert errors == []
-
-
 def test_task_depends_on_traversal_still_reports_confinement_first(tmp_path):
     """A traversal value keeps its confinement rejection, not the form one."""
     g = _guards()

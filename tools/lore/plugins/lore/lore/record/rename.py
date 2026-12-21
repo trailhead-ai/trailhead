@@ -242,9 +242,10 @@ def rewrite_sidecar(
     that cannot be the target of an edge can never be referenced by one (see
     :data:`model.KIND_GATED_FIELDS`):
 
-    - ``task`` rewrites ``depends-on`` and ``parent`` in every vault. ``parent``
-      is a single string, not a list, so it is rewritten in place rather than
-      mapped.
+    - ``task`` rewrites ``depends-on`` in every vault, and ``parent`` (bare or
+      ``task/``-qualified) only within the renamed record's own vault, where a
+      parent resolves. ``parent`` is a single string, not a list, so it is
+      rewritten in place rather than mapped.
     - ``spec``/``adr`` rewrite ``depends-on`` **only within the renamed record's
       own vault**, and a ``spec`` also its children's ``parent: spec/<old>``
       there.
@@ -291,7 +292,7 @@ def rewrite_sidecar(
                 updated["depends-on"] = deps
                 changed = True
 
-        if isinstance(updated.get("parent"), str):
+        if own_vault and isinstance(updated.get("parent"), str):
             parent = _rewrite_entry(updated["parent"], kind, old_stem, new_stem)
             if parent != updated["parent"]:
                 updated["parent"] = parent

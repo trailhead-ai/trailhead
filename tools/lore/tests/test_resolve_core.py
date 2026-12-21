@@ -2840,3 +2840,40 @@ def test_change_history_merge_work_grows_linearly_with_the_entry_count(resolve):
     n = 800
     comparisons = _count_merge_comparisons(resolve, n)
     assert comparisons <= 10 * n, comparisons
+
+
+def test_a_stored_parent_that_is_gone_does_not_stop_a_resolution(tmp_path, resolve):
+    """The resolver judges a parent the merge carried, not one it newly names.
+
+    A stored ``parent`` whose record has since gone (or that sits in a sidecar
+    still holding conflict markers, which the loader skips) is not this
+    resolution's doing; refusing it would hold the whole vault on a conflict
+    that has nothing to do with the parent.
+    """
+    sidecar_mod = load_script("lore.record.sidecar")
+    fx = _Fixture(tmp_path)
+    record_id = fx.create("task", "A Task")
+    path = fx.vault / f"{record_id}.json"
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    stored["parent"] = "gone"
+    path.write_text(sidecar_mod.dumps(stored), encoding="utf-8")
+    _commit(fx.vault, "a task whose parent has gone")
+    fx.publish()
+    fx.clone_device_b()
+
+    r = fx.cli_b(["record", "update", record_id, "--status", "ready"], stdin_text="")
+    assert r.returncode == 0, r.stderr
+    fx.push_device_b("device B status")
+    r = fx.cli(["record", "update", record_id, "--title", "Local Title"], stdin_text="")
+    assert r.returncode == 0, r.stderr
+    _commit(fx.vault, "device A edit (neighbouring field)")
+
+    _git(fx.vault, "fetch", "origin")
+    rc = _git(fx.vault, "rebase", f"origin/{fx.branch}")
+    assert rc.returncode != 0, "the fixture must really conflict"
+    _git(fx.vault, "rebase", "--abort")
+
+    r = fx.cli(["resolve", "default"])
+
+    assert r.returncode == 0, r.stderr
+    assert fx.sidecar(record_id)["parent"] == "gone"

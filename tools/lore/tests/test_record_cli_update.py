@@ -2810,3 +2810,24 @@ def test_an_order_entry_left_after_its_child_moved_away_is_ignored(tmp_path):
     # The stale entry does not block a later write to the old parent either.
     u = _run(["record", "update", scope, "--title", "Scope renamed"], vault=vault, state_dir=state)
     assert u.returncode == 0, u.stderr
+
+
+def test_a_spec_with_an_unfinished_child_cannot_be_set_complete(tmp_path):
+    vault, state = _make_vault(tmp_path)
+    scope = _mk_spec(vault, state, "scope")
+    _mk_task(vault, state, "kid", extra=["--parent", scope])
+    for status in ("ready", "planned"):
+        u = _run(["record", "update", scope, "--status", status], vault=vault, state_dir=state)
+        assert u.returncode == 0, u.stderr
+    before = _sidecar_bytes(vault, scope)
+
+    u = _run(["record", "update", scope, "--status", "complete"], vault=vault, state_dir=state)
+    assert u.returncode != 0
+    assert "graph-guard [parent-completion]" in u.stderr
+    assert "task/kid" in u.stderr
+    assert _sidecar_bytes(vault, scope) == before
+
+    u = _run(["record", "update", "task/kid", "--status", "done"], vault=vault, state_dir=state)
+    assert u.returncode == 0, u.stderr
+    u = _run(["record", "update", scope, "--status", "complete"], vault=vault, state_dir=state)
+    assert u.returncode == 0, u.stderr

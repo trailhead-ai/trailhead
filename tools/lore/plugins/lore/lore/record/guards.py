@@ -444,7 +444,7 @@ def evaluate_scope_guards(
 
     Specs and tasks parent each other: a ``parent`` names ``spec/<name>`` or
     ``task/<name>`` in the record's own vault, or a bare ``<name>`` meaning
-    ``task/<name>`` (the older form, which stored records keep). The graph read
+    ``task/<name>``. The graph read
     here is :func:`load_scope_sidecars`, keyed by qualified id, with the
     in-flight record overlaid.
 

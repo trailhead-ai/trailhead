@@ -211,6 +211,7 @@ def _add_record_field_flags(parser) -> None:
     )
     parser.add_argument(
         "--unset-child-order", dest="unset_child_order", action="store_true", default=False,
+        help="Clear the child order.",
     )
 
 

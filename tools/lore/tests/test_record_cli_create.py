@@ -1613,7 +1613,7 @@ def test_existing_numbered_adr_record_remains_readable_and_updatable(tmp_path):
 # from being met by hiding flags (``argparse.SUPPRESS``) rather than by writing
 # the prose once.
 
-_HELP_BYTE_BUDGETS = {"record create": 3430, "record update": 3780}
+_HELP_BYTE_BUDGETS = {"record create": 3460, "record update": 3810}
 
 def _render_leaf_help(leaf_name, monkeypatch):
     """Render one leaf parser's ``--help`` at a pinned 80-column width.

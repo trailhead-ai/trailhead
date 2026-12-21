@@ -4,8 +4,7 @@ Three graphs live here, each keyed its own way:
 
 - **Containment (the scope graph)**: specs and tasks parent each other. A child
   names its parent in its ``parent`` sidecar string (``spec/<name>``,
-  ``task/<name>``, or a bare ``<name>`` meaning ``task/<name>``, the older
-  form thousands of records carry); a parent may hold a ``child-order`` list
+  ``task/<name>``, or a bare ``<name>`` meaning ``task/<name>``); a parent may hold a ``child-order`` list
   of qualified ids, which only orders — membership is always the children's
   ``parent`` field. Functions in that section take a ``{"kind/name": sidecar}``
   dict.
@@ -156,9 +155,8 @@ FINISHED_STATUSES: dict[str, frozenset[str]] = {
 def parse_parent(value: object) -> str | None:
     """Return the qualified id (``kind/name``) a ``parent`` value names, or ``None``.
 
-    A parent is named ``spec/<name>`` or ``task/<name>``. A bare name (no
-    ``/``) is the older task-only form and names ``task/<name>``, so the
-    thousands of records stored that way keep resolving. Anything else — another
+    A parent is named ``spec/<name>`` or ``task/<name>``; a bare name (no
+    ``/``) means ``task/<name>``. Anything else — another
     kind, a stage tail, an empty half, a nested path, a non-string — names no
     scope and reads as ``None``, never raising.
     """
