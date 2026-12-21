@@ -144,8 +144,10 @@ when every job of the `tests` workflow is green. Each tier is a job of that work
 one run. Every one of them except `benchmarks` (the serial timing tests, gated only by pytest's own
 exit) runs the run-time guard with its own tier name, budget and passed-count baseline, so a tier job that selects nothing
 (pytest exits nonzero) or skips a test it should run (the passed count falls under its
-baseline) fails. A wall time over budget, or a test over the per-test cap, is a warning
-annotated on the run, never a failure. To undo the split, delete `and not seam_real` from the
+baseline) fails. One leg's wall time over its budget, or a test over the per-test cap, is a
+warning annotated on the run; when every leg of a job is over its budget, the `suite budget` job
+fails the run (`scripts/suite-budget-gate`), and writes the tests passed and skipped per tool to
+the run summary. To undo the split, delete `and not seam_real` from the
 `addopts` in the root `pyproject.toml` and the three tool configs: the default command then
 runs everything again.
 
