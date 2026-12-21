@@ -99,29 +99,37 @@ is frozen is judged on the record's status **before** the write:
 | `adr` | `active`, `superseded`, `dropped` | metadata only |
 | `spec` | `ready`, `planned`, `complete`, `superseded`, `dropped` | metadata, and changes confined to `## Slices` |
 | `decision` | every status | metadata only |
-| `task` | `done`, `dropped`, `superseded` | metadata, and changes confined to `## Driver run` or `## Unattended run` blocks |
 
-`lesson`, `area`, `collaboration`, `blob` and `session` are never frozen. Authored
-content is the body minus the kind's pipeline-maintained sections, so the slice
-ledger and the driver checkpoint stay writable. The refusal is
-`graph-guard [frozen-body]`; it names the first authored line that differs and the
-exact amend command for that record. An `adr` or `spec` also cannot leave a frozen
-status for `draft` (`graph-guard [frozen-status]`); a `task` can be reopened with a
-status-only update. A material change to an `adr` is a supersession with a new adr;
-for any other kind a change of scope is a supersession too. Record a supersession
+`task`, `lesson`, `area`, `collaboration`, `blob` and `session` are never frozen.
+Authored content is the body minus a spec's pipeline-maintained sections
+(`## Slices`, `## Follow-ups`, `## Waiting`), so those ledgers stay writable. The
+refusal is `graph-guard [frozen-body]`; it names the first authored line that
+differs and prints the one amend command that makes the edit in place. An `adr` or
+`spec` also cannot leave a frozen status for `draft` (`graph-guard [frozen-status]`);
+it is edited in place and keeps its status. A supersession is for a record genuinely
+replaced by another one. Record a supersession
 with `lore record supersede <predecessor-id> --by <successor-id>`: it writes the
 `supersedes` edge on the successor and flips the predecessor to `superseded` in one
 step, and it is the only way to reach `superseded` — `lore record create` and
 `lore record update` refuse `--status superseded` (`graph-guard [superseded-status]`).
-To correct the body in
-place (a typo, a wrong link), pipe the corrected body to amend (read its revision
-first). An agent always passes `--initiated-by agent`:
+To edit the body in
+place, replace text with `--replace OLD NEW` (repeatable; each OLD must match the
+stored body exactly once), pipe the whole corrected body with `--base` (read the
+revision first), or pipe a unified diff with `--diff`. `--initiated-by` defaults
+to `agent`; pass `--initiated-by operator` when a person asked for the edit:
 
 ```
+lore record amend adr/some-decision --reason "fix the cited ticket number" --replace "ticket 41" "ticket 14"
 lore record show adr/some-decision > /dev/null                   # stderr: revision: <hex>
-lore record amend adr/some-decision --reason "fix the cited ticket number" --initiated-by operator --base <revision> < corrected.md
-lore record amend adr/some-decision --reason "drop a stale sentence" --initiated-by agent --diff < change.diff
+lore record amend adr/some-decision --reason "rewrite the context" --initiated-by operator --base <revision> < corrected.md
+lore record amend adr/some-decision --reason "drop a stale sentence" --diff < change.diff
 ```
+
+Rewording a criterion of a spec past `draft` needs one answer per reworded
+criterion, because slices, tasks and checks link to criteria by number:
+`--same-meaning ACn` (it still asks for the same thing; its coverage holds) or
+`--reopen ACn` (it now asks for something different; its coverage is voided). A
+change only to whitespace, punctuation or letter case is not a reword.
 
 Amend writes the new body (a full replacement, or with `--diff` a unified diff
 applied to the stored body), keeps the record's id, kind, status, labels and links,

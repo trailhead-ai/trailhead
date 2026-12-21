@@ -127,33 +127,6 @@ def test_execute_close_carries_the_measurement_tally_in_the_done_write(tmp_path)
     assert _sidecar(vault, rid)["status"] == "done"
 
 
-def test_execute_measurement_tally_appended_after_the_done_close_is_refused(tmp_path):
-    """Why the tally joined the close write: a later ``--diff`` append hits the freeze."""
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "task", "in-progress", PARENT_OPEN, "Plan parent")
-    assert _update(vault, state, rid, _diff(PARENT_OPEN, PARENT_CLOSED), *CLOSE_FLAGS).returncode == 0
-
-    r = _update(vault, state, rid, _diff(PARENT_CLOSED, PARENT_CLOSED + MEASUREMENT_TALLY), "--diff")
-
-    assert r.returncode != 0
-    assert "[frozen-body]" in r.stderr
-    assert _md(vault, rid) == PARENT_CLOSED
-
-
-def test_execute_tick_written_after_the_done_close_is_refused(tmp_path):
-    """The old Phase 6 shape: close, then tick as a separate ``--diff`` (why the close was folded)."""
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "task", "in-progress", PARENT_OPEN, "Plan parent")
-    assert _update(vault, state, rid, "", "--status", "done").returncode == 0
-
-    r = _update(vault, state, rid, _diff(PARENT_OPEN, PARENT_CLOSED), "--diff",
-                "--label", "craft/phase-boundary=abc1234")
-
-    assert r.returncode != 0
-    assert "[frozen-body]" in r.stderr
-    assert _md(vault, rid) == PARENT_OPEN
-
-
 def test_execute_refused_close_leaves_the_parent_in_progress_with_nothing_ticked(tmp_path):
     """A close the completion guard refuses writes neither status, tick, run total, nor label."""
     vault, state = _make_vault(tmp_path)
@@ -184,22 +157,6 @@ def test_execute_invalidated_note_rides_the_dropped_flip(tmp_path):
     assert r.returncode == 0, r.stderr
     assert _sidecar(vault, rid)["status"] == "dropped"
     assert _md(vault, rid) == note
-
-
-def test_note_written_after_the_supersede_flip_is_refused(tmp_path):
-    """The old shape: supersede the child, then note as a separate ``--diff``."""
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "task", "ready", TASK, "Invalidated child")
-    heir = _create(vault, state, "task", "open", TASK, "Invalidated child heir")
-    assert _run(["record", "supersede", rid, "--by", heir],
-                vault=vault, state_dir=state).returncode == 0
-    assert _sidecar(vault, rid)["status"] == "superseded"
-
-    r = _update(vault, state, rid, _diff(TASK, TASK + "\nwhy\n"), "--diff")
-
-    assert r.returncode != 0
-    assert "[frozen-body]" in r.stderr
-    assert _md(vault, rid) == TASK
 
 
 def test_drop_remedy_note_rides_the_dropped_flip_on_a_ready_slice_parent(tmp_path):
@@ -243,20 +200,6 @@ def test_blocked_note_retries_against_the_blocked_parent_after_a_failed_note_wri
 
     assert retry.returncode == 0, retry.stderr
     assert _md(vault, rid) == note
-
-
-def test_blocked_note_with_the_flip_in_one_write_on_a_done_parent_is_refused(tmp_path):
-    """The old shape: ``--status blocked --diff`` in one write against a ``done`` parent."""
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "task", "done", TASK, "Pushed parent")
-
-    r = _update(vault, state, rid, _diff(TASK, TASK + "\n## Blocked\n\nnote\n"),
-                "--status", "blocked", "--diff")
-
-    assert r.returncode != 0
-    assert "[frozen-body]" in r.stderr
-    assert _md(vault, rid) == TASK
-    assert _sidecar(vault, rid)["status"] == "done"
 
 
 SPEC = "# Spec\n\nintro text\n\n## Acceptance Criteria\n\n- AC1 first\n- AC2 second\n"
@@ -345,18 +288,6 @@ def test_consolidate_amend_diff_repoints_a_referrer_on_a_decision(tmp_path):
 
     assert r.returncode == 0, r.stderr
     assert _md(vault, rid) == REPOINTED
-
-
-def test_consolidate_repoint_as_a_plain_update_on_a_frozen_referrer_is_refused(tmp_path):
-    """The old shape: the repoint as ``lore record update`` on a ``done`` task referrer."""
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "task", "done", REFERRER, "Finished referrer")
-
-    r = _update(vault, state, rid, _diff(REFERRER, REPOINTED), "--diff")
-
-    assert r.returncode != 0
-    assert "[frozen-body]" in r.stderr
-    assert _md(vault, rid) == REFERRER
 
 
 def test_lore_record_skill_whole_body_correction_of_a_frozen_record_goes_through_amend(tmp_path):

@@ -2956,7 +2956,7 @@ def test_rename_of_a_superseded_referrer_still_lands(tmp_path):
 @pytest.mark.parametrize(
     "kind,status,pred_title",
     [("adr", "active", "Frozen adr"), ("spec", "ready", "Frozen spec"),
-     ("decision", "active", "Frozen decision"), ("task", "done", "Frozen task")],
+     ("decision", "active", "Frozen decision")],
 )
 def test_frozen_body_refusal_names_the_verb_for_this_record(
     tmp_path, kind, status, pred_title

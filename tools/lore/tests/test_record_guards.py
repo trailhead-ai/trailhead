@@ -1089,7 +1089,7 @@ def test_active_adr_immutable_check_message_parses_and_names_the_in_place_amend(
     assert "lore record amend 'adr/foo' --reason \"<why>\" --replace" in msg
 
 
-@pytest.mark.parametrize("kind,status", [("decision", "active"), ("task", "done")])
+@pytest.mark.parametrize("kind,status", [("decision", "active")])
 def test_frozen_body_refusal_prints_pasteable_commands_for_a_shell_safe_id(kind, status):
     g = _guards()
     msg = g.check_frozen_body(
@@ -1097,11 +1097,9 @@ def test_frozen_body_refusal_prints_pasteable_commands_for_a_shell_safe_id(kind,
         prior_body="old body", new_body="new body",
     )
     assert f"lore record amend '{kind}/a-safe.name_1' --reason" in msg
-    if kind == "task":
-        assert f"lore record update '{kind}/a-safe.name_1' --status" in msg
 
 
-@pytest.mark.parametrize("kind,status", [("decision", "active"), ("task", "done")])
+@pytest.mark.parametrize("kind,status", [("decision", "active")])
 @pytest.mark.parametrize("name", ["a'b$(cmd)", "a b", "a;b", "a`b`", "a\nb"])
 def test_frozen_body_refusal_withholds_the_command_for_a_hostile_id(kind, status, name):
     g = _guards()
@@ -1312,7 +1310,7 @@ def test_dispatcher_blocks_frozen_adr_status_launder(tmp_path):
 
 @pytest.mark.parametrize(
     "kind,status",
-    [("adr", "active"), ("spec", "ready"), ("decision", "active"), ("task", "done")],
+    [("adr", "active"), ("spec", "ready"), ("decision", "active")],
 )
 def test_freeze_check_never_loads_the_vault_graph(tmp_path, monkeypatch, kind, status):
     """The freeze reads the prior status and two bodies only — an unchanged-body

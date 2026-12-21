@@ -1383,26 +1383,26 @@ def _rename_with_widened_sweep(tmp_path, monkeypatch, referrers):
     return report, vault
 
 
-def test_widened_sweep_is_refused_for_a_done_task_but_written_for_an_in_progress_one(
+def test_widened_sweep_is_written_for_a_done_task_and_refused_for_a_frozen_decision(
     tmp_path, monkeypatch
 ):
     report, vault = _rename_with_widened_sweep(
         tmp_path, monkeypatch,
-        [("task", "Done Referrer", "done"), ("task", "Live Referrer", "in-progress")],
+        [("task", "Done Referrer", "done"), ("decision", "Frozen Referrer", "active")],
     )
     by_id = {rw.record_id: rw for rw in report.rewrites}
 
     done = by_id["task/done-referrer"]
-    assert done.error is not None
-    assert "[frozen-body]" in done.error
+    assert done.error is None
     assert (vault / "task" / "done-referrer.md").read_text(encoding="utf-8") == (
-        "see [[lesson/old-lesson]] here"
+        "see [[lesson/new-lesson]] there"
     )
 
-    live = by_id["task/live-referrer"]
-    assert live.error is None
-    assert (vault / "task" / "live-referrer.md").read_text(encoding="utf-8") == (
-        "see [[lesson/new-lesson]] there"
+    frozen = by_id["decision/frozen-referrer"]
+    assert frozen.error is not None
+    assert "[frozen-body]" in frozen.error
+    assert (vault / "decision" / "frozen-referrer.md").read_text(encoding="utf-8") == (
+        "see [[lesson/old-lesson]] here"
     )
 
 

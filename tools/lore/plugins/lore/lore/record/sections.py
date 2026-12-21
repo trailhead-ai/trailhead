@@ -42,19 +42,11 @@ class Section(NamedTuple):
 #     ``followups.py``; every write is certified by ``followups_gate.py``.
 #   - ``## Waiting`` (spec): the operator-check ledger, parsed by craft's
 #     ``waiting.py``; every write is certified by ``waiting_gate.py``.
-#   - ``## Driver run`` (task): the drive checkpoint, one block appended at
-#     each phase boundary by ``craft:drive``.
-#   - ``## Unattended run`` (task): the unattended-run record, one block per
-#     session, written by craft's execute and portage's pull_request.
 PIPELINE_SECTIONS: dict[str, tuple[Section, ...]] = {
     "spec": (
         Section("## Slices", repeatable=False),
         Section("## Follow-ups", repeatable=False),
         Section("## Waiting", repeatable=False),
-    ),
-    "task": (
-        Section("## Driver run", repeatable=True),
-        Section("## Unattended run", repeatable=True),
     ),
 }
 

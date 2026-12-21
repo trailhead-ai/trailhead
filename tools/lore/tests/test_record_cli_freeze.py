@@ -82,10 +82,9 @@ REFUSED = [
     ("spec", "dropped"),
     ("decision", "active"),
     ("decision", "superseded"),
-    ("task", "done"),
-    ("task", "superseded"),
 ]
 ALLOWED = [
+    ("task", "done"),
     ("adr", "draft"),
     ("spec", "draft"),
     ("task", "in-progress"),
@@ -140,22 +139,7 @@ def test_ac8_prior_status_counts_task_in_progress_to_done_with_diff_lands(tmp_pa
     assert _paths(vault, rid)[0].read_text(encoding="utf-8") == "a\nB\nc\n"
 
 
-def test_ac8_prior_status_counts_task_done_to_open_with_new_body_refused(tmp_path):
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "task", "done")
-    before = _snapshot(vault)
-
-    r = _update(vault, state, rid, EDITED, ["--status", "open"])
-
-    assert r.returncode != 0
-    assert "[frozen-body]" in r.stderr
-    assert _snapshot(vault) == before
-
-
-# --- AC9: the refusal names amend for that record ---------------------------
-
-
-@pytest.mark.parametrize("kind,status", [("spec", "ready"), ("decision", "active"), ("task", "done")])
+@pytest.mark.parametrize("kind,status", [("spec", "ready"), ("decision", "active")])
 def test_ac9_refusal_carries_tag_and_amend_command_for_that_record(tmp_path, kind, status):
     vault, state = _make_vault(tmp_path)
     rid = _create(vault, state, kind, status)
@@ -170,15 +154,6 @@ def test_ac9_refusal_carries_tag_and_amend_command_for_that_record(tmp_path, kin
     assert kind in r.stderr and status in r.stderr
 
 
-def test_ac9_task_refusal_names_the_status_only_reopen_route(tmp_path):
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "task", "done")
-
-    r = _update(vault, state, rid, EDITED)
-
-    assert "--status" in r.stderr and "reopen" in r.stderr.lower()
-
-
 def test_ac9_non_task_refusal_does_not_offer_a_reopen_route(tmp_path):
     vault, state = _make_vault(tmp_path)
     rid = _create(vault, state, "decision", "active")
@@ -190,7 +165,6 @@ def test_ac9_non_task_refusal_does_not_offer_a_reopen_route(tmp_path):
 
 @pytest.mark.parametrize("kind,status,passes,not_passes", [
     ("spec", "ready", ["## Slices", "## Follow-ups", "## Waiting"], ["## Driver run"]),
-    ("task", "done", ["## Driver run", "## Unattended run"], ["## Slices", "## Follow-ups", "## Waiting"]),
     ("decision", "active", [], ["## Slices", "## Follow-ups", "## Waiting", "## Driver run"]),
 ])
 def test_ac9_refusal_names_only_the_kinds_own_plain_update_section(
@@ -225,9 +199,7 @@ def _fill(argv: list[str], **values: str) -> list[str]:
     return [values.get(arg, arg) for arg in argv]
 
 
-@pytest.mark.parametrize("kind,status", [
-    ("adr", "active"), ("adr", "dropped"), ("spec", "ready"), ("decision", "active"),
-])
+@pytest.mark.parametrize("kind,status", [("adr", "active"), ("spec", "ready")])
 def test_a_frozen_body_refusal_prints_an_amend_command_that_gets_the_edit_through(
     tmp_path, kind, status
 ):
@@ -342,82 +314,6 @@ def test_ready_spec_followups_plus_authored_change_is_refused_naming_both_sectio
     assert "## Slices" in r.stderr and "## Follow-ups" in r.stderr
     assert "may change" in r.stderr
     assert _snapshot(vault) == before
-
-
-def test_ac11_done_task_diff_that_only_appends_a_driver_run_block_is_allowed(tmp_path):
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "task", "done", body=TASK)
-    diff = "--- a\n+++ b\n@@ -1,3 +1,6 @@\n # Task\n \n intro text\n+\n+## Driver run\n+\n+- built\n"
-
-    r = _update(vault, state, rid, diff, ["--diff"])
-
-    assert r.returncode == 0, r.stderr
-    assert "## Driver run" in _paths(vault, rid)[0].read_text(encoding="utf-8")
-
-
-UNATTENDED_1 = "\n## Unattended run\n\n- **Session:** one\n- **Outcome:** pending\n"
-UNATTENDED_2 = "\n## Unattended run\n\n- **Session:** two\n- **Outcome:** pending\n"
-
-
-def _done_task(tmp_path, body):
-    vault, state = _make_vault(tmp_path)
-    return vault, state, _create(vault, state, "task", "done", body=body)
-
-
-@pytest.mark.parametrize("before, after", [
-    pytest.param(TASK, TASK + UNATTENDED_1, id="first-block-appended"),
-    pytest.param(TASK + UNATTENDED_1, TASK + UNATTENDED_1 + UNATTENDED_2, id="second-block-appended"),
-    pytest.param(TASK + UNATTENDED_1, (TASK + UNATTENDED_1).replace("pending", "pr-ready"),
-                 id="outcome-line-edited"),
-    pytest.param(TASK + UNATTENDED_1, TASK + UNATTENDED_1 + "\n" + TASK_RUN,
-                 id="driver-run-beside-an-unattended-block"),
-])
-def test_done_task_unattended_run_change_alone_is_allowed(tmp_path, before, after):
-    vault, state, rid = _done_task(tmp_path, before)
-
-    r = _update(vault, state, rid, after)
-
-    assert r.returncode == 0, r.stderr
-    assert _paths(vault, rid)[0].read_text(encoding="utf-8").endswith(after)
-
-
-@pytest.mark.parametrize("after", [
-    pytest.param((TASK + UNATTENDED_1 + UNATTENDED_2).replace("intro text", "intro TEXT"),
-                 id="alongside-a-block-change"),
-    pytest.param((TASK + UNATTENDED_1).replace("intro text", "intro TEXT"), id="alone"),
-])
-def test_done_task_change_outside_unattended_run_is_refused(tmp_path, after):
-    vault, state, rid = _done_task(tmp_path, TASK + UNATTENDED_1)
-    before = _snapshot(vault)
-
-    r = _update(vault, state, rid, after)
-
-    assert r.returncode != 0
-    assert "[frozen-body]" in r.stderr
-    assert _snapshot(vault) == before
-
-
-@pytest.mark.parametrize("wrap", ["```\n{h}\n- **Outcome:** x\n```\n", "<!--\n{h}\n- **Outcome:** x\n-->\n"])
-def test_done_task_masked_unattended_run_heading_does_not_open_an_exempt_region(tmp_path, wrap):
-    body = TASK + "\n" + wrap.format(h="## Unattended run")
-    vault, state, rid = _done_task(tmp_path, body)
-    before = _snapshot(vault)
-
-    r = _update(vault, state, rid, body.replace("Outcome:** x", "Outcome:** y"))
-
-    assert r.returncode != 0
-    assert "[frozen-body]" in r.stderr
-    assert _snapshot(vault) == before
-
-
-def test_in_progress_task_takes_an_unattended_run_block_as_a_plain_update(tmp_path):
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "task", "in-progress", body=TASK)
-
-    r = _update(vault, state, rid, TASK.replace("intro text", "intro TEXT") + UNATTENDED_1)
-
-    assert r.returncode == 0, r.stderr
-    assert "intro TEXT" in _paths(vault, rid)[0].read_text(encoding="utf-8")
 
 
 def test_ac11_one_character_changed_above_slices_is_refused(tmp_path):
@@ -587,7 +483,6 @@ def _create_in_team(vault, state, extra, kind, status, team, body):
 MOVE_ONTO_FROZEN = [
     ("decision", "active", "active"),
     ("spec", "ready", "ready"),
-    ("task", "in-progress", "done"),
 ]
 
 

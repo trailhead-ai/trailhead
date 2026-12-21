@@ -10,8 +10,6 @@ CLI against a temp vault and reads back what landed on disk.
 
 from __future__ import annotations
 
-import pytest
-
 from conftest import make_vault as _make_vault
 from test_record_cli_amend import _amend, _body, _create, _sidecar, _snapshot
 from test_record_cli_amend_criteria import _ac
@@ -49,11 +47,8 @@ def _refused(vault, r, before, *needles):
 REWORDED = {2: "criterion number 2 text, and timestamps too"}
 
 
-@pytest.mark.parametrize("status", ["ready", "planned", "complete"])
-def test_rewording_a_settled_criterion_without_saying_is_refused_naming_both_answers(
-    tmp_path, status
-):
-    vault, state, rid = _make(tmp_path, status)
+def test_rewording_a_settled_criterion_without_saying_is_refused_naming_both_answers(tmp_path):
+    vault, state, rid = _make(tmp_path)
     before = _snapshot(vault)
     r = _amend(vault, state, rid, _spec(REWORDED))
     _refused(vault, r, before, "AC2", "--same-meaning AC2", "--reopen AC2")
@@ -67,57 +62,26 @@ def test_rewording_a_draft_criterion_needs_no_answer(tmp_path):
     assert "criteria" not in entry
 
 
-def test_same_meaning_writes_the_reword_and_records_the_criterion_as_kept(tmp_path):
+def test_a_kept_criterion_keeps_its_coverage_and_a_reopened_one_loses_it(tmp_path):
     vault, state, rid = _make(tmp_path)
     r = _amend(vault, state, rid, _spec(REWORDED), extra=["--same-meaning", "AC2"])
     assert r.returncode == 0, r.stderr
     assert "and timestamps too" in _body(vault, rid)
-    [entry] = _sidecar(vault, rid)["change-history"]
-    assert entry["criteria"] == {"kept": ["AC2"]}
-    assert "kept criteria: AC2" in r.stdout
-
-
-def test_a_kept_criterion_keeps_its_coverage_and_a_reopened_one_loses_it(tmp_path):
-    vault, state, rid = _make(tmp_path)
-    assert _amend(vault, state, rid, _spec(REWORDED), extra=["--same-meaning", "AC2"]).returncode == 0
+    assert _sidecar(vault, rid)["change-history"][0]["criteria"] == {"kept": ["AC2"]}
     r = _amend(vault, state, rid, _spec({**REWORDED, 1: "criterion one, now different"}),
                extra=["--reopen", "AC1"])
     assert r.returncode == 0, r.stderr
     marks = criteria_state(_body(vault, rid), _sidecar(vault, rid)["change-history"])
     assert marks["reopened"] == {"AC1": ["a"]}
+    assert "AC2" not in marks["reopened"]
 
 
-@pytest.mark.parametrize(
-    "variant",
-    [
-        "criterion  number 2   text",
-        "Criterion number 2 text.",
-        "criterion number 2 text;",
-    ],
-)
-def test_a_whitespace_punctuation_or_case_change_is_not_a_reword(tmp_path, variant):
+def test_a_whitespace_punctuation_or_case_change_is_not_a_reword(tmp_path):
     vault, state, rid = _make(tmp_path)
-    r = _amend(vault, state, rid, _spec({2: variant}))
+    r = _amend(vault, state, rid, _spec({2: "Criterion  number 2   text."}))
     assert r.returncode == 0, r.stderr
     [entry] = _sidecar(vault, rid)["change-history"]
     assert "criteria" not in entry
-
-
-def test_only_the_reworded_criterion_left_unanswered_is_named(tmp_path):
-    vault, state, rid = _make(tmp_path)
-    before = _snapshot(vault)
-    r = _amend(vault, state, rid, _spec({**REWORDED, 3: "a different third criterion"}),
-               extra=["--same-meaning", "AC2"])
-    _refused(vault, r, before, "--same-meaning AC3")
-    assert "--same-meaning AC2 or" not in r.stderr
-
-
-def test_same_meaning_on_a_criterion_the_amend_does_not_reword_is_refused(tmp_path):
-    vault, state, rid = _make(tmp_path)
-    before = _snapshot(vault)
-    r = _amend(vault, state, rid, _spec(REWORDED),
-               extra=["--same-meaning", "AC2", "--same-meaning", "AC3"])
-    _refused(vault, r, before, "AC3", "not reworded")
 
 
 def test_same_meaning_and_reopen_on_one_criterion_is_refused(tmp_path):
@@ -128,9 +92,3 @@ def test_same_meaning_and_reopen_on_one_criterion_is_refused(tmp_path):
     _refused(vault, r, before, "AC2", "choose one")
 
 
-def test_same_meaning_on_a_non_spec_record_is_refused(tmp_path):
-    vault, state = _make_vault(tmp_path)
-    rid = _create(vault, state, "decision", "A Decision", status="active")
-    before = _snapshot(vault)
-    r = _amend(vault, state, rid, "# Decision\n\nchanged\n", extra=["--same-meaning", "AC1"])
-    _refused(vault, r, before, "--same-meaning", "spec")

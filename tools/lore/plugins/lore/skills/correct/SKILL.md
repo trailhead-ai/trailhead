@@ -1,6 +1,6 @@
 ---
 name: correct
-description: Correct a record — decide whether the fix is applied now or tracked, and for a frozen record whether it is an in-place amend or a supersession, then do it. Use when the operator says a record is wrong or out of date, or asks to fix, correct, change, update or revise an ADR, a spec, a decision, or a finished task ("this ADR is wrong", "fix this spec", "correct that decision", "that criterion is off", "change what the ADR says"). Also use, whatever the operator asked you for, the moment you notice while reading records that one is wrong, out of date or contradicts the record it cites: load this skill before you tell the operator about it or offer a fix, because it sets how the fix is put to them. Also use when a review of one record turns up a correction to a different record and the operator accepts it, and when the operator rules on a fix but frames it as something to defer. Also use when the operator replies to your offer to carry a fix over into other records. Also use for /lore:correct.
+description: Correct a record — decide whether the fix is applied now or tracked, and for a frozen record whether it is an in-place amend or a supersession, then do it. Use when the operator says a record is wrong or out of date, or asks to fix, correct, change, update or revise an ADR, a spec, a decision, or a task ("this ADR is wrong", "fix this spec", "correct that decision", "that criterion is off", "change what the ADR says"). Also use, whatever the operator asked you for, the moment you notice while reading records that one is wrong, out of date or contradicts the record it cites: load this skill before you tell the operator about it or offer a fix, because it sets how the fix is put to them. Also use when a review of one record turns up a correction to a different record and the operator accepts it, and when the operator rules on a fix but frames it as something to defer. Also use when the operator replies to your offer to carry a fix over into other records. Also use for /lore:correct.
 ---
 
 # /lore:correct — Correct a record: apply a known fix now, amend in scope, supersede on a material change
@@ -106,7 +106,7 @@ which setting), never a character, length, prefix, suffix or encoding detail.
 lore record show <kind>/<name>
 ```
 
-- **Not frozen** (a `draft` ADR or spec, a lesson, an area, an open or in-progress task):
+- **Not frozen** (a `draft` ADR or spec, a lesson, an area, a task at any status):
   nothing to amend. Edit it with a plain update, reading it back first and giving the whole
   corrected body, never a delta, on stdin as a heredoc: end the command line with `<<'EOF'` (the preamble's delimiter in place of `EOF` when it picks one), put
   the body on the lines that follow, and close it with a line holding only that delimiter. Run it as that
@@ -116,8 +116,7 @@ lore record show <kind>/<name>
   ```bash
   lore record update <kind>/<name>
   ```
-- **Frozen** (an ADR or spec past `draft`, any decision, a `done`, `dropped` or `superseded`
-  task): go to Step 2. Note the `revision` the read prints; the amend needs it.
+- **Frozen** (an ADR or spec past `draft`, or any decision): go to Step 2. Note the `revision` the read prints; the amend needs it.
 
 ## Step 2: Apply the materiality test
 
@@ -263,10 +262,14 @@ The steps:
    number, the next unused numbers in order, so no result keeps a source criterion's number. A
    result is worded anew: the CLI refuses a criterion's unchanged text moved to a new number as a
    relabel. Never ask whether the wording is right.
-4. **Find the criteria to reopen.** When the change rewords or widens a criterion that a slice in
-   the ledger covers (or partially covers), the same amend reopens that criterion, once per
-   criterion, so the slice loop offers it again. A criterion no ledger entry names is not
-   reopened. A split or a merge reopens nothing: its source criteria are removed, the CLI refuses a
+4. **Answer for every reworded criterion.** Slices, tasks and checks are linked to a criterion by
+   its number, so the amend says, once per criterion whose words it changes, whether those links
+   still hold. Pass `--same-meaning AC<n>` when the criterion still asks for the same thing (a
+   clarified phrase, a corrected name): its coverage holds. Pass `--reopen AC<n>` when it now asks
+   for something different or wider: its coverage is voided so the slice loop offers it again.
+   You make this call from the change itself; it is not a question for the operator. A change
+   only to whitespace, punctuation or letter case needs no answer, and the CLI names any
+   reworded criterion left unanswered. A split or a merge reopens nothing: its source criteria are removed, the CLI refuses a
    reopen of a number the amended body no longer declares, and its results are new criteria no
    ledger entry names. The CLI's `removed criteria:` line and the closing block's item 4 carry
    what pointed at the removed text.
@@ -281,6 +284,7 @@ The steps:
    ```bash
    lore record amend spec/<name> --diff --reason 'Operator stated the change' --initiated-by operator --base <revision>
    lore record amend spec/<name> --diff --reopen AC<n> --reason 'Operator stated the change' --initiated-by operator --base <revision>
+   lore record amend spec/<name> --diff --same-meaning AC<n> --reason 'Operator stated the change' --initiated-by operator --base <revision>
    ```
 
    The attribution is `--initiated-by operator` whenever the operator stated the change, even

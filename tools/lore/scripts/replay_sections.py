@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Read-only replay of a vault's git history through ``authored_content``.
 
-For every commit that changed a spec or task body, derive the expected class
+For every commit that changed a spec body, derive the expected class
 from the diff alone (does every changed non-blank line sit inside a naive
-``## Slices`` / ``## Driver run`` / ``## Unattended run`` region of its own side?) and compare it with
+``## Slices`` region of its own side?) and compare it with
 what ``authored_content`` says (equal before and after = pipeline-only). The
 ground-truth region finder here is deliberately naive (no fence or comment
 masking) so it shares no logic with the function under test; any disagreement
@@ -26,7 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugins" / "lore"))
 from lore.record.sections import authored_content  # noqa: E402
 
-NAIVE_HEADINGS = {"spec": re.compile(r"## Slices", re.I), "task": re.compile(r"## (?:Driver|Unattended) run", re.I)}
+NAIVE_HEADINGS = {"spec": re.compile(r"## Slices", re.I)}
 ANY_HEADING = re.compile(r"#{1,6}[ \t]|#{1,6}$")
 LINE_SPLIT = re.compile(r"\r\n|\r|\n")
 
@@ -93,7 +93,7 @@ def main() -> int:
     ap.add_argument("vault")
     ap.add_argument("--dump-dir", help="write each misclassified before/after pair here")
     args = ap.parse_args()
-    out = git(args.vault, "log", "--no-merges", "--format=%x00%H", "--name-status", "--", "spec", "task")
+    out = git(args.vault, "log", "--no-merges", "--format=%x00%H", "--name-status", "--", "spec")
     counts: Counter[tuple[str, str]] = Counter()
     commits = 0
     mismatches = []
@@ -124,7 +124,7 @@ def main() -> int:
                     d.mkdir(parents=True, exist_ok=True)
                     (d / "old.md").write_text(old, errors="surrogateescape")
                     (d / "new.md").write_text(new, errors="surrogateescape")
-    print(f"commits walked (touching spec/ or task/): {commits}")
+    print(f"commits walked (touching spec/): {commits}")
     for (kind, cls), n in sorted(counts.items()):
         print(f"  {kind:5s} {cls:9s} {n}")
     print(f"misclassifications: {len(mismatches)}")

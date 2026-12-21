@@ -198,7 +198,7 @@ prior body, with no diff and no warning. Read the record back first with
 `lore record show` and confirm the text you are about to pipe is the complete
 current export, never a delta.
 
-A frozen record (an ADR or spec past `draft`, any decision, a finished task) refuses that plain update: use `/lore:correct`, which decides between an in-place amend and a supersession and carries out either.
+A frozen record (an ADR or spec past `draft`, or any decision) refuses that plain update: use `/lore:correct`, which decides between an in-place amend and a supersession and carries out either.
 
 **A transcript imported in error comes out with `lore record delete`.** That
 removes it from the working copy only — git history retains every imported

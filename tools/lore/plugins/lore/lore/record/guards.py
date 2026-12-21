@@ -27,9 +27,9 @@ The freeze: :func:`check_frozen_record` runs from :func:`evaluate_graph_guards`
 for every kind, ahead of the kind-specific policy, so a refused write never pays
 for a graph load. It judges the record's PRIOR status against the per-kind table
 :data:`FROZEN_STATUSES` (adr ``active``/``superseded``/``dropped``; spec
-``ready`` and later; every decision status; task ``done``/``dropped``/``superseded``)
-and compares authored content — the body minus a spec's ``## Slices`` and
-``## Follow-ups`` and a task's ``## Driver run`` and ``## Unattended run`` — so only those sections pass a
+``ready`` and later; every decision status; a task is never frozen)
+and compares authored content — the body minus a spec's ``## Slices``,
+``## Follow-ups`` and ``## Waiting`` — so only those sections pass a
 plain update. Refusals are ``[frozen-body]`` and ``[frozen-status]`` and print one
 runnable ``lore record amend ... --replace`` command, the in-place write that may
 change a frozen body and records why in its change-history.
@@ -584,11 +584,10 @@ FROZEN_STATUSES: dict[str, frozenset[str]] = {
     "adr": frozenset({"active", "superseded", "dropped"}),
     "spec": frozenset({"ready", "planned", "complete", "superseded", "dropped"}),
     "decision": frozenset(record_model.STATUS_VOCAB["decision"]),
-    "task": frozenset({"done", "dropped", "superseded"}),
 }
 
-#: Kinds whose frozen statuses cannot be left for ``draft``. A task may be
-#: reopened; a decision has no ``draft`` to return to.
+#: Kinds whose frozen statuses cannot be left for ``draft``. A decision has no
+#: ``draft`` to return to.
 _NO_RETURN_TO_DRAFT: frozenset[str] = frozenset({"adr", "spec"})
 
 
@@ -723,8 +722,8 @@ def check_frozen_body(
     is refused. (A flip into ``superseded`` is refused by
     :func:`check_superseded_status`, not here.) Authored content is the body minus
     the kind's pipeline-maintained sections (:func:`sections.authored_content`),
-    so a change confined to ``## Slices``, ``## Follow-ups`` or ``## Waiting`` (spec), or
-    ``## Driver run`` or ``## Unattended run`` (task) passes a plain update.
+    so a change confined to a spec's ``## Slices``, ``## Follow-ups`` or ``## Waiting``
+    passes a plain update.
 
     Returns a formatted ``graph-guard`` message, or ``None`` when the write may
     proceed. A ``None`` *prior_body* is the no-enforcement default: the caller is
@@ -768,18 +767,11 @@ def check_frozen_body(
         if plain_update_sections
         else "No section passes a plain update."
     )
-    shell_safe = _SHELL_SAFE_ID_RE.fullmatch(f"{kind}/{name}") is not None
-    reopen_clause = (
-        f" Reopening the task with a status-only update (`lore record update {node} "
-        "--status <status>`, no stdin) is the other route."
-        if kind == "task" and shell_safe
-        else ""
-    )
     return graph_mod.format_guard_message(
         "frozen-body",
         f"{node} is a {kind} at {prior_status}, so a plain update does not change its "
         f"authored content ({_first_differing_line(prior_authored, new_authored)}). "
-        f"{sections_clause} {_amend_clause(kind, name)}{reopen_clause}",
+        f"{sections_clause} {_amend_clause(kind, name)}",
     )
 
 

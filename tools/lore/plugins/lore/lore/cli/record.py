@@ -1939,10 +1939,10 @@ def _cmd_record_update(args) -> int:
 
     Invalid/nonexistent RECORD_ID → non-zero.
 
-    A change to the authored body of a frozen adr, spec, decision or task is
-    refused here (``[frozen-body]``), and an adr or spec cannot return to
-    ``draft`` (``[frozen-status]``); the refusal names ``lore record amend`` as
-    the in-place correction path.
+    A change to the authored body of a frozen adr, spec or decision is refused
+    here (``[frozen-body]``), and an adr or spec cannot return to ``draft``
+    (``[frozen-status]``); each refusal prints the one ``lore record amend``
+    command that makes the edit in place. A task is never frozen.
     The read / body-resolve / guard step is :func:`_read_apply_and_guard`, shared
     with ``record amend``.
 

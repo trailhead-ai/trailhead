@@ -121,26 +121,18 @@ def test_indented_or_inline_mention_is_not_a_section(heading):
     assert not same("spec", before, after)
 
 
-def test_two_driver_run_blocks_removed_and_plan_between_is_authored():
-    run1 = "## Driver run\n\n- **Phase:** plan\n"
-    run2 = "## Driver run\n\n- **Phase:** build\n"
-    plan_a = "## Plan\n\nStep A\n\n"
-    plan_b = "## Notes\n\nStep B\n\n"
-    base = "# Task\n\nValue.\n\n"
-    both = base + plan_a + run1 + plan_b + run2
-    assert same("task", both, base + plan_a + run1 + plan_b)
-    assert same("task", both, both.replace("build", "pr-tail"))
-    assert not same("task", both, both.replace("Step B", "Step C"))
-    assert not same("task", both, both.replace("Step A", "Step C"))
-
-
 def test_sections_are_per_kind():
     slices_on_task = "# T\n\n" + LEDGER
-    assert not same("task", slices_on_task, slices_on_task + "- more\n")
     driver_on_spec = "# S\n\n## Driver run\n\n- **Phase:** plan\n"
-    assert not same("spec", driver_on_spec, driver_on_spec + "- **Phase:** build\n")
+    task_with_runs = (
+        "# Task\n\nValue.\n\n## Driver run\n\n- **Phase:** plan\n\n"
+        "## Unattended run\n\n- **Session:** one\n- **Outcome:** pending\n"
+    )
     assert same("spec", slices_on_task, slices_on_task + "- more\n")
-    assert same("task", driver_on_spec, driver_on_spec + "- **Phase:** build\n")
+    assert not same("spec", driver_on_spec, driver_on_spec + "- **Phase:** build\n")
+    assert authored_content("task", slices_on_task) == slices_on_task
+    assert authored_content("task", task_with_runs) == task_with_runs
+    assert not same("task", task_with_runs, task_with_runs + "- **Phase:** build\n")
 
 
 @pytest.mark.parametrize("kind", ["lesson", "decision", "adr", "area", "unknown-kind"])
@@ -388,56 +380,10 @@ def test_waiting_unregistered_makes_a_waiting_change_authored(monkeypatch):
     assert not same("spec", PLAN, base)
 
 
-UNATTENDED_BASE = "# Task\n\nIntro.\n\n## Plan\n\nStep A\n"
-UNATTENDED_1 = "\n## Unattended run\n\n- **Session:** one\n- **Outcome:** pending\n"
-UNATTENDED_2 = "\n## Unattended run\n\n- **Session:** two\n- **Outcome:** pending\n"
-
-
-@pytest.mark.parametrize("before, after", [
-    pytest.param(UNATTENDED_BASE, UNATTENDED_BASE + UNATTENDED_1, id="first-block-appended"),
-    pytest.param(UNATTENDED_BASE + UNATTENDED_1, UNATTENDED_BASE + UNATTENDED_1 + UNATTENDED_2,
-                 id="second-block-appended"),
-    pytest.param(UNATTENDED_BASE + UNATTENDED_1,
-                 (UNATTENDED_BASE + UNATTENDED_1).replace("pending", "pr-ready"),
-                 id="outcome-line-edited"),
-])
-def test_an_unattended_run_change_alone_is_pipeline(before, after):
-    assert same("task", before, after)
-
-
-@pytest.mark.parametrize("after", [
-    pytest.param((UNATTENDED_BASE + UNATTENDED_1 + UNATTENDED_2).replace("Step A", "Step B"),
-                 id="beside-a-block-change"),
-    pytest.param((UNATTENDED_BASE + UNATTENDED_1).replace("Step A", "Step B"), id="alone"),
-])
-def test_an_authored_change_beside_an_unattended_run_is_authored(after):
-    assert not same("task", UNATTENDED_BASE + UNATTENDED_1, after)
-
-
-@pytest.mark.parametrize("mask", ["```\n{h}\n- **Outcome:** x\n```\n", "<!--\n{h}\n- **Outcome:** x\n-->\n"])
-def test_masked_unattended_run_heading_opens_no_exempt_region(mask):
-    block = mask.format(h="## Unattended run")
-    before = UNATTENDED_BASE + "\n" + block
-    assert not same("task", before, before.replace("x", "y"))
-
-
-def test_driver_and_unattended_blocks_are_both_pipeline_in_one_write():
-    driver = "\n## Driver run\n\n- **Phase:** plan\n"
-    before = UNATTENDED_BASE + driver
-    assert same("task", before, before + UNATTENDED_1)
-    assert same("task", before + UNATTENDED_1, before.replace("plan", "build") + UNATTENDED_1)
-
-
 def test_unattended_run_is_not_a_spec_section():
     before = "# S\n\n## Unattended run\n\n- a\n"
     assert not same("spec", before, before + "- b\n")
 
-
-def test_replay_naive_heading_covers_unattended_run():
-    replay = _replay_module()
-    before = UNATTENDED_BASE + UNATTENDED_1
-    assert replay.expected_class("task", before, before.replace("pending", "pr-ready")) == "pipeline"
-    assert replay.expected_class("task", before, before.replace("Step A", "Step B")) == "authored"
 
 _DECISIONS = (
     "## Decisions\n\n"
