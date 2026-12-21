@@ -5,14 +5,17 @@ Reads every record (`*.json`) that `scripts/suite-time-report --record` wrote in
 one per CI leg: a job (its tier) on one Python version. One leg over its budget is noise, a slow
 or contended runner, and suite-time-report only warns about it. Every leg of a job over its budget
 means the tests themselves got slower, so that fails the run: exit 1, naming each such job. A leg
-exactly at its budget is not over it. A job with no budget is never judged.
+exactly at its budget is not over it. A job with no budget is never judged. Only legs that left a
+record are judged, so on a run where a leg crashed before its guard ran (already red), one slow
+leg can stand for its job.
 
 --summary writes markdown: each job's legs against its budget, and per tool (a `testpaths` entry:
 `tools/<tool>/tests` reads as `<tool>`) the tests passed and skipped and their test seconds across
-the whole run. Each job counts once: legs of one job run the same tests, so a tool's counts are the
+every job that left records (the default-run and tier jobs; the benchmarks job leaves none). Each job counts once: legs of one job run the same tests, so a tool's counts are the
 largest any leg of that job saw and its seconds the mean over those legs, summed over jobs.
 
-Exits 2 with `suite-budget-gate: <message>` when the directory holds no readable record.
+Exits 2 with `suite-budget-gate: <message>`, writing no summary, when the directory holds no
+record or a record it cannot read.
 """
 
 from __future__ import annotations
@@ -80,7 +83,7 @@ def markdown(jobs: dict[str, list[dict]], failing: list[str]) -> str:
         walls = ", ".join(f"{leg['wall']:.1f}" for leg in sorted(legs, key=lambda leg: leg["wall"]))
         budget = legs[0].get("budget")
         md.append(f"- {tier}: {walls}" + (f" (budget {budget:g})" if budget is not None else ""))
-    md += ["", "Tests per tool, across the whole run:", "", "| Tool | Passed | Skipped | Test seconds |",
+    md += ["", "Tests per tool, across the default-run and tier jobs:", "", "| Tool | Passed | Skipped | Test seconds |",
            "| --- | ---: | ---: | ---: |"]
     for tool, t in sorted(per_tool(jobs).items()):
         md.append(f"| {tool} | {int(t['passed'])} | {int(t['skipped'])} | {t['seconds']:.1f} |")

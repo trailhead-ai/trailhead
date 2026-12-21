@@ -272,7 +272,7 @@ jobs:
     # Judges every job's legs together from the records the guards upload: one leg over its
     # budget is a slow runner and only a warning, while every leg of a job over its budget means
     # the tests got slower, and fails the run. Also writes the tests passed and skipped per tool
-    # across the whole run to the run summary. Runs once the test jobs end, red or green; skipped
+    # across the default-run and tier jobs to the run summary. Runs once the test jobs end, red or green; skipped
     # only when the run is cancelled.
     name: suite budget
     needs: [pytest, pytest-tiers]
@@ -296,6 +296,7 @@ jobs:
       - name: Judge the legs and count tests per tool
         # Each artifact unpacks into its own directory, so the records are gathered into one.
         run: |
+          shopt -s nullglob
           mkdir -p all
           for d in records/*/; do cp "$d/record.json" "all/$(basename "$d").json"; done
           python scripts/suite-budget-gate all --summary "$GITHUB_STEP_SUMMARY"

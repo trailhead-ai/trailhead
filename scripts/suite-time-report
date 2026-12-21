@@ -300,7 +300,7 @@ def make_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog=PROG, description=__doc__.split("\n\n")[0])
     p.add_argument("junit_xml", type=Path, help="pytest --junitxml output")
     p.add_argument("--tier", default="default", help="tier name used in reports (default: default)")
-    p.add_argument("--budget", type=float, metavar="SECONDS", help="fail when wall time exceeds this")
+    p.add_argument("--budget", type=float, metavar="SECONDS", help="warn when wall time exceeds this (scripts/suite-budget-gate fails a job whose every leg does)")
     p.add_argument("--per-test-cap", type=float, metavar="SECONDS", help="fail when any test exceeds this")
     p.add_argument("--top", type=int, default=15, metavar="N", help="slowest tests to list (default 15)")
     p.add_argument("--summary", type=Path, metavar="PATH", help="also write the report as markdown here")
