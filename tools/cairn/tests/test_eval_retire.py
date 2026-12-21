@@ -66,7 +66,7 @@ def test_list_reports_each_mechanical_candidate_and_the_case_count_of_each_measu
         "legacy-old-shape": {"measures": ["skills/legacy/SKILL.md"]},
         "legacy-named-for-a-gone-skill": {"measures": ["skills/a/SKILL.md"]},
     }, files=["skills/a/SKILL.md"])
-    _corpus(tmp_path, "docket", {"d-case": {"measures": ["skills/gone/SKILL.md"]}})
+    _corpus(tmp_path, "portage", {"d-case": {"measures": ["skills/gone/SKILL.md"]}})
     (_plugin(tmp_path, "camp") / "evals" / "c-case").mkdir(parents=True)
     code, lines, _ = _run(capsys, "list", "--root", str(tmp_path))
     assert code == 0
@@ -76,7 +76,7 @@ def test_list_reports_each_mechanical_candidate_and_the_case_count_of_each_measu
         ("craft", "half-case"): ("partly-gone", ["skills/a/old.md"], []),
         ("craft", "legacy-old-shape"): ("measured-prose-gone", ["skills/legacy/SKILL.md"], ["legacy"]),
         ("craft", "legacy-named-for-a-gone-skill"): ("retired-skill", [], ["legacy"]),
-        ("docket", "d-case"): ("measured-prose-gone", ["skills/gone/SKILL.md"], ["gone"]),
+        ("portage", "d-case"): ("measured-prose-gone", ["skills/gone/SKILL.md"], ["gone"]),
     }
     skill = _measured(lines)["craft", "skills/a/SKILL.md"]
     assert (skill["count"], skill["core"], skill["cases"]) == (
@@ -85,7 +85,7 @@ def test_list_reports_each_mechanical_candidate_and_the_case_count_of_each_measu
 
 def test_list_refuses_a_malformed_mapping_with_a_reason_code_and_no_report(tmp_path, capsys):
     _corpus(tmp_path, "craft", {}, raw=json.dumps({"cases": {"a-case": {"measures": ["../../escape.md"]}}}))
-    _corpus(tmp_path, "docket", {"d-case": {"measures": ["skills/gone/SKILL.md"]}})
+    _corpus(tmp_path, "portage", {"d-case": {"measures": ["skills/gone/SKILL.md"]}})
     code, lines, err = _run(capsys, "list", "--root", str(tmp_path))
     assert (code, lines) == (2, [])
     assert "reason-code: mapping-malformed" in err

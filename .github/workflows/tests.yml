@@ -64,9 +64,7 @@ jobs:
           - {name: camp-craft, area: camp-craft, baseline: 3079, max_skipped: 5, budget: 70, packages: "tmux fzf"}
           - {name: lore-1of2, area: lore, shard: 1/2, baseline: 1883, max_skipped: 1, budget: 60}
           - {name: lore-2of2, area: lore, shard: 2/2, baseline: 1689, max_skipped: 0, budget: 80}
-          # rest's ceiling counts the docket row of the hooks-wiring test, which skips because
-          # docket declares no hooks_json.
-          - {name: rest, area: rest, baseline: 3909, max_skipped: 28, budget: 80}
+          - {name: rest, area: rest, baseline: 2961, max_skipped: 27, budget: 80}
     steps:
       - name: Check out the repository
         # Deliberately shallow (depth 1): a test never reads this repository's
@@ -195,7 +193,7 @@ jobs:
           # `workers` is the xdist worker count.
           - tier: seam_real
             workers: auto
-            baseline: 302
+            baseline: 295
             max_skipped: 0
             budget: 80
     steps:

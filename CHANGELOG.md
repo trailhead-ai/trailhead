@@ -5,6 +5,13 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Docket is gone: the `docket` command and skill, `--no-docket`, and Outpost's Docket page. Order a
+  spec's or task's children with `lore record update --child-order` and follow them on Outpost's
+  In flight tab. Run `trailhead update` twice: the first run removes the command, the second
+  uninstalls the plugin. An install config that names `docket` in `plugins` is refused as an
+  unknown plugin, so take it out; a leftover `install_docket_cli` is ignored. The lists under the
+  default vault's `sites/docket/` are no longer read and can be deleted.
+- `trailhead install` and `trailhead update` now uninstall a plugin that trailhead no longer ships.
 - Portage no longer has `portage hold` or `portage release`, and `portage merge` no longer takes
   `--operator-directed` or reads `[release] auto_merge`: a merge runs when the operator says so,
   which the merge skill keeps to, and a group TOML that still sets `auto_merge` is ignored rather

@@ -8,8 +8,8 @@ exactly as the procedure gives them, with no session flag of its own.
 
 Each test runs a case's real scaffold in a fenced HOME, logs a candidate through each wrapper it wrote
 with the runner's session in the environment and no flag, and reads where it landed. Cases whose
-scaffolds run the same script and whose graders read the same session are one test: most docket cases
-only set parameters and run one shared scaffold, and many cases carry byte-identical copies of one
+scaffolds run the same script and whose graders read the same session are one test: some cases
+only set parameters and run one shared scaffold, and many carry byte-identical copies of one
 script. One build per group checks the wrappers and session of every case in it, not that each
 case's own fixture data builds. A scaffold that
 writes no wrapper has nothing to supply a session, so its test ends once the scaffold has built
@@ -74,7 +74,7 @@ def _groups() -> list[list[Path]]:
     one group each. The test checks the wrappers a script writes and the session they log to, and
     neither changes with a case's own fixture data or parameters, so one build per group checks
     the wrappers of every case in it. What one build does not check is that each other case's own
-    fixture data (its records, amends or docket parameters) builds; a fixture that fails to build
+    fixture data (its records, amends or parameters) builds; a fixture that fails to build
     fails its eval run instead."""
     by_key: dict[tuple[bytes, str], list[Path]] = {}
     for scaffold in _scaffolds():

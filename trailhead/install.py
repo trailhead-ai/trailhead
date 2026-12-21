@@ -45,6 +45,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -78,7 +79,7 @@ from trailhead.pathint import (
     trailhead_bin_executable,
 )
 from trailhead.provenance import write_stamp
-from trailhead.paths import PathResolutionError
+from trailhead.paths import PathResolutionError, state_dir
 from trailhead.wire import LockError, WireError, default_manifest_paths, wire, wire_lock
 
 _REPO_ROOT = repo_root()
@@ -232,6 +233,32 @@ def install_user_rulesets(
             print(f"{harness.name}: {name} ruleset {verb} ({path})")
 
 
+def remove_unshipped_plugins(harness, *, env: dict[str, str], runner=None) -> None:
+    """Uninstall the plugins *harness* records as installed that this checkout no longer ships.
+
+    Shipped means named in the plugin inventory (``default_manifest_paths``), so a plugin the
+    config merely leaves out stays installed. The composed copy goes too, since nothing regenerates
+    it. Best effort: a failed uninstall is a warning, because the plugins that are shipped are
+    already wired by then. The caller holds ``wire_lock``.
+    """
+    composed_root = harness.composed_root(state_dir("trailhead", env=env))
+    shipped = default_manifest_paths()
+    for tool in harness.installed_tools(composed_root, env=env):
+        if tool in shipped:
+            continue
+        try:
+            harness.unregister_tool(tool, composed_root, runner=runner, env=env)
+        except Exception as exc:
+            print(
+                f"trailhead: could not uninstall {tool}, which trailhead no longer ships ({exc}). "
+                f"Uninstall the {tool} plugin from {harness.name} yourself",
+                file=sys.stderr,
+            )
+        else:
+            print(f"trailhead: uninstalled {tool}, which trailhead no longer ships", file=sys.stderr)
+        shutil.rmtree(composed_root / "plugins" / tool, ignore_errors=True)
+
+
 def run_lore_init(
     lore_bin: Path,
     *,
@@ -309,7 +336,6 @@ def resolve_config_for_env(
     no_camp: bool = False,
     no_lore: bool = False,
     no_portage: bool = False,
-    no_docket: bool = False,
 ):
     """Resolve the install config: config file + CLI overrides + detection.
 
@@ -331,7 +357,6 @@ def resolve_config_for_env(
         no_camp=no_camp,
         no_lore=no_lore,
         no_portage=no_portage,
-        no_docket=no_docket,
         detected_harnesses=detected,
     )
 
@@ -344,7 +369,6 @@ def run_install(
     no_camp: bool = False,
     no_lore: bool = False,
     no_portage: bool = False,
-    no_docket: bool = False,
     env: dict[str, str] | None = None,
     quiet: bool = False,
     as_json: bool = False,
@@ -368,7 +392,6 @@ def run_install(
             no_camp=no_camp,
             no_lore=no_lore,
             no_portage=no_portage,
-        no_docket=no_docket,
         )
     except (ConfigResolveError, UnknownSubagentError, UnknownSkillError) as exc:
         print(f"trailhead: {exc}", file=sys.stderr)
@@ -382,6 +405,8 @@ def run_install(
         try:
             with wire_lock(env=_env):
                 wired = wire_all_harnesses(cfg, env=_env, runner=runner, quiet=quiet, as_json=as_json)
+                for rh in cfg.harnesses:
+                    remove_unshipped_plugins(get_harness(rh.name), env=_env, runner=runner)
         except LockError as exc:
             print(str(exc), file=sys.stderr)
             return 1

@@ -1,8 +1,7 @@
-# docket — the terminal tool for the project's docket. CLI-bearing: `trailhead install` puts
-# `docket` on PATH. tool.name MUST equal the plugins/<name>/ dir ("docket").
-# Selectable skills (skills/*/ with SKILL.md) and subagents (agents/*.md) are discovered on
-# disk: the plugin ships the docket skill (skills/docket/SKILL.md), no subagents and no always-on base.
+# Not a tool: a placeholder that lets an older install update past docket's removal.
+# `trailhead update` pulls this checkout and then re-wires with the code it started with. An
+# install that still lists docket loads this file at that point, and a missing one makes the
+# update fail and roll back. Delete this directory once no install that lists docket remains.
 
 [tool]
 name = "docket"
-cli_bin = "bin/docket"

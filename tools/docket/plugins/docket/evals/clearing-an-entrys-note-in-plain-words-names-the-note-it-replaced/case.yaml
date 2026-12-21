@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: clearing-an-entrys-note-in-plain-words-names-the-note-it-replaced
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh

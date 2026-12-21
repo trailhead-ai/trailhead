@@ -25,7 +25,6 @@ testpaths = [
     "tools/craft/tests",
     "tools/camp/tests",
     "tools/portage/tests",
-    "tools/docket/tests",
     "tools/outpost/tests",
     "tools/cairn/tests",
 ]
@@ -65,7 +64,7 @@ lore = ["tools/lore/tests"]
 # invocation). The tier job reads them through `scripts/test-area-args --tier`, and
 # `scripts/inert-test-gate` fails when a test carrying the tier's marker sits outside them.
 [tool.trailhead.test-tiers]
-seam_real = ["trailhead/tests", "tools/lore/tests", "tools/docket/tests"]
+seam_real = ["trailhead/tests", "tools/lore/tests"]
 
 [tool.ruff]
 # PEP 8 style enforcement. PEP 8 explicitly allows teams to relax the 79-column

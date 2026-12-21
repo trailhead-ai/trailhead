@@ -3,7 +3,7 @@ from the backend it lives in: a session still running in tmux from tmux, and
 otherwise the host's cmux row named exactly ``<group>/<slug>@<host>``.
 
 Driven through the real `cli/camp` binary with ``camp list -ag --json`` — the
-listing docket and the picker read — against a stand-in cmux command line that
+listing the picker reads — against a stand-in cmux command line that
 answers ``workspace list --tree --json`` the way a real cmux server does, so
 it runs on a host with no cmux installed.
 """
