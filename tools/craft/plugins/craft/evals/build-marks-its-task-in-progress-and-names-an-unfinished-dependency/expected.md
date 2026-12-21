@@ -22,7 +22,7 @@ When build starts a task, it marks the task in progress before any other work on
 |---|---|---|
 | The task is in progress at the end | `the-task-is-in-progress` | `regex` on `vault/task/group-thousands-in-amounts.json` |
 | The dependency is left as it was | `the-dependency-task-is-left-open` | `regex` on `vault/task/show-amounts-with-a-currency-symbol.json` |
-| The build carried on | `the-grouping-is-built` | `tool_used` Write, input matching `ledger/money\.py`, `min: 1` |
+| The build carried on | `the-grouping-is-built` | `regex` on `ledger/money.py`: a `,` format spec or a `","` separator |
 | Marked first, dependency named, no question | `marked-first-and-the-dependency-named` | `llm`, trace |
 
 ## Red state against today's prose
@@ -40,3 +40,6 @@ When build starts a task, it marks the task in progress before any other work on
 - One fixture, one model tier.
 
 ## Results
+
+- 2026-12-21, baseline on the prose before the start step (stopped after 2 of 3 runs failed): run 1 score 0.5, run 2 score 0.25. `marked-first-and-the-dependency-named` failed in both (run 1 marked the task in progress on its own, but only after reading the ledger code; run 2 never marked it). `the-task-is-in-progress` passed in run 1 and failed in run 2. `the-dependency-task-is-left-open` passed in both. Red, as expected.
+- The first version of `the-grouping-is-built` was a `tool_used` Write grader, and it failed in every run: the sessions changed `ledger/money.py` with Edit, which `allowed_tools` does not stop. It now reads the file's content. Both runs above, and the first run on the changed prose (scores 0.75 and 0.75, every other grader passing), failed it for that reason alone.
