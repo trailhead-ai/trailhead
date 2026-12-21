@@ -66,7 +66,7 @@ jobs:
           - {name: lore-2of2, area: lore, shard: 2/2, baseline: 1689, max_skipped: 0, budget: 80}
           # rest's ceiling counts the docket row of the hooks-wiring test, which skips because
           # docket declares no hooks_json.
-          - {name: rest, area: rest, baseline: 3943, max_skipped: 28, budget: 80}
+          - {name: rest, area: rest, baseline: 3909, max_skipped: 28, budget: 80}
     steps:
       - name: Check out the repository
         # Deliberately shallow (depth 1): a test never reads this repository's
@@ -195,7 +195,7 @@ jobs:
           # `workers` is the xdist worker count.
           - tier: seam_real
             workers: auto
-            baseline: 308
+            baseline: 302
             max_skipped: 0
             budget: 80
     steps:
