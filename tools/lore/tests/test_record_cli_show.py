@@ -482,3 +482,47 @@ def test_show_prints_crlf_body_with_normalized_newlines(tmp_path):
     (vault / kind / f"{name}.md").write_bytes(b"a\r\nb\rc\n")
     r = _run(["record", "show", rid], vault=vault, state_dir=state)
     assert r.stdout == "a\nb\nc\n"
+
+
+# ---------------------------------------------------------------------------
+# retired records: a superseded record names its successor, a dropped one says so
+# ---------------------------------------------------------------------------
+
+def _create_with_status(vault, state, *, title, status, body="body\n") -> str:
+    r = _run(
+        ["record", "create", "--kind", "decision", "--title", title,
+         "--keyword", "test", "--status", status],
+        vault=vault, state_dir=state, stdin_text=body,
+    )
+    assert r.returncode == 0, f"create failed: {r.stderr}"
+    return r.stdout.strip().splitlines()[-1]
+
+
+def test_show_of_a_superseded_record_names_its_successor(tmp_path):
+    vault, state = _make_vault(tmp_path)
+    old = _create_with_status(vault, state, title="Pick Postgres", status="active",
+                              body="we pick postgres\n")
+    new = _create_with_status(vault, state, title="Pick Sqlite", status="active")
+    r = _run(["record", "supersede", old, "--by", new], vault=vault, state_dir=state)
+    assert r.returncode == 0, r.stderr
+
+    plain = _run(["record", "show", old], vault=vault, state_dir=state)
+    assert plain.returncode == 0, plain.stderr
+    assert f"superseded by {new}" in plain.stderr
+    assert plain.stdout == "we pick postgres\n"
+
+    as_json = _run(["record", "show", old, "--json"], vault=vault, state_dir=state)
+    assert as_json.returncode == 0, as_json.stderr
+    assert json.loads(as_json.stdout)["superseded_by"] == [new]
+
+    live = _run(["record", "show", new, "--json"], vault=vault, state_dir=state)
+    assert json.loads(live.stdout)["superseded_by"] == []
+
+
+@pytest.mark.parametrize("status, shown", [("dropped", True), ("active", False)])
+def test_show_of_a_dropped_record_says_it_was_dropped(tmp_path, status, shown):
+    vault, state = _make_vault(tmp_path)
+    rid = _create_with_status(vault, state, title="Maybe Cache", status=status)
+    r = _run(["record", "show", rid], vault=vault, state_dir=state)
+    assert r.returncode == 0, r.stderr
+    assert ("this record was dropped" in r.stderr) is shown

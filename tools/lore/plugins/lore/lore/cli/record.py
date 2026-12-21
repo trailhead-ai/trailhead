@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import warnings
 from pathlib import Path
@@ -475,6 +476,67 @@ def read_record_for_search(record_id: str, vault_root: str) -> tuple[dict[str, A
     return _fenced_sidecar_and_body(loc, body, shared_flag != 0)
 
 
+_SAFE_SEGMENT = re.compile(r"[a-z0-9][a-z0-9-]*")
+
+
+def _successors(record_id: str, vault_root: str) -> list[str]:
+    """``<kind>/<name>`` of each record whose ``supersedes`` lists *record_id*.
+
+    Read from the search index's forward ``supersedes`` facet (kept current by
+    every record write). Successors in *vault_root* come first. An id whose kind
+    or name falls outside the record-id charset is skipped: it was read from
+    vault content, possibly a shared vault's, and is printed as an instruction
+    to run. No index yet, or an unreadable one, reads as no successor.
+    """
+    from ..search import index as index_store
+
+    try:
+        if not index_store._resolve_index_path().exists():
+            return []
+        conn = index_store.open_index()
+        try:
+            rows = index_store.superseding_records(conn, record_id)
+        finally:
+            conn.close()
+    except Exception:
+        return []
+    here = Path(vault_root).resolve()
+    ordered = sorted(rows, key=lambda r: (Path(r[0]).resolve() != here, r[1], r[2]))
+    found: list[str] = []
+    for _, kind, name in ordered:
+        ref = f"{kind}/{name}"
+        if (_SAFE_SEGMENT.fullmatch(kind) and _SAFE_SEGMENT.fullmatch(name)
+                and ref not in found):
+            found.append(ref)
+    return found
+
+
+def _stored_status(loc) -> object:
+    """The record's sidecar ``status`` as stored, or ``None`` when unreadable."""
+    try:
+        return json.loads(loc.sidecar_path.read_text(encoding="utf-8")).get("status")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _retired_notice(record_id: str, status: object, successors: list[str]) -> str | None:
+    """The line ``record show`` prints ahead of a superseded or dropped record."""
+    if status == "superseded":
+        if successors:
+            named = ", ".join(successors)
+            return (
+                f"note: this record is superseded by {named}; read that instead: "
+                f"lore record show {successors[0]}"
+            )
+        return (
+            "note: this record is superseded; no record names it in `supersedes` "
+            "(run `lore reindex` if one should)"
+        )
+    if status == "dropped":
+        return "note: this record was dropped; it no longer applies"
+    return None
+
+
 def _render_record(
     record_id: str,
     vault_root: str,
@@ -526,6 +588,13 @@ def _render_record(
     one stderr line, ``amended once; see `lore record history <id>``` (``amended N times; ...`` from two on), so a
     reader knows the body was corrected while a piped consumer sees no change.
 
+    **Retired records.** A superseded record names its successors — the records
+    whose ``supersedes`` lists it (:func:`_successors`) — and a dropped record
+    says it was dropped, so neither reads as current. Plain mode prints that
+    notice on stderr before the body is written (stdout stays the body);
+    ``--json`` carries the successors as top-level ``superseded_by`` (an empty
+    list for any record not superseded).
+
     **The revision.** The SHA-256 hex of the stored body bytes (computed before
     any shared-vault escaping), the token ``record amend --base`` compares.
     ``--json`` carries it as top-level ``revision``; plain ``record show`` prints
@@ -558,6 +627,9 @@ def _render_record(
 
     body, revision = record_store_mod.read_stored_body(loc.body_path)
 
+    status = _stored_status(loc)
+    successors = _successors(record_id, vault_root) if status == "superseded" else []
+
     if as_json:
         sidecar, body = _fenced_sidecar_and_body(loc, body, shared)
         payload = {
@@ -571,14 +643,19 @@ def _render_record(
             "sidecar": sidecar,
             "body": body,
             "revision": revision,
+            "superseded_by": successors,
         }
         print(json.dumps(payload, indent=2, sort_keys=True))
-    elif shared:
-        sys.stdout.write(
-            "\n".join(xml_escape.wrap_shared(vault_name, body.split("\n"))) + "\n"
-        )
     else:
-        sys.stdout.write(body)
+        notice = _retired_notice(record_id, status, successors)
+        if notice:
+            print(notice, file=sys.stderr, flush=True)
+        if shared:
+            sys.stdout.write(
+                "\n".join(xml_escape.wrap_shared(vault_name, body.split("\n"))) + "\n"
+            )
+        else:
+            sys.stdout.write(body)
     if history_note and not as_json:
         print(f"revision: {revision}", file=sys.stderr)
         count = len(record_store_mod.read_change_history(loc.sidecar_path))
