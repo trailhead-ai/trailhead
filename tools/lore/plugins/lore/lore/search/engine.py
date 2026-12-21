@@ -301,6 +301,7 @@ def _fetch_hits(conn, cq):
                 "updated_by": summary.get("updated_by"),
                 "parent": summary.get("parent"),
                 "depends_on": summary.get("depends_on", []),
+                "child_order": summary.get("child_order", []),
                 "labels": summary.get("labels", {}),
                 "keywords": summary.get("keywords", []),
             }
@@ -313,9 +314,9 @@ def _fetch_hits(conn, cq):
 def _fetch_summaries(conn, ids) -> dict:
     """The summary fields of each id in *ids*, read from the index alone.
 
-    Returns ``{id: {created_by, updated_by, parent, depends_on, labels,
-    keywords}}``. Scalars come from ``record_summary``, labels from
-    ``record_labels``, and the ``depends-on``/``keywords`` lists from
+    Returns ``{id: {created_by, updated_by, parent, depends_on, child_order,
+    labels, keywords}}``. Scalars come from ``record_summary``, labels from
+    ``record_labels``, and the ``depends-on``/``child-order``/``keywords`` lists from
     ``record_facet`` in the order the sidecar listed them (facet rows are inserted
     in sidecar order, so ``rowid`` order is sidecar order). No record file is
     opened. An id with no ``record_summary`` row (an index built before that
@@ -340,10 +341,11 @@ def _fetch_summaries(conn, ids) -> dict:
             out[record_id].setdefault("labels", {})[key] = value
         for record_id, facet, value in conn.execute(
             "SELECT id, facet, value FROM record_facet "
-            f"WHERE facet IN ('depends-on', 'keywords') AND id IN ({placeholders}) ORDER BY rowid",
+            f"WHERE facet IN ('depends-on', 'child-order', 'keywords') AND id IN ({placeholders}) "
+            "ORDER BY rowid",
             batch,
         ):
-            field = "depends_on" if facet == "depends-on" else "keywords"
+            field = facet.replace("-", "_")
             out[record_id].setdefault(field, []).append(value)
     return out
 

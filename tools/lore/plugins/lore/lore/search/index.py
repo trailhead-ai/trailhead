@@ -47,8 +47,9 @@ migration cost (``reindex`` repopulates):
   has none. It is a table of its own rather than new ``records`` columns because
   provisioning creates missing schema objects on open but never alters an existing
   table: an index built before this table existed gains it, empty, on its next
-  open, and ``reindex`` fills it. Its list-valued companion, ``depends-on``, is a
-  forward ``record_facet`` like ``keywords``. Together with ``records``,
+  open, and ``reindex`` fills it. Its list-valued companions, ``depends-on`` and
+  ``child-order``, are forward ``record_facet`` rows like ``keywords``, kept in
+  sidecar order. Together with ``records``,
   ``record_labels`` and the ``keywords`` facet, these let ``search --json``
   answer every summary field without opening a record file.
 - ``record_fts`` — a **populated** ``fts5(title, keywords, body,
@@ -259,6 +260,7 @@ _LIST_FACETS: tuple[tuple[str, str], ...] = (
     ("related-urls", "related-urls"),
     ("supersedes", "supersedes"),
     ("depends-on", "depends-on"),
+    ("child-order", "child-order"),
 )
 
 # ---------------------------------------------------------------------------

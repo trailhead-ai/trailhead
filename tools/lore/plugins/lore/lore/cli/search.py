@@ -126,7 +126,7 @@ def add_search_subparser(sub) -> None:
         action="store_true",
         default=False,
         help=(
-            "With --json: add record_id, name and the record's sidecar (as "
+            "With --json: add record_id and the record's sidecar (as "
             "`record show --json` returns it) to each hit; null when the record "
             "can no longer be read"
         ),
