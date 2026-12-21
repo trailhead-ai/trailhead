@@ -2026,6 +2026,7 @@ class TestContendedVaultLock:
             )
             elapsed = time.monotonic() - t0
         finally:
+            holder.kill()  # the check is done; don't wait out the hold
             holder.wait(timeout=15)
 
         assert r.returncode == 0, r.stderr
@@ -2052,6 +2053,7 @@ class TestContendedVaultLock:
                 config_home=config_home, state_dir=state_dir,
             )
         finally:
+            holder.kill()  # the check is done; don't wait out the hold
             holder.wait(timeout=15)
         (held / "_held").unlink(missing_ok=True)  # the holder's own marker file
 
@@ -2071,6 +2073,7 @@ class TestContendedVaultLock:
         try:
             r = run_cli(["sync"], config_home=config_home, state_dir=state_dir)
         finally:
+            holder.kill()  # the check is done; don't wait out the hold
             holder.wait(timeout=15)
 
         assert r.returncode == 0, r.stderr
@@ -3198,6 +3201,7 @@ def test_json_outcome_in_progress_contended_vault(tmp_path):
             config_home=config_home, state_dir=state_dir,
         )
     finally:
+        holder.kill()  # the check is done; don't wait out the hold
         holder.wait(timeout=15)
     (held / "_held").unlink(missing_ok=True)
 

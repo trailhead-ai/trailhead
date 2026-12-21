@@ -581,6 +581,7 @@ class TestNonBlockingAcquisition:
                     pass
             elapsed = time.monotonic() - t0
         finally:
+            holder.kill()  # the check is done; don't wait out the hold
             holder.wait(timeout=15)
         assert elapsed < 1.0, (
             f"blocking=False waited {elapsed:.3f}s — it must never wait out "
