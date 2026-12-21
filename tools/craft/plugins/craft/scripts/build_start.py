@@ -15,8 +15,8 @@ superseded) is named on a single stdout line:
 Dependencies are advice, never a gate: an unfinished one never stops the status write and never
 changes the exit code. The first stdout line says what happened to the task's status.
 
-Exit codes: 0 started (or left as it was); 1 refused (`task-not-found`, `task-ambiguous`,
-`invalid-name`); 2 could not complete (`stale-task`, `task-write-failed`, and lore's own).
+Exit codes: 0 started (or left as it was); 1 refused (`task-not-found`, `task-ambiguous`); 2 could
+not complete (`invalid-name`, `stale-task`, `task-write-failed`, and lore's own).
 """
 
 from __future__ import annotations
@@ -42,16 +42,25 @@ FINISHED = frozenset({"done", "dropped", "superseded"})
 def _task_name(ref: str) -> str:
     name = ref.removeprefix("task/")
     if "/" in name:
-        raise Refusal(f"{ref!r} does not name a task", "invalid-name", 1)
+        raise Refusal(f"{ref!r} does not name a task", "invalid-name", 2)
     sw.check_names(name)
     return name
 
 
 def _find_vault(runner, task_id: str) -> str:
     try:
-        held = [v for v in lore_read.list_vaults(runner) if lore_read._show(runner, v, task_id) is not None]
+        vaults = lore_read.list_vaults(runner)
     except lore_read.LoreReadError as err:
         raise sw.refusal_from(err)
+    held, failure = [], None
+    for vault in vaults:
+        try:
+            if lore_read._show(runner, vault, task_id) is not None:
+                held.append(vault)
+        except lore_read.LoreReadError as err:
+            failure = err
+    if not held and failure is not None:
+        raise sw.refusal_from(failure)
     if not held:
         raise Refusal(f"{task_id} was not found in any vault", "task-not-found", 1)
     if len(held) > 1:
@@ -87,6 +96,7 @@ def _unfinished(runner, vault: str, sidecar: dict) -> list[str]:
     unfinished = []
     for dep in deps if isinstance(deps, list) else []:
         if not isinstance(dep, str) or not lore_read._shape_ok(dep):
+            unfinished.append(f"{dep!r} (unusable name)")
             continue
         dep_id = f"task/{dep}"
         try:

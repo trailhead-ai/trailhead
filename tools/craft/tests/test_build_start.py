@@ -79,9 +79,10 @@ def test_unfinished_dependencies_are_named_in_one_line_and_the_task_is_still_sta
     assert _dependency_lines(out) == ["unfinished dependencies: task/first-dep (open), task/second-dep (blocked)"]
 
 
-def test_a_task_already_in_progress_is_left_as_it_is(runner, capsys):
+@pytest.mark.parametrize("status", ["in-progress", "done"])
+def test_a_task_already_in_progress_or_finished_is_left_as_it_is(runner, capsys, status):
     _make_task(runner, "first-dep", "open")
-    _make_task(runner, TASK, "in-progress")
+    _make_task(runner, TASK, status)
     _depends_on(runner, TASK, "first-dep")
     before = _show(runner, TASK)
     code, out, err = _start(runner, capsys, f"task/{TASK}")
