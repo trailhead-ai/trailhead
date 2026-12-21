@@ -61,16 +61,26 @@ def test_depends_on_edges_maps_each_node_to_its_deps():
     assert g.depends_on_edges(graph) == {"a": ["b", "c"], "b": [], "c": []}
 
 
-def test_parent_edges_only_includes_nodes_with_a_parent():
+def test_parent_edges_read_bare_and_qualified_parents():
     g = _graph()
-    graph = {"a": _task(parent="b"), "b": _task()}
-    assert g.parent_edges(graph) == {"a": "b"}
+    graph = {
+        "task/a": _task(parent="b"),
+        "task/c": _task(parent="spec/s"),
+        "task/b": _task(),
+        "spec/s": _task(),
+    }
+    assert g.parent_edges(graph) == {"task/a": "task/b", "task/c": "spec/s"}
 
 
 def test_children_returns_nodes_whose_parent_is_name():
     g = _graph()
-    graph = {"p": _task(), "c1": _task(parent="p"), "c2": _task(parent="p"), "x": _task()}
-    assert g.children(graph, "p") == ["c1", "c2"]
+    graph = {
+        "task/p": _task(),
+        "task/c1": _task(parent="p"),
+        "spec/c2": _task(parent="task/p"),
+        "task/x": _task(),
+    }
+    assert g.children(graph, "task/p") == ["task/c1", "spec/c2"]
 
 
 def test_dependents_returns_nodes_that_depend_on_name():
@@ -81,8 +91,8 @@ def test_dependents_returns_nodes_that_depend_on_name():
 
 def test_leaves_are_nodes_with_no_children():
     g = _graph()
-    graph = {"p": _task(), "c1": _task(parent="p"), "c2": _task(parent="p")}
-    assert g.leaves(graph) == ["c1", "c2"]
+    graph = {"task/p": _task(), "task/c1": _task(parent="p"), "task/c2": _task(parent="p")}
+    assert g.leaves(graph) == ["task/c1", "task/c2"]
 
 
 # ---------------------------------------------------------------------------
@@ -93,14 +103,16 @@ def test_leaves_are_nodes_with_no_children():
 def test_non_terminal_children_excludes_done_dropped_superseded():
     g = _graph()
     graph = {
-        "p": _task(),
-        "open": _task("open", parent="p"),
-        "prog": _task("in-progress", parent="p"),
-        "done": _task("done", parent="p"),
-        "drop": _task("dropped", parent="p"),
-        "sup": _task("superseded", parent="p"),
+        "task/p": _task(),
+        "task/open": _task("open", parent="p"),
+        "task/prog": _task("in-progress", parent="p"),
+        "task/done": _task("done", parent="p"),
+        "task/drop": _task("dropped", parent="p"),
+        "task/sup": _task("superseded", parent="p"),
+        "spec/ready": _design("spec", "ready") | {"parent": "task/p"},
+        "spec/complete": _design("spec", "complete") | {"parent": "task/p"},
     }
-    assert g.non_terminal_children(graph, "p") == ["open", "prog"]
+    assert g.non_terminal_children(graph, "task/p") == ["task/open", "task/prog", "spec/ready"]
 
 
 # ---------------------------------------------------------------------------
@@ -189,29 +201,29 @@ def test_find_dependency_cycle_does_not_attribute_unrelated_cycle_to_start():
 
 def test_find_ancestor_loop_detects_self_parent():
     g = _graph()
-    graph = {"a": _task(parent="a")}
-    loop = g.find_ancestor_loop(graph, "a")
+    graph = {"task/a": _task(parent="a")}
+    loop = g.find_ancestor_loop(graph, "task/a")
     assert loop is not None
-    assert loop[0] == loop[-1] == "a"
+    assert loop[0] == loop[-1] == "task/a"
 
 
 def test_find_ancestor_loop_detects_deep_loop():
     g = _graph()
     graph = {
-        "a": _task(parent="b"),
-        "b": _task(parent="c"),
-        "c": _task(parent="a"),
+        "task/a": _task(parent="spec/b"),
+        "spec/b": _task(parent="task/c"),
+        "task/c": _task(parent="a"),
     }
-    loop = g.find_ancestor_loop(graph, "a")
+    loop = g.find_ancestor_loop(graph, "task/a")
     assert loop is not None
     assert loop[0] == loop[-1]
-    assert set(loop) == {"a", "b", "c"}
+    assert set(loop) == {"task/a", "spec/b", "task/c"}
 
 
 def test_find_ancestor_loop_none_for_finite_chain():
     g = _graph()
-    graph = {"a": _task(parent="b"), "b": _task(parent="c"), "c": _task()}
-    assert g.find_ancestor_loop(graph, "a") is None
+    graph = {"task/a": _task(parent="b"), "task/b": _task(parent="c"), "task/c": _task()}
+    assert g.find_ancestor_loop(graph, "task/a") is None
 
 
 def test_find_ancestor_loop_none_for_dangling_parent():

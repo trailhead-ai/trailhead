@@ -532,16 +532,13 @@ def test_task_edges_are_rewritten_in_every_configured_vault(install):
     The counterpart of the design-edge scoping below, asserted from the other
     side: a task name is one name for the whole install, so a referrer in
     another configured vault is a referrer to THIS record and its
-    ``depends-on``/``parent`` are rewritten — unlike a design edge, which
-    resolves vault-locally and stays scoped to the renamed record's own vault.
+    ``depends-on`` is rewritten — unlike a design edge, which resolves
+    vault-locally and stays scoped to the renamed record's own vault.
     """
     dep_id = install.create("default", "task", "Dep Task", body="x")
     install.create(
         "other", "task", "Other Downstream", body="x",
         extra=["--depends-on", "dep-task"],
-    )
-    install.create(
-        "other", "task", "Other Child", body="x", extra=["--parent", "dep-task"],
     )
 
     proc = install.cli(["record", "rename", dep_id, "--title", "Renamed Dep"])
@@ -549,7 +546,26 @@ def test_task_edges_are_rewritten_in_every_configured_vault(install):
     assert install.sidecar("other", "task/other-downstream")["depends-on"] == [
         "renamed-dep"
     ]
-    assert install.sidecar("other", "task/other-child")["parent"] == "renamed-dep"
+
+
+def test_renaming_a_scope_repoints_its_children_and_its_place_in_an_order(install):
+    """A renamed spec keeps its children, and a renamed child keeps its order slot."""
+    spec_id = install.create("default", "spec", "Old Scope", body="x")
+    install.create("default", "task", "Kid A", body="x", extra=["--parent", "spec/old-scope"])
+    install.create("default", "task", "Kid B", body="x", extra=["--parent", "spec/old-scope"])
+    order = install.cli([
+        "record", "update", spec_id,
+        "--child-order", "task/kid-b", "--child-order", "task/kid-a",
+    ])
+    assert order.returncode == 0, order.stderr
+
+    assert install.cli(["record", "rename", spec_id, "--title", "New Scope"]).returncode == 0
+    assert install.cli(["record", "rename", "task/kid-b", "--title", "Kid Bee"]).returncode == 0
+
+    assert install.sidecar("default", "task/kid-a")["parent"] == "spec/new-scope"
+    assert install.sidecar("default", "spec/new-scope")["child-order"] == [
+        "task/kid-bee", "task/kid-a",
+    ]
 
 
 # ---------------------------------------------------------------------------

@@ -8,10 +8,12 @@ non-blocking notice (printed only on a successful op). The cycle/loop/containmen
 math lives in :mod:`graph` (pure, dict-in/dict-out); this module owns the vault
 I/O and the error-vs-notice policy.
 
-Two graphs, one entry point: :func:`evaluate_task_guards` polices the ``task``
-graph (bare task names, ``depends-on`` plus ``parent`` containment) and
+Three graphs, one entry point: :func:`evaluate_task_guards` polices the ``task``
+dependency graph (bare task names, ``depends-on``),
 :func:`evaluate_design_guards` the spec/adr design graph (qualified
-``kind/name[@stage]`` dependencies, no containment).
+``kind/name[@stage]`` dependencies), and :func:`evaluate_scope_guards` the
+containment graph specs and tasks share (``parent`` and ``child-order``, keyed
+by qualified id).
 :func:`evaluate_graph_guards` is the dispatcher every caller uses — it routes by
 kind and is a ``([], [])`` no-op for a kind that carries neither graph. No kind
 carries both, so exactly one policy ever runs. :func:`evaluate_supersedes_guard`
@@ -278,6 +280,21 @@ def confine_edge_reference(value: str, vault_root: str, kind: str = "task") -> s
     return None
 
 
+def load_scope_sidecars(vault_root: str) -> dict[str, dict]:
+    """Read every spec and task sidecar → ``{"kind/name": sidecar}`` — the scope graph.
+
+    The containment analogue of :func:`load_task_sidecars`: specs and tasks may
+    parent each other, so the parent guards and the children listings read both
+    kinds, keyed by qualified id so a ``spec/foo`` and a ``task/foo`` never
+    collide. Best-effort the same way: a malformed sidecar is skipped.
+    """
+    return {
+        f"{kind}/{stem}": sidecar
+        for kind in sorted(graph_mod.SCOPE_KINDS)
+        for stem, sidecar in _load_kind_sidecars(vault_root, kind).items()
+    }
+
+
 def evaluate_task_guards(
     *,
     kind: str,
@@ -288,33 +305,28 @@ def evaluate_task_guards(
     status_set: str | None,
     deleting: bool = False,
     supplied_depends_on: list[str] | None = None,
-    parent_supplied: bool = True,
 ) -> tuple[list[str], list[str]]:
-    """Evaluate the task graph guards for a create/update/delete.
+    """Evaluate the task ``depends-on`` guards for a create/update/delete.
 
     Returns ``(errors, notices)``:
 
       - ``errors`` block the operation (nothing is written): a ``depends-on``
-        cycle, a ``parent`` ancestor loop, an unsafe edge reference, or a
-        parent-completion violation (``--status done`` with non-terminal
-        children). Each is a machine-parseable ``graph-guard [...]`` stderr line.
+        cycle or an unsafe or malformed ``depends-on`` reference. Each is a
+        machine-parseable ``graph-guard [...]`` stderr line.
       - ``notices`` are non-blocking, printed only on a successful op: the
         dependent-warning (a depended-on task going ``dropped``/``superseded`` or
-        being deleted) and the flow-out reminder (a parent completed without a
-        ``## Flow-out`` section).
+        being deleted).
 
-    *sidecar* is the MERGED record — what would land on disk — so most guards
-    judge the whole record. *supplied_depends_on* narrows exactly one of them:
-    it is the list of ``depends-on`` values this write newly supplies, and only
+    Containment (``parent``, ``child-order``, parent completion, the flow-out
+    reminder) is judged by :func:`evaluate_scope_guards`, which spans specs too.
+
+    *sidecar* is the MERGED record — what would land on disk. *supplied_depends_on*
+    is the list of ``depends-on`` values this write newly supplies, and only
     those are judged by the edge-FORM check below. ``None`` (the default) means
-    "every entry is newly supplied", which is what a create passes and what
-    keeps every other caller at today's semantics. *parent_supplied* is the
-    ``parent`` analogue — ``False`` when this write leaves the stored ``parent``
-    alone, ``True`` (the default) when it sets one. Confinement is deliberately
-    NOT narrowed: an unsafe reference is unsafe whoever wrote it.
+    "every entry is newly supplied", which is what a create passes. Confinement is
+    deliberately NOT narrowed: an unsafe reference is unsafe whoever wrote it.
 
-    A no-op — ``([], [])`` — for every non-``task`` kind, so no other kind is
-    touched by any of these guards.
+    A no-op — ``([], [])`` — for every non-``task`` kind.
     """
     if kind != "task":
         return [], []
@@ -340,26 +352,19 @@ def evaluate_task_guards(
     # must never be written, and a traversal-shaped name must never reach disk.
     deps_field = sidecar.get("depends-on")
     deps = [d for d in deps_field if isinstance(d, str)] if isinstance(deps_field, list) else []
-    references: list[str] = []
-    parent = sidecar.get("parent")
-    if isinstance(parent, str):
-        references.append(parent)
-    references.extend(deps)
-    for ref in references:
+    for ref in deps:
         msg = confine_edge_reference(ref, vault_root)
         if msg:
             errors.append(msg)
     if errors:
         return errors, []
 
-    # Task ``depends-on`` targets and a task's ``parent`` are BARE task names. The
-    # graph matches a stored value byte-for-byte against a task's stem with no
-    # prefix normalization, so a qualified or staged value writes clean and then
-    # reads as a detached node — an edge the operator believes exists and that
-    # nothing ever traverses. A prefixed ``parent`` is the sharper of the two: the
-    # child renders detached and the parent renders childless, so a task graph
-    # silently loses a whole subtree. Both are rejected here, after confinement,
-    # so a traversal-shaped value still reports the containment breach it is.
+    # Task ``depends-on`` targets are BARE task names. The graph matches a stored
+    # value byte-for-byte against a task's stem with no prefix normalization, so a
+    # qualified or staged value writes clean and then reads as a detached node —
+    # an edge the operator believes exists and that nothing ever traverses. It is
+    # rejected here, after confinement, so a traversal-shaped value still reports
+    # the containment breach it is.
     #
     # Scoped to what the write SUPPLIES, not to what the merged record holds: a
     # record stored before this check existed may carry a prefixed entry, and
@@ -379,23 +384,12 @@ def evaluate_task_guards(
                     f"'/' and '@' are not part of the task-edge grammar",
                 )
             )
-    if parent_supplied and isinstance(parent, str) and ("/" in parent or "@" in parent):
-        errors.append(
-            graph_mod.format_guard_message(
-                "task-edge-form",
-                f"parent {parent!r} must be a bare task name — "
-                f"'/' and '@' are not part of the task-edge grammar",
-            )
-        )
     if errors:
         return errors, []
 
-    # The vault-wide sidecar load (and the overlay of the in-flight record onto
-    # it) is deferred until a guard actually needs the graph — memoized here so
-    # every guard below shares one load. A node with no outgoing parent/
-    # depends-on edges can never be the entry point of a NEW cycle or ancestor
-    # loop, so a plain status-only update (no references, no done/dropped/
-    # superseded transition) never touches the vault-wide glob+parse at all.
+    # The vault-wide sidecar load is deferred until a guard actually needs the
+    # graph, and memoized so every guard below shares one load. A node with no
+    # outgoing depends-on edges can never be the entry point of a NEW cycle.
     graph: dict[str, dict] | None = None
 
     def _graph() -> dict[str, dict]:
@@ -405,54 +399,195 @@ def evaluate_task_guards(
             graph[name] = sidecar
         return graph
 
-    if references:
+    if deps:
         cycle = graph_mod.find_dependency_cycle(_graph(), start=name)
         if cycle:
-            errors.append(
+            return [
                 graph_mod.format_guard_message(
                     "depends-on-cycle",
                     f"task {name!r} would create a dependency cycle: "
                     + graph_mod.format_node_path(cycle),
                 )
-            )
-        loop = graph_mod.find_ancestor_loop(_graph(), name)
-        if loop:
-            errors.append(
-                graph_mod.format_guard_message(
-                    "parent-loop",
-                    f"task {name!r} would create a parent ancestor loop: "
-                    + graph_mod.format_node_path(loop),
-                )
-            )
-
-    if status_set == "done":
-        open_children = graph_mod.non_terminal_children(_graph(), name)
-        if open_children:
-            errors.append(
-                graph_mod.format_guard_message(
-                    "parent-completion",
-                    f"cannot set task {name!r} to done — non-terminal children remain",
-                    offenders=open_children,
-                )
-            )
-
-    if errors:
-        return errors, []
+            ], []
 
     notices = []
     if status_set in ("dropped", "superseded"):
-        deps = graph_mod.dependents(_graph(), name)
-        if deps:
+        dependents = graph_mod.dependents(_graph(), name)
+        if dependents:
             notices.append(
                 graph_mod.format_guard_message(
                     "dependents",
                     f"task {name!r} set to {status_set} but still depended on",
-                    offenders=deps,
+                    offenders=dependents,
                 )
             )
+    return errors, notices
+
+
+#: The status that completes a parent, per scope kind.
+_COMPLETING_STATUS: dict[str, str] = {"task": "done", "spec": "complete"}
+
+
+def evaluate_scope_guards(
+    *,
+    kind: str,
+    name: str,
+    sidecar: dict,
+    body: str,
+    vault_root: str,
+    status_set: str | None,
+    deleting: bool = False,
+    parent_supplied: bool = True,
+    child_order_supplied: bool = True,
+) -> tuple[list[str], list[str]]:
+    """Evaluate the containment guards — ``parent`` and ``child-order`` — on a spec or task.
+
+    Specs and tasks parent each other: a ``parent`` names ``spec/<name>`` or
+    ``task/<name>`` in the record's own vault, or a bare ``<name>`` meaning
+    ``task/<name>`` (the older form, which stored records keep). The graph read
+    here is :func:`load_scope_sidecars`, keyed by qualified id, with the
+    in-flight record overlaid.
+
+    Blocking errors (nothing is written):
+
+      - ``edge-reference``: the parent's name is unsafe (traversal, NUL, …).
+        Judged on the merged record, supplied or not.
+      - ``parent-form``: a supplied parent is not ``spec/…``, ``task/…`` or a
+        bare name.
+      - ``parent-missing``: a supplied parent is not a record in this vault —
+        which is also how a parent that lives only in another vault is refused,
+        since a parent is always resolved in the child's own vault.
+      - ``parent-loop``: the record would become its own ancestor.
+      - ``child-order``: a supplied ``child-order`` holds an entry that is not
+        ``spec/…``/``task/…``, a repeat, or a record whose parent is not this
+        one.
+      - ``parent-completion``: a task set ``done`` or a spec set ``complete``
+        while a child is unfinished (:data:`graph.FINISHED_STATUSES`).
+
+    Notice (on success): the flow-out reminder, for a task with children set
+    ``done`` without a ``## Flow-out`` section.
+
+    *parent_supplied* / *child_order_supplied* say whether this write sets the
+    field. Existence and form are judged only for a value the write supplies, so
+    a record stored with a parent that later went missing stays updatable; and
+    the order is judged only when supplied, so a child moving to another parent
+    never blocks a later write to its old parent (its stale entry is ignored when
+    the children are listed). A create passes the defaults, judging everything.
+
+    A no-op — ``([], [])`` — for every kind outside :data:`graph.SCOPE_KINDS`,
+    and on delete.
+    """
+    if kind not in graph_mod.SCOPE_KINDS or deleting:
+        return [], []
+
+    self_id = f"{kind}/{name}"
+    errors: list[str] = []
+
+    parent_raw = sidecar.get("parent")
+    parent_id: str | None = None
+    if isinstance(parent_raw, str):
+        parent_id = graph_mod.parse_parent(parent_raw)
+        if parent_id is not None:
+            target_kind, _, target_name = parent_id.partition("/")
+            msg = confine_edge_reference(target_name, vault_root, target_kind)
+        elif "\0" in parent_raw or any(
+            seg in ("", ".", "..") for seg in parent_raw.split("/")
+        ):
+            # Unreadable AND traversal-shaped: report the containment breach it
+            # is, ahead of the form error below.
+            msg = confine_edge_reference(parent_raw, vault_root) or (
+                graph_mod.format_guard_message(
+                    "edge-reference", f"unsafe parent reference {parent_raw!r}"
+                )
+            )
+        else:
+            msg = None
+        if msg:
+            return [msg], []
+        if parent_supplied and parent_id is None:
+            return [
+                graph_mod.format_guard_message(
+                    "parent-form",
+                    f"parent {parent_raw!r} must name a spec or a task as "
+                    f"spec/<name> or task/<name>",
+                )
+            ], []
+
+    graph: dict[str, dict] | None = None
+
+    def _graph() -> dict[str, dict]:
+        nonlocal graph
+        if graph is None:
+            graph = load_scope_sidecars(vault_root)
+            graph[self_id] = sidecar
+        return graph
+
+    if parent_id is not None:
+        if parent_supplied and parent_id != self_id and parent_id not in _graph():
+            return [
+                graph_mod.format_guard_message(
+                    "parent-missing",
+                    f"parent {parent_raw!r} is not a record in this vault "
+                    f"(a parent must be a spec or task in the child's own vault)",
+                )
+            ], []
+        loop = graph_mod.find_ancestor_loop(_graph(), self_id)
+        if loop:
+            return [
+                graph_mod.format_guard_message(
+                    "parent-loop",
+                    f"{kind} {name!r} would create a parent ancestor loop: "
+                    + graph_mod.format_node_path(loop),
+                )
+            ], []
+
+    order = sidecar.get("child-order")
+    if child_order_supplied and isinstance(order, list) and order:
+        kids = set(graph_mod.children(_graph(), self_id))
+        seen: set[str] = set()
+        for entry in order:
+            if not isinstance(entry, str) or graph_mod.parse_parent(entry) != entry:
+                errors.append(
+                    graph_mod.format_guard_message(
+                        "child-order",
+                        f"child-order entry {entry!r} must name a spec or a task as "
+                        f"spec/<name> or task/<name>",
+                    )
+                )
+            elif entry in seen:
+                errors.append(
+                    graph_mod.format_guard_message(
+                        "child-order", f"child-order names {entry!r} more than once"
+                    )
+                )
+            elif entry not in kids:
+                errors.append(
+                    graph_mod.format_guard_message(
+                        "child-order",
+                        f"child-order entry {entry!r} is not a child of {self_id!r}",
+                    )
+                )
+            if isinstance(entry, str):
+                seen.add(entry)
+        if errors:
+            return errors, []
+
+    if status_set is not None and status_set == _COMPLETING_STATUS[kind]:
+        open_children = graph_mod.non_terminal_children(_graph(), self_id)
+        if open_children:
+            return [
+                graph_mod.format_guard_message(
+                    "parent-completion",
+                    f"cannot set {kind} {name!r} to {status_set} — unfinished children remain",
+                    offenders=open_children,
+                )
+            ], []
+
+    notices: list[str] = []
     if (
-        status_set == "done"
-        and graph_mod.children(_graph(), name)
+        kind == "task"
+        and status_set == "done"
+        and graph_mod.children(_graph(), self_id)
         and not body_has_flow_out(body)
     ):
         notices.append(
@@ -1202,6 +1337,7 @@ def evaluate_graph_guards(
     deleting: bool = False,
     supplied_depends_on: list[str] | None = None,
     parent_supplied: bool = True,
+    child_order_supplied: bool = True,
     prior_body: str | None = None,
     prior_status: str | None = None,
     allowed_body: str | None = None,
@@ -1215,13 +1351,15 @@ def evaluate_graph_guards(
     One signature for every caller: ``task`` goes to :func:`evaluate_task_guards`,
     a design kind to :func:`evaluate_design_guards`, and any other kind is the
     same ``([], [])`` no-op both of those return on their own — no kind carries
-    two graphs, so exactly one policy ever runs. ``body`` is consumed by the
-    task policy (the flow-out ritual reminder has no design counterpart) and by
-    the freeze check. *supplied_depends_on* and *parent_supplied* are
-    task-only: the task-edge form check is the one guard that grandfathers
-    already-stored edges, because it is the one guard whose rule postdates the
-    data it reads. Every design ``depends-on`` entry on disk was written under
-    the design grammar, so that policy judges the merged record whole.
+    two dependency graphs, so exactly one of those policies runs. Containment is
+    judged beside it by :func:`evaluate_scope_guards` for specs and tasks.
+    ``body`` is consumed by the flow-out ritual reminder and by the freeze
+    check. *supplied_depends_on* is task-only: the task-edge form check
+    grandfathers already-stored edges, because its rule postdates the data it
+    reads. Every design ``depends-on`` entry on disk was written under the
+    design grammar, so that policy judges the merged record whole.
+    *parent_supplied* / *child_order_supplied* go to the containment guards (see
+    :func:`evaluate_scope_guards`).
 
     *prior_body* / *prior_status* are the record's on-disk values BEFORE this
     write — consumed only by the freeze check, and both default to ``None``: a
@@ -1273,7 +1411,6 @@ def evaluate_graph_guards(
             status_set=status_set,
             deleting=deleting,
             supplied_depends_on=supplied_depends_on,
-            parent_supplied=parent_supplied,
         )
     elif kind in graph_mod.DESIGN_KINDS:
         errors, notices = evaluate_design_guards(
@@ -1286,4 +1423,17 @@ def evaluate_graph_guards(
         )
     else:
         errors, notices = [], []
-    return supersedes_errors + errors, notices
+    scope_errors, scope_notices = evaluate_scope_guards(
+        kind=kind,
+        name=name,
+        sidecar=sidecar,
+        body=body,
+        vault_root=vault_root,
+        status_set=status_set,
+        deleting=deleting,
+        parent_supplied=parent_supplied,
+        child_order_supplied=child_order_supplied,
+    )
+    if errors or scope_errors:
+        return supersedes_errors + errors + scope_errors, []
+    return supersedes_errors, notices + scope_notices

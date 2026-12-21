@@ -156,30 +156,28 @@ def test_dependency_cycle_is_a_blocking_error(tmp_path):
     assert any("depends-on-cycle" in e for e in errors)
 
 
+def _scope_guards(g, tmp_path, name, sidecar, *, kind="task", status_set="open", body="", **kwargs):
+    return g.evaluate_scope_guards(
+        kind=kind,
+        name=name,
+        sidecar={"kind": kind, "status": status_set, **sidecar},
+        body=body,
+        vault_root=str(tmp_path),
+        status_set=status_set,
+        **kwargs,
+    )
+
+
 def test_parent_loop_is_a_blocking_error(tmp_path):
     g = _guards()
-    errors, notices = g.evaluate_task_guards(
-        kind="task",
-        name="a",
-        sidecar={"kind": "task", "status": "open", "parent": "a"},
-        body="",
-        vault_root=str(tmp_path),
-        status_set="open",
-    )
+    errors, notices = _scope_guards(g, tmp_path, "a", {"parent": "a"})
     assert any("parent-loop" in e for e in errors)
 
 
 def test_parent_completion_blocks_done_with_open_children(tmp_path):
     g = _guards()
     _write_task(tmp_path, "kid", {"status": "open", "parent": "epic"})
-    errors, notices = g.evaluate_task_guards(
-        kind="task",
-        name="epic",
-        sidecar={"kind": "task", "status": "done"},
-        body="",
-        vault_root=str(tmp_path),
-        status_set="done",
-    )
+    errors, notices = _scope_guards(g, tmp_path, "epic", {}, status_set="done")
     assert any("parent-completion" in e for e in errors)
 
 
@@ -206,13 +204,8 @@ def test_dropped_task_with_dependents_warns_but_does_not_block(tmp_path):
 def test_done_parent_without_flow_out_section_gets_reminder(tmp_path):
     g = _guards()
     _write_task(tmp_path, "kid", {"status": "done", "parent": "epic"})
-    errors, notices = g.evaluate_task_guards(
-        kind="task",
-        name="epic",
-        sidecar={"kind": "task", "status": "done"},
-        body="no flow-out here",
-        vault_root=str(tmp_path),
-        status_set="done",
+    errors, notices = _scope_guards(
+        g, tmp_path, "epic", {}, status_set="done", body="no flow-out here"
     )
     assert errors == []
     assert any("flow-out" in n for n in notices)
@@ -221,13 +214,8 @@ def test_done_parent_without_flow_out_section_gets_reminder(tmp_path):
 def test_done_parent_with_flow_out_section_has_no_reminder(tmp_path):
     g = _guards()
     _write_task(tmp_path, "kid", {"status": "done", "parent": "epic"})
-    errors, notices = g.evaluate_task_guards(
-        kind="task",
-        name="epic",
-        sidecar={"kind": "task", "status": "done"},
-        body="## Flow-out\ncaptured",
-        vault_root=str(tmp_path),
-        status_set="done",
+    errors, notices = _scope_guards(
+        g, tmp_path, "epic", {}, status_set="done", body="## Flow-out\ncaptured"
     )
     assert errors == []
     assert notices == []
@@ -341,44 +329,29 @@ def test_task_depends_on_bare_name_is_still_accepted(tmp_path):
     assert errors == []
 
 
-def test_task_parent_with_kind_prefix_is_a_blocking_error(tmp_path):
-    """A prefixed parent detaches the child from the graph — same shape as depends-on."""
+def test_parent_naming_another_kind_is_a_blocking_error(tmp_path):
+    """Only a spec or a task can be a parent."""
     g = _guards()
-    errors, notices = _task_guards(g, tmp_path, {"parent": "task/foo"})
-    assert any("task-edge-form" in e for e in errors)
-    assert any("task/foo" in e for e in errors)
+    errors, notices = _scope_guards(g, tmp_path, "a", {"parent": "adr/foo"})
+    assert any("parent-form" in e for e in errors)
     assert notices == []
 
 
-def test_task_parent_bare_name_is_still_accepted(tmp_path):
-    g = _guards()
-    errors, notices = _task_guards(g, tmp_path, {"parent": "foo"})
-    assert errors == []
-
-
-def test_task_parent_traversal_still_reports_confinement_first(tmp_path):
+def test_parent_traversal_still_reports_confinement_first(tmp_path):
     """A traversal parent keeps its confinement rejection, not the form one."""
     g = _guards()
-    errors, notices = _task_guards(g, tmp_path, {"parent": "../evil"})
+    errors, notices = _scope_guards(g, tmp_path, "a", {"parent": "../evil"})
     assert any("edge-reference" in e for e in errors)
-    assert not any("task-edge-form" in e for e in errors)
+    assert not any("parent-form" in e for e in errors)
 
 
-def test_stored_prefixed_parent_is_grandfathered_when_the_write_supplies_none(tmp_path):
-    """A record already holding a prefixed parent stays updatable."""
+def test_stored_missing_parent_is_grandfathered_when_the_write_supplies_none(tmp_path):
+    """A record whose stored parent no longer exists stays updatable."""
     g = _guards()
-    errors, notices = _task_guards(
-        g, tmp_path, {"parent": "task/legacy"}, parent_supplied=False
+    errors, notices = _scope_guards(
+        g, tmp_path, "a", {"parent": "task/legacy"}, parent_supplied=False
     )
     assert errors == []
-
-
-def test_a_resupplied_prefixed_parent_is_rejected(tmp_path):
-    g = _guards()
-    errors, notices = _task_guards(
-        g, tmp_path, {"parent": "task/fresh"}, parent_supplied=True
-    )
-    assert any("task-edge-form" in e for e in errors)
 
 
 def test_task_depends_on_traversal_still_reports_confinement_first(tmp_path):
@@ -666,7 +639,7 @@ def test_task_parent_loop_render_neutralizes_a_hostile_stem(tmp_path):
     g = _guards()
     _write_task(tmp_path, "b", {"status": "open", "parent": _HOSTILE_STEM})
     _write_task(tmp_path, _HOSTILE_STEM, {"status": "open", "parent": "a"})
-    errors, _ = _task_guards(g, tmp_path, {"parent": "b"})
+    errors, _ = _scope_guards(g, tmp_path, "a", {"parent": "b"})
     assert len(errors) == 1
     assert "[parent-loop]" in errors[0]
     _assert_single_clean_line(errors[0])
@@ -692,14 +665,7 @@ def test_task_dependents_notice_neutralizes_a_hostile_stem(tmp_path):
 def test_parent_completion_offenders_neutralize_a_hostile_stem(tmp_path):
     g = _guards()
     _write_task(tmp_path, _HOSTILE_STEM, {"status": "open", "parent": "a"})
-    errors, _ = g.evaluate_task_guards(
-        kind="task",
-        name="a",
-        sidecar={"kind": "task", "status": "done"},
-        body="",
-        vault_root=str(tmp_path),
-        status_set="done",
-    )
+    errors, _ = _scope_guards(g, tmp_path, "a", {}, status_set="done")
     assert len(errors) == 1
     assert "[parent-completion]" in errors[0]
     _assert_single_clean_line(errors[0])

@@ -173,8 +173,7 @@ def _add_record_field_flags(parser) -> None:
     )
     # depends-on: a bare TASK name on a task record, or a qualified
     # KIND/NAME[@STAGE] target (kind spec or adr) on a spec/adr record.
-    # --parent stays task-only, rejected on every other kind by validate(), and
-    # takes the same bare-name grammar --depends-on does.
+    # --parent and --child-order are containment, valid on a spec or a task.
     parser.add_argument(
         "--depends-on", dest="depends_on", action="append", default=[],
         metavar="TASK|KIND/NAME[@STAGE]",
@@ -198,12 +197,20 @@ def _add_record_field_flags(parser) -> None:
         metavar="KIND/NAME",
     )
     parser.add_argument(
-        "--parent", dest="parent", default=None, metavar="TASK",
-        help="Set this task's parent: a bare TASK name (task-only).",
+        "--parent", dest="parent", default=None, metavar="KIND/NAME",
+        help="Set the parent: a spec/ or task/ record in this vault.",
     )
     parser.add_argument(
         "--unset-parent", dest="unset_parent", action="store_true", default=False,
-        help="Clear this task's parent.",
+        help="Clear this record's parent.",
+    )
+    parser.add_argument(
+        "--child-order", dest="child_order", action="append", default=[],
+        metavar="KIND/NAME",
+        help="Order the children, one flag each; replaces the order.",
+    )
+    parser.add_argument(
+        "--unset-child-order", dest="unset_child_order", action="store_true", default=False,
     )
 
 
@@ -599,6 +606,12 @@ def _render_record(
     ``--json`` carries the successors as top-level ``superseded_by`` (an empty
     list for any record not superseded).
 
+    **Children.** A spec or task lists its children (:func:`_ordered_children`)
+    in its order: ``--json`` carries them as top-level ``children`` (qualified
+    ids, an empty list for a record with none), and plain mode prints a
+    ``children:`` block on stderr, one numbered ``kind/name [status]`` line each,
+    so stdout stays the body.
+
     **The revision.** The SHA-256 hex of the stored body bytes (computed before
     any shared-vault escaping), the token ``record amend --base`` compares.
     ``--json`` carries it as top-level ``revision``; plain ``record show`` prints
@@ -633,6 +646,7 @@ def _render_record(
 
     status = _stored_status(loc)
     successors = _successors(record_id, vault_root) if status == "superseded" else []
+    kids = _ordered_children(loc)
 
     if as_json:
         sidecar, body = _fenced_sidecar_and_body(loc, body, shared)
@@ -648,6 +662,10 @@ def _render_record(
             "body": body,
             "revision": revision,
             "superseded_by": successors,
+            "children": [
+                xml_escape.xml_body_escape(child) if shared else child
+                for child, _ in kids
+            ],
         }
         print(json.dumps(payload, indent=2, sort_keys=True))
     else:
@@ -660,6 +678,13 @@ def _render_record(
             )
         else:
             sys.stdout.write(body)
+    if kids and not as_json:
+        print("children:", file=sys.stderr)
+        for position, (child, child_status) in enumerate(kids, 1):
+            print(
+                f"  {position}. {_printable(_neutral(child))} [{_printable(_neutral(child_status))}]",
+                file=sys.stderr,
+            )
     if history_note and not as_json:
         print(f"revision: {revision}", file=sys.stderr)
         count = len(record_store_mod.read_change_history(loc.sidecar_path))
@@ -670,6 +695,23 @@ def _render_record(
                 file=sys.stderr,
             )
     return 0
+
+
+def _ordered_children(loc) -> list[tuple[str, str]]:
+    """The located record's children, in its ``child-order``, with each one's status.
+
+    Only a spec or a task can be a parent; for any other kind this is empty and
+    no sidecar is read. Membership is every spec or task in the record's own
+    vault whose ``parent`` names it (:func:`record.graph.ordered_children`).
+    """
+    from ..record import graph as graph_mod
+    from ..record import guards as guards_mod
+
+    if loc.kind not in graph_mod.SCOPE_KINDS:
+        return []
+    graph = guards_mod.load_scope_sidecars(loc.vault_root)
+    kids = graph_mod.ordered_children(graph, f"{loc.kind}/{loc.name}")
+    return [(child, str(graph[child].get("status", "unknown"))) for child in kids]
 
 
 def _neutral(value: object) -> str:
@@ -1715,6 +1757,7 @@ def _read_apply_and_guard(
     status_set: str | None = None,
     supplied_depends_on: list[str] | None = None,
     parent_supplied: bool = False,
+    child_order_supplied: bool = False,
     allow_new_body: bool = False,
 ) -> tuple[dict, str, list[str], str]:
     """The read / resolve-body / apply / guard half of a record read-modify-write.
@@ -1803,6 +1846,7 @@ def _read_apply_and_guard(
         status_set=status_set,
         supplied_depends_on=list(supplied_depends_on or []),
         parent_supplied=parent_supplied,
+        child_order_supplied=child_order_supplied,
         prior_status=existing_sidecar.get("status"),
         prior_body=existing_body,
         allowed_body=new_body if allow_new_body else None,
@@ -2068,6 +2112,7 @@ def _cmd_record_update(args) -> int:
                     status_set=getattr(args, "status", None),
                     supplied_depends_on=list(getattr(args, "depends_on", None) or []),
                     parent_supplied=getattr(args, "parent", None) is not None,
+                    child_order_supplied=bool(getattr(args, "child_order", None)),
                 )
                 _require_base_for_ledger_change(location, base, existing_body, new_body)
                 return sidecar, new_body, notices
@@ -2415,6 +2460,7 @@ def _cmd_record_supersede(args) -> int:
                     kind=loc.kind, name=loc.name, sidecar=sidecar, body=body,
                     vault_root=loc.vault_root, status_set=status_set,
                     supplied_depends_on=[], parent_supplied=False,
+                    child_order_supplied=False,
                     prior_status=prior_status, prior_body=body,
                     allow_superseded_status=True,
                 )

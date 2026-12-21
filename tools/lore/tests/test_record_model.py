@@ -671,8 +671,8 @@ def test_depends_on_rejected_on_every_graphless_kind_naming_field_and_kind():
         assert kind in joined, f"kind={kind!r}: {result.errors}"
 
 
-def test_parent_rejected_on_every_non_task_kind_naming_field_and_kind():
-    for kind in _NON_TASK_KINDS:
+def test_parent_rejected_on_every_non_scope_kind_naming_field_and_kind():
+    for kind in sorted(rm().KINDS - {"task", "spec"}):
         sidecar = _base_sidecar_with(kind=kind, parent="some-parent")
         result = rm().validate(sidecar)
         joined = " ".join(result.errors)

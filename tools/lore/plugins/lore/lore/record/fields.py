@@ -82,14 +82,22 @@ def apply_record_fields(
     title = getattr(args, "title", None)
     if title is not None:
         result["title"] = title
-    # ``--parent`` is the task graph's containment edge (a scalar). Set overwrites
-    # the key; ``--unset-parent`` clears it. Both are ``task``-gated downstream by
-    # ``validate()`` (present on a non-task kind → rejected there).
+    # ``--parent`` is the containment edge (a scalar): a record has at most one
+    # parent, so set overwrites the key; ``--unset-parent`` clears it. Both are
+    # gated to spec and task downstream by ``validate()``.
     parent = getattr(args, "parent", None)
     if parent is not None:
         result["parent"] = parent
     if getattr(args, "unset_parent", False):
         result.pop("parent", None)
+    # ``--child-order`` sets a parent's whole order at once (repeat the flag per
+    # child, in order); supplying it replaces the stored list, which is how an
+    # order is changed. ``--unset-child-order`` clears it.
+    child_order = getattr(args, "child_order", None) or []
+    if child_order:
+        result["child-order"] = list(child_order)
+    if getattr(args, "unset_child_order", False):
+        result.pop("child-order", None)
 
     # --- repeatable list flags (append) ------------------------------------
     for dest, key in _LIST_FIELD_FLAGS.items():

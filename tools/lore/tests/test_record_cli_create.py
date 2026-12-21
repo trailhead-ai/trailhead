@@ -534,6 +534,7 @@ def test_task_depends_on_flag_round_trips(tmp_path):
 def test_task_parent_flag_round_trips(tmp_path):
     """--parent sets the parent scalar on the sidecar."""
     vault, state = _make_vault(tmp_path)
+    _create_task(vault, state, "p")
     r = _create_task(vault, state, "a", extra=["--parent", "p"])
     assert r.returncode == 0, r.stderr
     sidecar = _find_sidecar(vault, r.stdout.strip())
@@ -567,14 +568,12 @@ def test_depends_on_cycle_rejected_at_create(tmp_path):
 def test_flow_out_reminder_when_parent_body_lacks_section(tmp_path):
     """--status done on a parent whose body lacks '## Flow-out' prints the reminder.
 
-    The child is created first (already terminal, so it satisfies the
-    parent-completion guard), pointing ``--parent`` at the not-yet-created "a"
-    (edges are not existence-checked) — so by the time "a" itself is created it
-    already has a child in the graph.
+    The child is already terminal, so it satisfies the parent-completion guard.
     """
     vault, state = _make_vault(tmp_path)
+    parent = _create_task(vault, state, "a", body="just prose\n").stdout.strip()
     _create_task(vault, state, "kid", extra=["--parent", "a", "--status", "done"])
-    r = _create_task(vault, state, "a", extra=["--status", "done"], body="just prose\n")
+    r = _run(["record", "update", parent, "--status", "done"], vault=vault, state_dir=state)
     assert r.returncode == 0, r.stderr
     assert "graph-guard [flow-out]" in r.stderr
 
@@ -1614,7 +1613,7 @@ def test_existing_numbered_adr_record_remains_readable_and_updatable(tmp_path):
 # from being met by hiding flags (``argparse.SUPPRESS``) rather than by writing
 # the prose once.
 
-_HELP_BYTE_BUDGETS = {"record create": 3300, "record update": 3720}
+_HELP_BYTE_BUDGETS = {"record create": 3430, "record update": 3780}
 
 def _render_leaf_help(leaf_name, monkeypatch):
     """Render one leaf parser's ``--help`` at a pinned 80-column width.
