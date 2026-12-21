@@ -172,6 +172,33 @@ _COMPARE_COL_MAP = {
     "last-referenced-at": "last_referenced_at",
 }
 
+#: The ``author`` filter value standing for a record that names no author.
+UNATTRIBUTED = "(unattributed)"
+
+#: Every ``age`` filter value: days since ``updated-at``, a boundary belonging to the
+#: bucket it closes; a record whose ``updated-at`` is not a date is ``undated``.
+AGE_BUCKETS = ("past-week", "past-month", "past-quarter", "older", "undated")
+
+#: Filter name → the SQL expression giving a record's value for it. The one definition
+#: both narrowing by a filter and counting its values read, so a count equals the hits
+#: that filter returns. Fixed text: no caller value is ever part of it.
+FILTER_SQL = {
+    "kind": "records.kind",
+    "vault": "records.vault",
+    "status": "records.status",
+    "age": (
+        "CASE WHEN julianday(records.updated_at) IS NULL THEN 'undated' "
+        "WHEN julianday('now') - julianday(records.updated_at) <= 7 THEN 'past-week' "
+        "WHEN julianday('now') - julianday(records.updated_at) <= 30 THEN 'past-month' "
+        "WHEN julianday('now') - julianday(records.updated_at) <= 90 THEN 'past-quarter' "
+        "ELSE 'older' END"
+    ),
+    "author": (
+        "COALESCE((SELECT s.created_by FROM record_summary s WHERE s.id = records.id), "
+        f"'{UNATTRIBUTED}')"
+    ),
+}
+
 _VALID_OPS = frozenset({">=", "<=", ">", "<"})
 
 
@@ -435,7 +462,9 @@ def _combine_sql(left_sql: str, right_sql: str, op: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def compile(ast, *, vault=None, limit=20, offset=0, exclude_statuses=()) -> CompiledQuery:
+def compile(
+    ast, *, vault=None, limit=20, offset=0, exclude_statuses=(), filters=None
+) -> CompiledQuery:
     """Compile a KQL AST to a parameterized SQL fragment set.
 
     Args:
@@ -449,6 +478,9 @@ def compile(ast, *, vault=None, limit=20, offset=0, exclude_statuses=()) -> Comp
         exclude_statuses: Statuses whose records the WHERE leaves out
                 (``records.status NOT IN (...)``, each status a bound param).
                 Empty adds no status predicate.
+        filters: ``{filter name: [values]}`` over :data:`FILTER_SQL`'s names. A record
+                passes a filter when it has any of its values, and must pass every
+                filter. Values are bound params; an unknown name is a ``ValueError``.
 
     Returns:
         A :class:`CompiledQuery` whose ``params`` is positionally aligned with
@@ -501,7 +533,7 @@ def compile(ast, *, vault=None, limit=20, offset=0, exclude_statuses=()) -> Comp
     where_parts = []
 
     if sql_frag:
-        where_parts.append(sql_frag)
+        where_parts.append(f"({sql_frag})")
         final_params.extend(where_params)
 
     if vault is not None:
@@ -512,6 +544,13 @@ def compile(ast, *, vault=None, limit=20, offset=0, exclude_statuses=()) -> Comp
         placeholders = ",".join("?" for _ in exclude_statuses)
         where_parts.append(f"records.status NOT IN ({placeholders})")
         final_params.extend(exclude_statuses)
+
+    for filter_name, values in (filters or {}).items():
+        if filter_name not in FILTER_SQL:
+            raise ValueError("unknown filter")
+        placeholders = ",".join("?" for _ in values)
+        where_parts.append(f"{FILTER_SQL[filter_name]} IN ({placeholders})")
+        final_params.extend(values)
 
     where = " AND ".join(where_parts) if where_parts else "1"
 

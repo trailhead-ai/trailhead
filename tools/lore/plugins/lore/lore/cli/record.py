@@ -417,7 +417,7 @@ def _vault_name_for_root(vault_root) -> str | None:
 
 
 def cmd_record(args) -> int:
-    """Dispatch ``lore record <action>`` — create / update / amend / delete / show / history / rename.
+    """Dispatch ``lore record <action>`` — create / update / amend / delete / show / history / links / rename.
 
     Thin shell over ``record_store``. Routes to the appropriate handler
     by ``record_action``; all handlers are argv→library adapters with no
@@ -438,13 +438,15 @@ def cmd_record(args) -> int:
         return _cmd_record_show(args)
     if action == "history":
         return _cmd_record_history(args)
+    if action == "links":
+        return _cmd_record_links(args)
     if action == "rename":
         return _cmd_record_rename(args)
     print(
         f"lore record: unknown action {action!r}. "
         f"Use 'lore record create', 'lore record update', "
         f"'lore record amend', 'lore record supersede', 'lore record rename', 'lore record delete', "
-        f"'lore record history', or 'lore record show'.",
+        f"'lore record history', 'lore record links', or 'lore record show'.",
         file=sys.stderr,
     )
     return 1
@@ -950,6 +952,83 @@ def _cmd_record_show(args) -> int:
     return _render_record(record_id, vault_root, as_json, history_note=True)
 
 
+def _cmd_record_links(args) -> int:
+    """``lore record links <kind>/<name> [--vault NAME] [--json]`` — what links into a record.
+
+    Lists the records whose ``related``, ``supersedes``, ``depends-on`` or ``parent``
+    field, or a body wikilink, points at this one, grouped by link type. Answered
+    from the search index alone: no record file is opened, and a link written by any
+    single record write shows at once (:func:`search.index.links_into` holds the rule
+    for which vault and kind a link points at).
+
+    Without ``--vault`` the record is the first one of that id in config order. A record
+    the index does not hold is an error naming ``lore reindex``, never an empty answer.
+    ``--json`` emits ``{record_id, vault, links: {<type>: [{vault, kind, name, title,
+    status, shared}]}}`` with every type present. Plain output fences the records of
+    ``shared: true`` vaults as ``lore search`` does.
+    """
+    from ..record import rename as rename_mod
+    from ..search import engine as search_mod
+    from ..search import index as index_store
+    from ..search import xml_escape
+
+    record_id = _require_record_id(args)
+    if record_id is None:
+        return 1
+    kind, _, name = record_id.partition("/")
+
+    vault_order = [str(v.root) for v in rename_mod.sweep_vaults()]
+    candidates = vault_order
+    if getattr(args, "vault", None):
+        named_vault = _resolve_named_vault(args.vault)
+        if named_vault is None:
+            return 1
+        candidates = [str(named_vault.path)]
+
+    conn = index_store.open_index()
+    try:
+        held = {
+            row[0] for row in conn.execute(
+                "SELECT vault FROM records WHERE kind = ? AND name = ?", (kind, name)
+            )
+        }
+        vault = next((v for v in candidates if v in held), None)
+        if vault is None:
+            print(
+                f"lore: record not in the index: {_printable(record_id)} "
+                "(run `lore reindex` if it exists)",
+                file=sys.stderr,
+            )
+            return 1
+        links = index_store.links_into(conn, vault, kind, name, vault_order)
+    finally:
+        conn.close()
+
+    for entries in links.values():
+        for entry in entries:
+            entry["shared"] = 1 if search_mod._is_shared(entry["shared"]) else 0
+
+    if getattr(args, "json", False):
+        print(json.dumps({"record_id": record_id, "vault": vault, "links": links}, indent=2))
+        return 0
+
+    own: list[str] = []
+    fenced: dict[str, list[str]] = {}
+    for link_type, entries in links.items():
+        for entry in entries:
+            line = _printable(
+                f"{link_type}: {entry['kind']}/{entry['name']} — {entry['title']} [{entry['status']}]"
+            )
+            (fenced.setdefault(entry["vault"], []) if entry["shared"] else own).append(line)
+    if not own and not fenced:
+        print(f"nothing links into {record_id}")
+    for line in own:
+        print(line)
+    for source, lines in fenced.items():
+        print("\n".join(xml_escape.wrap_shared(source, lines)))
+    return 0
+
+
 def _cmd_record_delete(args) -> int:
     """``lore record delete RECORD_ID [--vault NAME]`` — thin shell over
     ``record_store``.
@@ -1042,7 +1121,8 @@ def _cmd_record_delete(args) -> int:
 
     # The inbound-reference guard: computed before the lock, so a refused delete
     # never even creates a lock sidecar, and off the vaults as they are on disk
-    # rather than the index — body wikilinks are not indexed at all.
+    # rather than the index — a delete must see a link made outside lore, and a
+    # file it cannot read must block rather than pass for no link.
     inbound = rename_mod.find_inbound_references(
         rename_mod.sweep_vaults(), kind, name, source_root=vault_root
     )
@@ -3276,6 +3356,31 @@ def add_record_subparser(sub) -> None:
     p_record_history.add_argument("--suite", default=None, help=argparse.SUPPRESS)
     p_record_history.add_argument("--team", default=None, help=argparse.SUPPRESS)
     p_record_history.set_defaults(func=cmd_record)
+
+    p_record_links = p_record_sub.add_parser(
+        "links",
+        help="List the records that link into a record, by link type",
+        description="List the records that link into a record, by link type: related, "
+                    "supersedes, wikilink, depends_on and parent. Answered from the "
+                    "search index, without opening record files.",
+    )
+    p_record_links.add_argument(
+        "record_id",
+        metavar="RECORD_ID",
+        help="The record linked to (<kind>/<name>)",
+    )
+    p_record_links.add_argument(
+        "--json",
+        action="store_true",
+        default=False,
+        help="Emit {record_id, vault, links: {TYPE: [{vault, kind, name, title, status, shared}]}}",
+    )
+    p_record_links.add_argument(
+        "--vault", dest="vault", default=None, metavar="NAME",
+        help="The record in exactly this configured vault by name, instead of the first "
+             "vault in config order that holds it.",
+    )
+    p_record_links.set_defaults(func=cmd_record)
 
     p_record_show = p_record_sub.add_parser(
         "show",

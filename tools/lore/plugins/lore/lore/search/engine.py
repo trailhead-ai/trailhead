@@ -59,8 +59,8 @@ never mutates the index:
 **Retired records.** A superseded or dropped record has been replaced or
 abandoned, and reading one as current can steer a caller by a reversed decision.
 So a query is run with those statuses left out unless it names a status itself —
-a ``status`` field anywhere in the query, negated or not, or the
-``superseded-by`` facet, whose every hit is a superseded record. The rows left
+a ``status`` field anywhere in the query, negated or not, a ``status`` filter, or
+the ``superseded-by`` facet, whose every hit is a superseded record. The rows left
 out are counted (the unfiltered count minus the filtered one, over the same
 WHERE) and reported, so a caller can tell "nothing matched" from "only retired
 records matched" and knows to name a status to see them.
@@ -353,22 +353,63 @@ def _fetch_summaries(conn, ids) -> dict:
 def _count_total(conn, cq) -> int:
     """Total rows matching the WHERE (ignoring LIMIT), for the truncation note.
 
-    Reuses the compiled WHERE clause and its params, dropping the ranking-JOIN
-    MATCH param (only used by the ranking JOIN, which this COUNT query has no
-    need for — it never touches ``rank.score``) and the two trailing paging
-    params (LIMIT, OFFSET). Under the single-JOIN contract the rank param is
-    emitted ONCE, ahead of the WHERE params (the JOIN clause precedes WHERE
-    positionally), so the WHERE params are the params AFTER the leading rank
-    param and BEFORE the paging pair.
-
     ``total`` counts the whole result set, independent of the page — it is what
     lets a caller tell a page from the corpus.
     """
     sql = f"SELECT COUNT(*) FROM records WHERE {cq.where}"
+    return conn.execute(sql, _where_params(cq)).fetchone()[0]
+
+
+def _where_params(cq) -> list:
+    """The bind params of *cq*'s WHERE clause alone, for a query that reuses it.
+
+    Drops the ranking-JOIN MATCH param (only used by the ranking JOIN, which a
+    counting query has no need for — it never touches ``rank.score``) and the two
+    trailing paging params (LIMIT, OFFSET). Under the single-JOIN contract the rank
+    param is emitted ONCE, ahead of the WHERE params (the JOIN clause precedes WHERE
+    positionally), so the WHERE params are the params AFTER the leading rank
+    param and BEFORE the paging pair.
+    """
     start = 1 if cq.has_fts else 0  # skip the leading rank-JOIN param
-    end = len(cq.params) - 2  # drop the trailing LIMIT + OFFSET
-    where_params = cq.params[start:end]
-    return conn.execute(sql, where_params).fetchone()[0]
+    return cq.params[start : len(cq.params) - 2]  # drop the trailing LIMIT + OFFSET
+
+
+def _count_by_filter(conn, cq, filters, *, retired) -> dict:
+    """Per-filter value counts over the whole match set, from the index alone.
+
+    Returns ``{filter name: {value: count}}`` for every filter
+    ``kql_compile.FILTER_SQL`` names. Each filter's counts have the OTHER *filters*
+    applied and its own ignored, so they say what choosing a different value there
+    would return. A value the query matches but the other filters rule out is kept, at
+    0, so a caller can still list it. *cq* is the query compiled with no filters and no status
+    exclusion; *retired* are the statuses the query leaves out by default. That
+    default stands in for a status filter, so it applies exactly where no status
+    filter does: to every filter's counts when none is set, and always to the
+    status counts themselves.
+
+    One grouped scan reads each distinct combination of values once.
+    """
+    names = list(_kql_compile.FILTER_SQL)
+    exprs = ", ".join(_kql_compile.FILTER_SQL.values())
+    ordinals = ", ".join(str(i + 1) for i in range(len(names)))
+    rows = conn.execute(
+        f"SELECT {exprs}, COUNT(*) FROM records WHERE {cq.where} GROUP BY {ordinals}",
+        _where_params(cq),
+    ).fetchall()
+
+    counts: dict = {name: {} for name in names}
+    for *values, n in rows:
+        record = dict(zip(names, values))
+        failed = {name for name, wanted in filters.items() if record[name] not in wanted}
+        for name in names:
+            others_failed = bool(failed - {name})
+            status_filtered = "status" in filters and name != "status"
+            if record["status"] in retired and (others_failed or not status_filtered):
+                continue
+            counts[name].setdefault(record[name], 0)
+            if not others_failed:
+                counts[name][record[name]] += n
+    return counts
 
 
 def _excerpt(body: str) -> str:
@@ -486,7 +527,9 @@ def _footer_lines(
     return lines
 
 
-def _render_json(hits, *, total, stale, reverse_edge, config_stale=False, offset=0, left_out=0):
+def _render_json(
+    hits, *, total, stale, reverse_edge, config_stale=False, offset=0, left_out=0, counts=None
+):
     payload = {
         "hits": hits,
         "showing": len(hits),
@@ -502,6 +545,8 @@ def _render_json(hits, *, total, stale, reverse_edge, config_stale=False, offset
         # query names a status itself.
         "left_out_retired": left_out,
     }
+    if counts is not None:
+        payload["counts"] = counts
     return _json.dumps(payload, indent=2)
 
 
@@ -521,6 +566,8 @@ def run_search(
     as_json=False,
     tty=None,
     config_mtime=None,
+    filters=None,
+    with_counts=False,
 ) -> tuple[str, int]:
     """Run a KQL search and return ``(output_text, exit_code)``.
 
@@ -545,6 +592,13 @@ def run_search(
                      ``index_meta`` ``config_mtime`` the index was built against; a
                      newer config emits a config-freshness footer note (joins
                      the existing freshness footer; pure read, never writes).
+        filters:     ``{filter name: [values]}`` narrowing the hits, over the names
+                     ``kql_compile.FILTER_SQL`` defines: any of a filter's values,
+                     and every filter. A ``status`` filter names a status, so the
+                     default that leaves retired records out does not apply.
+        with_counts: Add ``counts`` to the JSON (``as_json`` only): each filter's
+                     value counts over the whole match set, with the other filters
+                     applied and its own ignored (:func:`_count_by_filter`).
 
     Returns:
         ``(text, exit_code)``. On a parse/compile error, ``exit_code`` is non-zero
@@ -564,14 +618,17 @@ def run_search(
     # --- parse + compile (errors → escaped stderr text, non-zero) ----------
     try:
         ast = _kql.parse(query)
-        exclude = () if _names_status(ast) else RETIRED_STATUSES
+        filters = filters or {}
+        retired = () if _names_status(ast) else RETIRED_STATUSES
+        exclude = () if "status" in filters else retired
         cq = _kql_compile.compile(
-            ast, vault=vault, limit=limit, offset=offset, exclude_statuses=exclude
+            ast, vault=vault, limit=limit, offset=offset, exclude_statuses=exclude, filters=filters
         )
-        cq_unfiltered = (
-            _kql_compile.compile(ast, vault=vault, limit=limit, offset=offset)
+        cq_with_retired = (
+            _kql_compile.compile(ast, vault=vault, limit=limit, offset=offset, filters=filters)
             if exclude else None
         )
+        cq_match_set = _kql_compile.compile(ast, vault=vault) if with_counts else None
     except _kql.KqlParseError as exc:
         return f"lore search: {xml_body_escape(str(exc))}", 1
     except ValueError as exc:
@@ -583,7 +640,10 @@ def run_search(
     conn = _index_store.open_index(env=env)
     try:
         hits, total = _fetch_hits(conn, cq)
-        left_out = _count_total(conn, cq_unfiltered) - total if cq_unfiltered else 0
+        left_out = _count_total(conn, cq_with_retired) - total if cq_with_retired else 0
+        counts = (
+            _count_by_filter(conn, cq_match_set, filters, retired=retired) if cq_match_set else None
+        )
         config_stale = _config_is_stale(conn, config_mtime)
     finally:
         conn.close()
@@ -599,6 +659,7 @@ def run_search(
             reverse_edge=reverse_edge,
             config_stale=config_stale,
             left_out=left_out,
+            counts=counts,
         ), 0
     return _render_human(
         hits,

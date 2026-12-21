@@ -52,6 +52,18 @@ migration cost (``reindex`` repopulates):
   sidecar order. Together with ``records``,
   ``record_labels`` and the ``keywords`` facet, these let ``search --json``
   answer every summary field without opening a record file.
+- ``record_link(id REFERENCES records(id) ON DELETE CASCADE, type, target_kind,
+  target_name)`` + ``idx_link`` — every reference the record makes to another
+  record, one row per (type, target): ``related``, ``supersedes``, ``depends_on``,
+  ``parent`` and ``wikilink`` (a ``[[...]]`` in the body, outside code). Read by the
+  one reference reader the health checks use, so the index and a link check agree
+  on what a link is. ``target_kind`` is NULL for a bare name that pins no kind; which
+  record a row points at depends on what else exists, so it is worked out when asked
+  (``links_into``), never stored. **Forward rows only, on every write and in
+  ``rebuild`` alike** — unlike ``record_facet``, whose ``related-<kind>`` rows also
+  hold reindex's reverse edges and so cannot say which side made the link. An index
+  built before this table existed gains it, empty, on its next open, and
+  ``reindex`` fills it.
 - ``record_fts`` — a **populated** ``fts5(title, keywords, body,
   tokenize='unicode61 remove_diacritics 2')`` table with **NO ``content=`` option**
   ``records`` has no ``body``/``keywords`` column, so
@@ -126,6 +138,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from ..health.model import ScannedRecord
+from ..health.references import resolved_references
 from ..record.model import _is_reserved_label_key
 
 #: Busy timeout for every index connection. Generous on purpose: a writer waiting
@@ -222,6 +236,15 @@ CREATE TABLE IF NOT EXISTS record_summary (
     parent      TEXT
 );
 
+CREATE TABLE IF NOT EXISTS record_link (
+    id          TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE,
+    type        TEXT NOT NULL,
+    target_kind TEXT,
+    target_name TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_link ON record_link(target_name);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS record_fts USING fts5(
     title, keywords, body,
     tokenize='unicode61 remove_diacritics 2'
@@ -262,6 +285,9 @@ _LIST_FACETS: tuple[tuple[str, str], ...] = (
     ("depends-on", "depends-on"),
     ("child-order", "child-order"),
 )
+
+#: Every link type ``record_link`` holds, in the order a reader lists them.
+LINK_TYPES: tuple[str, ...] = ("related", "supersedes", "wikilink", "depends_on", "parent")
 
 # ---------------------------------------------------------------------------
 # Public API
@@ -481,6 +507,20 @@ def _project_record(
                     (record_id, f"related-{rel_kind}", target_name),
                 )
 
+    # Outbound links, by type. The reader names a related edge's field
+    # ``related <kind>``; the kind is already the target's.
+    # Reading a body for links means setting its code aside first, the dearest step
+    # of a rebuild, so a body with no ``[[`` skips it.
+    scanned = ScannedRecord(vault, kind, name, None, sidecar, body if "[[" in body else "")
+    for ref, parsed, _ in resolved_references(scanned):
+        if parsed is None:
+            continue  # not shaped like a record id: points at nothing
+        link_type = ref.field.partition(" ")[0].replace("-", "_")
+        conn.execute(
+            "INSERT INTO record_link(id, type, target_kind, target_name) VALUES (?, ?, ?, ?)",
+            (record_id, link_type, *parsed),
+        )
+
     # FTS row — rowid aliases records.rowid; body read from the .md (caller-supplied).
     conn.execute(
         "INSERT INTO record_fts(rowid, title, keywords, body) VALUES (?, ?, ?, ?)",
@@ -673,6 +713,53 @@ def superseding_records(conn: sqlite3.Connection, record_ref: str) -> list[tuple
     return [(str(v), str(k), str(n)) for v, k, n in rows]
 
 
+def links_into(
+    conn: sqlite3.Connection, vault: str, kind: str, name: str, vault_order: list[str]
+) -> dict[str, list[dict[str, Any]]]:
+    """The records that link into ``(vault, kind, name)``, by link type.
+
+    Every type in :data:`LINK_TYPES` is a key, empty when nothing links that way.
+    Each entry is ``{vault, kind, name, title, status, shared}``, ordered by vault,
+    kind and name. Reads only the index, and needs no reindex: every record write
+    projects its own links.
+
+    A link names a record without naming its vault, so it points at the first vault
+    holding such a record: the linking record's own, then *vault_order*. A bare name
+    that several kinds share in that vault points at none of them; a session record is
+    not one of those kinds, since a session named like a record is chance, not a choice
+    the link's author had.
+    """
+    kinds_in: dict[str, set[str]] = {}
+    for held_vault, held_kind in conn.execute(
+        "SELECT vault, kind FROM records WHERE name = ? AND (kind != 'session' OR ? = 'session')",
+        (name, kind),
+    ):
+        kinds_in.setdefault(held_vault, set()).add(held_kind)
+
+    def points_here(from_vault: str, target_kind: str | None) -> bool:
+        for candidate in (from_vault, *vault_order):
+            held = kinds_in.get(candidate, set())
+            if target_kind in held or (target_kind is None and held):
+                return candidate == vault and (target_kind is not None or held == {kind})
+        return False
+
+    found: dict[str, list[dict[str, Any]]] = {link_type: [] for link_type in LINK_TYPES}
+    rows = conn.execute(
+        "SELECT DISTINCT l.type, l.target_kind, r.vault, r.kind, r.name, r.title, r.status, r.shared "
+        "FROM record_link l JOIN records r ON r.id = l.id "
+        "WHERE l.target_name = ? AND (l.target_kind = ? OR l.target_kind IS NULL) "
+        "ORDER BY r.vault, r.kind, r.name",
+        (name, kind),
+    )
+    for link_type, target_kind, *source in rows:
+        if not points_here(source[0], target_kind):
+            continue
+        entry = dict(zip(("vault", "kind", "name", "title", "status", "shared"), source))
+        if entry not in found[link_type]:  # linked both bare and by kind
+            found[link_type].append(entry)
+    return found
+
+
 def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
     """Upsert a key/value row into ``index_meta`` (config-freshness signal).
 
@@ -741,6 +828,7 @@ def rebuild(
     """
     conn.execute("DELETE FROM record_fts")
     conn.execute("DELETE FROM record_facet")
+    conn.execute("DELETE FROM record_link")
     conn.execute("DELETE FROM records")
 
     if owned_vault is None and vaults:
