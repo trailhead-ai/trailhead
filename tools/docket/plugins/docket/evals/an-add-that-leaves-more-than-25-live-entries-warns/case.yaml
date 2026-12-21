@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: an-add-that-leaves-more-than-25-live-entries-warns
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh

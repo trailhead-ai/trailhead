@@ -1077,6 +1077,7 @@ def _upgrade_install(
     # which case the re-wire below still runs.
     if status == "current" and pre_merge_head == pre_sha:
         print(f"trailhead: already up to date (installed {pre_sha[:8]})")
+        _remove_unshipped_plugins(cfg, env=env, runner=runner)
         _install_rulesets(cfg, env=env)
         return _rebuild_shims(cfg, env=env)
 
@@ -1128,8 +1129,17 @@ def _upgrade_install(
 
     write_stamp(checkout, env=env, runner=runner)
     print(f"trailhead: upgraded to {remote_sha[:8]}")
+    _remove_unshipped_plugins(pulled_cfg, env=env, runner=runner)
     _install_rulesets(pulled_cfg, env=env)
     return _rebuild_shims(pulled_cfg, env=env)
+
+
+def _remove_unshipped_plugins(cfg, *, env: dict[str, str], runner) -> None:
+    """Uninstall plugins the checkout no longer ships, as `trailhead install` does. The inventory
+    is the one this process started with, so a plugin the pull itself dropped goes on the next
+    run, which is why the already-current path calls this too."""
+    for rh in cfg.harnesses:
+        install.remove_unshipped_plugins(get_harness(rh.name), env=env, runner=runner)
 
 
 def _install_rulesets(cfg, *, env: dict[str, str]) -> None:

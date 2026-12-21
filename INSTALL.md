@@ -87,11 +87,10 @@ later, so it has to stay where it is. Don't clone into a temp directory.
    | `craft` | Development loop: brainstorm, spec review, map a stage into tasks, build to a pull request, review |
    | `portage` | Merge a group's pull requests in dependency order; run plugin eval cases |
    | `outpost` | Agent-side skills for the Outpost dashboard (for example, publishing a static site into a vault) |
-   | `docket` | The user's ordered list of specs, tasks and notes to work on next |
    | `trailhead` | A session-start notice when the install is behind its source |
 
    **Caveat on subsets:** `trailhead update` re-wires using
-   `config/default.toml`, and installs only ever add. A plugin left out of a
+   `config/default.toml`, and an install never removes a plugin trailhead still ships. A plugin left out of a
    custom install comes back the next time the user runs `trailhead update`.
    If the user wants a subset anyway, tell them this first.
 

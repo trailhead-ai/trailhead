@@ -817,7 +817,7 @@ def test_scrub_function_leaves_a_token_one_character_short_of_its_vendor_length_
         "the token -> v2 alias",
         "the slice changes tools/craft/plugins/craft/scripts/run_block.py where F9 sits",
         "it touches apps/web/src/components/dashboard/viewer and its tests",
-        "the slice changes tools/docket/plugins/docket/skills/docket/SKILL.md where F10 sits",
+        "the slice changes tools/portage/plugins/portage/skills/merge/SKILL.md where F10 sits",
         "it touches apps/web/src/components/dashboard/DashboardViewer.tsx and its tests",
     ],
     ids=[

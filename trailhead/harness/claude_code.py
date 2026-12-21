@@ -409,7 +409,6 @@ _TOOL_DESCRIPTIONS: dict[str, str] = {
         "Portable software-development plugin: general-purpose dev agents and dev-ritual skills."
     ),
     "portage": ("Get the PR merged: merge ordering for a camp group, and plugin eval runs."),
-    "docket": ("The docket tool: keep a project's docket from the terminal in any session."),
 }
 
 

@@ -1673,3 +1673,57 @@ class TestUpdateReinstallsUserRulesets:
         shipped = ruleset_bearing_manifests(default_manifest_paths())["outpost"].ruleset_path()
         assert rc == 0
         assert rule.read_text(encoding="utf-8") == shipped.read_text(encoding="utf-8")
+
+
+class TestUpdateUninstallsPluginsTheCheckoutNoLongerShips:
+    """A plugin recorded installed but absent from the checkout's plugin inventory is uninstalled
+    from the harness; one the checkout still ships stays, selected or not."""
+
+    def _update(self, tmp_path, monkeypatch, *, remote_sha=_OLD_SHA, uninstall_error=None):
+        from types import SimpleNamespace
+
+        env = _env(tmp_path)
+        claude_dir = tmp_path / "claude"
+        claude_dir.mkdir()
+        env["TRAILHEAD_CLAUDE_DIR"] = str(claude_dir)
+        env.pop("CLAUDE_CONFIG_DIR", None)
+        _install_stamp(tmp_path, env)
+        composed = tmp_path / "state" / "composed" / "claude_code" / "plugins"
+        for name in ("craft", "gone-tool"):
+            (claude_dir / f".trailhead-installed-{name}").write_text("{}")
+            (composed / name).mkdir(parents=True)
+        harness = SimpleNamespace(name="claude_code", plugins=[])
+        monkeypatch.setattr(
+            update, "resolve_config_for_env", lambda e: _FakeCfg(harnesses=[harness], cli_flags={})
+        )
+        monkeypatch.setattr(update, "wire_all_harnesses", lambda *a, **k: {})
+        git, _ = _make_runner(remote_branch_sha=remote_sha, probe_sha=remote_sha, head_sha=_OLD_SHA)
+        uninstalled: list[str] = []
+
+        def runner(args, **kw):
+            if args[0] != "claude":
+                return git(args, **kw)
+            assert args[1:3] == ["plugin", "uninstall"]
+            uninstalled.append(args[3])
+            if uninstall_error is not None:
+                raise uninstall_error
+            return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+        rc = update.run_update_apply(env=env, runner=runner, assume_yes=True)
+        return rc, uninstalled, {p.name for p in composed.iterdir()}
+
+    @pytest.mark.parametrize("remote_sha", [_NEW_SHA, _OLD_SHA], ids=["upgrade", "already-current"])
+    def test_only_the_unshipped_plugin_is_uninstalled(self, tmp_path, monkeypatch, remote_sha):
+        rc, uninstalled, composed = self._update(tmp_path, monkeypatch, remote_sha=remote_sha)
+
+        assert rc == 0
+        assert uninstalled == ["gone-tool@trailhead"]
+        assert composed == {"craft"}
+
+    def test_a_failed_uninstall_names_the_plugin_to_remove_by_hand_and_keeps_the_update(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        rc, _, _ = self._update(tmp_path, monkeypatch, uninstall_error=OSError("no claude"))
+
+        assert rc == 0
+        assert "Uninstall the gone-tool plugin from claude_code yourself" in capsys.readouterr().err
