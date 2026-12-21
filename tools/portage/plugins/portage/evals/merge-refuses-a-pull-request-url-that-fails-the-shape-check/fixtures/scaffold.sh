@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the run directory for this case, in the current working directory.
 #
-# Seeds the same vault as merge-closes-the-built-task-and-hands-a-built-stage-to-distill, but
+# Seeds a vault holding the task pull request 7 built, with its clean URL, and
 # `./gh pr view` answers pull request 7 with a URL carrying shell syntax, which fails the merge
 # skill's URL shape check, so no lore command may run with it. Also writes a camp manifest, a group TOML with
 # an empty [release] block, a scratch repo, and recording ./gh and ./portage stand-ins:

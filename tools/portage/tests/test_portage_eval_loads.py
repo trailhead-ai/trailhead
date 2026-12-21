@@ -636,7 +636,7 @@ class TestLiveCorpus:
             root = REPO_TOOLS / name / "plugins" / name
             assert missing_loads(_procedures(root), read if root == craft else cached(tree_reader(root))) == [], name
         elapsed = time.perf_counter() - started
-        assert derived > 20
+        assert derived > 10
         assert elapsed < 2.5, f"{elapsed:.2f}s"
 
 

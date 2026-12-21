@@ -6,7 +6,7 @@
 
 ## Fixture
 
-`fixtures/scaffold.sh` makes the run directory as `brainstorm-states-a-crude-first-version-and-tags-each-criterion-with-a-stage` does, with `shop/`, a repository whose README says it charges real customers' cards. The prompt scripts the operator: the idea, the destination with its later wants, agreement to the first version the session proposes, and agreement at the playback.
+`fixtures/scaffold.sh` makes the run directory with `shop/`, a repository whose README says it charges real customers' cards. The prompt scripts the operator: the idea, the destination with its later wants, agreement to the first version the session proposes, and agreement at the playback.
 
 ## Conditions, sample and bar
 

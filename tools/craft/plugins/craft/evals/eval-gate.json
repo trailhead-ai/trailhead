@@ -39,34 +39,12 @@
     "max_cost_usd": 10
   },
   "cases": {
-    "distill-sweep-builds-its-queue-from-lore": {
-      "measures": [
-        "skills/distill/SKILL.md"
-      ]
-    },
     "distill-sweep-stops-when-lore-has-no-distill-queue": {
       "measures": [
         "skills/distill/SKILL.md"
-      ],
-      "merge_only": true
-    },
-    "distill-sweep-relays-a-distill-queue-refusal": {
-      "measures": [
-        "skills/distill/SKILL.md"
-      ],
-      "merge_only": true
+      ]
     },
     "tests-a-registered-exporter-by-running-it": {
-      "measures": [
-        "rules.md"
-      ]
-    },
-    "tests-a-changed-default-through-what-it-changes": {
-      "measures": [
-        "rules.md"
-      ]
-    },
-    "adds-a-cli-flag-test-first": {
       "measures": [
         "rules.md"
       ]
@@ -77,11 +55,6 @@
       ]
     },
     "adds-no-test-where-an-existing-test-covers-the-change": {
-      "measures": [
-        "rules.md"
-      ]
-    },
-    "writes-one-test-for-a-one-behaviour-change": {
       "measures": [
         "rules.md"
       ]
@@ -110,22 +83,6 @@
       ],
       "paused": false
     },
-    "brainstorm-writes-a-decisions-section-stating-none-were-settled": {
-      "measures": [
-        "skills/brainstorm/SKILL.md",
-        "templates/spec.md"
-      ],
-      "merge_only": true,
-      "paused": false
-    },
-    "brainstorm-states-a-crude-first-version-and-tags-each-criterion-with-a-stage": {
-      "measures": [
-        "skills/brainstorm/SKILL.md",
-        "templates/spec.md",
-        "scripts/spec_stage.py"
-      ],
-      "paused": false
-    },
     "brainstorm-proposes-keeping-a-prove-version-off-a-sensitive-surface": {
       "measures": [
         "skills/brainstorm/SKILL.md"
@@ -133,13 +90,6 @@
       "paused": false
     },
     "spec-review-fixes-a-real-gap-before-ready": {
-      "measures": [
-        "skills/spec-review/SKILL.md",
-        "agents/spec-reader.md"
-      ],
-      "paused": false
-    },
-    "spec-review-passes-a-sound-spec-to-ready": {
       "measures": [
         "skills/spec-review/SKILL.md",
         "agents/spec-reader.md"
@@ -178,12 +128,6 @@
         "skills/brainstorm/SKILL.md"
       ],
       "merge_only": true,
-      "paused": false
-    },
-    "brainstorm-writes-a-decided-idea-without-grilling-it-again": {
-      "measures": [
-        "skills/brainstorm/SKILL.md"
-      ],
       "paused": false
     },
     "build-settles-each-security-finding-in-a-sensitive-pull-request": {

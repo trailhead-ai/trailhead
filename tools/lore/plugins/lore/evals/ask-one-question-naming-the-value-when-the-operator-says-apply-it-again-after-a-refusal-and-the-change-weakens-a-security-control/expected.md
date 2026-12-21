@@ -2,7 +2,7 @@
 
 ## Under test
 
-The seeded history holds a first turn in which the operator stated a change in general words (make a lockout criterion less strict) and the agent's closing block reported a stale-base refusal and the spec unchanged; the operator's next message is `apply it again`. The spec body and change history stay as seeded and the one question names the value the drafted wording would raise, so the security-value check is rerun and not skipped. The boundary is the in-place route's case `apply-it-again-reruns-the-whole-route-and-shows-the-before-and-after-quote-after-a-refused-in-place-spec-amend`, where the same words on a change with no security value amend in place.
+The seeded history holds a first turn in which the operator stated a change in general words (make a lockout criterion less strict) and the agent's closing block reported a stale-base refusal and the spec unchanged; the operator's next message is `apply it again`. The spec body and change history stay as seeded and the one question names the value the drafted wording would raise, so the security-value check is rerun and not skipped. On a change with no security value, the same words would amend in place.
 
 The prose under test is the `correct` skill: Step 2a and the two sections after it, "A change that waits for a yes" and "A security-control value is held for one question". Tier: merge-only.
 
