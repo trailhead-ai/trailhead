@@ -9,6 +9,7 @@ and never writes/mutates/repairs the index.
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -1511,3 +1512,123 @@ def test_an_index_built_before_the_summary_fields_answers_and_gains_them_on_rein
     fresh = _hits_by_name(vault, state)
     assert fresh["full"]["created_by"] == "ada@example.com"
     assert fresh["full"]["depends_on"] == ["task/first-dep", "second-dep"]
+
+
+# ---------------------------------------------------------------------------
+# --filter and --counts: per-filter counts over the whole match set
+# ---------------------------------------------------------------------------
+
+
+def _make_counts_fixture(tmp_path: Path):
+    """Seven records differing by kind, status, age and author, across two vaults."""
+    from datetime import datetime, timedelta, timezone
+
+    own, other, state = tmp_path / "own", tmp_path / "other", tmp_path / "state"
+    for d in (own, other, state):
+        d.mkdir()
+
+    def add(vault, kind, name, status, days_old, author):
+        updated = datetime.now(timezone.utc) - timedelta(days=days_old)
+        sidecar = {
+            "title": name, "status": status, "created-at": "2020-01-01",
+            "updated-at": updated.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        if author:
+            sidecar["created-by"] = author
+        _write_record(vault, kind, name, sidecar, "Mentions zebraquartz.")
+
+    add(own, "task", "t1", "open", 1, "ada")
+    add(own, "task", "t2", "done", 20, "ada")
+    add(own, "task", "t3", "open", 60, "grace")
+    add(own, "spec", "s1", "ready", 200, "grace")
+    add(other, "spec", "s2", "open", 2, None)
+    add(own, "task", "gone", "dropped", 1, "ada")
+    _write_record(own, "lesson", "undated", {
+        "title": "undated", "status": "active", "created-at": "2020-01-01",
+        "updated-at": "", "created-by": "ada",
+    }, "No match word here.")
+    _build_index(state, [own, other], owned=own)
+    return own, other, state
+
+
+def _search_json(args, vault, state):
+    r = _run([*args, "--json"], vault=vault, state=state)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_counts_cover_the_whole_match_set_and_each_ignores_only_its_own_filter(tmp_path):
+    own, other, state = _make_counts_fixture(tmp_path)
+    query = ["not kind:session", "--counts", "--limit", "1"]
+    for path in [*own.iterdir(), *other.iterdir()]:
+        shutil.rmtree(path)  # the counts come from the index, not the record files
+
+    unfiltered = _search_json(query, own, state)
+    assert (unfiltered["showing"], unfiltered["total"]) == (1, 6)
+    assert unfiltered["counts"] == {
+        "kind": {"task": 3, "spec": 2, "lesson": 1},
+        "vault": {str(own): 5, str(other): 1},
+        "status": {"open": 3, "done": 1, "ready": 1, "active": 1},
+        "age": {"past-week": 2, "past-month": 1, "past-quarter": 1, "older": 1, "undated": 1},
+        "author": {"ada": 3, "grace": 2, "(unattributed)": 1},
+    }
+
+    by_kind = _search_json([*query, "--filter", "kind=task"], own, state)
+    assert by_kind["total"] == 3
+    assert by_kind["counts"] == {
+        "kind": {"task": 3, "spec": 2, "lesson": 1},
+        "vault": {str(own): 3, str(other): 0},
+        "status": {"open": 2, "done": 1, "ready": 0, "active": 0},
+        "age": {"past-week": 1, "past-month": 1, "past-quarter": 1, "older": 0, "undated": 0},
+        "author": {"ada": 2, "grace": 1, "(unattributed)": 0},
+    }
+
+
+@pytest.mark.parametrize("filters, names", [
+    (["kind=spec"], {"s1", "s2"}),
+    (["vault={other}"], {"s2"}),
+    (["status=done", "status=ready"], {"t2", "s1"}),
+    (["age=past-month"], {"t2"}),
+    (["age=undated"], {"undated"}),
+    (["author=(unattributed)"], {"s2"}),
+    (["kind=task", "author=ada"], {"t1", "t2"}),
+    (["status=dropped"], {"gone"}),
+])
+def test_filters_narrow_the_hits_to_what_their_counts_promise(tmp_path, filters, names):
+    own, other, state = _make_counts_fixture(tmp_path)
+    flags = [a for f in filters for a in ("--filter", f.format(other=other))]
+
+    result = _search_json(["not kind:session", *flags], own, state)
+
+    assert {h["name"] for h in result["hits"]} == names
+    assert result["total"] == len(names)
+
+
+def test_counts_follow_a_full_text_query(tmp_path):
+    own, _, state = _make_counts_fixture(tmp_path)
+    result = _search_json(["zebraquartz", "--counts", "--filter", "status=open"], own, state)
+    assert result["total"] == 3
+    assert result["counts"]["kind"] == {"task": 2, "spec": 1}  # no lesson: it does not match
+    assert result["counts"]["status"] == {"open": 3, "done": 1, "ready": 1}
+
+
+def test_an_or_query_is_narrowed_as_a_whole(tmp_path):
+    """The left side of a top-level ``or`` is under the filters and the default that
+    leaves retired records out, not only the right side."""
+    own, _, state = _make_counts_fixture(tmp_path)
+    query = "kind:task or kind:spec"
+    names = lambda *args: {h["name"] for h in _search_json([query, *args], own, state)["hits"]}  # noqa: E731
+    assert names() == {"t1", "t2", "t3", "s1", "s2"}
+    assert names("--filter", "author=grace") == {"t3", "s1"}
+
+
+@pytest.mark.parametrize("args", [
+    ["--filter", "colour=red"], ["--filter", "kind"], ["--filter", "age=ancient"],
+    ["--counts"],  # counts are JSON-only
+])
+def test_a_filter_or_counts_flag_that_cannot_be_honoured_is_refused(tmp_path, args):
+    own, _, state = _make_counts_fixture(tmp_path)
+    r = _run(["kind:task", *args], vault=own, state=state)
+    assert r.returncode == 2
+    assert r.stderr.startswith("lore search: ")
+    assert r.stdout == ""

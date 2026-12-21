@@ -175,6 +175,7 @@ FIXTURES = {
         ["record", "rename", e.ro_record, "--title", "Renamed", "--vault", "ro"], None),
     "record delete": lambda e: (["record", "delete", e.ro_record, "--vault", "ro"], None),
     "record history": lambda e: (["record", "history", e.ro_record, "--vault", "ro"], None),
+    "record links": lambda e: (["record", "links", e.ro_record, "--vault", "ro"], None),
     "record show": lambda e: (["record", "show", e.ro_record, "--vault", "ro"], None),
     "task": lambda e: (["task"], None),
     "task graph": lambda e: (["task", "graph", e.ro_record, "--vault", "ro"], None),

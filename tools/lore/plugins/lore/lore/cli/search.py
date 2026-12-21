@@ -23,8 +23,13 @@ def cmd_search(args) -> int:
     each hit with the sidecar/body ``record show --json`` would return, so a bulk
     reader needs one search per page rather than one ``record show`` per record. A VALID
     query with zero matches prints an empty-result banner and exits 0.
+
+    ``--filter NAME=VALUE`` narrows the hits (repeatable; a malformed one exits 2) and
+    ``--counts`` (``--json`` only) reports each filter's value counts over the whole
+    match set. Both are answered from the index, opening no record file.
     """
     from ..search import engine as search_mod
+    from ..search import kql_compile as kql_compile_mod
     from ..vault import config as vault_config_mod
     from ..vault import layers as layers_mod
 
@@ -63,6 +68,24 @@ def cmd_search(args) -> int:
         print("lore search: --with-sidecar and --with-body require --json", file=sys.stderr)
         return 2
 
+    with_counts = getattr(args, "counts", False)
+    if with_counts and not getattr(args, "json", False):
+        print("lore search: --counts requires --json", file=sys.stderr)
+        return 2
+
+    filters: dict[str, list[str]] = {}
+    for raw in getattr(args, "filters", []):
+        name, sep, value = raw.partition("=")
+        if not sep or name not in kql_compile_mod.FILTER_SQL:
+            names = ", ".join(kql_compile_mod.FILTER_SQL)
+            print(f"lore search: --filter takes NAME=VALUE, NAME one of {names}", file=sys.stderr)
+            return 2
+        if name == "age" and value not in kql_compile_mod.AGE_BUCKETS:
+            buckets = ", ".join(kql_compile_mod.AGE_BUCKETS)
+            print(f"lore search: --filter age takes one of {buckets}", file=sys.stderr)
+            return 2
+        filters.setdefault(name, []).append(value)
+
     text, code = search_mod.run_search(
         args.query,
         env=dict(os.environ),
@@ -72,6 +95,8 @@ def cmd_search(args) -> int:
         offset=args.offset,
         as_json=getattr(args, "json", False),
         config_mtime=config_mtime,
+        filters=filters,
+        with_counts=with_counts,
     )
     if code == 0 and with_sidecar:
         text = _attach_sidecars(text, with_body=with_body)
@@ -136,6 +161,29 @@ def add_search_subparser(sub) -> None:
         action="store_true",
         default=False,
         help="With --json: also add each hit's body (implies --with-sidecar); null when unreadable",
+    )
+    p_search.add_argument(
+        "--filter",
+        dest="filters",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help=(
+            "Keep only results with this value; NAME is kind, vault (the path a hit "
+            "reports), status, age (past-week, past-month, past-quarter, older, undated; "
+            "by last update) or author ('(unattributed)' for none). Repeat it: several "
+            "values of one NAME widen it, different NAMEs all apply"
+        ),
+    )
+    p_search.add_argument(
+        "--counts",
+        action="store_true",
+        default=False,
+        help=(
+            "With --json: add counts, how many results each kind, vault, status, age and "
+            "author value has over every match (not just this page), with the other "
+            "--filter NAMEs applied and its own ignored"
+        ),
     )
     p_search.add_argument(
         "--limit",
