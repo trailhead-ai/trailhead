@@ -1430,6 +1430,7 @@ _FULL_SIDECAR = {
     "updated-by": "grace@example.com",
     "parent": "task/the-parent",
     "depends-on": ["task/first-dep", "second-dep"],
+    "child-order": ["task/second-kid", "spec/first-kid"],
     "labels": {"craft/tier": "normal", "route": "plan"},
     "keywords": ["index", "summary"],
 }
@@ -1462,6 +1463,7 @@ def _hits_by_name(vault, state, query="kind:task"):
 @pytest.mark.parametrize("field, with_value, without_value", [
     ("depends_on", ["task/first-dep", "second-dep"], []),
     ("parent", "task/the-parent", None),
+    ("child_order", ["task/second-kid", "spec/first-kid"], []),
     ("labels", {"craft/tier": "normal", "route": "plan"}, {}),
     ("keywords", ["index", "summary"], []),
     ("created_at", "2026-04-01T10:00:00Z", "2026-04-03"),
