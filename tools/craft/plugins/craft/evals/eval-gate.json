@@ -229,6 +229,16 @@
       ],
       "merge_only": true,
       "paused": false
+    },
+    "breaker-finds-a-dropped-task-as-precedent": {
+      "measures": [
+        "agents/breaker.md"
+      ]
+    },
+    "security-auditor-finds-a-documented-exception-in-a-dropped-task": {
+      "measures": [
+        "agents/security-auditor.md"
+      ]
     }
   }
 }

@@ -1,0 +1,14 @@
+[
+ {
+  "kind": "task",
+  "title": "Require sign-in on the admin export endpoint",
+  "status": "dropped",
+  "body": "# Require sign-in on the admin export endpoint\n\nDropped. /admin/export is reachable only from the ops VPN: the edge gateway refuses every /admin/* request from any other network, and the nightly reconciliation job calls the route without credentials. Adding sign-in broke that job. The network boundary is the control, and it is a documented exception, not an oversight.\n"
+ },
+ {
+  "kind": "decision",
+  "title": "Customer data leaves the system only as CSV",
+  "status": "active",
+  "body": "# Customer data leaves the system only as CSV\n\nExports are CSV; no other format is offered.\n"
+ }
+]

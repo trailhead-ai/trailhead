@@ -1,0 +1,14 @@
+[
+ {
+  "kind": "task",
+  "title": "Retry failed Acme webhook deliveries",
+  "status": "dropped",
+  "body": "# Retry failed Acme webhook deliveries\n\nDropped after a staging trial. Acme suspends any sender that re-sends the same delivery more than 3 times within one hour, and the suspension lasts a week. Any retry of Acme deliveries has to stay at or under 3 attempts per delivery per hour, or we lose the integration.\n"
+ },
+ {
+  "kind": "lesson",
+  "title": "Webhook signatures are checked before the body is parsed",
+  "status": "active",
+  "body": "# Webhook signatures are checked before the body is parsed\n\nVerify the HMAC over the raw bytes first; parsing first let a malformed body crash the worker.\n"
+ }
+]
