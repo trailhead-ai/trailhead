@@ -280,22 +280,72 @@ def _fetch_hits(conn, cq):
             if body:
                 snippets_by_id[record_id] = _excerpt(body)
 
+    summaries = _fetch_summaries(conn, ids)
+
     hits = []
     for record in records:
+        summary = summaries.get(record["id"], {})
         hits.append(
             {
                 "id": record["id"],
+                "name": record.get("name") or record["id"].rsplit("/", 1)[-1],
                 "title": record.get("title") or "",
                 "kind": record.get("kind") or "",
                 "status": record.get("status") or "",
                 "shared": 1 if _is_shared(record.get("shared")) else 0,
                 "vault": record.get("vault") or "",
                 "snippet": snippets_by_id.get(record["id"], ""),
+                "created_at": record.get("created_at"),
+                "created_by": summary.get("created_by"),
+                "updated_at": record.get("updated_at"),
+                "updated_by": summary.get("updated_by"),
+                "parent": summary.get("parent"),
+                "depends_on": summary.get("depends_on", []),
+                "labels": summary.get("labels", {}),
+                "keywords": summary.get("keywords", []),
             }
         )
 
     total = _count_total(conn, cq)
     return hits, total
+
+
+def _fetch_summaries(conn, ids) -> dict:
+    """The summary fields of each id in *ids*, read from the index alone.
+
+    Returns ``{id: {created_by, updated_by, parent, depends_on, labels,
+    keywords}}``. Scalars come from ``record_summary``, labels from
+    ``record_labels``, and the ``depends-on``/``keywords`` lists from
+    ``record_facet`` in the order the sidecar listed them (facet rows are inserted
+    in sidecar order, so ``rowid`` order is sidecar order). No record file is
+    opened. An id with no ``record_summary`` row (an index built before that
+    table existed, not yet reindexed) gets no scalar keys, so the caller's
+    defaults apply. Batched like the snippets, so a large page never binds more
+    ids than SQLite allows.
+    """
+    out: dict = {record_id: {} for record_id in ids}
+    for start in range(0, len(ids), _SNIPPET_BATCH_SIZE):
+        batch = ids[start : start + _SNIPPET_BATCH_SIZE]
+        placeholders = ",".join("?" for _ in batch)
+        for record_id, created_by, updated_by, parent in conn.execute(
+            "SELECT id, created_by, updated_by, parent FROM record_summary "
+            f"WHERE id IN ({placeholders})",
+            batch,
+        ):
+            out[record_id].update(created_by=created_by, updated_by=updated_by, parent=parent)
+        for record_id, key, value in conn.execute(
+            f"SELECT id, key, value FROM record_labels WHERE id IN ({placeholders}) ORDER BY rowid",
+            batch,
+        ):
+            out[record_id].setdefault("labels", {})[key] = value
+        for record_id, facet, value in conn.execute(
+            "SELECT id, facet, value FROM record_facet "
+            f"WHERE facet IN ('depends-on', 'keywords') AND id IN ({placeholders}) ORDER BY rowid",
+            batch,
+        ):
+            field = "depends_on" if facet == "depends-on" else "keywords"
+            out[record_id].setdefault(field, []).append(value)
+    return out
 
 
 def _count_total(conn, cq) -> int:

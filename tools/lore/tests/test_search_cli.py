@@ -1414,3 +1414,98 @@ def test_a_query_naming_the_status_returns_retired_records(tmp_path, query, want
     payload = json.loads(r.stdout)
     assert [h["id"].rsplit("/", 1)[1] for h in payload["hits"]] == [ids[wanted].split("/")[1]]
     assert payload["left_out_retired"] == 0
+
+
+# ---------------------------------------------------------------------------
+# Summary fields: each JSON hit carries the fields a list view shows, from the
+# index alone
+# ---------------------------------------------------------------------------
+
+_FULL_SIDECAR = {
+    "title": "Carries every summary field",
+    "status": "open",
+    "created-at": "2026-04-01T10:00:00Z",
+    "updated-at": "2026-04-02T11:00:00Z",
+    "created-by": "ada@example.com",
+    "updated-by": "grace@example.com",
+    "parent": "task/the-parent",
+    "depends-on": ["task/first-dep", "second-dep"],
+    "labels": {"craft/tier": "normal", "route": "plan"},
+    "keywords": ["index", "summary"],
+}
+
+_BARE_SIDECAR = {
+    "title": "Carries none of them",
+    "status": "open",
+    "created-at": "2026-04-03",
+    "updated-at": "2026-04-04",
+}
+
+
+def _make_summary_fixture(tmp_path: Path):
+    vault = tmp_path / "vault"
+    state = tmp_path / "state"
+    vault.mkdir()
+    state.mkdir()
+    _write_record(vault, "task", "full", _FULL_SIDECAR, "Full body.")
+    _write_record(vault, "task", "bare", _BARE_SIDECAR, "Bare body.")
+    _build_index(state, [vault], owned=vault)
+    return vault, state
+
+
+def _hits_by_name(vault, state, query="kind:task"):
+    r = _run([query, "--json"], vault=vault, state=state)
+    assert r.returncode == 0, r.stderr
+    return {h["name"]: h for h in json.loads(r.stdout)["hits"]}
+
+
+@pytest.mark.parametrize("field, with_value, without_value", [
+    ("depends_on", ["task/first-dep", "second-dep"], []),
+    ("parent", "task/the-parent", None),
+    ("labels", {"craft/tier": "normal", "route": "plan"}, {}),
+    ("keywords", ["index", "summary"], []),
+    ("created_at", "2026-04-01T10:00:00Z", "2026-04-03"),
+    ("created_by", "ada@example.com", None),
+    ("updated_at", "2026-04-02T11:00:00Z", "2026-04-04"),
+    ("updated_by", "grace@example.com", None),
+])
+def test_json_hits_carry_each_summary_field_or_its_empty_value(tmp_path, field, with_value, without_value):
+    vault, state = _make_summary_fixture(tmp_path)
+    hits = _hits_by_name(vault, state)
+    assert hits["full"][field] == with_value
+    assert hits["bare"][field] == without_value
+
+
+def test_json_hits_carry_the_summary_fields_with_the_record_files_gone(tmp_path):
+    """A list query answers from the index: deleting every record file after
+    indexing changes nothing in what it returns."""
+    vault, state = _make_summary_fixture(tmp_path)
+    before = _hits_by_name(vault, state)
+    for path in (vault / "task").iterdir():
+        path.unlink()
+    after = _hits_by_name(vault, state)
+    assert after == before
+    assert after["full"]["depends_on"] == ["task/first-dep", "second-dep"]
+    assert after["full"]["created_by"] == "ada@example.com"
+
+
+def test_an_index_built_before_the_summary_fields_answers_and_gains_them_on_reindex(tmp_path):
+    """An index provisioned before the summary table existed still answers
+    search (the table is created on open, empty), and a rebuild fills it."""
+    vault, state = _make_summary_fixture(tmp_path)
+    index_path = state / "lore" / "index.sqlite"
+    import sqlite3
+    conn = sqlite3.connect(str(index_path))
+    conn.execute("DROP TABLE record_summary")
+    conn.execute("DELETE FROM record_facet WHERE facet = 'depends-on'")
+    conn.commit()
+    conn.close()
+
+    stale = _hits_by_name(vault, state)
+    assert stale["full"]["created_by"] is None
+    assert stale["full"]["depends_on"] == []
+
+    _build_index(state, [vault], owned=vault)
+    fresh = _hits_by_name(vault, state)
+    assert fresh["full"]["created_by"] == "ada@example.com"
+    assert fresh["full"]["depends_on"] == ["task/first-dep", "second-dep"]

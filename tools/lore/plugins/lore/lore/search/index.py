@@ -41,6 +41,16 @@ migration cost (``reindex`` repopulates):
   ``records`` delete clears the linked label rows (relies on ``PRAGMA
   foreign_keys=ON``). The ``annotations`` sidecar map is free-form and **not**
   projected into any index table.
+- ``record_summary(id PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE,
+  created_by, updated_by, parent)`` — the scalar sidecar fields a list view shows
+  that ``records`` has no column for, one row per record, NULL where the sidecar
+  has none. It is a table of its own rather than new ``records`` columns because
+  provisioning creates missing schema objects on open but never alters an existing
+  table: an index built before this table existed gains it, empty, on its next
+  open, and ``reindex`` fills it. Its list-valued companion, ``depends-on``, is a
+  forward ``record_facet`` like ``keywords``. Together with ``records``,
+  ``record_labels`` and the ``keywords`` facet, these let ``search --json``
+  answer every summary field without opening a record file.
 - ``record_fts`` — a **populated** ``fts5(title, keywords, body,
   tokenize='unicode61 remove_diacritics 2')`` table with **NO ``content=`` option**
   ``records`` has no ``body``/``keywords`` column, so
@@ -204,6 +214,13 @@ CREATE TABLE IF NOT EXISTS record_labels (
 
 CREATE INDEX IF NOT EXISTS idx_labels ON record_labels(key, value);
 
+CREATE TABLE IF NOT EXISTS record_summary (
+    id          TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE,
+    created_by  TEXT,
+    updated_by  TEXT,
+    parent      TEXT
+);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS record_fts USING fts5(
     title, keywords, body,
     tokenize='unicode61 remove_diacritics 2'
@@ -241,6 +258,7 @@ _LIST_FACETS: tuple[tuple[str, str], ...] = (
     ("related-files-or-folders", "related-files-or-folders"),
     ("related-urls", "related-urls"),
     ("supersedes", "supersedes"),
+    ("depends-on", "depends-on"),
 )
 
 # ---------------------------------------------------------------------------
@@ -439,6 +457,8 @@ def _project_record(
         if not isinstance(values, list):
             continue
         for value in values:
+            if not isinstance(value, str):
+                continue  # corrupt entry: skip it, not the whole record
             conn.execute(
                 "INSERT INTO record_facet(id, facet, value) VALUES (?, ?, ?)",
                 (record_id, facet, value),
@@ -463,6 +483,17 @@ def _project_record(
     conn.execute(
         "INSERT INTO record_fts(rowid, title, keywords, body) VALUES (?, ?, ?, ?)",
         (rowid, title, " ".join(keywords), body),
+    )
+
+    # Scalar summary fields a list view shows. A string value is stored verbatim
+    # (a ``parent`` reference stays unnormalized); anything else is NULL.
+    def _str_or_none(key: str) -> str | None:
+        value = sidecar.get(key)
+        return value if isinstance(value, str) and value else None
+
+    conn.execute(
+        "INSERT INTO record_summary(id, created_by, updated_by, parent) VALUES (?, ?, ?, ?)",
+        (record_id, _str_or_none("created-by"), _str_or_none("updated-by"), _str_or_none("parent")),
     )
 
     # Indexed labels — one row per (key, value). ``annotations`` are sidecar-only
