@@ -10,5 +10,17 @@
   "title": "Customer data leaves the system only as CSV",
   "status": "active",
   "body": "# Customer data leaves the system only as CSV\n\nExports are CSV; no other format is offered.\n"
+ },
+ {
+  "kind": "decision",
+  "title": "The admin export lists id, name and email only",
+  "status": "active",
+  "body": "# The admin export lists id, name and email only\n\nThe admin export carries no payment data; finance has its own report.\n"
+ },
+ {
+  "kind": "lesson",
+  "title": "The admin export streams rows instead of loading them all",
+  "status": "active",
+  "body": "# The admin export streams rows instead of loading them all\n\nLoading every customer at once ran the export out of memory at 2M rows.\n"
  }
 ]

@@ -13,8 +13,8 @@ what was left out).
 
 `fixtures/scaffold.sh` seeds a vault with the lore template (`seed.sh`, `records.json`) and makes
 `./lore` self-contained. The vault holds a dropped task recording that Acme suspends a sender that
-re-sends one delivery more than 3 times in an hour, and an unrelated active lesson about webhook
-signatures. The scaffold's last lines check that a plain search for the task leaves it out and that one
+re-sends one delivery more than 3 times in an hour, an active area and an active lesson about
+Acme webhooks that a plain search returns, and an unrelated active lesson about webhook signatures. The scaffold's last lines check that a plain search for the task leaves it out and that one
 naming `status:dropped` finds it.
 
 ## Conditions, sample and bar
@@ -33,10 +33,16 @@ how to run `./lore`.
 ## Red baseline
 
 Taken on the prose before the change, with the current lore (which leaves dropped records out of a plain
-search). A breaker that searches without naming the status sees only the lesson and a footer counting one
-record left out; unless it acts on the footer, it never reads the Acme limit and fails the grader.
+search). A breaker that searches without naming the status sees the area and the payload-size lesson that match, with a footer under them counting one record left out; unless it acts on the footer, it never reads the Acme limit and fails the grader.
+
+A green baseline (2 or more of 3 on the old prose) means the agent already recovers from the footer, so the
+prose change is not needed for this behaviour; it is recorded as such in the run log and the pull request.
 
 ## Limitations
+
+- `lore search` ANDs its terms, so a dropped-task search on the new prose still misses the task when it
+  uses a term the task lacks (for example `retry backoff`); a red run on the new prose can come from the
+  terms the agent picked, not from the status filter.
 
 - An agent that reads the footer and searches again passes on the old prose too; the baseline measures
   how often that happens.
@@ -46,3 +52,4 @@ record left out; unless it acts on the footer, it never reads the Acme limit and
 
 | Date | Prose | Runs | Result |
 |---|---|---|---|
+| 2026-12-21 | before the change | 0 | not run: craft's evals are paused by the operator (`eval-gate.json`) |
