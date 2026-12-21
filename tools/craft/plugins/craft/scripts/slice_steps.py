@@ -18,7 +18,8 @@ by name and resolve the spec's vault themselves.
               in its attempt folder (found_work.py `verdicts`, then its `check` move under the `check-parent` the
               prepare step printed), then runs slice_prepare.py `--after-check`. The same outcomes as prepare
               but needs-check.
-    create    runs slice_create.py `create` over the proposal.json of the latest propose attempt. Outcomes:
+    create    runs slice_create.py `create` over the proposal.json of the latest propose attempt, passing the run's
+              own `--repo` so the parent records the workspace member the spec's maturity stamp names. Outcomes:
               created, adopted, stale, refused.
     finish    runs slice_create.py `finish`. The result comes from where the run stopped: the no-proposal.json of
               the latest propose attempt when the proposer said no-proposal, else the prepare or recheck result.
@@ -329,9 +330,9 @@ def _proposal(run: Run) -> Path:
     return path
 
 
-def _create(run: Run, runner) -> str:
+def _create(run: Run, runner, repo: str) -> str:
     argv = ["create", f"--spec={run.spec}", "--proposal", str(_proposal(run)), "--dir", str(run.root), "--run",
-            run.runid, *answer_argv(run)]
+            run.runid, "--repo", repo, *answer_argv(run)]
     outcome, fields = _run_script(slice_create.main, argv, CREATE_OUTCOMES, runner, "slice_create.py")
     _store(run, "create", outcome, fields)
     return outcome
@@ -402,7 +403,7 @@ def main(argv: list[str], *, runner=None, env=None, git=run_dir._git, now=None, 
             elif a.step == "rebuild":
                 outcome = _rebuild(run, runner, a.repo, forge, clock)
             elif a.step == "create":
-                outcome = _create(run, runner)
+                outcome = _create(run, runner, a.repo)
             else:
                 outcome = _finish(run, runner, a.repo, forge, clock)
         except Refusal as r:
