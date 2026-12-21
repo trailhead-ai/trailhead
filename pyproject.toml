@@ -58,8 +58,8 @@ markers = [
 # The default selection runs as parallel CI jobs, one per area here plus `rest` (every other path in
 # `testpaths`); see scripts/test-area-args and the `pytest` job in .github/workflows/tests.yml.
 [tool.trailhead.test-areas]
-craft = ["tools/craft/tests"]
-lore-camp = ["tools/lore/tests", "tools/camp/tests"]
+camp-craft = ["tools/camp/tests", "tools/craft/tests"]
+lore = ["tools/lore/tests"]
 
 # The paths each opt-in tier's CI job collects (collecting the whole tree costs 25-30 s per
 # invocation). The tier job reads them through `scripts/test-area-args --tier`, and
