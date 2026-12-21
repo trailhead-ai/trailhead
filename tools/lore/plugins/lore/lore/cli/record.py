@@ -483,7 +483,8 @@ def _successors(record_id: str, vault_root: str) -> list[str]:
     """``<kind>/<name>`` of each record whose ``supersedes`` lists *record_id*.
 
     Read from the search index's forward ``supersedes`` facet (kept current by
-    every record write). Successors in *vault_root* come first. An id whose kind
+    every record write). Successors in *vault_root* win; other vaults' are used only
+    when it holds none, since a supersession may cross vaults. An id whose kind
     or name falls outside the record-id charset is skipped: it was read from
     vault content, possibly a shared vault's, and is printed as an instruction
     to run. No index yet, or an unreadable one, reads as no successor.
@@ -501,7 +502,10 @@ def _successors(record_id: str, vault_root: str) -> list[str]:
     except Exception:
         return []
     here = Path(vault_root).resolve()
-    ordered = sorted(rows, key=lambda r: (Path(r[0]).resolve() != here, r[1], r[2]))
+    same_vault = [r for r in rows if Path(r[0]).resolve() == here]
+    # A ``supersedes`` ref carries no vault, so another vault's record naming a
+    # same-named record there is only trusted when this vault holds no successor.
+    ordered = same_vault or sorted(rows, key=lambda r: (r[1], r[2]))
     found: list[str] = []
     for _, kind, name in ordered:
         ref = f"{kind}/{name}"
