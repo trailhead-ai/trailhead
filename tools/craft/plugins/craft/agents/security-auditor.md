@@ -44,7 +44,8 @@ and severity. You do not apply fixes — the caller decides what to patch.
 6. **Cross-reference prior decisions.** If your project uses lore, search its decision records and
    dropped tasks (`lore search`, via the CLI — never raw vault reads) for prior security decisions
    or documented exceptions — the codebase may have intentional exceptions with documented
-   reasoning.
+   reasoning. A plain search leaves dropped records out, so search for dropped tasks with the status
+   named: `lore search '<terms> kind:task status:dropped'`.
 
 ## Report structure
 
