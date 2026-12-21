@@ -7,7 +7,9 @@ slowest tests and pass/fail/skip counts. Exits 1 when the passed count falls
 below --baseline-passed without a --deletions list that accounts for the drop, or when the
 skipped count passes --max-skipped. A wall time over --budget, or one test over
 --per-test-cap, is a warning: it is reported (and, under GitHub Actions, annotated as
-`::warning`) but does not change the exit code.
+`::warning`) but does not change the exit code. --record writes the leg's wall time, budget and
+per-area counts as JSON, which scripts/suite-budget-gate reads across every leg of a CI run: a job
+whose every leg is over its budget fails there.
 Exits 2 with `suite-time-report: <message>` when the XML cannot be read.
 
 Wall time is the `<testsuite time>` attribute: under pytest-xdist the merged
@@ -23,6 +25,7 @@ The report is built from parsed attributes only. A test's captured
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import tomllib
@@ -245,8 +248,9 @@ def build_report(args, run: Run, areas: list[str]) -> tuple[list[str], list[str]
             flags += f" --max-skipped {args.max_skipped}"
         body += [
             "Where the budget lives: .github/workflows/tests.yml, beside the step that runs this "
-            "guard. A time over budget is a warning, not a failure; raising a budget is a reviewed "
-            "edit and its pull request states the newly measured spread.",
+            "guard. One leg over budget is a warning; the run fails only when every leg of the job "
+            "is over (scripts/suite-budget-gate). Raising a budget is a reviewed edit and its pull "
+            "request states the newly measured spread.",
             "The per-test cap is checked after the run, so a hung test still costs the job's "
             "timeout.",
             "Reproduce locally:",
@@ -255,6 +259,19 @@ def build_report(args, run: Run, areas: list[str]) -> tuple[list[str], list[str]
             f"  scripts/suite-time-report junit.xml --tier {args.tier}{flags}",
         ]
     return breaches, warnings, body, verdict
+
+
+def record(args, run: Run, areas: list[str]) -> dict:
+    """The leg's record for scripts/suite-budget-gate: its tier, wall time, budget, and per-area
+    passed and skipped counts and test seconds (skipped excluded, as in the per-area totals)."""
+    per_area: dict[str, dict[str, float]] = {}
+    for c in run.cases:
+        entry = per_area.setdefault(area_of(c, areas), {"passed": 0, "skipped": 0, "seconds": 0.0})
+        if c.outcome in ("passed", "skipped"):
+            entry[c.outcome] += 1
+        if c.outcome != "skipped":
+            entry["seconds"] += c.seconds
+    return {"tier": args.tier, "wall": run.wall, "budget": args.budget, "areas": per_area}
 
 
 def markdown(args, verdict: str, body: list[str], run: Run, areas: list[str]) -> str:
@@ -298,6 +315,8 @@ def make_parser() -> argparse.ArgumentParser:
                    help="recorded skipped count for this tier; fail above it")
     p.add_argument("--deletions", type=Path, metavar="FILE",
                    help="file of deleted test ids (classname::name), one per line, # comments allowed")
+    p.add_argument("--record", type=Path, metavar="PATH",
+                   help="also write this leg's record (JSON) for scripts/suite-budget-gate here")
     p.add_argument("--repro-pytest-args", default="", metavar="ARGS",
                    help="extra pytest arguments to show in the local repro command")
     return p
@@ -311,11 +330,13 @@ def main(argv: list[str]) -> int:
         breaches, warnings, body, verdict = build_report(args, run, areas)
         if args.summary:
             args.summary.write_text(markdown(args, verdict, body, run, areas), encoding="utf-8")
+        if args.record:
+            args.record.write_text(json.dumps(record(args, run, areas)), encoding="utf-8")
     except ReportError as exc:
         print(f"{PROG}: {exc}", file=sys.stderr)
         return 2
     except OSError as exc:
-        print(f"{PROG}: cannot write summary: {exc.strerror or exc}", file=sys.stderr)
+        print(f"{PROG}: cannot write summary or record: {exc.strerror or exc}", file=sys.stderr)
         return 2
     print("\n".join([verdict, *body]), file=sys.stderr if breaches else sys.stdout)
     if os.environ.get("GITHUB_ACTIONS") == "true":

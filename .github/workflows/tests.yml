@@ -51,18 +51,22 @@ jobs:
         # `name` names the job and its guard's tier. `baseline` is the job's passed count in CI, and
         # `max_skipped` its skipped count (identical on all three Pythons): a test that starts
         # skipping lowers the passed count below `baseline` and raises the skipped count above
-        # `max_skipped`. `budget` is the wall time over which a leg is annotated with a warning
-        # (never a failure); it is provisional for this layout (its first run: camp-craft 35-55 s,
-        # lore shards 32-66 s, rest 59-73 s) until enough runs exist to set it from their spread.
+        # `max_skipped`. `budget` is the job's median wall time plus two sample standard deviations
+        # over its CI history, rounded up to 10 s: one leg over it is annotated with a warning, and
+        # the suite-budget job fails the run when every leg of the job is over it. History: the
+        # guard wall times of this layout's first four runs (12 legs per job). camp-craft: median
+        # 45.1, sd 8.8, so 62.8, budget 70. lore-1of2: median 44.2, sd 7.4, so 58.9, budget 60.
+        # lore-2of2: median 50.8, sd 12.3, so 75.5, budget 80. rest: median 58.8, sd 8.2, so 75.2,
+        # budget 80.
         # `packages` are the apt packages the job's tests drive for real: tmux for camp's
         # real-tmux tests, fzf for camp pick's list tests.
         job:
-          - {name: camp-craft, area: camp-craft, baseline: 3079, max_skipped: 5, budget: 120, packages: "tmux fzf"}
-          - {name: lore-1of2, area: lore, shard: 1/2, baseline: 1883, max_skipped: 1, budget: 120}
-          - {name: lore-2of2, area: lore, shard: 2/2, baseline: 1689, max_skipped: 0, budget: 120}
+          - {name: camp-craft, area: camp-craft, baseline: 3079, max_skipped: 5, budget: 70, packages: "tmux fzf"}
+          - {name: lore-1of2, area: lore, shard: 1/2, baseline: 1883, max_skipped: 1, budget: 60}
+          - {name: lore-2of2, area: lore, shard: 2/2, baseline: 1689, max_skipped: 0, budget: 80}
           # rest's ceiling counts the docket row of the hooks-wiring test, which skips because
           # docket declares no hooks_json.
-          - {name: rest, area: rest, baseline: 3937, max_skipped: 28, budget: 100}
+          - {name: rest, area: rest, baseline: 3943, max_skipped: 28, budget: 80}
     steps:
       - name: Check out the repository
         # Deliberately shallow (depth 1): a test never reads this repository's
@@ -128,7 +132,16 @@ jobs:
         run: >-
           python scripts/suite-time-report junit.xml --tier ${{ matrix.job.name }}
           --budget ${{ matrix.job.budget }} --per-test-cap 120 --baseline-passed ${{ matrix.job.baseline }} --max-skipped ${{ matrix.job.max_skipped }}
-          --summary "$GITHUB_STEP_SUMMARY"
+          --summary "$GITHUB_STEP_SUMMARY" --record record.json
+
+      - name: Upload the leg's suite record
+        # Read by the suite-budget job, which judges each job's legs together.
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: suite-record-${{ matrix.job.name }}-py${{ matrix.python-version }}
+          path: record.json
+          if-no-files-found: ignore
 
   benchmarks:
     # Timing and latency assertions need an uncontended CPU to mean anything, so they run in a job
@@ -177,13 +190,14 @@ jobs:
           # `baseline` is the tier's passed count in a clean run, with every test passing and none
           # skipped, so `max_skipped` is 0. `budget` is the job's median wall time plus two sample standard deviations
           # over its CI history, rounded up to 10 s, and never above 300 s (the 5-minute target).
-          # seam_real: 21 legs (7 runs x 3 Pythons), median 86.2, sd 15.0, so 116.1, budget 120.
+          # seam_real: the 6 legs since each distinct eval scaffold builds once, median 51.0, sd
+          # 11.0, so 73.0, budget 80.
           # `workers` is the xdist worker count.
           - tier: seam_real
             workers: auto
             baseline: 308
             max_skipped: 0
-            budget: 120
+            budget: 80
     steps:
       - name: Check out the repository
         # Shallow on purpose; see the pytest job.
@@ -244,7 +258,47 @@ jobs:
           python scripts/suite-time-report junit.xml --tier ${{ matrix.tier }}
           --budget ${{ matrix.budget }} --per-test-cap 120 --baseline-passed ${{ matrix.baseline }} --max-skipped ${{ matrix.max_skipped }}
           --repro-pytest-args "-m ${{ matrix.tier }} $(python scripts/test-area-args --tier ${{ matrix.tier }})"
-          --summary "$GITHUB_STEP_SUMMARY"
+          --summary "$GITHUB_STEP_SUMMARY" --record record.json
+
+      - name: Upload the leg's suite record
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: suite-record-${{ matrix.tier }}-py${{ matrix.python-version }}
+          path: record.json
+          if-no-files-found: ignore
+
+  suite-budget:
+    # Judges every job's legs together from the records the guards upload: one leg over its
+    # budget is a slow runner and only a warning, while every leg of a job over its budget means
+    # the tests got slower, and fails the run. Also writes the tests passed and skipped per tool
+    # across the whole run to the run summary. Runs once the test jobs end, red or green; skipped
+    # only when the run is cancelled.
+    name: suite budget
+    needs: [pytest, pytest-tiers]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Download the suite records
+        uses: actions/download-artifact@v4
+        with:
+          pattern: suite-record-*
+          path: records
+
+      - name: Judge the legs and count tests per tool
+        # Each artifact unpacks into its own directory, so the records are gathered into one.
+        run: |
+          mkdir -p all
+          for d in records/*/; do cp "$d/record.json" "all/$(basename "$d").json"; done
+          python scripts/suite-budget-gate all --summary "$GITHUB_STEP_SUMMARY"
 
   core-content-gate:
     # Refuses core-vault content that is not fit to publish: the content scrub, `lore validate`
