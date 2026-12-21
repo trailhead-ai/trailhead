@@ -623,6 +623,23 @@ def remove_vault(vault_root: str, conn: sqlite3.Connection) -> int:
     return len(keys)
 
 
+def superseding_records(conn: sqlite3.Connection, record_ref: str) -> list[tuple[str, str, str]]:
+    """``(vault, kind, name)`` of every indexed record whose ``supersedes`` names *record_ref*.
+
+    *record_ref* is ``<kind>/<name>``. Reads the forward ``supersedes`` facet,
+    which every record write projects, so it needs no reindex. Ordered by vault,
+    kind and name.
+    """
+    rows = conn.execute(
+        "SELECT r.vault, r.kind, r.name FROM record_facet f "
+        "JOIN records r ON r.id = f.id "
+        "WHERE f.facet = 'supersedes' AND f.value = ? "
+        "ORDER BY r.vault, r.kind, r.name",
+        (record_ref,),
+    ).fetchall()
+    return [(str(v), str(k), str(n)) for v, k, n in rows]
+
+
 def set_meta(conn: sqlite3.Connection, key: str, value: str) -> None:
     """Upsert a key/value row into ``index_meta`` (config-freshness signal).
 

@@ -435,7 +435,7 @@ def _combine_sql(left_sql: str, right_sql: str, op: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def compile(ast, *, vault=None, limit=20, offset=0) -> CompiledQuery:
+def compile(ast, *, vault=None, limit=20, offset=0, exclude_statuses=()) -> CompiledQuery:
     """Compile a KQL AST to a parameterized SQL fragment set.
 
     Args:
@@ -446,6 +446,9 @@ def compile(ast, *, vault=None, limit=20, offset=0) -> CompiledQuery:
         offset: Rows to skip in the total order (default 0). Coerced to int.
                 Sound only because ``order_by`` is a total order — see
                 :class:`CompiledQuery`.
+        exclude_statuses: Statuses whose records the WHERE leaves out
+                (``records.status NOT IN (...)``, each status a bound param).
+                Empty adds no status predicate.
 
     Returns:
         A :class:`CompiledQuery` whose ``params`` is positionally aligned with
@@ -504,6 +507,11 @@ def compile(ast, *, vault=None, limit=20, offset=0) -> CompiledQuery:
     if vault is not None:
         where_parts.append("records.vault = ?")
         final_params.append(vault)
+
+    if exclude_statuses:
+        placeholders = ",".join("?" for _ in exclude_statuses)
+        where_parts.append(f"records.status NOT IN ({placeholders})")
+        final_params.extend(exclude_statuses)
 
     where = " AND ".join(where_parts) if where_parts else "1"
 

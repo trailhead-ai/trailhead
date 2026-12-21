@@ -14,6 +14,8 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 CONFTEST_DIR = Path(__file__).parent
 sys.path.insert(0, str(CONFTEST_DIR))
 from conftest import CLI_PATH, load_script, make_vault, run_cli, write_default_config  # noqa: E402
@@ -1354,3 +1356,61 @@ def test_with_sidecar_without_json_is_a_usage_error(tmp_path):
         r = _run(["kind:spec", flag], vault=personal, state=state)
         assert r.returncode == 2, (flag, r.stdout, r.stderr)
         assert "--json" in r.stderr
+
+
+# ---------------------------------------------------------------------------
+# Superseded and dropped records are left out by default
+# ---------------------------------------------------------------------------
+
+
+def _make_retired_fixture(tmp_path):
+    """One live, one superseded and one dropped decision, all mentioning widgets."""
+    vault, state = make_vault(tmp_path)
+
+    def create(title, status):
+        r = run_cli(
+            ["record", "create", "--kind", "decision", "--title", title, "--status", status],
+            vault=vault, state_dir=state, stdin_text=f"{title} is about widgets.\n",
+        )
+        assert r.returncode == 0, r.stderr
+        return r.stdout.strip().splitlines()[-1]
+
+    old = create("Widgets Old Way", "active")
+    new = create("Widgets New Way", "active")
+    gone = create("Widgets Abandoned Way", "dropped")
+    r = run_cli(["record", "supersede", old, "--by", new], vault=vault, state_dir=state)
+    assert r.returncode == 0, r.stderr
+    r = run_cli(["reindex"], vault=vault, state_dir=state)
+    assert r.returncode == 0, r.stderr
+    return vault, state, old, new, gone
+
+
+def test_default_search_leaves_out_superseded_and_dropped_records_and_counts_them(tmp_path):
+    vault, state, old, new, gone = _make_retired_fixture(tmp_path)
+
+    human = run_cli(["search", "widgets"], vault=vault, state_dir=state)
+    assert human.returncode == 0, human.stderr
+    assert new.split("/")[1] in human.stdout
+    assert old.split("/")[1] not in human.stdout
+    assert gone.split("/")[1] not in human.stdout
+    assert "2 superseded or dropped records left out" in human.stdout
+
+    as_json = run_cli(["search", "widgets", "--json"], vault=vault, state_dir=state)
+    payload = json.loads(as_json.stdout)
+    assert [h["id"].rsplit("/", 1)[1] for h in payload["hits"]] == [new.split("/")[1]]
+    assert payload["left_out_retired"] == 2
+
+
+@pytest.mark.parametrize("query, wanted", [
+    ("widgets status:superseded", "old"),
+    ("widgets status:dropped", "gone"),
+    ("superseded-by:\"{new}\"", "old"),
+])
+def test_a_query_naming_the_status_returns_retired_records(tmp_path, query, wanted):
+    vault, state, old, new, gone = _make_retired_fixture(tmp_path)
+    ids = {"old": old, "gone": gone}
+    r = run_cli(["search", query.format(new=new), "--json"], vault=vault, state_dir=state)
+    assert r.returncode == 0, r.stderr
+    payload = json.loads(r.stdout)
+    assert [h["id"].rsplit("/", 1)[1] for h in payload["hits"]] == [ids[wanted].split("/")[1]]
+    assert payload["left_out_retired"] == 0

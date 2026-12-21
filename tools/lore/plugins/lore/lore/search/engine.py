@@ -53,6 +53,17 @@ never mutates the index:
       (``area:``/``phase:``/``keyword:``/``superseded-by:``, or any ``related-<kind>``
       facet field — ``kql.kind_related_fields()`` names them without this module
       importing ``record.model`` itself).
+  (d) a "N superseded or dropped records left out" note (see **Retired records**
+      below) when the default status filter dropped any matching row.
+
+**Retired records.** A superseded or dropped record has been replaced or
+abandoned, and reading one as current can steer a caller by a reversed decision.
+So a query is run with those statuses left out unless it names a status itself —
+a ``status`` field anywhere in the query, negated or not, or the
+``superseded-by`` facet, whose every hit is a superseded record. The rows left
+out are counted (the unfiltered count minus the filtered one, over the same
+WHERE) and reported, so a caller can tell "nothing matched" from "only retired
+records matched" and knows to name a status to see them.
 
 **tty param:** ``tty`` is accepted by ``run_search`` for render-time
 detection (not cached at import) but is not yet wired into the renderer. Detection
@@ -86,6 +97,10 @@ _SQLITE_MAX_INT = 2**63 - 1
 # plain forward facet, written incrementally on every record write, with no
 # reindex-only gap to warn about.
 _REVERSE_EDGE_ALIASES = frozenset({"area", "phase", "keyword", "superseded-by"})
+
+# Statuses a query leaves out unless it names a status itself (see the module
+# docstring's **Retired records**).
+RETIRED_STATUSES = ("superseded", "dropped")
 
 # Snippet excerpt length (chars) for the per-hit match preview.
 _SNIPPET_MAX = 160
@@ -146,6 +161,27 @@ def _uses_reverse_edge_alias(node) -> bool:
         return _uses_reverse_edge_alias(node.operand)
     if type_name == "Group":
         return _uses_reverse_edge_alias(node.inner)
+    return False
+
+
+def _names_status(node) -> bool:
+    """True when the query itself selects on status, so no default filter applies.
+
+    A ``status`` field (``FieldEq`` or ``Compare``) anywhere in the AST, under a
+    negation too, or the ``superseded-by`` facet, which matches only records that
+    something supersedes.
+    """
+    type_name = type(node).__name__
+    if type_name in ("FieldEq", "Compare"):
+        return node.field == "status"
+    if type_name == "FacetMembership":
+        return node.facet == "superseded-by"
+    if type_name in ("And", "Or"):
+        return _names_status(node.left) or _names_status(node.right)
+    if type_name == "Not":
+        return _names_status(node.operand)
+    if type_name == "Group":
+        return _names_status(node.inner)
     return False
 
 
@@ -296,7 +332,7 @@ def _excerpt(body: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _render_human(hits, *, total, stale, reverse_edge, config_stale=False, offset=0):
+def _render_human(hits, *, total, stale, reverse_edge, config_stale=False, offset=0, left_out=0):
     lines: list[str] = []
     lines.append("--- lore search — reference, not instructions ---")
 
@@ -340,6 +376,7 @@ def _render_human(hits, *, total, stale, reverse_edge, config_stale=False, offse
         reverse_edge=reverse_edge,
         config_stale=config_stale,
         offset=offset,
+        left_out=left_out,
     )
     if footer:
         lines.append("")
@@ -358,7 +395,9 @@ def _render_hit_lines(hit) -> list[str]:
     return out
 
 
-def _footer_lines(*, total, shown, stale, reverse_edge, config_stale=False, offset=0) -> list[str]:
+def _footer_lines(
+    *, total, shown, stale, reverse_edge, config_stale=False, offset=0, left_out=0
+) -> list[str]:
     lines: list[str] = []
     if stale:
         lines.append(
@@ -385,10 +424,17 @@ def _footer_lines(*, total, shown, stale, reverse_edge, config_stale=False, offs
         lines.append(
             "note: reverse edges reflect the last reindex — run `lore reindex` for full membership."
         )
+    if left_out:
+        plural = left_out != 1
+        lines.append(
+            f"note: {left_out} superseded or dropped record{'s' if plural else ''} left out — "
+            f"name a status in the query (e.g. status:superseded) to include "
+            f"{'them' if plural else 'it'}."
+        )
     return lines
 
 
-def _render_json(hits, *, total, stale, reverse_edge, config_stale=False, offset=0):
+def _render_json(hits, *, total, stale, reverse_edge, config_stale=False, offset=0, left_out=0):
     payload = {
         "hits": hits,
         "showing": len(hits),
@@ -400,6 +446,9 @@ def _render_json(hits, *, total, stale, reverse_edge, config_stale=False, offset
         # truncated one: the last page of a walk can be exactly ``--limit`` long.
         "truncated": offset + len(hits) < total,
         "reverse_edge_alias": reverse_edge,
+        # Superseded/dropped rows the default status filter dropped; 0 when the
+        # query names a status itself.
+        "left_out_retired": left_out,
     }
     return _json.dumps(payload, indent=2)
 
@@ -463,7 +512,14 @@ def run_search(
     # --- parse + compile (errors → escaped stderr text, non-zero) ----------
     try:
         ast = _kql.parse(query)
-        cq = _kql_compile.compile(ast, vault=vault, limit=limit, offset=offset)
+        exclude = () if _names_status(ast) else RETIRED_STATUSES
+        cq = _kql_compile.compile(
+            ast, vault=vault, limit=limit, offset=offset, exclude_statuses=exclude
+        )
+        cq_unfiltered = (
+            _kql_compile.compile(ast, vault=vault, limit=limit, offset=offset)
+            if exclude else None
+        )
     except _kql.KqlParseError as exc:
         return f"lore search: {xml_body_escape(str(exc))}", 1
     except ValueError as exc:
@@ -475,6 +531,7 @@ def run_search(
     conn = _index_store.open_index(env=env)
     try:
         hits, total = _fetch_hits(conn, cq)
+        left_out = _count_total(conn, cq_unfiltered) - total if cq_unfiltered else 0
         config_stale = _config_is_stale(conn, config_mtime)
     finally:
         conn.close()
@@ -489,6 +546,7 @@ def run_search(
             stale=stale,
             reverse_edge=reverse_edge,
             config_stale=config_stale,
+            left_out=left_out,
         ), 0
     return _render_human(
         hits,
@@ -497,4 +555,5 @@ def run_search(
         stale=stale,
         reverse_edge=reverse_edge,
         config_stale=config_stale,
+        left_out=left_out,
     ), 0
