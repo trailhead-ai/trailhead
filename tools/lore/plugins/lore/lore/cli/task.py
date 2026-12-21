@@ -1,10 +1,12 @@
-"""``lore task`` — read-only task-graph views.
+"""``lore task`` — read-only task-graph views over specs and tasks.
 
 A thin renderer over ``record/graph.py`` (the pure edge-map/query module) and
 ``record/guards.py``'s task-sidecar loader + ``cli/record.py``'s multi-vault
 record locator — this module reuses all three rather than re-deriving graph
 traversal or vault resolution. It never writes; it is the read counterpart to
-the ``--parent``/``--depends-on`` write-time guards in ``record/guards.py``.
+the ``--parent``/``--child-order``/``--depends-on`` write-time guards in
+``record/guards.py``. Containment spans specs and tasks; ``depends-on`` and
+the runnable marker are task-only.
 """
 from __future__ import annotations
 
@@ -14,22 +16,32 @@ from ..record import guards as guards_mod
 from .record import _find_current_record_location, _resolve_named_vault
 
 
-def _render_task_graph(graph: dict, root: str) -> str:
+def _display(qualified_id: str) -> str:
+    """A node as ``lore task graph`` prints it: a task by bare name, a spec as ``spec/NAME``."""
+    kind, _, name = qualified_id.partition("/")
+    return name if kind == "task" else qualified_id
+
+
+def _render_task_graph(scope_graph: dict, task_graph: dict, root: str) -> str:
     """Render the containment subtree rooted at *root* as indented plain text.
 
-    One line per task, indented by containment depth: ``NAME [status]``, with
-    a trailing `` (runnable)`` marker and/or `` depends-on: dep (status), …``
-    suffix when applicable. Traversal follows ``parent`` edges via
-    :func:`graph.children` (root's descendants only) — a task's
-    ``depends-on`` targets are rendered as an edge annotation on its own line,
-    never as separate subtree nodes, even when the target also happens to live
-    in this vault's task graph.
+    *scope_graph* is the vault's specs and tasks keyed by qualified id
+    (:func:`guards.load_scope_sidecars`); *task_graph* the tasks keyed by bare
+    name, which ``depends-on`` and the runnable check read. *root* is a
+    qualified id.
+
+    One line per record, indented by containment depth: ``NAME [status]`` (a
+    task by bare name, a spec as ``spec/NAME``), with a trailing
+    `` (runnable)`` marker and/or `` depends-on: dep (status), …`` suffix on a
+    task when applicable. Each parent's children follow its ``child-order``
+    (:func:`graph.order_children`): ordered children first, the rest by name. A
+    task's ``depends-on`` targets are rendered as an edge annotation on its own
+    line, never as separate subtree nodes.
 
     The ``(runnable)`` marker is restricted to *leaves of the whole graph*
-    (:func:`graph.leaves`), not merely leaves of this subtree — a node
-    that is itself ``ready`` with every dependency ``done`` but has children
-    of its own is never marked runnable (only leaf tasks are directly
-    actionable).
+    (:func:`graph.leaves`), not merely leaves of this subtree — a task that is
+    itself ``ready`` with every dependency ``done`` but has children of its own
+    is never marked runnable (only leaf tasks are directly actionable).
 
     A defensive ``visited`` guard prevents infinite recursion if the on-disk
     sidecars somehow encode a ``parent`` cycle (write-time guards prevent this
@@ -38,37 +50,45 @@ def _render_task_graph(graph: dict, root: str) -> str:
     """
     from ..record import graph as graph_mod
 
-    runnable_leaves = set(graph_mod.runnable(graph)) & set(graph_mod.leaves(graph))
+    scope_leaves = set(graph_mod.leaves(scope_graph))
+    runnable_leaves = {
+        f"task/{name}" for name in graph_mod.runnable(task_graph)
+    } & scope_leaves
     lines: list[str] = []
     visited: set[str] = set()
 
-    # Build the parent -> children adjacency once, up front, instead of calling
-    # graph_mod.children (a full graph scan + sort) per node visited — an O(V^2)
-    # pattern for a V-node subtree. Inverting parent_edges() and sorting each
-    # bucket once reproduces children()'s exact ordering per parent.
+    # Build the parent -> children adjacency once, up front, instead of
+    # scanning the whole graph per node visited (O(V^2) for a V-node subtree).
     children_map: dict[str, list[str]] = {}
-    for child, parent in graph_mod.parent_edges(graph).items():
+    for child, parent in graph_mod.parent_edges(scope_graph).items():
         children_map.setdefault(parent, []).append(child)
-    for kids in children_map.values():
-        kids.sort()
 
-    def _status(name: str) -> str:
-        return graph.get(name, {}).get("status", "unknown")
+    def _status(qualified_id: str) -> str:
+        return scope_graph.get(qualified_id, {}).get("status", "unknown")
 
-    def _depends_on_suffix(name: str) -> str:
-        deps = graph.get(name, {}).get("depends-on") or []
+    def _depends_on_suffix(qualified_id: str) -> str:
+        kind, _, name = qualified_id.partition("/")
+        if kind != "task":
+            return ""
+        deps = task_graph.get(name, {}).get("depends-on") or []
         if not deps:
             return ""
-        rendered = ", ".join(f"{dep} ({_status(dep)})" for dep in deps)
+        rendered = ", ".join(
+            f"{dep} ({task_graph.get(dep, {}).get('status', 'unknown')})" for dep in deps
+        )
         return f" depends-on: {rendered}"
 
-    def _walk(name: str, depth: int) -> None:
-        if name in visited:
+    def _walk(qualified_id: str, depth: int) -> None:
+        if qualified_id in visited:
             return
-        visited.add(name)
-        marker = " (runnable)" if name in runnable_leaves else ""
-        lines.append(f"{'  ' * depth}{name} [{_status(name)}]{marker}{_depends_on_suffix(name)}")
-        for child in children_map.get(name, []):
+        visited.add(qualified_id)
+        marker = " (runnable)" if qualified_id in runnable_leaves else ""
+        lines.append(
+            f"{'  ' * depth}{_display(qualified_id)} [{_status(qualified_id)}]"
+            f"{marker}{_depends_on_suffix(qualified_id)}"
+        )
+        order = scope_graph.get(qualified_id, {}).get("child-order")
+        for child in graph_mod.order_children(order, children_map.get(qualified_id, [])):
             _walk(child, depth + 1)
 
     _walk(root, 0)
@@ -81,9 +101,9 @@ def _cmd_task_graph(args) -> int:
 
     NAME is ordinarily a bare task name (resolved as ``task/NAME``); it may
     also be given as an explicit ``<kind>/<name>`` (the same grammar
-    ``record show`` uses) so a caller who names the wrong kind (e.g. an
-    ``area`` record) gets a specific "not a task" error rather than a
-    misleading "no task named" one. Resolution scans every configured vault
+    ``record show`` uses), which is how a spec is named as the root. Any kind
+    other than a spec or a task (e.g. an ``area`` record) gets a specific
+    "not a task or spec" error rather than a misleading "no task named" one. Resolution scans every configured vault
     (:func:`record._find_current_record_location`), matching how every other
     read/update path locates a record without routing flags.
 
@@ -127,15 +147,16 @@ def _cmd_task_graph(args) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 1
 
-    if location.kind != "task":
+    if location.kind not in ("task", "spec"):
         print(
-            f"error: {location.record_id} is a {location.kind!r} record, not a task",
+            f"error: {location.record_id} is a {location.kind!r} record, not a task or spec",
             file=sys.stderr,
         )
         return 1
 
-    graph = guards_mod.load_task_sidecars(location.vault_root)
-    print(_render_task_graph(graph, location.name))
+    scope_graph = guards_mod.load_scope_sidecars(location.vault_root)
+    task_graph = guards_mod.load_task_sidecars(location.vault_root)
+    print(_render_task_graph(scope_graph, task_graph, f"{location.kind}/{location.name}"))
     return 0
 
 
@@ -166,7 +187,7 @@ def add_task_subparser(sub) -> None:
     p_task_graph.add_argument(
         "name",
         metavar="NAME",
-        help="Task name to root the graph at (or an explicit <kind>/<name>)",
+        help="Task name to root the graph at (or an explicit task/<name> or spec/<name>)",
     )
     p_task_graph.add_argument(
         "--vault", dest="vault", default=None, metavar="NAME",

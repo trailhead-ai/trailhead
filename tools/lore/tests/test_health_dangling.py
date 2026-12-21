@@ -49,6 +49,7 @@ SHAPES = [
     ("spec-depends-on-stage", "spec", {"depends-on": ["task/gone@draft"]}, "", "depends-on",
      "task/gone"),
     ("parent", "task", {"parent": "gone"}, "", "parent", "task/gone"),
+    ("spec-parent", "spec", {"parent": "spec/gone"}, "", "parent", "spec/gone"),
     ("wikilink-kind", "lesson", {}, "see [[lesson/gone]] here", "wikilink", "lesson/gone"),
     ("wikilink-bare", "lesson", {}, "see [[gone]] here", "wikilink", "gone"),
     ("wikilink-alias", "lesson", {}, "see [[gone|the thing]]", "wikilink", "gone"),
@@ -60,7 +61,7 @@ IDS = [s[0] for s in SHAPES]
 def _targets(*, present):
     if not present:
         return []
-    return [rec("a", k, "gone") for k in ("lesson", "decision", "task")]
+    return [rec("a", k, "gone") for k in ("lesson", "decision", "task", "spec")]
 
 
 @pytest.mark.parametrize("shape", SHAPES, ids=IDS)

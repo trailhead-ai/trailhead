@@ -290,3 +290,28 @@ def test_task_graph_vault_flag_unknown_name_errors(tmp_path):
     assert "nope" in r.stderr
 
 
+
+
+def test_a_spec_roots_a_graph_whose_children_follow_its_order(tmp_path):
+    """Specs and tasks parent each other; each parent's children follow its order."""
+    vault, state = _make_vault(tmp_path)
+    r = _run(["record", "create", "--kind", "spec", "--title", "scope"],
+             vault=vault, state_dir=state, stdin_text="body\n")
+    assert r.returncode == 0, r.stderr
+    _create_task(vault, state, "first", extra=["--parent", "spec/scope"])
+    _create_task(vault, state, "second", extra=["--parent", "spec/scope", "--status", "ready"])
+    r = _run(["record", "create", "--kind", "spec", "--title", "nested",
+              "--parent", "task/first"], vault=vault, state_dir=state, stdin_text="body\n")
+    assert r.returncode == 0, r.stderr
+    r = _run(["record", "update", "spec/scope", "--child-order", "task/second",
+              "--child-order", "task/first"], vault=vault, state_dir=state)
+    assert r.returncode == 0, r.stderr
+
+    out = _run(["task", "graph", "spec/scope"], vault=vault, state_dir=state)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.splitlines() == [
+        "spec/scope [draft]",
+        "  second [ready] (runnable)",
+        "  first [open]",
+        "    spec/nested [draft]",
+    ]
