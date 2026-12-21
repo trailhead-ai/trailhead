@@ -12,6 +12,7 @@
       "Bash(*/scripts/ready_flip.py *)",
       "Bash(*/scripts/spec_stage.py *)",
       "Bash(*/scripts/criterion_gate.py *)",
+      "Bash(*/scripts/build_start.py *)",
       "Bash(git status --porcelain)",
       "Bash(git rev-parse --verify --quiet refs/heads/*)",
       "Bash(git rev-parse --verify --quiet refs/remotes/origin/*)",
@@ -183,6 +184,13 @@
       "measures": [
         "agents/security-auditor.md"
       ]
+    },
+    "build-marks-its-task-in-progress-and-names-an-unfinished-dependency": {
+      "measures": [
+        "skills/build/SKILL.md",
+        "scripts/build_start.py"
+      ],
+      "paused": false
     }
   }
 }
