@@ -90,6 +90,8 @@ def test_a_link_lands_in_the_vault_and_kind_it_resolves_to(tmp_path):
     for vault in (first, second):
         _write(vault, "task", "target")
     _write(second, "lesson", "in-second", body="[[target]]\n")
+    _write(first, "session", "target")  # a session's name never makes a bare name ambiguous
+    _write(first, "lesson", "in-first", body="[[target]]\n")
     _write(first, "task", "twin")
     _write(first, "lesson", "twin")
     _write(first, "lesson", "ambiguous", body="[[twin]]\n")
@@ -103,7 +105,7 @@ def test_a_link_lands_in_the_vault_and_kind_it_resolves_to(tmp_path):
         return _links(first, state, record_id, "--vault", vault, env_extra=env)["wikilink"]
 
     assert wikilinks("task/target", "second") == ["lesson/in-second"]
-    assert wikilinks("task/target", "first") == []
+    assert wikilinks("task/target", "first") == ["lesson/in-first"]
     assert wikilinks("task/twin", "first") == ["lesson/across"]
 
 

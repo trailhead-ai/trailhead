@@ -182,7 +182,8 @@ def add_search_subparser(sub) -> None:
         help=(
             "With --json: add counts, how many results each kind, vault, status, age and "
             "author value has over every match (not just this page), with the other "
-            "--filter NAMEs applied and its own ignored"
+            "--filter NAMEs applied and its own ignored. The status counts leave out "
+            "superseded and dropped records unless the query names a status"
         ),
     )
     p_search.add_argument(

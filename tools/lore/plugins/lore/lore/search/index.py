@@ -725,11 +725,14 @@ def links_into(
 
     A link names a record without naming its vault, so it points at the first vault
     holding such a record: the linking record's own, then *vault_order*. A bare name
-    that several kinds share in that vault points at none of them.
+    that several kinds share in that vault points at none of them; a session record is
+    not one of those kinds, since a session named like a record is chance, not a choice
+    the link's author had.
     """
     kinds_in: dict[str, set[str]] = {}
     for held_vault, held_kind in conn.execute(
-        "SELECT vault, kind FROM records WHERE name = ?", (name,)
+        "SELECT vault, kind FROM records WHERE name = ? AND (kind != 'session' OR ? = 'session')",
+        (name, kind),
     ):
         kinds_in.setdefault(held_vault, set()).add(held_kind)
 

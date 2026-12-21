@@ -1598,10 +1598,13 @@ def test_filters_narrow_the_hits_to_what_their_counts_promise(tmp_path, filters,
     own, other, state = _make_counts_fixture(tmp_path)
     flags = [a for f in filters for a in ("--filter", f.format(other=other))]
 
-    result = _search_json(["not kind:session", *flags], own, state)
+    result = _search_json(["not kind:session", "--counts", *flags], own, state)
 
     assert {h["name"] for h in result["hits"]} == names
     assert result["total"] == len(names)
+    # A filter nobody set has every filter applied, so its counts add up to the hits.
+    unset = {"kind", "vault", "status", "age", "author"} - {f.partition("=")[0] for f in filters}
+    assert {sum(result["counts"][name].values()) for name in unset} == {len(names)}
 
 
 def test_counts_follow_a_full_text_query(tmp_path):

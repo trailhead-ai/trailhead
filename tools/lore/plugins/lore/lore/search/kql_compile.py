@@ -180,8 +180,8 @@ UNATTRIBUTED = "(unattributed)"
 AGE_BUCKETS = ("past-week", "past-month", "past-quarter", "older", "undated")
 
 #: Filter name → the SQL expression giving a record's value for it. The one definition
-#: both narrowing by a filter and counting its values read, so a count always equals
-#: the hits that filter returns. Fixed text: no caller value is ever part of it.
+#: both narrowing by a filter and counting its values read, so a count equals the hits
+#: that filter returns. Fixed text: no caller value is ever part of it.
 FILTER_SQL = {
     "kind": "records.kind",
     "vault": "records.vault",
