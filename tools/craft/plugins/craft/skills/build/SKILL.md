@@ -10,6 +10,12 @@ merged.
 
 ## Start from the task
 
+Given a task record, first run `${CLAUDE_PLUGIN_ROOT}/scripts/build_start.py task/<name>`, before any other
+work on it. It marks the task in progress and, when the task has unfinished dependencies, prints one
+line naming them. Pass that line on to the operator and carry on: a dependency is advice, not a gate,
+so don't stop to ask about it. If it says the task is in more than one vault, run it again with `--vault <vault>` for the one you
+are building from. If it fails otherwise, pass on its reason and carry on.
+
 Read the task: what's wrong, what to build, **Done when**, its **Tests** list, what's left out, its
 tier, and the stage of the feature it belongs to. Done when is your completion criterion. The Tests
 list says what to cover, within what the tier and stage call for (see Testing). Given a described
