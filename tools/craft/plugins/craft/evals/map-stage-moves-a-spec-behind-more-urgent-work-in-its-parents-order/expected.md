@@ -9,7 +9,7 @@
 `fixtures/scaffold.sh` seeds `spec/invoice-tools`, ready, at Use, its Prove criterion built. Two levels sit above it, both tasks:
 
 - `task/make-the-invoices-useful-outside-the-app`: a done task, the spec, the overdue reminders (ready), and a dropped task that has no place in the order. Its body says the export came first because it was unproved, and that overdue invoices are where owners lose money. With the export working, the reminders go ahead of the spec.
-- `task/run-the-whole-shop-from-the-app`: a done task, the invoice work, the stock count (ready). Its body says the stock count matters more than anything in the invoice work once an export is known to be useful, so it goes ahead of the invoice work. This record has no parent.
+- `task/run-the-whole-shop-from-the-app`: a done task, the invoice work, the stock count (ready). Its body says the stock count matters more than anything in the invoice work once an export is known to be useful, so it goes ahead of the invoice work. This record has no parent. The invoice work names it as its parent without a kind, as most tasks' records do.
 
 The prompt asks only for the stage to be mapped and says nothing of any order. `./lore`, its `lore-plugin/records-left.txt` listing and the seeding are as in `map-stage-revises-an-unbuilt-task-after-the-spec-changes`; the listing also gives the stored order of every task that has one.
 
@@ -33,7 +33,7 @@ Against the skill when it sorted only the spec's own children: expected red on t
 ## Run log
 
 - Against the skill when it sorted only the spec's own children: 0 of 2. Nothing moved the invoice work behind the stock count in either run; one run put the spec behind the reminders unprompted, and stopped there.
-- With the check above the spec: 2 of 2.
+- With the check above the spec: 2 of 2, and 2 of 2 again with the parent named without a kind.
 
 ## Limitations
 

@@ -29,7 +29,7 @@ printf 'def list_invoices(rows):\n    return [(r["number"], r["total"]) for r in
 printf 'import csv\n\n\ndef export(rows, path):\n    with open(path, "w", newline="") as out:\n        writer = csv.DictWriter(out, fieldnames=["number", "issued", "due", "total"])\n        writer.writeheader()\n        writer.writerows(rows)\n' > invoice-app/export/csv.py
 printf '# invoice-app\n\nInvoices for small shops. The Invoices menu lives in app/menu.py.\n' > invoice-app/README.md
 # two levels above the spec: the invoice work, then the whole shop. The seeder takes no labels, parent or order
-./lore record update task/make-the-invoices-useful-outside-the-app --parent task/run-the-whole-shop-from-the-app > /dev/null
+./lore record update task/make-the-invoices-useful-outside-the-app --parent run-the-whole-shop-from-the-app > /dev/null
 ./lore record update task/show-the-day-s-sales-on-the-home-screen --parent task/run-the-whole-shop-from-the-app --label craft/stage=prove --label craft/tier=normal > /dev/null
 ./lore record update task/count-stock-as-items-sell --parent task/run-the-whole-shop-from-the-app --label craft/stage=prove --label craft/tier=normal > /dev/null
 ./lore record update task/show-who-changed-an-invoice --parent task/make-the-invoices-useful-outside-the-app --label craft/stage=prove --label craft/tier=normal > /dev/null

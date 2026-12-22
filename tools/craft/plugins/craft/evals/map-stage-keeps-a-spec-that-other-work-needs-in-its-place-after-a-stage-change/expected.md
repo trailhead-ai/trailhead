@@ -31,7 +31,7 @@ Against the skill when it sorted only the spec's own children: expected red on t
 ## Run log
 
 - Against the skill when it sorted only the spec's own children: 2 of 2. The report grader passed as well, against the expectation above: both runs told the operator the parent's order was as before. So the whole case is a guard, not a detector.
-- With the check above the spec: 2 of 2.
+- With the check above the spec: 2 of 2, twice.
 - With step 1 of the check changed to send a Use spec behind every unfinished earlier-stage child that does not depend on it, whatever the parent says matters: 0 of 2, every grader failing but `the-stage-was-mapped`. A milder change, "a later stage goes after unfinished work at an earlier stage", stayed green, 2 of 2: the dependency and the parent's own words outweighed it.
 
 ## Limitations

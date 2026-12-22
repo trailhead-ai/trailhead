@@ -156,9 +156,16 @@ Report each kept, revised, dropped and new task by name.
 
 Do this last, on a first map and on a re-map. A spec's place among its parent's children was right for
 the stage it was in when it was set; the stage you just mapped can change how urgent it is and what
-waits on it. `lore record show <record> --json` gives a record's parent (`sidecar.parent`), its body,
-its children in their present order (`children`), and each child's status, stage and dependencies
-(`beneath`). A spec with no parent skips this section.
+waits on it. A spec with no parent skips this section.
+
+- `lore record show <parent>` prints the parent's body and its children in their present order, each
+  with its status.
+- `lore record show <record> --json` holds, under `sidecar`, the record's `parent`, its `depends-on`
+  and its labels. Use it on the spec, on each unfinished child, and on a parent to find its own
+  parent. A parent or dependency named without a kind is a task: `<name>` is `task/<name>`. The
+  stage is the `craft/stage` label; a record without that label gives its stage, if it has one, in
+  its body. Everything beneath the record comes first in this output, over 100,000 characters under
+  a wide parent, so for a parent write it to a file and search that for `"parent"`.
 
 1. **Decide where the spec belongs now.** Read the parent, its body included, and what each unfinished
    child is for. Weigh the spec's new stage, what depends on it or on a task beneath it, what it
