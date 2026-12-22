@@ -953,7 +953,7 @@ def _cmd_record_show(args) -> int:
 
 
 def _cmd_record_links(args) -> int:
-    """``lore record links <kind>/<name> [--vault NAME] [--json]`` — what links into a record.
+    """``lore record links <kind>/<name> [--vault NAME] [--json]`` — a record's links.
 
     Lists the records whose ``related``, ``supersedes``, ``depends-on`` or ``parent``
     field, or a body wikilink, points at this one, grouped by link type. Answered
@@ -964,7 +964,10 @@ def _cmd_record_links(args) -> int:
     Without ``--vault`` the record is the first one of that id in config order. A record
     the index does not hold is an error naming ``lore reindex``, never an empty answer.
     ``--json`` emits ``{record_id, vault, links: {<type>: [{vault, kind, name, title,
-    status, shared}]}}`` with every type present. Plain output fences the records of
+    status, shared}]}, links_out: {<type>: [{target, record, ambiguous_kinds}]}}`` with
+    every type present; ``links_out`` is the links the record itself makes, each with the
+    record it points at (:func:`search.index.links_out_of`). Plain output lists only the
+    records linking in, and fences the records of
     ``shared: true`` vaults as ``lore search`` does.
     """
     from ..record import rename as rename_mod
@@ -1001,15 +1004,20 @@ def _cmd_record_links(args) -> int:
             )
             return 1
         links = index_store.links_into(conn, vault, kind, name, vault_order)
+        links_out = index_store.links_out_of(conn, vault, kind, name, vault_order)
     finally:
         conn.close()
 
-    for entries in links.values():
-        for entry in entries:
-            entry["shared"] = 1 if search_mod._is_shared(entry["shared"]) else 0
+    linked = [entry for entries in links.values() for entry in entries]
+    linked += [link["record"] for made in links_out.values() for link in made if link["record"]]
+    for entry in linked:
+        entry["shared"] = 1 if search_mod._is_shared(entry["shared"]) else 0
 
     if getattr(args, "json", False):
-        print(json.dumps({"record_id": record_id, "vault": vault, "links": links}, indent=2))
+        print(json.dumps(
+            {"record_id": record_id, "vault": vault, "links": links, "links_out": links_out},
+            indent=2,
+        ))
         return 0
 
     own: list[str] = []
@@ -3361,8 +3369,9 @@ def add_record_subparser(sub) -> None:
         "links",
         help="List the records that link into a record, by link type",
         description="List the records that link into a record, by link type: related, "
-                    "supersedes, wikilink, depends_on and parent. Answered from the "
-                    "search index, without opening record files.",
+                    "supersedes, wikilink, depends_on and parent. --json also gives the "
+                    "links the record itself makes, with the record each points at. "
+                    "Answered from the search index, without opening record files.",
     )
     p_record_links.add_argument(
         "record_id",
@@ -3373,7 +3382,10 @@ def add_record_subparser(sub) -> None:
         "--json",
         action="store_true",
         default=False,
-        help="Emit {record_id, vault, links: {TYPE: [{vault, kind, name, title, status, shared}]}}",
+        help="Emit {record_id, vault, links: {TYPE: [{vault, kind, name, title, status, shared}]}, "
+             "links_out: {TYPE: [{target, record, ambiguous_kinds}]}}: links is the records "
+             "linking in, links_out the links this record makes, record being null when a "
+             "target does not exist or several kinds share its bare name",
     )
     p_record_links.add_argument(
         "--vault", dest="vault", default=None, metavar="NAME",

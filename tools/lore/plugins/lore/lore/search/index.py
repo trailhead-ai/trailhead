@@ -713,6 +713,25 @@ def superseding_records(conn: sqlite3.Connection, record_ref: str) -> list[tuple
     return [(str(v), str(k), str(n)) for v, k, n in rows]
 
 
+def _first_holding(
+    kinds_in: dict[str, set[str]], from_vault: str, vault_order: list[str], target_kind: str | None
+) -> tuple[str, set[str]] | None:
+    """The vault a link from *from_vault* points into, and the kinds it could mean there.
+
+    *kinds_in* maps each vault to the kinds it holds under the link's name. A link names
+    a record without naming its vault, so it points at the first vault holding such a
+    record: the linking record's own, then *vault_order*. More than one kind means a bare
+    name that vault cannot settle; ``None`` means no vault holds the record.
+    """
+    for candidate in (from_vault, *vault_order):
+        held = kinds_in.get(candidate, set())
+        if target_kind is not None:
+            held = held & {target_kind}
+        if held:
+            return candidate, held
+    return None
+
+
 def links_into(
     conn: sqlite3.Connection, vault: str, kind: str, name: str, vault_order: list[str]
 ) -> dict[str, list[dict[str, Any]]]:
@@ -723,11 +742,10 @@ def links_into(
     kind and name. Reads only the index, and needs no reindex: every record write
     projects its own links.
 
-    A link names a record without naming its vault, so it points at the first vault
-    holding such a record: the linking record's own, then *vault_order*. A bare name
-    that several kinds share in that vault points at none of them; a session record is
-    not one of those kinds, since a session named like a record is chance, not a choice
-    the link's author had.
+    Which vault a link points into is :func:`_first_holding`'s rule. A bare name that
+    several kinds share there points at none of them; a session record is not one of
+    those kinds, since a session named like a record is chance, not a choice the link's
+    author had.
     """
     kinds_in: dict[str, set[str]] = {}
     for held_vault, held_kind in conn.execute(
@@ -735,13 +753,6 @@ def links_into(
         (name, kind),
     ):
         kinds_in.setdefault(held_vault, set()).add(held_kind)
-
-    def points_here(from_vault: str, target_kind: str | None) -> bool:
-        for candidate in (from_vault, *vault_order):
-            held = kinds_in.get(candidate, set())
-            if target_kind in held or (target_kind is None and held):
-                return candidate == vault and (target_kind is not None or held == {kind})
-        return False
 
     found: dict[str, list[dict[str, Any]]] = {link_type: [] for link_type in LINK_TYPES}
     rows = conn.execute(
@@ -752,11 +763,54 @@ def links_into(
         (name, kind),
     )
     for link_type, target_kind, *source in rows:
-        if not points_here(source[0], target_kind):
+        if _first_holding(kinds_in, source[0], vault_order, target_kind) != (vault, {kind}):
             continue
         entry = dict(zip(("vault", "kind", "name", "title", "status", "shared"), source))
         if entry not in found[link_type]:  # linked both bare and by kind
             found[link_type].append(entry)
+    return found
+
+
+def links_out_of(
+    conn: sqlite3.Connection, vault: str, kind: str, name: str, vault_order: list[str]
+) -> dict[str, list[dict[str, Any]]]:
+    """The links ``(vault, kind, name)`` makes, by link type, in the order it makes them.
+
+    Every type in :data:`LINK_TYPES` is a key, empty when the record makes no such link.
+    Each entry is ``{target, record, ambiguous_kinds}``: *target* is the reference,
+    ``<kind>/<name>`` or a bare name; *record* is the one it points at, in the shape
+    :func:`links_into` returns and by the same rule, or ``None``; *ambiguous_kinds* lists,
+    sorted, the kinds sharing a bare name that therefore points at none of them. No
+    record and no ambiguous kinds means the target does not exist.
+    """
+    found: dict[str, list[dict[str, Any]]] = {link_type: [] for link_type in LINK_TYPES}
+    rows = conn.execute(
+        "SELECT l.type, l.target_kind, l.target_name FROM record_link l "
+        "JOIN records r ON r.id = l.id WHERE r.vault = ? AND r.kind = ? AND r.name = ? "
+        "ORDER BY l.rowid",
+        (vault, kind, name),
+    ).fetchall()
+    for link_type, target_kind, target_name in rows:
+        records: dict[tuple[str, str], dict[str, Any]] = {}
+        for held in conn.execute(
+            "SELECT vault, kind, name, title, status, shared FROM records WHERE name = ?",
+            (target_name,),
+        ):
+            entry = dict(zip(("vault", "kind", "name", "title", "status", "shared"), held))
+            records[(entry["vault"], entry["kind"])] = entry
+        # A bare name means a session only when nothing else has that name.
+        named = {key for key in records if key[1] != "session"} if target_kind is None else set()
+        kinds_in: dict[str, set[str]] = {}
+        for held_vault, held_kind in named or records:
+            kinds_in.setdefault(held_vault, set()).add(held_kind)
+
+        pointed = _first_holding(kinds_in, vault, vault_order, target_kind)
+        into, kinds = pointed if pointed is not None else ("", set())
+        found[link_type].append({
+            "target": f"{target_kind}/{target_name}" if target_kind else target_name,
+            "record": records[(into, next(iter(kinds)))] if len(kinds) == 1 else None,
+            "ambiguous_kinds": sorted(kinds) if len(kinds) > 1 else [],
+        })
     return found
 
 
