@@ -613,7 +613,9 @@ def _render_record(
     in its order: ``--json`` carries them as top-level ``children`` (qualified
     ids, an empty list for a record with none), and plain mode prints a
     ``children:`` block on stderr, one numbered ``kind/name [status]`` line each,
-    so stdout stays the body.
+    so stdout stays the body. ``--json`` also carries everything beneath the
+    record as top-level ``beneath`` (:func:`_beneath`), entity-escaped like the
+    sidecar in a shared vault.
 
     **The revision.** The SHA-256 hex of the stored body bytes (computed before
     any shared-vault escaping), the token ``record amend --base`` compares.
@@ -649,10 +651,14 @@ def _render_record(
 
     status = _stored_status(loc)
     successors = _successors(record_id, vault_root) if status == "superseded" else []
-    kids = _ordered_children(loc)
+    scope_graph = _scope_graph(loc)
+    kids = _ordered_children(loc, scope_graph)
 
     if as_json:
         sidecar, body = _fenced_sidecar_and_body(loc, body, shared)
+        beneath = _beneath(loc, scope_graph)
+        if shared:
+            beneath = xml_escape.map_strings(beneath, xml_escape.xml_body_escape)
         payload = {
             "record_id": record_id,
             "kind": loc.kind,
@@ -669,6 +675,7 @@ def _render_record(
                 xml_escape.xml_body_escape(child) if shared else child
                 for child, _ in kids
             ],
+            "beneath": beneath,
         }
         print(json.dumps(payload, indent=2, sort_keys=True))
     else:
@@ -700,21 +707,111 @@ def _render_record(
     return 0
 
 
-def _ordered_children(loc) -> list[tuple[str, str]]:
-    """The located record's children, in its ``child-order``, with each one's status.
+def _scope_graph(loc) -> dict[str, dict]:
+    """The spec and task sidecars of the located record's vault, by qualified id.
 
     Only a spec or a task can be a parent; for any other kind this is empty and
-    no sidecar is read. Membership is every spec or task in the record's own
-    vault whose ``parent`` names it (:func:`record.graph.ordered_children`).
+    no sidecar is read.
     """
     from ..record import graph as graph_mod
     from ..record import guards as guards_mod
 
     if loc.kind not in graph_mod.SCOPE_KINDS:
-        return []
-    graph = guards_mod.load_scope_sidecars(loc.vault_root)
+        return {}
+    return guards_mod.load_scope_sidecars(loc.vault_root)
+
+
+def _ordered_children(loc, graph: dict[str, dict]) -> list[tuple[str, str]]:
+    """The located record's children, in its ``child-order``, with each one's status.
+
+    Membership is every spec or task in *graph* (:func:`_scope_graph`) whose
+    ``parent`` names the record (:func:`record.graph.ordered_children`).
+    """
+    from ..record import graph as graph_mod
+
     kids = graph_mod.ordered_children(graph, f"{loc.kind}/{loc.name}")
     return [(child, str(graph[child].get("status", "unknown"))) for child in kids]
+
+
+def _text_or_none(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _done_when(record_id: str, vault_root: str) -> str | None:
+    """The text of the record's ``## Done when`` section, uninterpreted.
+
+    ``None`` when it has none, or when its body cannot be read: one bad record
+    beneath a spec never costs the rest of the answer. *record_id* comes from a
+    listing of the vault, so its spelling is not checked against the directory
+    again (``locate_record`` lists the directory each time, which dominates a read of
+    many children); it is still confined to the vault, which a symlink could leave.
+    """
+    from ..record import sections as sections_mod
+    from ..record import store as record_store_mod
+
+    try:
+        _, _, body_path, _ = record_store_mod.confine_record_id(record_id, vault_root)
+        body, _ = record_store_mod.read_stored_body(body_path)
+    except (OSError, ValueError, record_store_mod.InvalidRecordIdError):
+        return None
+    return sections_mod.text_under_heading(body, "## Done when")
+
+
+def _beneath(loc, graph: dict[str, dict]) -> list[dict[str, Any]]:
+    """Every record beneath the located one, as a tree in each parent's ``child-order``.
+
+    A node is ``{record_id, title, status, stage, tier, depends_on, done_when,
+    beneath}``: ``stage`` and ``tier`` are its ``craft/stage`` and ``craft/tier``
+    labels, ``depends_on`` is ``[{record_id, title, status}]`` for records in the
+    same vault, inside the tree or not, and its own ``beneath`` has the same form.
+    Whatever a record does not carry, or a dependency that does not exist, reads as
+    ``None``. Each record appears once, so a ``parent`` loop in the stored records ends.
+
+    The strings are as stored; the caller escapes them for a shared vault.
+    """
+    from ..record import graph as graph_mod
+    from ..record import guards as guards_mod
+
+    children = graph_mod.ordered_children_map(graph)
+    known = graph
+    seen = {f"{loc.kind}/{loc.name}"}
+
+    def _dependency(target: str) -> dict[str, Any]:
+        nonlocal known
+        if target.startswith("adr/") and known is graph:
+            known = {**graph, **guards_mod.load_design_sidecars(loc.vault_root)}
+        sidecar = known.get(target, {})
+        return {
+            "record_id": target,
+            "title": _text_or_none(sidecar.get("title")),
+            "status": _text_or_none(sidecar.get("status")),
+        }
+
+    def _nodes(parent: str) -> list[dict[str, Any]]:
+        nodes = []
+        for child in children.get(parent, []):
+            if child in seen:
+                continue
+            seen.add(child)
+            sidecar = graph[child]
+            labels = sidecar.get("labels")
+            if not isinstance(labels, dict):
+                labels = {}
+            nodes.append({
+                "record_id": child,
+                "title": _text_or_none(sidecar.get("title")),
+                "status": _text_or_none(sidecar.get("status")),
+                "stage": _text_or_none(labels.get("craft/stage")),
+                "tier": _text_or_none(labels.get("craft/tier")),
+                "depends_on": [
+                    _dependency(target) for target in graph_mod.dependency_ids(child, sidecar)
+                ],
+                "done_when": _done_when(child, loc.vault_root),
+                "beneath": _nodes(child),
+            })
+        return nodes
+
+    return _nodes(f"{loc.kind}/{loc.name}")
 
 
 def _neutral(value: object) -> str:
@@ -3407,7 +3504,11 @@ def add_record_subparser(sub) -> None:
         "--json",
         action="store_true",
         default=False,
-        help="Emit {record_id, kind, name, sidecar, body} as JSON",
+        help="Emit the record as JSON: {record_id, kind, name, layer, sidecar, body, revision, "
+             "superseded_by, children, beneath}. children is a spec's or task's child ids in "
+             "order; beneath is everything under it, each {record_id, title, status, stage, "
+             "tier, depends_on: [{record_id, title, status}], done_when, beneath}, null where "
+             "a record has no such value",
     )
     p_record_show.add_argument(
         "--vault", dest="vault", default=None, metavar="NAME",

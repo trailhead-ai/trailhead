@@ -17,6 +17,7 @@ _LINE_RE = re.compile(r"\r\n|\r|\n")
 _FENCE_START_RE = re.compile(r"^(`{3,}|~{3,})")
 _HTML_COMMENT_START_RE = re.compile(r"^<!--")
 _ATX_HEADING_RE = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|\Z)")
+_TOP_HEADING_RE = re.compile(r"^ {0,3}#{1,2}(?:[ \t]|\Z)")
 
 
 class Section(NamedTuple):
@@ -129,6 +130,24 @@ def _section_text(body: str, heading: str) -> str | None | bool:
     if len(starts) > 1:
         return False
     return "".join(lines[starts[0]:_section_end(lines, masked, starts[0])])
+
+
+def text_under_heading(body: str, heading: str) -> str | None:
+    """The text under the ``## `` *heading* in *body*, without the heading line.
+
+    Runs to the next unmasked heading of level one or two, so the section keeps its
+    ``###`` sub-headings; surrounding blank lines are dropped. A repeated heading
+    reads as its first occurrence. ``None`` when the heading is absent.
+    """
+    lines = _split_lines(body)
+    masked = _mask(lines)
+    starts = _heading_lines(lines, masked, Section(heading).heading_re)
+    if not starts:
+        return None
+    end = starts[0] + 1
+    while end < len(lines) and (masked[end] or not _TOP_HEADING_RE.match(_content(lines[end]))):
+        end += 1
+    return "".join(lines[starts[0] + 1:end]).strip("\r\n")
 
 
 def section_changed(before: str, after: str, heading: str) -> bool:

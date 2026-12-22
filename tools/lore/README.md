@@ -76,7 +76,7 @@ lore flush                Evaluate session candidates and wrap the session (dirt
 lore sync                 Stage, commit, pull, and push every configured vault (--vault <name> for one)
 lore status               Report ruleset drift, host signing state, and any vault holding unsynced records (--json: the same host prerequisites as data, which `trailhead doctor` reads)
 lore search <query>       Query all records (KQL-subset: field:value, full-text, and/or/not); --filter NAME=VALUE narrows by kind, vault, status, age or author, and --json --counts adds how many results each value of those has
-lore record show <id>     Read a record's body (add --json for the sidecar)
+lore record show <id>     Read a record's body (add --json for the sidecar and, for a spec or task, everything beneath it: each child's title, status, stage, tier, dependencies and Done when text, at every depth)
 lore record amend <id>    Correct a record's body in place, even a frozen record's, recording who/why/diff in its change-history (--reason, --initiated-by operator|agent, body on stdin or --diff)
 lore record history <id>  Print a record's change history, newest first, entries numbered (what amend recorded: when, by whom, who asked, why, the diff); --body-before N previews the body before entry N
 lore record links <id>    List the records that link into a record, by link type (related, supersedes, wikilink, depends_on, parent), from the index; --json for data, which also has the links the record itself makes and what each points at

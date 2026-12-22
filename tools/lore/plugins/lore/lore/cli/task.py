@@ -57,11 +57,7 @@ def _render_task_graph(scope_graph: dict, task_graph: dict, root: str) -> str:
     lines: list[str] = []
     visited: set[str] = set()
 
-    # Build the parent -> children adjacency once, up front, instead of
-    # scanning the whole graph per node visited (O(V^2) for a V-node subtree).
-    children_map: dict[str, list[str]] = {}
-    for child, parent in graph_mod.parent_edges(scope_graph).items():
-        children_map.setdefault(parent, []).append(child)
+    children_map = graph_mod.ordered_children_map(scope_graph)
 
     def _status(qualified_id: str) -> str:
         return scope_graph.get(qualified_id, {}).get("status", "unknown")
@@ -87,8 +83,7 @@ def _render_task_graph(scope_graph: dict, task_graph: dict, root: str) -> str:
             f"{'  ' * depth}{_display(qualified_id)} [{_status(qualified_id)}]"
             f"{marker}{_depends_on_suffix(qualified_id)}"
         )
-        order = scope_graph.get(qualified_id, {}).get("child-order")
-        for child in graph_mod.order_children(order, children_map.get(qualified_id, [])):
+        for child in children_map.get(qualified_id, []):
             _walk(child, depth + 1)
 
     _walk(root, 0)
