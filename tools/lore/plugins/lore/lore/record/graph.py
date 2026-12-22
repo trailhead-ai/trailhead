@@ -223,6 +223,32 @@ def ordered_children(graph: dict[str, dict], qualified_id: str) -> list[str]:
     return order_children(order, children(graph, qualified_id))
 
 
+def ordered_children_map(graph: dict[str, dict]) -> dict[str, list[str]]:
+    """Return ``{parent: children}`` for every parent, each list in its ``child-order``.
+
+    The whole-graph form of :func:`ordered_children`, for a caller that walks a
+    subtree: one pass over the graph instead of one per node visited.
+    """
+    kids: dict[str, list[str]] = {}
+    for child, parent in parent_edges(graph).items():
+        kids.setdefault(parent, []).append(child)
+    return {
+        parent: order_children(graph.get(parent, {}).get("child-order"), names)
+        for parent, names in kids.items()
+    }
+
+
+def dependency_ids(qualified_id: str, sidecar: dict) -> list[str]:
+    """Return the qualified ids *sidecar*'s ``depends-on`` names, in the order written.
+
+    A task's entries are bare task names; a spec's are ``kind/name[@stage]``, whose
+    stage is dropped.
+    """
+    if qualified_id.partition("/")[0] == "task":
+        return [f"task/{name}" for name in _deps(sidecar)]
+    return _design_deps(sidecar)
+
+
 def leaves(graph: dict[str, dict]) -> list[str]:
     """Return the qualified ids with no children (containment leaves), sorted."""
     parented = set(parent_edges(graph).values())
