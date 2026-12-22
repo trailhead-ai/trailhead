@@ -182,8 +182,10 @@ def add_search_subparser(sub) -> None:
         help=(
             "With --json: add counts, how many results each kind, vault, status, age and "
             "author value has over every match (not just this page), with the other "
-            "--filter NAMEs applied and its own ignored. The status counts leave out "
-            "superseded and dropped records unless the query names a status"
+            "--filter NAMEs applied and its own ignored. Unless a status is named, every "
+            "count leaves out superseded and dropped records, and every count but the "
+            "status ones leaves out done tasks and completed specs that have expired "
+            "(30 days without an update, and no unfinished spec or parent)"
         ),
     )
     p_search.add_argument(

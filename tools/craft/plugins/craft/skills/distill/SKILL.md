@@ -158,9 +158,12 @@ the `<vault>` from the queue line as `--vault` on every later read and update of
 ### 3. Resolve each queued spec's task tree
 
 ```
-lore search "kind:task related-spec:<name>"
+lore search "kind:task related-spec:<name> -status:superseded -status:dropped"
 lore task graph <task-name>
 ```
+
+The two exclusions name a status, which is what keeps finished tasks in the answer: a search that
+names none leaves out a done task or completed spec 30 days after its last update.
 
 The first query rides the **forward** `related-spec` facet, which is maintained on every write — a
 freshly-linked task shows up with no reindex in between. The second expands each matched task into
@@ -220,8 +223,8 @@ surfacing fires on the cluster member's edge, and the exclusion asks only whethe
 edged spec has already landed. When the cluster being distilled holds the last outstanding edge,
 every other edged spec is already terminal — which is exactly the moment absorption becomes correct.
 Resolve those other specs spec-side, off the forward facet —
-`lore search "kind:spec related-adr:<adr-id>"`, filtered to exclude the cluster's own membership —
-then count a spec as landed when its status is `complete`, `superseded` or `dropped`.
+`lore search "kind:spec related-adr:<adr-id> -status:superseded -status:dropped"`, filtered to
+exclude the cluster's own membership — then count a spec as landed when its status is `complete`, `superseded` or `dropped`.
 **The edge is spec-side, never ADR-side**: a spec carries
 `related: adr=<adr-id>` when it descends from that decision, and distill writes
 `--related spec=<member>` on the ADR only on the backward path — so an ADR still waiting on its
@@ -337,8 +340,9 @@ distilled; a cluster no human dispositioned has not been distilled no matter wha
 shapes count as closed out, and no others:
 
    - the spec is already `planned` — the pre-loop route; or
-   - the spec is `ready`, its stage is built (every task `lore search "kind:task related-spec:<name>"`
-     finds is `done` or `dropped`, and at least one is `done`), and that stage is its last: no
+   - the spec is `ready`, its stage is built (every task
+     `lore search "kind:task related-spec:<name> -status:superseded -status:dropped"` finds is
+     `done` or `dropped`, and at least one is `done`), and that stage is its last: no
      acceptance criterion carries a `*Stage: …*` trailer naming a stage after the `Current:` line of
      its `## Stage` section (stages run prove, use, harden). A spec with no Stage section is on its
      last stage.

@@ -199,6 +199,34 @@ FILTER_SQL = {
     ),
 }
 
+#: Days without an update after which finished work expires, the same in every vault.
+EXPIRY_DAYS = 30
+
+#: 1 for an **expired** record, else 0: a done task or completed spec last updated
+#: :data:`EXPIRY_DAYS` ago or more that belongs to no unfinished spec or parent. A task
+#: belongs to its parent and to every spec it links to as related; a spec belongs to its
+#: parent only. Only the owner named directly counts, not that owner's own parent. A date
+#: that cannot be read never expires a record.
+#:
+#: Links are read from ``record_link``, whose rows are the links a record makes itself: the
+#: ``related-<kind>`` facets also hold the reverse edges a reindex adds, so a spec's link to
+#: a task would read as the task's. A link names no vault, so an unfinished record of that
+#: kind and name in any vault counts as the owner: when unsure, a record stays visible.
+#: The ``IN`` subquery does not refer to the outer row, so SQLite runs it once per search,
+#: and ``CROSS JOIN`` starts it from the few unfinished records instead of every link.
+#: Fixed text: no caller value is ever part of it.
+EXPIRED_SQL = (
+    "((records.kind, records.status) IN (VALUES ('task', 'done'), ('spec', 'complete')) "
+    f"AND COALESCE(julianday('now') - julianday(records.updated_at) >= {EXPIRY_DAYS}, 0) "
+    "AND records.id NOT IN ("
+    "SELECT member.id FROM records owner "
+    "CROSS JOIN record_link l ON l.target_name = owner.name AND l.target_kind = owner.kind "
+    "JOIN records member ON member.id = l.id "
+    "WHERE owner.status NOT IN ('done', 'complete', 'dropped', 'superseded') "
+    "AND (l.type = 'parent' "
+    "OR (l.type = 'related' AND owner.kind = 'spec' AND member.kind = 'task'))))"
+)
+
 _VALID_OPS = frozenset({">=", "<=", ">", "<"})
 
 
@@ -463,7 +491,7 @@ def _combine_sql(left_sql: str, right_sql: str, op: str) -> str:
 
 
 def compile(
-    ast, *, vault=None, limit=20, offset=0, exclude_statuses=(), filters=None
+    ast, *, vault=None, limit=20, offset=0, exclude_statuses=(), exclude_expired=False, filters=None
 ) -> CompiledQuery:
     """Compile a KQL AST to a parameterized SQL fragment set.
 
@@ -478,6 +506,7 @@ def compile(
         exclude_statuses: Statuses whose records the WHERE leaves out
                 (``records.status NOT IN (...)``, each status a bound param).
                 Empty adds no status predicate.
+        exclude_expired: Leave out expired records (:data:`EXPIRED_SQL`).
         filters: ``{filter name: [values]}`` over :data:`FILTER_SQL`'s names. A record
                 passes a filter when it has any of its values, and must pass every
                 filter. Values are bound params; an unknown name is a ``ValueError``.
@@ -544,6 +573,9 @@ def compile(
         placeholders = ",".join("?" for _ in exclude_statuses)
         where_parts.append(f"records.status NOT IN ({placeholders})")
         final_params.extend(exclude_statuses)
+
+    if exclude_expired:
+        where_parts.append(f"NOT {EXPIRED_SQL}")
 
     for filter_name, values in (filters or {}).items():
         if filter_name not in FILTER_SQL:

@@ -58,6 +58,29 @@ lore search 'kind:decision or kind:lesson'
 lore search 'area:auth-service'
 ```
 
+### What a search leaves out unless you name a status
+
+A query that names no status leaves out two groups, and says how many of each at the end of the
+answer (`left_out_retired`, `left_out_expired` and `left_out_expired_note` in `--json`):
+
+- **superseded and dropped** records, straight away;
+- **expired** records: done tasks and completed specs last updated 30 days ago or more, unless the
+  spec or parent they belong to is still unfinished.
+
+Naming a status in the query or with `--filter status=…` turns both rules off, so pick the form
+that matches what you need:
+
+- finished work only: `status:done` (tasks) or `status:complete` (specs);
+- finished **and** unfinished work, without the superseded and dropped:
+  `-status:superseded -status:dropped`.
+
+Use the second whenever the answer depends on the whole set, such as "are all of this spec's tasks
+done?": a query that names no status can miss the finished ones.
+
+```bash
+lore search 'kind:task and related-spec:billing-export -status:superseded -status:dropped'
+```
+
 ### Flags
 
 - `--json` — emit structured JSON (a flat `hits` array, each hit carrying a
