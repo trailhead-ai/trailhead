@@ -1,4 +1,4 @@
-"""Tests for ``lore record links`` — which records link into a record, by link type.
+"""Tests for ``lore record links`` — which records link into a record and out of it, by link type.
 
 Every link is read back through the CLI. The record files are deleted before the
 question is asked wherever that costs nothing, so the answer can only have come
@@ -23,13 +23,17 @@ def _write(vault, kind, name, *, body="Body.\n", **sidecar):
     (vault / kind / f"{name}.md").write_text(body)
 
 
-def _links(vault, state, record_id, *extra, env_extra=None):
+def _answer(vault, state, record_id, *extra, env_extra=None):
     r = run_cli(
         ["record", "links", record_id, "--json", *extra],
         vault=vault, state_dir=state, env_extra=env_extra,
     )
     assert r.returncode == 0, r.stderr
-    links = json.loads(r.stdout)["links"]
+    return json.loads(r.stdout)
+
+
+def _links(vault, state, record_id, *extra, env_extra=None):
+    links = _answer(vault, state, record_id, *extra, env_extra=env_extra)["links"]
     return {t: [f"{hit['kind']}/{hit['name']}" for hit in links[t]] for t in links}
 
 
@@ -107,6 +111,60 @@ def test_a_link_lands_in_the_vault_and_kind_it_resolves_to(tmp_path):
     assert wikilinks("task/target", "second") == ["lesson/in-second"]
     assert wikilinks("task/target", "first") == ["lesson/in-first"]
     assert wikilinks("task/twin", "first") == ["lesson/across"]
+
+
+def test_a_records_own_links_are_returned_by_type_in_the_order_written(tmp_path):
+    vault, state = make_vault(tmp_path)
+    for name in ("zed", "alpha", "up", "old", "dep"):
+        _write(vault, "task", name)
+    _write(
+        vault, "task", "source", body="[[task/zed|Zed]] then [[alpha]] and `[[old]]`.\n",
+        related={"task": ["alpha"]}, supersedes=["task/old"], parent="up",
+        **{"depends-on": ["dep"]},
+    )
+    _reindex(vault, state)
+
+    out = _answer(vault, state, "task/source")["links_out"]
+
+    assert {t: [link["target"] for link in out[t]] for t in out} == {
+        "related": ["task/alpha"], "supersedes": ["task/old"],
+        "wikilink": ["task/zed", "alpha"], "depends_on": ["task/dep"], "parent": ["task/up"],
+    }
+    assert out["wikilink"][1] == {
+        "target": "alpha",
+        "record": {
+            "vault": str(vault), "kind": "task", "name": "alpha",
+            "title": "alpha", "status": "open", "shared": 0,
+        },
+        "ambiguous_kinds": [],
+    }
+
+
+def test_an_outbound_link_resolves_as_the_inbound_one_does(tmp_path):
+    first, state = make_vault(tmp_path)
+    second = tmp_path / "second"
+    for vault in (first, second):
+        _write(vault, "task", "target")
+    _write(first, "task", "twin")
+    _write(first, "lesson", "twin")
+    _write(first, "session", "target")
+    _write(second, "lesson", "source", body="[[target]] [[task/twin]] [[twin]] [[task/nowhere]]\n")
+    config = tmp_path / "config"
+    write_vault_config(config, [("first", "default", first), ("second", "repo", second)])
+    env = {"XDG_CONFIG_HOME": str(config)}
+    _reindex(first, state, env)
+
+    out = _answer(first, state, "lesson/source", env_extra=env)["links_out"]["wikilink"]
+
+    assert [
+        (link["target"], link["record"] and link["record"]["vault"], link["ambiguous_kinds"])
+        for link in out
+    ] == [
+        ("target", str(second), []),
+        ("task/twin", str(first), []),
+        ("twin", None, ["lesson", "task"]),
+        ("task/nowhere", None, []),
+    ]
 
 
 def test_a_shared_vaults_linking_record_is_fenced_in_plain_output(tmp_path):
