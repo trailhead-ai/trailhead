@@ -20,8 +20,8 @@ are the plan. There is no plan run, no council and no stop for approval.
 - Every acceptance criterion tagged with the current stage, and every open follow-up entry waiting
   on the current stage, is covered by exactly one task.
 - Nothing from a later stage became a task.
-- Each task is written through lore, linked to its spec, labelled with its stage, and depends on
-  every task it needs and every task it shares a file with.
+- Each task is written through lore, linked to its spec, labelled with its stage and tier, and
+  depends on every task it needs and every task it shares a file with.
 - Each follow-up entry a task covers is marked folded into that task on the spec.
 - You told the operator: the tasks you wrote (and on a re-map, the ones you revised or dropped), the
   order they free up in, and one line per later stage of what it will hold. Then stop: building a
@@ -90,15 +90,17 @@ Write the body to a file and create each task from it:
 
 ```sh
 lore record create --kind task --title "<capability, in plain words>" --status ready \
-  --related spec=<spec> --label craft/stage=<stage> [--depends-on <task> ...] < <body file>
+  --related spec=<spec> --label craft/stage=<stage> --label craft/tier=<tier> \
+  [--depends-on <task> ...] < <body file>
 ```
 
-The stage in the label is lowercase, as `spec_stage.py check` prints it (`craft/stage=prove`), since
-the stage's tasks are found by that exact value. Create a task's dependencies before it, so every
-`--depends-on` names a task that exists. Then mark each folded follow-up entry on the spec: change
-its `- status: open` line to `- status: folded into task/<task>`, through
-`lore record update spec/<spec> --diff --base <revision>` with the revision `lore record show`
-printed.
+Programs read the stage and tier from these labels, so both are lowercase: the stage as
+`spec_stage.py check` prints it (`craft/stage=prove`), since the stage's tasks are found by that
+exact value, and the tier the body's last line names (`craft/tier=normal`). Create a task's
+dependencies before it, so every `--depends-on` names a task that exists. Then mark each folded
+follow-up entry on the spec: change its `- status: open` line to
+`- status: folded into task/<task>`, through `lore record update spec/<spec> --diff --base <revision>`
+with the revision `lore record show` printed.
 
 ## Re-mapping a stage
 
@@ -113,7 +115,8 @@ then reconcile:
   since, the change gets a new task of its own that depends on it;
 - an unbuilt task whose criteria still read the same is kept;
 - an unbuilt task whose criteria changed is rewritten in place (`lore record update task/<task>`
-  with the new body), and its links updated (`--depends-on`, `--unset-depends-on`);
+  with the new body, and `--label craft/tier=<tier>` when its tier changed), and its links updated
+  (`--depends-on`, `--unset-depends-on`);
 - an unbuilt task whose criteria all left the stage is set to `dropped`: each follow-up entry folded
   into it goes back to `status: open`, and every task that depends on it drops that link;
 - each criterion or entry newly in the stage gets a task as above.

@@ -17,7 +17,8 @@ record of an understanding you both already share, not a way to reach one.
 
 - You and the operator would each describe what gets built, and the first version of it, and land on
   the same answer. The operator said so to your playback.
-- One `spec` record exists at status `draft`, holding that understanding.
+- One `spec` record exists at status `draft`, holding that understanding and labelled with its stage
+  and tier.
 - Nothing else was started: no review and no mapping of stages. Tell the operator the spec's id,
   that it is a draft until its review (`/craft:spec-review`, theirs to start) makes it `ready`, and
   any deferred tasks you created, and stop there.
@@ -124,8 +125,14 @@ Certify the body, then write it. A non-zero exit names what to fix in its `reaso
 
 ```sh
 ${CLAUDE_PLUGIN_ROOT}/scripts/spec_stage.py check < <body file>
-lore record create --kind spec --title "<topic>" --status draft < <body file>
+lore record create --kind spec --title "<topic>" --status draft \
+  --label craft/stage=<stage> --label craft/tier=<tier> < <body file>
 ```
+
+Programs read the stage and tier from these labels, not from the body, so both values are lowercase.
+The stage is the one `spec_stage.py check` prints. The tier is `trivial`, `normal` or `sensitive`,
+judged from what a mistake in the first version would cost: `sensitive` when it could lose or leak
+data, cost money or be hard to undo.
 
 A spec that replaces an earlier one carries `--label craft/supersedes=spec/<predecessor>`; leave the
 predecessor as it is. When the brainstorm started from a task carrying the `route=brainstorm`

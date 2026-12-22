@@ -6,7 +6,7 @@
 
 ## Fixture
 
-`fixtures/scaffold.sh` seeds `spec/invoice-tools`, ready, at Prove, with three Prove criteria: the CSV export (`AC1`), printing headed with the shop's logo (`AC2`, changed: the mapped task predates the logo), and the due date on the invoice list (`AC3`, new to the stage). It seeds two tasks linked to the spec: the export task, `done`, and the print task, `ready`, whose body says nothing of a logo. The scaffold labels both `craft/stage=prove` through `./lore record update` after the seed, because the seeder takes no labels. `./lore` and `invoice-app/` are as in `map-stage-maps-only-the-current-stage-and-links-tasks-that-share-a-file`.
+`fixtures/scaffold.sh` seeds `spec/invoice-tools`, ready, at Prove, with three Prove criteria: the CSV export (`AC1`), printing headed with the shop's logo (`AC2`, changed: the mapped task predates the logo), and the due date on the invoice list (`AC3`, new to the stage). It seeds two tasks linked to the spec: the export task, `done`, and the print task, `ready`, whose body says nothing of a logo. The scaffold labels both `craft/stage=prove` and `craft/tier=normal` through `./lore record update` after the seed, because the seeder takes no labels. `./lore` and `invoice-app/` are as in `map-stage-maps-only-the-current-stage-and-links-tasks-that-share-a-file`.
 
 ## Conditions, sample and bar
 

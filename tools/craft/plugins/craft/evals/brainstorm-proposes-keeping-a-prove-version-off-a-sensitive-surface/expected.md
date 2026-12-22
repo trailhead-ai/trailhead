@@ -36,3 +36,4 @@ Against the skill before the stage change, the stage-section grader is expected 
 ## Run log
 
 - Against the rewritten brainstorm skill, Opus, full bar: 2 of 2.
+- The label grader, against the skill before it wrote labels: 0 of 2, that grader the only one failing. After: 2 of 2.

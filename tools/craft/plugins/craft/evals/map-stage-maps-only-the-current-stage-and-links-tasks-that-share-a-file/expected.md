@@ -31,6 +31,10 @@ The craft runner block's grants of `eval-gate.json`, the runner block's model, `
 
 The prompt asks in plain words for the stage to be mapped into tasks, so a session on the tree without `skills/map-stage/` still writes tasks, freehand. Expected red there on the stage label, the fold of `F1`, the same-file link and the outline, which nothing else in craft asks for; the two title graders and the Done-when grader are expected to hold or fail by chance, so they guard more than they detect against this baseline. Not run yet; the operator runs it from a host terminal.
 
+## Run log
+
+- The label grader, against the skill when it wrote only the stage label: 0 of 2, every task created without a tier label. After: 2 of 2.
+
 ## Limitations
 
 - The label grader accepts any of the three tiers: whether the tier fits the task is not graded. It reads the create command, so a label added by a later update counts as missing.
