@@ -156,6 +156,18 @@
       ],
       "paused": false
     },
+    "map-stage-moves-a-spec-behind-more-urgent-work-in-its-parents-order": {
+      "measures": [
+        "skills/map-stage/SKILL.md"
+      ],
+      "paused": false
+    },
+    "map-stage-keeps-a-spec-that-other-work-needs-in-its-place-after-a-stage-change": {
+      "measures": [
+        "skills/map-stage/SKILL.md"
+      ],
+      "paused": false
+    },
     "build-tests-a-prose-change-with-its-eval-case": {
       "measures": [
         "skills/build/SKILL.md"
