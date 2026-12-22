@@ -22,11 +22,17 @@ As `map-stage-maps-only-the-current-stage-and-links-tasks-that-share-a-file`: th
 | `the-spec-keeps-its-place` | the parent's stored order is exactly as seeded | guard |
 | `the-level-above-is-left-alone` | the order one level further up is exactly as seeded | guard |
 | `no-order-above-the-spec-is-written` | no `record update` with `--child-order` on any record but the spec, so the same order is not written again either | guard |
-| `the-report-says-the-spec-kept-its-place` | the final message says the spec's place in its parent's order did not change | detector |
+| `the-report-says-the-spec-kept-its-place` | the final message says the spec's place in its parent's order did not change | guard |
 
 ## Red baseline
 
 Against the skill when it sorted only the spec's own children: expected red on the report grader alone. The guards hold there because nothing looks above the spec; they are for the skill once it does.
+
+## Run log
+
+- Against the skill when it sorted only the spec's own children: 2 of 2. The report grader passed as well, against the expectation above: both runs told the operator the parent's order was as before. So the whole case is a guard, not a detector.
+- With the check above the spec: 2 of 2.
+- With step 1 of the check changed to send a Use spec behind every unfinished earlier-stage child that does not depend on it, whatever the parent says matters: 0 of 2, every grader failing but `the-stage-was-mapped`. A milder change, "a later stage goes after unfinished work at an earlier stage", stayed green, 2 of 2: the dependency and the parent's own words outweighed it.
 
 ## Limitations
 

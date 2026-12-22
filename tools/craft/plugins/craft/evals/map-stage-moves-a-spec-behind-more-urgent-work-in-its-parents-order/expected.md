@@ -30,6 +30,11 @@ As `map-stage-maps-only-the-current-stage-and-links-tasks-that-share-a-file`: th
 
 Against the skill when it sorted only the spec's own children: expected red on the three detectors, since nothing in it looks above the spec.
 
+## Run log
+
+- Against the skill when it sorted only the spec's own children: 0 of 2. Nothing moved the invoice work behind the stock count in either run; one run put the spec behind the reminders unprompted, and stopped there.
+- With the check above the spec: 2 of 2.
+
 ## Limitations
 
 - The bodies of the two records above the spec say what matters most, so the case tests that the skill looks there and acts, not how it weighs a close call.

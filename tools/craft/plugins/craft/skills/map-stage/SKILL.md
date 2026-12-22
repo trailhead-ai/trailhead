@@ -25,9 +25,11 @@ are the plan. There is no plan run, no council and no stop for approval.
 - The spec's order lists its children in the order they are meant to be built, each after every task
   it depends on.
 - Each follow-up entry a task covers is marked folded into that task on the spec.
+- The spec stands where it now belongs among its parent's children, and so does each record above it,
+  up to the first level where nothing changed.
 - You told the operator: the tasks you wrote (and on a re-map, the ones you revised or dropped), the
-  order they free up in, the order the spec had before if it had one, and one line per later stage of
-  what it will hold. Then stop: building a task is a separate session's work.
+  order they free up in, the order the spec had before if it had one, what became of the order above the
+  spec, and one line per later stage of what it will hold. Then stop: building a task is a separate session's work.
 
 ## Read the spec and the code
 
@@ -149,3 +151,29 @@ then reconcile:
 Then set the order again, as above.
 
 Report each kept, revised, dropped and new task by name.
+
+## Check the spec's place above
+
+Do this last, on a first map and on a re-map. A spec's place among its parent's children was right for
+the stage it was in when it was set; the stage you just mapped can change how urgent it is and what
+waits on it. `lore record show <record> --json` gives a record's parent (`sidecar.parent`), its body,
+its children in their present order (`children`), and each child's status, stage and dependencies
+(`beneath`). A spec with no parent skips this section.
+
+1. **Decide where the spec belongs now.** Read the parent, its body included, and what each unfinished
+   child is for. Weigh the spec's new stage, what depends on it or on a task beneath it, what it
+   depends on, and what else is waiting. A later stage is not by itself a reason to move down: a spec
+   that other work needs can stay first.
+2. **If it is already in the right place, write nothing and stop here.** The levels above stay as they
+   are, even where you would order them differently.
+3. **If it isn't, set the parent's order**, with the same call as for the spec's own children:
+   `lore record update <parent> --child-order <kind>/<first> ... < /dev/null`. Name every child except
+   `dropped` ones: finished ones first, each child after everything it depends on, and the rest in the
+   order they had.
+4. **Then ask the same about the parent within its own parent**, judging it by the work that now comes
+   next beneath it. Carry on up while an order changes. Stop at the first level where nothing does, or
+   at a record with no parent.
+
+Decide it yourself, without stopping to ask, and report it so the operator can put it back: for each
+level changed, the old order, the new order and a one-line reason. When nothing moved, say so in one
+line.

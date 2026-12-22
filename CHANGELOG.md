@@ -11,6 +11,9 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   children to the order they are meant to be built. Mapping again keeps the children already
   there, plans the order of all of them afresh, and reports the order it replaced.
   Specs mapped earlier are not changed until their stage is mapped again.
+- `/craft:map-stage` ends by checking where the spec belongs among its parent's children. When it
+  belongs elsewhere now, it sets the parent's order and checks the parent the same way, up to the
+  first level where nothing changes, and reports each old order, new order and reason.
 - Specs written by `/craft:brainstorm` and tasks written by `/craft:map-stage` carry their stage and
   tier as the labels `craft/stage` and `craft/tier`, in lowercase. Existing records are not changed.
 - Docket is gone: the `docket` command and skill, `--no-docket`, and Outpost's Docket page. Order a
