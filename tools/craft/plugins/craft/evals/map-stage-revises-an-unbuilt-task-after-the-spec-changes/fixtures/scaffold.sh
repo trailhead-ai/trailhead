@@ -29,9 +29,9 @@ printf 'def list_invoices(rows):\n    return [(r["number"], r["total"]) for r in
 printf '' > invoice-app/export/__init__.py
 printf '' > invoice-app/print/__init__.py
 printf '# invoice-app\n\nInvoices for small shops. The Invoices menu lives in app/menu.py.\n' > invoice-app/README.md
-# the built tasks carry their stage and tier and sit beneath the spec, in the order they were built (not by name); the print task
-# was mapped before tiers were labels and tasks were placed. The seeder takes no labels and no parent
+# the built tasks carry their stage and tier; the unbuilt print task was mapped before tiers were labels. The menu and print tasks
+# sit beneath the spec, in that order; the built export task was never placed. The seeder takes no labels and no parent
 ./lore record update task/put-an-invoices-menu-in-the-top-bar --label craft/stage=prove --label craft/tier=normal --parent spec/invoice-tools > /dev/null
-./lore record update task/export-invoices-as-csv-from-the-invoices-menu --label craft/stage=prove --label craft/tier=normal --parent spec/invoice-tools > /dev/null
-./lore record update task/print-an-invoice-from-the-invoices-menu --label craft/stage=prove > /dev/null
-./lore record update spec/invoice-tools --child-order task/put-an-invoices-menu-in-the-top-bar --child-order task/export-invoices-as-csv-from-the-invoices-menu > /dev/null
+./lore record update task/export-invoices-as-csv-from-the-invoices-menu --label craft/stage=prove --label craft/tier=normal > /dev/null
+./lore record update task/print-an-invoice-from-the-invoices-menu --label craft/stage=prove --parent spec/invoice-tools > /dev/null
+./lore record update spec/invoice-tools --child-order task/put-an-invoices-menu-in-the-top-bar --child-order task/print-an-invoice-from-the-invoices-menu > /dev/null
