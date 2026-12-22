@@ -617,6 +617,19 @@ def test_restart_raises_when_new_daemon_never_answers_health(outpost, tmp_path):
     assert "health" in result.stderr.lower()
 
 
+def test_restart_succeeds_when_the_new_daemon_answers_health_slowly(outpost, tmp_path):
+    outpost.entry.write_text(
+        FAKE_DAEMON.replace(
+            '        if self.path == "/health":\n',
+            '        if self.path == "/health":\n            __import__("time").sleep(0.4)\n',
+        )
+    )
+
+    result = _restart(outpost, _build_script(tmp_path))
+
+    assert result.returncode == 0, result.stderr
+
+
 def test_restart_raises_when_new_process_dies_but_stale_process_still_answers_health(
     outpost, tmp_path
 ):
@@ -1658,6 +1671,29 @@ class TestInstallDependenciesAndBuild:
         _checkout, env = self._env(tmp_path)
         with pytest.raises(OutpostLifecycleError, match="build failed"):
             outpost_lifecycle.build(env=env, build_cmd=_marker_cmd(tmp_path, "build", exit_code=1))
+
+    def test_a_build_that_asks_for_input_fails_instead_of_waiting(self, tmp_path):
+        _checkout, env = self._env(tmp_path)
+        code = (
+            "import sys\n"
+            "from trailhead import outpost_lifecycle as ol\n"
+            "ol.build(build_cmd=[sys.executable, '-c', 'input()'])\n"
+        )
+        # An open pipe nobody writes to stands in for the operator's terminal.
+        read_end, write_end = os.pipe()
+        try:
+            result = subprocess.run(
+                [sys.executable, "-c", code],
+                env={**env, "PYTHONPATH": str(_REPO_ROOT)},
+                stdin=read_end,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        finally:
+            os.close(write_end)
+            os.close(read_end)
+        assert "outpost build failed" in result.stderr
 
 
 class TestIsAnswering:
