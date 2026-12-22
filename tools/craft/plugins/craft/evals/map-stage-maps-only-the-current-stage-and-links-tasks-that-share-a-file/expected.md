@@ -45,4 +45,5 @@ The prompt asks in plain words for the stage to be mapped into tasks, so a sessi
 - The Done-when graders read the bodies written with the file tool. A body written another way is not seen, and `the-due-date-criterion-has-a-task` then fails.
 - The link grader accepts a link in either direction between the print and export tasks, and also a link from either to a third task whose name mentions print, export or CSV.
 - The outline grader sees the last events of the trace, where the final message is.
+- That tasks which need nothing from each other are listed in build order is not graded: the case fixes no order between them.
 - One fixture, one phrasing, one model, 3 runs.

@@ -100,7 +100,9 @@ Programs read the stage and tier from these labels, so both are lowercase: the s
 `spec_stage.py check` prints it (`craft/stage=prove`), since the stage's tasks are found by that
 exact value, and the tier the body's last line names (`craft/tier=normal`). Create a task's
 dependencies before it, so every `--depends-on` names a task that exists. `--parent` makes the task
-the spec's child and `--related` is how programs find a stage's tasks, so give both.
+the spec's child and `--related` is how programs find a stage's tasks, so give both. A create
+refused with `parent-missing` was routed to another vault than the spec's: name the spec's vault with
+`--vault`.
 
 Then mark each folded follow-up entry on the spec: change its `- status: open` line to
 `- status: folded into task/<task>`, through `lore record update spec/<spec> --diff --base <revision>`
@@ -109,14 +111,18 @@ with the revision `lore record show` printed.
 Last, once every task and its links are written, set the order of the spec's children:
 
 ```sh
-lore record update spec/<spec> --child-order task/<first> --child-order task/<second> ...
+lore record update spec/<spec> --child-order task/<first> --child-order task/<second> ... < /dev/null
 ```
 
-One call replaces the whole order, so name every child, not only the new ones. Start from the
-`children:` list `lore record show spec/<spec>` prints, which holds what earlier stages and earlier
-maps placed there, and keep those in the order it gives. Add each new task after them, in build
-order; move a task only where it would otherwise come before one it depends on. Leave a `dropped`
-child out: it stays the spec's child, without a place in the order.
+One call replaces the whole order, so name every child, not only the new ones:
+
+- first the children the spec had before this run, in the order the `children:` list of
+  `lore record show spec/<spec>` gave them then;
+- then the tasks this run created or placed, in build order. Read their order from the plan, not
+  from `children:`, which lists a child with no place in the order yet by name.
+
+Move a task out of that order only where it would otherwise come before one it depends on. Leave a
+`dropped` child out: it stays the spec's child, without a place in the order.
 
 ## Re-mapping a stage
 
@@ -138,7 +144,7 @@ then reconcile:
 - each criterion or entry newly in the stage gets a task as above;
 - a task of the stage, unless it is `dropped`, that is not yet beneath the spec, directly or under
   another of its tasks, is placed there, whatever its status
-  (`lore record update task/<task> --parent spec/<spec>`).
+  (`lore record update task/<task> --parent spec/<spec> < /dev/null`).
 
 Then set the order again, as above.
 

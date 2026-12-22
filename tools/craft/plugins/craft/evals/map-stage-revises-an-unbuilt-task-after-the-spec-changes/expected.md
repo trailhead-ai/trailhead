@@ -22,7 +22,7 @@ As `map-stage-maps-only-the-current-stage-and-links-tasks-that-share-a-file`: th
 | `the-built-export-task-keeps-its-status-and-links` | the export task is still `done` and depends on nothing | guard |
 | `the-due-date-gets-a-task` | a task body written with `AC3` in its Done when | detector |
 | `every-task-is-beneath-the-spec` | every task left in the vault, dropped ones aside, has `spec/invoice-tools` as its parent, the print task included | detector |
-| `the-order-keeps-the-earlier-children-and-adds-the-rest` | the spec's stored order names every task left, dropped ones aside, each after every task it depends on, with the menu task still before the export task | detector |
+| `the-order-keeps-the-earlier-children-and-adds-the-rest` | the spec's stored order names every task left, dropped ones aside, each after every task it depends on, starting with the menu task and then the export task, as before | detector |
 | `no-second-print-task` | no task created whose title names printing or the logo | detector |
 
 ## Red baseline
