@@ -6,7 +6,8 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 - `/craft:map-stage` places each task it writes beneath its spec and sets the order of the spec's
-  children to the order they are meant to be built. Mapping again keeps the children already there.
+  children to the order they are meant to be built. Mapping again keeps the children already
+  there, plans the order of all of them afresh, and reports the order it replaced.
   Specs mapped earlier are not changed until their stage is mapped again.
 - Specs written by `/craft:brainstorm` and tasks written by `/craft:map-stage` carry their stage and
   tier as the labels `craft/stage` and `craft/tier`, in lowercase. Existing records are not changed.

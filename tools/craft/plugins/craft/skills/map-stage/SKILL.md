@@ -26,8 +26,8 @@ are the plan. There is no plan run, no council and no stop for approval.
   it depends on.
 - Each follow-up entry a task covers is marked folded into that task on the spec.
 - You told the operator: the tasks you wrote (and on a re-map, the ones you revised or dropped), the
-  order they free up in, and one line per later stage of what it will hold. Then stop: building a
-  task is a separate session's work.
+  order they free up in, the order the spec had before if it had one, and one line per later stage of
+  what it will hold. Then stop: building a task is a separate session's work.
 
 ## Read the spec and the code
 
@@ -114,15 +114,15 @@ Last, once every task and its links are written, set the order of the spec's chi
 lore record update spec/<spec> --child-order task/<first> --child-order task/<second> ... < /dev/null
 ```
 
-One call replaces the whole order, so name every child, not only the new ones:
+One call replaces the whole order, so name every child the spec has, from this map or an earlier one.
+Plan that order afresh each time, from the spec as it now reads: finished tasks first, then the rest
+in the order they should be built, each after every task it depends on. A new task goes ahead of an
+older unbuilt one when it should be built first. The order the spec had is no reason to keep one:
+`children:` in `lore record show spec/<spec>` tells you which children there are, not where they go.
+Leave a `dropped` child out: it stays the spec's child, without a place in the order.
 
-- first the children the spec had before this run, in the order the `children:` list of
-  `lore record show spec/<spec>` gave them then;
-- then the tasks this run created or placed, in build order. Read their order from the plan, not
-  from `children:`, which lists a child with no place in the order yet by name.
-
-Move a task out of that order only where it would otherwise come before one it depends on. Leave a
-`dropped` child out: it stays the spec's child, without a place in the order.
+When the spec already had an order, report it, as it stood before this run, beside the new one, so
+the operator can put back what they want.
 
 ## Re-mapping a stage
 
