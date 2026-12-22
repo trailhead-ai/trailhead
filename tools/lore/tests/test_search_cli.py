@@ -1696,6 +1696,7 @@ def test_finished_work_expires_thirty_days_after_its_last_update(tmp_path):
     ({"related": {"spec": ["owner"]}}, "ready", "task"),  # ties a task, never a spec
     ({"related": {"spec": ["owner"]}}, "superseded", False),
     ({"parent": "task/owner-task"}, "ready", True),
+    ({"parent": "task/finished-task"}, "ready", False),
     ({"related": {"task": ["owner-task"]}}, "ready", False),
 ])
 def test_finished_work_stays_while_the_spec_or_parent_it_belongs_to_is_unfinished(
@@ -1705,6 +1706,7 @@ def test_finished_work_stays_while_the_spec_or_parent_it_belongs_to_is_unfinishe
         (kind, "member", finished, _OLD, belongs),
         ("spec", "owner", owner_status, _OLD, {}),
         ("task", "owner-task", "open", _OLD, {}),
+        ("task", "finished-task", "done", _RECENT, {}),
     ])
     expected = visible is True or visible == kind
     assert ("member" in _names(_search_json(["quokkas"], vault, state))) is expected

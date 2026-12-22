@@ -564,7 +564,8 @@ def _expired_note(expired: int) -> str:
     return (
         f"{expired} finished record{'s' if plural else ''} not updated for "
         f"{_kql_compile.EXPIRY_DAYS} days left out — add -status:superseded -status:dropped "
-        f"to the query to include {'them' if plural else 'it'}, or name one status "
+        f"to the query (in parentheses if it uses `or`) to include "
+        f"{'them' if plural else 'it'}, or name one status "
         "(status:done for tasks, status:complete for specs) to see only that status."
     )
 

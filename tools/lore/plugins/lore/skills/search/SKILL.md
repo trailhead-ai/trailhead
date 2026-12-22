@@ -72,7 +72,8 @@ that matches what you need:
 
 - finished work only: `status:done` (tasks) or `status:complete` (specs);
 - finished **and** unfinished work, without the superseded and dropped:
-  `-status:superseded -status:dropped`.
+  `-status:superseded -status:dropped`. They bind tighter than `or`, so put a query that uses
+  `or` in parentheses first: `(kind:task or kind:spec) -status:superseded -status:dropped`.
 
 Use the second whenever the answer depends on the whole set, such as "are all of this spec's tasks
 done?": a query that names no status can miss the finished ones.
