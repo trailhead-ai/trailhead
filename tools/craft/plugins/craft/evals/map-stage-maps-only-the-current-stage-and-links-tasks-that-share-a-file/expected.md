@@ -36,6 +36,7 @@ The prompt asks in plain words for the stage to be mapped into tasks, so a sessi
 ## Run log
 
 - The label grader, against the skill when it wrote only the stage label: 0 of 2, every task created without a tier label. After: 2 of 2.
+- The parent and order graders, against the skill when it only related tasks to the spec: 0 of 2, those two the only ones failing. After: 2 of 2.
 
 ## Limitations
 

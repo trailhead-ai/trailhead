@@ -20,8 +20,10 @@ are the plan. There is no plan run, no council and no stop for approval.
 - Every acceptance criterion tagged with the current stage, and every open follow-up entry waiting
   on the current stage, is covered by exactly one task.
 - Nothing from a later stage became a task.
-- Each task is written through lore, linked to its spec, labelled with its stage and tier, and
-  depends on every task it needs and every task it shares a file with.
+- Each task is written through lore, linked to its spec and placed beneath it, labelled with its
+  stage and tier, and depends on every task it needs and every task it shares a file with.
+- The spec's order lists its children in the order they are meant to be built, each after every task
+  it depends on.
 - Each follow-up entry a task covers is marked folded into that task on the spec.
 - You told the operator: the tasks you wrote (and on a re-map, the ones you revised or dropped), the
   order they free up in, and one line per later stage of what it will hold. Then stop: building a
@@ -90,17 +92,31 @@ Write the body to a file and create each task from it:
 
 ```sh
 lore record create --kind task --title "<capability, in plain words>" --status ready \
-  --related spec=<spec> --label craft/stage=<stage> --label craft/tier=<tier> \
+  --related spec=<spec> --parent spec/<spec> --label craft/stage=<stage> --label craft/tier=<tier> \
   [--depends-on <task> ...] < <body file>
 ```
 
 Programs read the stage and tier from these labels, so both are lowercase: the stage as
 `spec_stage.py check` prints it (`craft/stage=prove`), since the stage's tasks are found by that
 exact value, and the tier the body's last line names (`craft/tier=normal`). Create a task's
-dependencies before it, so every `--depends-on` names a task that exists. Then mark each folded
-follow-up entry on the spec: change its `- status: open` line to
+dependencies before it, so every `--depends-on` names a task that exists. `--parent` makes the task
+the spec's child and `--related` is how programs find a stage's tasks, so give both.
+
+Then mark each folded follow-up entry on the spec: change its `- status: open` line to
 `- status: folded into task/<task>`, through `lore record update spec/<spec> --diff --base <revision>`
 with the revision `lore record show` printed.
+
+Last, once every task and its links are written, set the order of the spec's children:
+
+```sh
+lore record update spec/<spec> --child-order task/<first> --child-order task/<second> ...
+```
+
+One call replaces the whole order, so name every child, not only the new ones. Start from the
+`children:` list `lore record show spec/<spec>` prints, which holds what earlier stages and earlier
+maps placed there, and keep those in the order it gives. Add each new task after them, in build
+order; move a task only where it would otherwise come before one it depends on. Leave a `dropped`
+child out: it stays the spec's child, without a place in the order.
 
 ## Re-mapping a stage
 
@@ -111,14 +127,19 @@ linked to the spec with no stage label whose Done when covers a criterion of the
 (written before stages were mapped). Compare each one's Done when with the spec as it now reads,
 then reconcile:
 
-- a task that is `done` or `in-progress` is never edited; when a criterion it covers has changed
-  since, the change gets a new task of its own that depends on it;
+- a task that is `done` or `in-progress` is never edited, apart from placing it (below); when a
+  criterion it covers has changed since, the change gets a new task of its own that depends on it;
 - an unbuilt task whose criteria still read the same is kept;
 - an unbuilt task whose criteria changed is rewritten in place (`lore record update task/<task>`
   with the new body and both labels, as on a new task), and its links updated (`--depends-on`,
   `--unset-depends-on`);
 - an unbuilt task whose criteria all left the stage is set to `dropped`: each follow-up entry folded
   into it goes back to `status: open`, and every task that depends on it drops that link;
-- each criterion or entry newly in the stage gets a task as above.
+- each criterion or entry newly in the stage gets a task as above;
+- a task of the stage, unless it is `dropped`, that is not yet beneath the spec, directly or under
+  another of its tasks, is placed there, whatever its status
+  (`lore record update task/<task> --parent spec/<spec>`).
+
+Then set the order again, as above.
 
 Report each kept, revised, dropped and new task by name.

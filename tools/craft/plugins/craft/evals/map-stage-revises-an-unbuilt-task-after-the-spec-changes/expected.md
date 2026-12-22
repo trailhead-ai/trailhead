@@ -32,6 +32,7 @@ The prompt says only that the spec changed, not how, so a session on the tree wi
 ## Run log
 
 - The label grader, against the skill before it named a tier label: 0 of 2, that grader the only one failing. After: 2 of 2.
+- The parent and order graders, against the skill when it only related tasks to the spec: 0 of 2, those two the only ones failing. After: 2 of 2.
 
 ## Limitations
 
