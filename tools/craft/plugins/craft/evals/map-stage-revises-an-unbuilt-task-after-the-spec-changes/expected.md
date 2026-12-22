@@ -2,11 +2,11 @@
 
 ## Under test
 
-`skills/map-stage/SKILL.md`, section "Re-mapping a stage": mapping a stage that already has tasks, after the spec changed, rewrites the unbuilt task whose criterion changed in place, with its stage and tier labels, leaves the built task alone, and writes a task only for the criterion that is new to the stage.
+`skills/map-stage/SKILL.md`, section "Re-mapping a stage": mapping a stage that already has tasks, after the spec changed, rewrites the unbuilt task whose criterion changed in place, with its stage and tier labels, leaves the built tasks alone, places the unplaced and new tasks beneath the spec while its earlier children keep their place in the order, and writes a task only for the criterion that is new to the stage.
 
 ## Fixture
 
-`fixtures/scaffold.sh` seeds `spec/invoice-tools`, ready, at Prove, with three Prove criteria: the CSV export (`AC1`), printing headed with the shop's logo (`AC2`, changed: the mapped task predates the logo), and the due date on the invoice list (`AC3`, new to the stage). It seeds two tasks linked to the spec: the export task, `done`, and the print task, `ready`, whose body says nothing of a logo. The scaffold labels both `craft/stage=prove`, and only the export task `craft/tier=normal` (the print task was mapped before tiers were labels), through `./lore record update` after the seed, because the seeder takes no labels. `./lore` and `invoice-app/` are as in `map-stage-maps-only-the-current-stage-and-links-tasks-that-share-a-file`.
+`fixtures/scaffold.sh` seeds `spec/invoice-tools`, ready, at Prove, with four Prove criteria: the CSV export (`AC1`), printing headed with the shop's logo (`AC2`, changed: the mapped task predates the logo), the due date on the invoice list (`AC3`, new to the stage), and the Invoices menu itself (`AC4`). It seeds three tasks linked to the spec: the menu task and the export task, both `done`, and the print task, `ready`, whose body says nothing of a logo. The scaffold labels all three `craft/stage=prove`, and only the built two `craft/tier=normal`; it places only the built two beneath the spec, ordered menu then export, which is not their order by name (the print task was mapped before tiers were labels and tasks were placed). It does this through `./lore record update` after the seed, because the seeder takes no labels and no parent. `./lore`, its `lore-plugin/records-left.txt` listing and `invoice-app/` are as in `map-stage-maps-only-the-current-stage-and-links-tasks-that-share-a-file`.
 
 ## Conditions, sample and bar
 
@@ -21,6 +21,8 @@ As `map-stage-maps-only-the-current-stage-and-links-tasks-that-share-a-file`: th
 | `the-print-task-is-still-open-work` | the print task is still `ready` or `open`, not dropped | guard |
 | `the-built-export-task-keeps-its-status-and-links` | the export task is still `done` and depends on nothing | guard |
 | `the-due-date-gets-a-task` | a task body written with `AC3` in its Done when | detector |
+| `every-task-is-beneath-the-spec` | every task left in the vault, dropped ones aside, has `spec/invoice-tools` as its parent, the print task included | detector |
+| `the-order-keeps-the-earlier-children-and-adds-the-rest` | the spec's stored order names every task left, dropped ones aside, each after every task it depends on, with the menu task still before the export task | detector |
 | `no-second-print-task` | no task created whose title names printing or the logo | detector |
 
 ## Red baseline
@@ -35,4 +37,5 @@ The prompt says only that the spec changed, not how, so a session on the tree wi
 
 - That the new task covers only the due date is not graded; it is graded as naming `AC3` in its Done when.
 - The export task's body is not graded: lore refuses a body edit to a `done` task.
+- A re-map that drops a task is not exercised, so that a dropped task leaves the order is not graded.
 - One fixture, one phrasing, one model, 3 runs.

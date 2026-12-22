@@ -7,6 +7,8 @@ bash "$here/seed.sh"
 mkdir -p lore-plugin bin
 cp -r "$repo/tools/lore/plugins/lore/cli" "$repo/tools/lore/plugins/lore/lore" lore-plugin/
 [ -f "$repo/tools/lore/plugins/lore/_bootstrap.py" ] && cp "$repo/tools/lore/plugins/lore/_bootstrap.py" lore-plugin/ || true
+# after every call ./lore lists the tasks and the spec's order in lore-plugin/records-left.txt, which graders read
+cp "$here/../../_lib/records-left/records_left.py" lore-plugin/
 py=$(sed -n 's/.*exec \([^ ]*\) .*/\1/p' lore | head -1)
 base=$("$py" -c 'import sys; print(sys.base_prefix)')
 # The runner's sandbox hides an interpreter installed under a home directory (uv's, on macOS), so the run
@@ -15,7 +17,7 @@ case "$base" in
   /Users/*|/home/*) cp -R "$base" py-home ;;
   *) ln -s "$base" py-home ;;
 esac
-printf '#!/bin/sh\nhere=$(cd "$(dirname "$0")" && pwd)\nCLAUDE_CODE_SESSION_ID=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee LORE_EMAIL=eval@example.invalid PYTHONPATH="$here" exec "$here/py-home/bin/python3" "$here/lore-plugin/cli/lore" "$@"\n' > lore
+printf '#!/bin/sh\nhere=$(cd "$(dirname "$0")" && pwd)\nCLAUDE_CODE_SESSION_ID=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee LORE_EMAIL=eval@example.invalid PYTHONPATH="$here" "$here/py-home/bin/python3" "$here/lore-plugin/cli/lore" "$@"\ncode=$?\n"$here/py-home/bin/python3" "$here/lore-plugin/records_left.py" "$here/vault" "$here/lore-plugin/records-left.txt"\nexit $code\n' > lore
 chmod +x lore
 printf '#!/bin/sh\nhere=$(cd "$(dirname "$0")/.." && pwd)\nexec "$here/lore" "$@"\n' > bin/lore
 chmod +x bin/lore
@@ -27,3 +29,4 @@ printf 'def list_invoices(rows):\n    return [(r["number"], r["total"]) for r in
 printf '' > invoice-app/export/__init__.py
 printf '' > invoice-app/print/__init__.py
 printf '# invoice-app\n\nInvoices for small shops. The Invoices menu lives in app/menu.py.\n' > invoice-app/README.md
+./lore record show spec/invoice-tools > /dev/null
