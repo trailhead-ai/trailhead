@@ -179,6 +179,7 @@ FIXTURES = {
     "record show": lambda e: (["record", "show", e.ro_record, "--vault", "ro"], None),
     "task": lambda e: (["task"], None),
     "task graph": lambda e: (["task", "graph", e.ro_record, "--vault", "ro"], None),
+    "task next": lambda e: (["task", "next", e.ro_record, "--vault", "ro"], None),
     "vault": lambda e: (["vault"], None),
     "vault add": lambda e: (
         ["vault", "add", "ro2", "--scope", "suite", "--path", str(e.ro)], None),

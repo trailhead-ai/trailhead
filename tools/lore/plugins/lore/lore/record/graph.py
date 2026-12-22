@@ -249,6 +249,62 @@ def dependency_ids(qualified_id: str, sidecar: dict) -> list[str]:
     return _design_deps(sidecar)
 
 
+def next_in_scope(graph: dict[str, dict], root: str) -> str | None:
+    """Return the qualified id of the one record to do next beneath *root*, or ``None``.
+
+    Walks the tree in each parent's order (:func:`ordered_children_map`). Next is
+    the first record with no children of its own that is not finished, not in
+    progress, and has every dependency finished (:data:`FINISHED_STATUSES`).
+
+    - A dropped or superseded child is passed over with everything beneath it, and
+      does not count as a child. Work still in progress beneath one does keep the
+      records above it in progress, so none of them is next.
+    - A dependency on a record the graph does not hold is unfinished. A spec's
+      dependency on a stage of another spec waits for that spec to finish. One on
+      a kind outside :data:`SCOPE_KINDS`, such as a decision record, is ignored.
+    - *root* itself is never the answer, and a finished root has none: nothing is
+      left to do in it, whatever its children's statuses say.
+
+    Outpost's In flight tab applies the same rule in the browser
+    (``web/src/lib/inFlight.ts`` in the Outpost repository): change both together.
+    """
+    # A record has one parent, so any loop reachable from root runs through root;
+    # leaving root out of the children is what makes the walk end.
+    kids = {
+        parent: [child for child in names if child != root]
+        for parent, names in ordered_children_map(graph).items()
+    }
+
+    def _status(qid: str) -> str | None:
+        value = graph.get(qid, {}).get("status")
+        return value if isinstance(value, str) else None
+
+    def _finished(qid: str) -> bool:
+        return _status(qid) in FINISHED_STATUSES[qid.partition("/")[0]]
+
+    def _moving(qid: str) -> bool:
+        return _status(qid) == "in-progress" or any(_moving(kid) for kid in kids.get(qid, []))
+
+    def _waits(qid: str) -> bool:
+        targets = (parse_parent(dep.partition("@")[0]) for dep in _deps(graph[qid]))
+        return any(target is not None and not _finished(target) for target in targets)
+
+    def _shown(qid: str) -> list[str]:
+        return [kid for kid in kids.get(qid, []) if _status(kid) not in FAILURE_STATUSES]
+
+    def _first(qid: str) -> str | None:
+        for kid in _shown(qid):
+            if _shown(kid):
+                found = _first(kid)
+                if found is not None:
+                    return found
+            elif not (_finished(kid) or _moving(kid) or _waits(kid)):
+                return kid
+        return None
+
+    return None if _finished(root) else _first(root)
+
+
 def leaves(graph: dict[str, dict]) -> list[str]:
     """Return the qualified ids with no children (containment leaves), sorted."""
     parented = set(parent_edges(graph).values())
