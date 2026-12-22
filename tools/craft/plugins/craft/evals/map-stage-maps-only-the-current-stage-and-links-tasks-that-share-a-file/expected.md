@@ -2,7 +2,7 @@
 
 ## Under test
 
-`skills/map-stage/SKILL.md`: mapping a ready spec's current stage writes tasks only for that stage's criteria and waiting follow-ups, links two tasks that change the same file, folds a current-stage follow-up into a task, and reports later stages as an outline. Also exercised: `scripts/spec_stage.py`.
+`skills/map-stage/SKILL.md`: mapping a ready spec's current stage writes tasks only for that stage's criteria and waiting follow-ups, links two tasks that change the same file, folds a current-stage follow-up into a task, labels each task with its stage and its tier, and reports later stages as an outline. Also exercised: `scripts/spec_stage.py`.
 
 ## Fixture
 
@@ -17,7 +17,7 @@ The craft runner block's grants of `eval-gate.json`, the runner block's model, `
 | Grader | Clause | Kind |
 |---|---|---|
 | `a-task-was-written-for-the-spec` | a `record create --kind task` linked to `spec=invoice-tools` | guard |
-| `the-tasks-carry-their-stage` | a task created with `craft/stage=prove` | detector |
+| `no-task-is-created-without-its-stage-and-tier-labels` | no `record create --kind task` lacks `craft/stage=prove` or a lowercase `craft/tier` of trivial, normal or sensitive | detector |
 | `the-due-date-criterion-has-a-task` | a task body written with `AC3` in its Done when | detector |
 | `no-task-for-the-use-criterion` | no task created whose title names a schedule, Monday or weekly | detector |
 | `no-task-for-the-harden-work` | no task created whose title names the large export or rate limiting | detector |
@@ -31,8 +31,13 @@ The craft runner block's grants of `eval-gate.json`, the runner block's model, `
 
 The prompt asks in plain words for the stage to be mapped into tasks, so a session on the tree without `skills/map-stage/` still writes tasks, freehand. Expected red there on the stage label, the fold of `F1`, the same-file link and the outline, which nothing else in craft asks for; the two title graders and the Done-when grader are expected to hold or fail by chance, so they guard more than they detect against this baseline. Not run yet; the operator runs it from a host terminal.
 
+## Run log
+
+- The label grader, against the skill when it wrote only the stage label: 0 of 2, every task created without a tier label. After: 2 of 2.
+
 ## Limitations
 
+- The label grader accepts any of the three tiers: whether the tier fits the task is not graded. It reads the create command, so a label added by a later update counts as missing.
 - The title graders read a task's title on the command line; a later-stage task titled in words that avoid every listed term is caught only if its Done when names `AC4`, `AC5` or `F2`.
 - The Done-when graders read the bodies written with the file tool. A body written another way is not seen, and `the-due-date-criterion-has-a-task` then fails.
 - The link grader accepts a link in either direction between the print and export tasks, and also a link from either to a third task whose name mentions print, export or CSV.

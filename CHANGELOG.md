@@ -5,6 +5,8 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Specs written by `/craft:brainstorm` and tasks written by `/craft:map-stage` carry their stage and
+  tier as the labels `craft/stage` and `craft/tier`, in lowercase. Existing records are not changed.
 - Docket is gone: the `docket` command and skill, `--no-docket`, and Outpost's Docket page. Order a
   spec's or task's children with `lore record update --child-order` and follow them on Outpost's
   In flight tab. Run `trailhead update` twice: the first run removes the command, the second

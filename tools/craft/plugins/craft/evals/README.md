@@ -87,9 +87,9 @@ headroom.
 `map-stage-maps-only-the-current-stage-and-links-tasks-that-share-a-file` and
 `map-stage-revises-an-unbuilt-task-after-the-spec-changes` measure `skills/map-stage/SKILL.md`. The first
 maps a ready spec at Prove with Use and Harden criteria and follow-ups beside the Prove ones, and judges
-that only Prove work became tasks, that two tasks sharing the app's menu file were linked, that the
-Prove follow-up was folded and the Harden one left open, and that the later stages were outlined in the
+that only Prove work became tasks, that each task carries its stage and tier labels, that two tasks
+sharing the app's menu file were linked, that the Prove follow-up was folded and the Harden one left open, and that the later stages were outlined in the
 final message. The second re-maps a stage after its spec changed, and judges that the unbuilt task was
 rewritten in place, the built one left alone, and only the new criterion given a task. Both seed with the
 unchanged lore template and add `invoice-app/`, the small app the spec names; the second also labels its
-seeded tasks with their stage after the seed, because the seeder takes no labels.
+seeded tasks after the seed, because the seeder takes no labels.

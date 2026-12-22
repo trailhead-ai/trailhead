@@ -155,7 +155,8 @@ version that shows the idea works), Use (people rely on it) or Harden (it has to
 hold up under load, abuse and time), with the day that stage started. Each
 acceptance criterion carries the stage it is needed at as a `*Stage: <stage>.*`
 trailer. Stage is per feature; the tier (trivial, normal, sensitive) is per
-change. Together they decide which of backwards compatibility, migration,
+change. Brainstorm labels each spec it writes, and map-stage each task, with
+`craft/stage` and `craft/tier`, in lowercase, for programs to read. Together they decide which of backwards compatibility, migration,
 rollback, failure visibility and reach to other consumers a review raises, and a
 finding that matters only at a later stage is recorded rather than fixed or
 asked. Brainstorm certifies a drafted spec with:
