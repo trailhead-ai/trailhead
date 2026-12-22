@@ -983,6 +983,25 @@ def test_workspace_target_republish_without_overwrite_prints_preview(tmp_path):
     assert "remove: style.css" in result.stderr
 
 
+def test_vault_publish_follows_the_lore_state_dir_override(tmp_path):
+    """With LORE_STATE_DIR set, vaults live under it and nowhere else: a vault
+    there is published to, and one under XDG_STATE_HOME is refused."""
+    moved = tmp_path / "moved-lore" / "vaults" / "acme"
+    moved.mkdir(parents=True)
+    unmoved = _make_vault(tmp_path)
+    source = _write_site(tmp_path / "src", {"index.html": "<html></html>"})
+    env = {**_env(tmp_path), "LORE_STATE_DIR": str(tmp_path / "moved-lore")}
+
+    accepted = _run([str(source), "mysite", "--vault-path", str(moved), "--no-sync"], env)
+    refused = _run([str(source), "mysite", "--vault-path", str(unmoved), "--no-sync"], env)
+
+    assert accepted.returncode == 0, accepted.stderr
+    assert (moved / "sites" / "mysite" / "index.html").is_file()
+    assert refused.returncode != 0
+    assert "vaults root" in refused.stderr
+    assert not (unmoved / "sites").exists()
+
+
 def test_camp_state_root_agrees_with_trailhead_paths_state_dir(tmp_path):
     """The hand-rolled camp state-root mirror must never drift from
     ``trailhead.paths.state_dir("camp")`` — a divergence would compute a

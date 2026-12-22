@@ -325,12 +325,24 @@ def is_answering(port: int = DAEMON_PORT, timeout: float = 1.0) -> bool:
     return _probe_health(port, timeout) is not None
 
 
+#: How long one /health request may take while waiting for the daemon to come up.
+#: Separate from the pause between requests: a daemon that is up but slow to
+#: answer must not read as one that never came up.
+_HEALTH_PROBE_TIMEOUT_SECONDS = 2.0
+
+
 def _wait_for_health(port: int, total_timeout: float, poll_interval: float = 0.1) -> dict | None:
     """Poll /health repeatedly, allowing for startup latency, until it answers
-    or ``total_timeout`` elapses. Returns the parsed payload, or None on timeout."""
+    or ``total_timeout`` elapses. Returns the parsed payload, or None on timeout.
+
+    Each request may take up to :data:`_HEALTH_PROBE_TIMEOUT_SECONDS`, cut to the
+    time left; ``poll_interval`` is only the pause between requests."""
     deadline = time.time() + total_timeout
     while True:
-        health = _probe_health(port, poll_interval)
+        remaining = deadline - time.time()
+        health = _probe_health(
+            port, max(poll_interval, min(_HEALTH_PROBE_TIMEOUT_SECONDS, remaining))
+        )
         if health is not None:
             return health
         if time.time() >= deadline:
@@ -988,10 +1000,13 @@ def _run_in_checkout(checkout: Path, cmd: list[str], *, what: str) -> None:
 
     Both stdout and stderr go into the error, since npm/tsc/vite diagnostics
     land on stdout. A missing tool (no ``npm`` on PATH) is wrapped rather than
-    propagated as a raw ``FileNotFoundError``.
+    propagated as a raw ``FileNotFoundError``. The command gets no input: its
+    output is captured, so a prompt would be invisible and wait forever.
     """
     try:
-        result = subprocess.run(cmd, cwd=str(checkout), capture_output=True, text=True)
+        result = subprocess.run(
+            cmd, cwd=str(checkout), stdin=subprocess.DEVNULL, capture_output=True, text=True
+        )
     except (FileNotFoundError, PermissionError) as exc:
         raise OutpostLifecycleError(
             f"outpost {what} command {cmd!r} could not be run: {exc}. "

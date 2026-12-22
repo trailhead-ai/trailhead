@@ -65,7 +65,8 @@ synced" warning in place of the success URL.
 
 Stdlib-only, no dependency on the ``lore`` Python package, the ``camp``
 Python package, or on ``trailhead``: the vaults-root check mirrors lore's own
-environment-only fallback (``$XDG_STATE_HOME/lore/vaults``, or
+environment-only fallback (``$LORE_STATE_DIR/vaults``, else
+``$XDG_STATE_HOME/lore/vaults``, else
 ``$HOME/.local/state/lore/vaults``) and the camp-state-root check mirrors
 ``trailhead.paths.state_dir("camp")`` (``CAMP_STATE_DIR``, else
 ``$XDG_STATE_HOME/camp``, else ``$HOME/.local/state/camp``), and the host
@@ -117,11 +118,15 @@ class PublishError(Exception):
 
 
 def _vaults_root(env: Mapping[str, str]) -> Path:
-    """Return the vaults root implied by *env*, honoring XDG overrides.
+    """Return the vaults root implied by *env*.
 
-    Mirrors lore's ``state_dir("lore")/vaults`` — always XDG-basedir, on every
-    platform including macOS (no ``~/Library`` fallback).
+    Mirrors lore's ``state_dir("lore")/vaults``: ``LORE_STATE_DIR`` first (the
+    per-app override, used verbatim as the whole state dir), then XDG-basedir on
+    every platform including macOS (no ``~/Library`` fallback).
     """
+    override = env.get("LORE_STATE_DIR")
+    if override:
+        return Path(override) / "vaults"
     base = env.get("XDG_STATE_HOME")
     if base:
         return Path(base) / "lore" / "vaults"
