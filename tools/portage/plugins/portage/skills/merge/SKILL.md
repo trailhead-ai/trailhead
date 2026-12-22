@@ -55,7 +55,9 @@ checking each is mergeable, then closes the task each one built: no eval runs he
    `lore` command with it, and print no command.
 
    1. **Find the task.** Read the pull request's URL (`gh pr view <pr_number> --json url`, run in
-      its repo), then `lore search 'kind:task related-urls:"<url>"' --json`. No hit: the pull
+      its repo), then
+      `lore search 'kind:task related-urls:"<url>" -status:superseded -status:dropped' --json`
+      (without the exclusions a search leaves out a task finished over 30 days ago). No hit: the pull
       request built no task, so there is nothing to close or hand on; say so. A search that fails
       (non-zero exit) is not "no hit": report the failure and close nothing. More than one hit:
       name them and close none, since a link should belong to one task.
@@ -71,7 +73,7 @@ checking each is mergeable, then closes the task each one built: no eval runs he
    3. **Name the next step.** The task's spec is `sidecar.related.spec` in the record read above.
       A task with no spec has no next step: end with the task closed. With a spec, read it (`lore record show spec/<id>`) and end with one fully-formed handoff naming
       the real spec id, never a `<placeholder>`. Which one depends on the spec's current stage, from
-      its tasks (`lore search "kind:task related-spec:<id>"`):
+      its tasks (`lore search "kind:task related-spec:<id> -status:superseded -status:dropped"`):
 
       - **The stage still has tasks to build** (a linked task is `ready`, `open`, `in-progress`
         or `blocked`): hand off `/craft:build task/<name>` for one of them whose dependencies are

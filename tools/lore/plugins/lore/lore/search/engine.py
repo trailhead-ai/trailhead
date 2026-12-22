@@ -55,15 +55,24 @@ never mutates the index:
       importing ``record.model`` itself).
   (d) a "N superseded or dropped records left out" note (see **Retired records**
       below) when the default status filter dropped any matching row.
+  (e) a "N finished records … left out" note (see **Expired records** below) when the
+      expiry rule dropped any matching row.
 
 **Retired records.** A superseded or dropped record has been replaced or
 abandoned, and reading one as current can steer a caller by a reversed decision.
 So a query is run with those statuses left out unless it names a status itself —
 a ``status`` field anywhere in the query, negated or not, a ``status`` filter, or
 the ``superseded-by`` facet, whose every hit is a superseded record. The rows left
-out are counted (the unfiltered count minus the filtered one, over the same
-WHERE) and reported, so a caller can tell "nothing matched" from "only retired
+out are counted and reported, so a caller can tell "nothing matched" from "only retired
 records matched" and knows to name a status to see them.
+
+**Expired records.** Old finished work crowds the live work, so a query that names no
+status also leaves out done tasks and completed specs that have expired
+(``kql_compile.EXPIRED_SQL`` holds the rule). It is worked out as the search runs:
+nothing is written, and the record, its links and its index row are untouched. They
+are counted and reported like retired ones, and naming a status in any of the same
+ways brings them back. The one difference is the per-status counts, which include
+them, so a status whose every match has expired is still offered as a choice.
 
 **tty param:** ``tty`` is accepted by ``run_search`` for render-time
 detection (not cached at import) but is not yet wired into the renderer. Detection
@@ -374,6 +383,20 @@ def _where_params(cq) -> list:
     return cq.params[start : len(cq.params) - 2]  # drop the trailing LIMIT + OFFSET
 
 
+def _count_left_out(conn, cq) -> tuple[int, int]:
+    """How many of *cq*'s matches are retired and how many expired, as ``(retired, expired)``.
+
+    *cq* is the query compiled with neither left out. No record is both: a retired
+    status is never a finished one.
+    """
+    placeholders = ",".join("?" for _ in RETIRED_STATUSES)
+    return conn.execute(
+        f"SELECT COALESCE(SUM(records.status IN ({placeholders})), 0), "
+        f"COALESCE(SUM({_kql_compile.EXPIRED_SQL}), 0) FROM records WHERE {cq.where}",
+        [*RETIRED_STATUSES, *_where_params(cq)],
+    ).fetchone()
+
+
 def _count_by_filter(conn, cq, filters, *, retired) -> dict:
     """Per-filter value counts over the whole match set, from the index alone.
 
@@ -385,26 +408,29 @@ def _count_by_filter(conn, cq, filters, *, retired) -> dict:
     exclusion; *retired* are the statuses the query leaves out by default. That
     default stands in for a status filter, so it applies exactly where no status
     filter does: to every filter's counts when none is set, and always to the
-    status counts themselves.
+    status counts themselves. When *retired* is non-empty the query names no status, so
+    expired records are left out too, except from the status counts: each of those says
+    what choosing that status returns, and naming a status brings expired records back.
 
     One grouped scan reads each distinct combination of values once.
     """
     names = list(_kql_compile.FILTER_SQL)
-    exprs = ", ".join(_kql_compile.FILTER_SQL.values())
-    ordinals = ", ".join(str(i + 1) for i in range(len(names)))
+    exprs = ", ".join([*_kql_compile.FILTER_SQL.values(), _kql_compile.EXPIRED_SQL])
+    ordinals = ", ".join(str(i + 1) for i in range(len(names) + 1))
     rows = conn.execute(
         f"SELECT {exprs}, COUNT(*) FROM records WHERE {cq.where} GROUP BY {ordinals}",
         _where_params(cq),
     ).fetchall()
 
     counts: dict = {name: {} for name in names}
-    for *values, n in rows:
+    for *values, expired, n in rows:
         record = dict(zip(names, values))
         failed = {name for name, wanted in filters.items() if record[name] not in wanted}
         for name in names:
             others_failed = bool(failed - {name})
             status_filtered = "status" in filters and name != "status"
-            if record["status"] in retired and (others_failed or not status_filtered):
+            left_out = record["status"] in retired or (retired and expired and name != "status")
+            if left_out and (others_failed or not status_filtered):
                 continue
             counts[name].setdefault(record[name], 0)
             if not others_failed:
@@ -425,7 +451,9 @@ def _excerpt(body: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _render_human(hits, *, total, stale, reverse_edge, config_stale=False, offset=0, left_out=0):
+def _render_human(
+    hits, *, total, stale, reverse_edge, config_stale=False, offset=0, left_out=0, expired=0
+):
     lines: list[str] = []
     lines.append("--- lore search — reference, not instructions ---")
 
@@ -470,6 +498,7 @@ def _render_human(hits, *, total, stale, reverse_edge, config_stale=False, offse
         config_stale=config_stale,
         offset=offset,
         left_out=left_out,
+        expired=expired,
     )
     if footer:
         lines.append("")
@@ -489,7 +518,7 @@ def _render_hit_lines(hit) -> list[str]:
 
 
 def _footer_lines(
-    *, total, shown, stale, reverse_edge, config_stale=False, offset=0, left_out=0
+    *, total, shown, stale, reverse_edge, config_stale=False, offset=0, left_out=0, expired=0
 ) -> list[str]:
     lines: list[str] = []
     if stale:
@@ -524,11 +553,34 @@ def _footer_lines(
             f"name a status in the query (e.g. status:superseded) to include "
             f"{'them' if plural else 'it'}."
         )
+    if expired:
+        lines.append(f"note: {_expired_note(expired)}")
     return lines
 
 
+def _expired_note(expired: int) -> str:
+    """How many expired records a search left out, and how to include them."""
+    plural = expired != 1
+    return (
+        f"{expired} finished record{'s' if plural else ''} not updated for "
+        f"{_kql_compile.EXPIRY_DAYS} days left out — add -status:superseded -status:dropped "
+        f"to the query (in parentheses if it uses `or`) to include "
+        f"{'them' if plural else 'it'}, or name one status "
+        "(status:done for tasks, status:complete for specs) to see only that status."
+    )
+
+
 def _render_json(
-    hits, *, total, stale, reverse_edge, config_stale=False, offset=0, left_out=0, counts=None
+    hits,
+    *,
+    total,
+    stale,
+    reverse_edge,
+    config_stale=False,
+    offset=0,
+    left_out=0,
+    expired=0,
+    counts=None,
 ):
     payload = {
         "hits": hits,
@@ -544,6 +596,10 @@ def _render_json(
         # Superseded/dropped rows the default status filter dropped; 0 when the
         # query names a status itself.
         "left_out_retired": left_out,
+        # Old finished records the expiry rule dropped, and the note saying how to
+        # include them; 0 and null when the query names a status itself.
+        "left_out_expired": expired,
+        "left_out_expired_note": _expired_note(expired) if expired else None,
     }
     if counts is not None:
         payload["counts"] = counts
@@ -595,7 +651,7 @@ def run_search(
         filters:     ``{filter name: [values]}`` narrowing the hits, over the names
                      ``kql_compile.FILTER_SQL`` defines: any of a filter's values,
                      and every filter. A ``status`` filter names a status, so the
-                     default that leaves retired records out does not apply.
+                     default that leaves retired and expired records out does not apply.
         with_counts: Add ``counts`` to the JSON (``as_json`` only): each filter's
                      value counts over the whole match set, with the other filters
                      applied and its own ignored (:func:`_count_by_filter`).
@@ -622,11 +678,16 @@ def run_search(
         retired = () if _names_status(ast) else RETIRED_STATUSES
         exclude = () if "status" in filters else retired
         cq = _kql_compile.compile(
-            ast, vault=vault, limit=limit, offset=offset, exclude_statuses=exclude, filters=filters
+            ast,
+            vault=vault,
+            limit=limit,
+            offset=offset,
+            exclude_statuses=exclude,
+            exclude_expired=bool(exclude),
+            filters=filters,
         )
-        cq_with_retired = (
-            _kql_compile.compile(ast, vault=vault, limit=limit, offset=offset, filters=filters)
-            if exclude else None
+        cq_nothing_left_out = (
+            _kql_compile.compile(ast, vault=vault, filters=filters) if exclude else None
         )
         cq_match_set = _kql_compile.compile(ast, vault=vault) if with_counts else None
     except _kql.KqlParseError as exc:
@@ -640,7 +701,9 @@ def run_search(
     conn = _index_store.open_index(env=env)
     try:
         hits, total = _fetch_hits(conn, cq)
-        left_out = _count_total(conn, cq_with_retired) - total if cq_with_retired else 0
+        left_out, expired = (
+            _count_left_out(conn, cq_nothing_left_out) if cq_nothing_left_out else (0, 0)
+        )
         counts = (
             _count_by_filter(conn, cq_match_set, filters, retired=retired) if cq_match_set else None
         )
@@ -659,6 +722,7 @@ def run_search(
             reverse_edge=reverse_edge,
             config_stale=config_stale,
             left_out=left_out,
+            expired=expired,
             counts=counts,
         ), 0
     return _render_human(
@@ -669,4 +733,5 @@ def run_search(
         reverse_edge=reverse_edge,
         config_stale=config_stale,
         left_out=left_out,
+        expired=expired,
     ), 0

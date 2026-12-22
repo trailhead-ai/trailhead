@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import time
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -1635,3 +1636,153 @@ def test_a_filter_or_counts_flag_that_cannot_be_honoured_is_refused(tmp_path, ar
     assert r.returncode == 2
     assert r.stderr.startswith("lore search: ")
     assert r.stdout == ""
+
+
+# ---------------------------------------------------------------------------
+# Finished work expires from a search that names no status, 30 days after its last update
+# ---------------------------------------------------------------------------
+
+
+def _make_expiry_vault(tmp_path: Path, records):
+    """An indexed vault of *records*: ``(kind, name, status, age, extra sidecar)``, age a
+    timedelta since the last update. Every body mentions quokkas."""
+    from datetime import datetime, timezone
+
+    vault, state = tmp_path / "vault", tmp_path / "state"
+    vault.mkdir()
+    state.mkdir()
+    for kind, name, status, age, extra in records:
+        updated = datetime.now(timezone.utc) - age
+        _write_record(vault, kind, name, {
+            "title": name, "status": status, "created-at": "2020-01-01",
+            "updated-at": updated.strftime("%Y-%m-%dT%H:%M:%SZ"), **extra,
+        }, "About quokkas.")
+    _build_index(state, [vault], owned=vault)
+    return vault, state
+
+
+_OLD = timedelta(days=30)
+_RECENT = timedelta(days=29, hours=23)
+
+
+def _names(payload):
+    return {h["name"] for h in payload["hits"]}
+
+
+def test_finished_work_expires_thirty_days_after_its_last_update(tmp_path):
+    vault, state = _make_expiry_vault(tmp_path, [
+        ("task", "old-done", "done", _OLD, {}),
+        ("spec", "old-complete", "complete", _OLD, {}),
+        ("task", "recent-done", "done", _RECENT, {}),
+        ("spec", "recent-complete", "complete", _RECENT, {}),
+        ("task", "old-open", "open", _OLD, {}),
+        ("spec", "old-ready", "ready", _OLD, {}),
+        ("adr", "old-adr", "active", _OLD, {}),
+        ("decision", "old-decision", "active", _OLD, {}),
+        ("lesson", "old-lesson", "active", _OLD, {}),
+        ("area", "old-area", "active", _OLD, {}),
+    ])
+    assert _names(_search_json(["quokkas"], vault, state)) == {
+        "recent-done", "recent-complete", "old-open", "old-ready",
+        "old-adr", "old-decision", "old-lesson", "old-area",
+    }
+
+
+@pytest.mark.parametrize("kind, finished", [("task", "done"), ("spec", "complete")])
+@pytest.mark.parametrize("belongs, owner_status, visible", [
+    ({"parent": "spec/owner"}, "ready", True),
+    ({"parent": "spec/owner"}, "complete", False),
+    ({"parent": "spec/owner"}, "dropped", False),
+    ({"related": {"spec": ["owner"]}}, "ready", "task"),  # ties a task, never a spec
+    ({"related": {"spec": ["owner"]}}, "superseded", False),
+    ({"parent": "task/owner-task"}, "ready", True),
+    ({"parent": "task/finished-task"}, "ready", False),
+    ({"related": {"task": ["owner-task"]}}, "ready", False),
+])
+def test_finished_work_stays_while_the_spec_or_parent_it_belongs_to_is_unfinished(
+    tmp_path, kind, finished, belongs, owner_status, visible
+):
+    vault, state = _make_expiry_vault(tmp_path, [
+        (kind, "member", finished, _OLD, belongs),
+        ("spec", "owner", owner_status, _OLD, {}),
+        ("task", "owner-task", "open", _OLD, {}),
+        ("task", "finished-task", "done", _RECENT, {}),
+    ])
+    expected = visible is True or visible == kind
+    assert ("member" in _names(_search_json(["quokkas"], vault, state))) is expected
+
+
+def test_a_spec_linking_to_a_task_does_not_keep_it_visible(tmp_path):
+    """A rebuild gives the task a reverse ``related-task`` facet naming the spec, which says
+    the two are linked but not that the task made the link."""
+    vault, state = _make_expiry_vault(tmp_path, [
+        ("task", "linked-to", "done", _OLD, {}),
+        ("spec", "linker", "ready", _OLD, {"related": {"task": ["linked-to"]}}),
+    ])
+    assert _names(_search_json(["related-task:linker"], vault, state)) == set()
+    assert _names(_search_json(["related-task:linker status:done"], vault, state)) == {"linked-to"}
+
+
+def _make_mixed_vault(tmp_path):
+    return _make_expiry_vault(tmp_path, [
+        ("task", "expired-1", "done", _OLD, {}),
+        ("task", "expired-2", "done", _OLD, {}),
+        ("spec", "expired-3", "complete", _OLD, {}),
+        ("task", "fresh", "done", _RECENT, {}),
+        ("task", "live", "open", _OLD, {}),
+        ("task", "replaced", "superseded", _OLD, {}),
+        ("task", "abandoned", "dropped", _RECENT, {}),
+    ])
+
+
+def test_a_search_says_how_many_expired_records_it_left_out_and_how_to_include_them(tmp_path):
+    vault, state = _make_mixed_vault(tmp_path)
+
+    payload = _search_json(["quokkas"], vault, state)
+    assert _names(payload) == {"fresh", "live"}
+    assert (payload["left_out_expired"], payload["left_out_retired"]) == (3, 2)
+    human = _run(["quokkas"], vault=vault, state=state).stdout
+    assert payload["left_out_expired_note"] in human
+    assert payload["left_out_expired_note"].startswith("3 finished records ")
+    assert "2 superseded or dropped records left out" in human
+
+    # The way back the note names brings back exactly the expired records.
+    way_back = "-status:superseded -status:dropped"
+    assert way_back in payload["left_out_expired_note"]
+    included = _search_json([f"quokkas {way_back}"], vault, state)
+    assert _names(included) == {"fresh", "live", "expired-1", "expired-2", "expired-3"}
+    assert (included["left_out_expired"], included["left_out_expired_note"]) == (0, None)
+
+
+@pytest.mark.parametrize("args, names", [
+    (["quokkas status:done"], {"expired-1", "expired-2", "fresh"}),
+    (["quokkas status:complete"], {"expired-3"}),
+    (["quokkas", "--filter", "status=done"], {"expired-1", "expired-2", "fresh"}),
+])
+def test_a_search_that_names_a_status_finds_expired_records(tmp_path, args, names):
+    vault, state = _make_mixed_vault(tmp_path)
+    payload = _search_json(args, vault, state)
+    assert _names(payload) == names
+    assert payload["left_out_expired"] == 0
+
+
+def test_status_counts_include_expired_records_and_every_other_count_leaves_them_out(tmp_path):
+    vault, state = _make_mixed_vault(tmp_path)
+
+    unnamed = _search_json(["quokkas", "--counts"], vault, state)
+    assert unnamed["total"] == 2
+    assert unnamed["counts"]["status"] == {"done": 3, "complete": 1, "open": 1}
+    assert unnamed["counts"]["kind"] == {"task": 2}
+    assert unnamed["counts"]["age"] == {"past-month": 1, "past-quarter": 1}
+    for status, count in unnamed["counts"]["status"].items():
+        chosen = _search_json(["quokkas", "--filter", f"status={status}"], vault, state)
+        assert chosen["total"] == count
+
+    chosen = _search_json(["quokkas", "--counts", "--filter", "status=done"], vault, state)
+    assert chosen["counts"]["status"] == unnamed["counts"]["status"]
+    assert chosen["counts"]["kind"]["task"] == 3
+
+    # Another filter narrows the status counts, expired records included.
+    specs = _search_json(["quokkas", "--counts", "--filter", "kind=spec"], vault, state)
+    assert specs["total"] == 0
+    assert specs["counts"]["status"] == {"done": 0, "complete": 1, "open": 0}
