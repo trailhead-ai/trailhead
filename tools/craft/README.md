@@ -56,8 +56,8 @@ met as written.
 **Planning:** `/craft:brainstorm` — turn a fuzzy idea into a draft spec by
 interrogating requirements, details, and gaps; the spec is settled via
 `/craft:spec-review`. `/craft:map-stage spec/<id>` turns a ready spec's current
-stage into self-contained tasks with the dependencies between them, for
-`/craft:build` to pick up.
+stage into self-contained tasks with the dependencies between them, placed
+beneath the spec in the order to build them, for `/craft:build` to pick up.
 
 **Spec review:** `/craft:spec-review` — one adversarial reader for a Normal spec, plus the security
 and reliability lenses for a Sensitive one. The session settles each finding as fixed, accepted or
