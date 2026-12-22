@@ -115,8 +115,8 @@ then reconcile:
   since, the change gets a new task of its own that depends on it;
 - an unbuilt task whose criteria still read the same is kept;
 - an unbuilt task whose criteria changed is rewritten in place (`lore record update task/<task>`
-  with the new body, and `--label craft/tier=<tier>` when its tier changed), and its links updated
-  (`--depends-on`, `--unset-depends-on`);
+  with the new body and both labels, as on a new task), and its links updated (`--depends-on`,
+  `--unset-depends-on`);
 - an unbuilt task whose criteria all left the stage is set to `dropped`: each follow-up entry folded
   into it goes back to `status: open`, and every task that depends on it drops that link;
 - each criterion or entry newly in the stage gets a task as above.

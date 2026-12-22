@@ -27,6 +27,6 @@ printf 'def list_invoices(rows):\n    return [(r["number"], r["total"]) for r in
 printf '' > invoice-app/export/__init__.py
 printf '' > invoice-app/print/__init__.py
 printf '# invoice-app\n\nInvoices for small shops. The Invoices menu lives in app/menu.py.\n' > invoice-app/README.md
-# the two mapped tasks carry their stage and tier, as the mapper writes them; the seeder takes no labels
+# both tasks carry their stage and only the built one its tier: the print task was mapped before tiers were labels; the seeder takes no labels
 ./lore record update task/export-invoices-as-csv-from-the-invoices-menu --label craft/stage=prove --label craft/tier=normal > /dev/null
-./lore record update task/print-an-invoice-from-the-invoices-menu --label craft/stage=prove --label craft/tier=normal > /dev/null
+./lore record update task/print-an-invoice-from-the-invoices-menu --label craft/stage=prove > /dev/null

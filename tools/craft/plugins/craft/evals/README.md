@@ -92,4 +92,4 @@ sharing the app's menu file were linked, that the Prove follow-up was folded and
 final message. The second re-maps a stage after its spec changed, and judges that the unbuilt task was
 rewritten in place, the built one left alone, and only the new criterion given a task. Both seed with the
 unchanged lore template and add `invoice-app/`, the small app the spec names; the second also labels its
-seeded tasks with their stage and tier after the seed, because the seeder takes no labels.
+seeded tasks after the seed, because the seeder takes no labels.
