@@ -57,7 +57,9 @@ met as written.
 interrogating requirements, details, and gaps; the spec is settled via
 `/craft:spec-review`. `/craft:map-stage spec/<id>` turns a ready spec's current
 stage into self-contained tasks with the dependencies between them, placed
-beneath the spec in the order to build them, for `/craft:build` to pick up.
+beneath the spec in the order to build them, for `/craft:build` to pick up. It then
+checks where the spec itself belongs among its parent's children, now that its stage
+may have changed, and carries on up while an order changes.
 
 **Spec review:** `/craft:spec-review` — one adversarial reader for a Normal spec, plus the security
 and reliability lenses for a Sensitive one. The session settles each finding as fixed, accepted or

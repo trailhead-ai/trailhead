@@ -93,5 +93,11 @@ final message. The second re-maps a stage after its spec changed, and judges tha
 rewritten in place and placed beneath the spec, the built ones left alone and in their place in the spec's order, and only the new criterion given a task. Both seed with the
 unchanged lore template and add `invoice-app/`, the small app the spec names; the second also labels and
 places its seeded tasks after the seed, because the seeder takes no labels and no parent. In both, `./lore` lists
-the tasks and the spec's order in one file after every call (`_lib/records-left/`), so a regex grader can read
+the tasks and every stored order in one file after every call (`_lib/records-left/`), so a regex grader can read
 records the run named itself.
+
+`map-stage-moves-a-spec-behind-more-urgent-work-in-its-parents-order` and
+`map-stage-keeps-a-spec-that-other-work-needs-in-its-place-after-a-stage-change` measure the same skill's
+check above the spec. Both map a spec that has just reached Use, with its parent and that parent's parent seeded
+above it. In the first, other work now matters more at both levels, and the case judges that both orders change and
+are reported. In the second, another spec needs this one, and the case judges that no order above it is written.

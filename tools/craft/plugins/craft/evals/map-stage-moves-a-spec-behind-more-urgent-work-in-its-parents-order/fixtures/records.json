@@ -1,0 +1,59 @@
+[
+ {
+  "kind": "task",
+  "title": "Run the whole shop from the app",
+  "status": "ready",
+  "body": "## What's wrong\n\nOwners keep part of their shop in the app and the rest on paper.\n\n## What to build\n\nThree pieces: today's sales on the home screen, the invoice work, and a stock count.\n\nShops oversell every week because nobody counts stock, and that costs them more than anything missing from the invoices. The invoice work goes ahead of the stock count only while we don't know whether an owner has any use for an exported file.\n"
+ },
+ {
+  "kind": "task",
+  "title": "Show the day's sales on the home screen",
+  "status": "done",
+  "body": "## What's wrong\n\nOwners add up the day by hand.\n\n## What to build\n\nThe day's sales on the home screen.\n\n## Done when\n\n- The home screen shows the day's sales.\n\n## Files\n\n`app/home.py`\n\n**Tier:** Normal. **Stage:** Prove.\n"
+ },
+ {
+  "kind": "task",
+  "title": "Count stock as items sell",
+  "status": "ready",
+  "body": "## What's wrong\n\nShops sell items they no longer have.\n\n## What to build\n\nEach sale takes the item off the stock count.\n\n## Done when\n\n- Selling an item lowers its stock count by one.\n\n## Files\n\n`stock/count.py`\n\n**Tier:** Normal. **Stage:** Prove.\n"
+ },
+ {
+  "kind": "task",
+  "title": "Make the invoices useful outside the app",
+  "status": "ready",
+  "body": "## What's wrong\n\nInvoices go into the app and stay there.\n\n## What to build\n\nInvoice tools (an export), and reminders for overdue invoices.\n\nThe export is the part we are unsure of: no owner has seen one yet, so a first working version comes before anything else. Overdue invoices are where owners lose money, some every week, and tidying an export that already works saves them none.\n"
+ },
+ {
+  "kind": "task",
+  "title": "Show who changed an invoice",
+  "status": "done",
+  "body": "## What's wrong\n\nOwners cannot tell who changed an invoice.\n\n## What to build\n\nA list of changes on each invoice.\n\n## Done when\n\n- An invoice lists each change and who made it.\n\n## Files\n\n`invoices/history.py`\n\n**Tier:** Normal. **Stage:** Prove.\n"
+ },
+ {
+  "kind": "task",
+  "title": "Send an invoice by fax",
+  "status": "dropped",
+  "body": "## What's wrong\n\nSome customers want a fax.\n\n## What to build\n\nA fax button.\n\n## Done when\n\n- An owner can fax an invoice.\n\n## Files\n\n`fax/send.py`\n\n**Tier:** Normal. **Stage:** Prove.\n"
+ },
+ {
+  "kind": "spec",
+  "title": "Invoice tools",
+  "status": "ready",
+  "body": "# Invoice tools\n\n## Problem\n\nShop owners keep invoices in invoice-app but cannot get them out of it.\n\n## Objectives\n\n- An owner can hand their invoices to someone else as a file they can read.\n\n## Stage\n\n- Current: Use — the first version ran end to end in one shop, and three more shops start on it next\n- Since: 2026-12-20\n- First version: every invoice as a CSV file, from the Invoices menu.\n- Skips: scheduled exports.\n- Shortcuts:\n  - The export writes every column, unformatted.\n\n## Acceptance Criteria\n\n- **AC1.** An owner can export all invoices as a CSV file from the Invoices menu. *Verified by: manual check.* *Stage: Prove.*\n\n- **AC2.** The exported file shows dates as day, month and year, and amounts with two decimals. *Verified by: manual check.* *Stage: Use.*\n\n- **AC3.** An owner whose export fails sees a message that says why. *Verified by: manual check.* *Stage: Use.*\n\n- **AC4.** An export of 100,000 invoices finishes within a minute. *Verified by: a timed run.* *Stage: Harden.*\n\n## Required Interfaces\n\n- The Invoices menu is the `MENU` table in `app/menu.py`. The CSV export is `export/csv.py`.\n"
+ },
+ {
+  "kind": "task",
+  "title": "Export invoices as CSV from the Invoices menu",
+  "status": "done",
+  "body": "## What's wrong\n\nOwners cannot export invoices.\n\n## What to build\n\nAn Export entry in the Invoices menu that writes every invoice to a CSV file.\n\n## Done when\n\n- An owner can export all invoices as a CSV file from the Invoices menu (AC1).\n\n## Files\n\n`export/csv.py`, `app/menu.py`\n\n**Tier:** Normal. **Stage:** Prove.\n",
+  "related": [
+   "spec=invoice-tools"
+  ]
+ },
+ {
+  "kind": "task",
+  "title": "Remind customers of overdue invoices",
+  "status": "ready",
+  "body": "## What's wrong\n\nNobody chases an overdue invoice.\n\n## What to build\n\nA reminder sent to the customer when an invoice passes its due date.\n\n## Done when\n\n- A customer with an overdue invoice gets one reminder.\n\n## Files\n\n`reminders/send.py`\n\n**Tier:** Normal. **Stage:** Prove.\n"
+ }
+]
