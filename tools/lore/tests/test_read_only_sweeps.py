@@ -193,6 +193,34 @@ def test_sync_reports_an_unreachable_origin_and_leaves_the_read_only_vault_alone
     assert {k: v for k, v in _snapshot(install.ro).items() if not k.startswith(".git")} == tree
 
 
+@pytest.mark.parametrize("flags", [[], ["--pull-only"], ["--vault", "ro"]], ids=" ".join)
+def test_sync_never_resets_the_repository_a_read_only_folder_sits_inside(install, flags):
+    """Git run in a plain subfolder acts on the enclosing repository, whose work is not lore's."""
+    outer = make_git_vault(install.tmp / "outer")
+    install.remotes["outer"] = make_bare_remote(install.tmp / "remotes" / "outer.git")
+    shutil.copytree(install.ro, outer / "ro", ignore=shutil.ignore_patterns(".git"))
+    source = outer / "task" / "source.txt"
+    source.parent.mkdir(exist_ok=True)
+    source.write_text("committed\n")
+    _git(outer, "add", "-A")
+    _git(outer, "commit", "-m", "a repository holding a vault folder")
+    _git(outer, "remote", "add", "origin", str(install.remotes["outer"]))
+    assert _git(outer, "push", "-u", "origin", _branch(outer)).returncode == 0
+    install.push_ahead("outer")
+    source.write_text("work in progress\n")
+    install.vaults["ro"] = outer / "ro"
+    install.config(ro_scope="read-only")
+    before = _snapshot(outer)
+
+    r = install.run(["sync", *flags])
+
+    assert _snapshot(outer) == before
+    if "--vault" in flags:
+        _refused(r)
+    else:
+        assert _skip_lines(r) == [SKIP_LINE], r.stdout + r.stderr
+
+
 def test_sync_skips_a_read_only_vault_with_no_origin_and_leaves_it_untouched(install):
     _git(install.ro, "remote", "remove", "origin")
     frozen = install.frozen()
