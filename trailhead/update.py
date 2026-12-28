@@ -125,7 +125,11 @@ claims a sha that was never fully wired. After the stamp (and also on the
 already-up-to-date path) each wired plugin's user-level ruleset is rewritten
 through `trailhead.install.install_user_rulesets`, so a ruleset changed upstream
 reaches the harness, with an unwritable ruleset a stderr warning as in install
-that never fails the run; then the CLI shims are rebuilt through
+that never fails the run; then trailhead's copy of the checkout's core records,
+and lore's index of it, are refreshed through
+`trailhead.install.install_core_vault` (the step install runs, described in
+`trailhead/core_vault.py`), whose decline or failure is likewise only a stderr
+warning; then the CLI shims are rebuilt through
 `trailhead.install.build_cli_shims`, the same helper install uses; a shim
 failure prints a named error pointing at `trailhead install`, fails the run, and
 never rolls back the upgrade. Shims are additive, as in install: a CLI that is
@@ -186,6 +190,7 @@ DISABLE_ENV_VAR = "TRAILHEAD_DISABLE_UPDATE_CHECK"
 DISABLE_CONFIG_KEY = "session_start_update_check"
 FRESHNESS_WINDOW_SECONDS = 24 * 60 * 60
 FRESHNESS_STAMP_FILENAME = "update-check.json"
+CORE_LORE_TIMEOUT_SECONDS = 300
 
 CHANGELOG_PATH = "CHANGELOG.md"
 CHANGELOG_DELTA_MAX_LINES = 200
@@ -1079,6 +1084,7 @@ def _upgrade_install(
         print(f"trailhead: already up to date (installed {pre_sha[:8]})")
         _remove_unshipped_plugins(cfg, env=env, runner=runner)
         _install_rulesets(cfg, env=env)
+        _refresh_core_vault(checkout, cfg, env=env, runner=runner)
         return _rebuild_shims(cfg, env=env)
 
     # The caller resolved *cfg* against the tree as it stood before the pull.
@@ -1131,6 +1137,7 @@ def _upgrade_install(
     print(f"trailhead: upgraded to {remote_sha[:8]}")
     _remove_unshipped_plugins(pulled_cfg, env=env, runner=runner)
     _install_rulesets(pulled_cfg, env=env)
+    _refresh_core_vault(checkout, pulled_cfg, env=env, runner=runner)
     return _rebuild_shims(pulled_cfg, env=env)
 
 
@@ -1150,6 +1157,34 @@ def _install_rulesets(cfg, *, env: dict[str, str]) -> None:
     for rh in cfg.harnesses:
         install.install_user_rulesets(
             get_harness(rh.name), [p.name for p in rh.plugins], env=env, quiet=True
+        )
+
+
+def _refresh_core_vault(checkout: Path, cfg, *, env: dict[str, str], runner) -> None:
+    """Refresh trailhead's copy of the checkout's core records, and lore's index
+    of it, through `trailhead install`'s own core-vault step, which prints its own
+    outcome. Runs after the stamp; a step that declines, fails or raises is a
+    warning on stderr and never fails or rolls back the upgrade. Each lore call
+    has a time limit, because `lore reindex` waits without one for a vault another
+    process has locked; the step's pending marker makes the next run retry it. The
+    caller already holds the wire lock, so none is taken here."""
+
+    def limited(args, **kw):
+        return runner(args, timeout=CORE_LORE_TIMEOUT_SECONDS, **kw)
+
+    try:
+        lore_bin = install.resolve_cli_tools(cfg.cli_flags).get("lore")
+        if lore_bin is None:
+            install.skipped_core_vault(lore_enabled=bool(cfg.cli_flags.get("lore")))
+            return
+        install.install_core_vault(
+            source=checkout / "core-vault", env=env, lore_bin=lore_bin, runner=limited
+        )
+    except Exception as exc:
+        print(
+            f"trailhead: core vault: the refresh stopped ({type(exc).__name__}); the "
+            f"upgrade itself is kept. Retry it: trailhead update",
+            file=sys.stderr,
         )
 
 

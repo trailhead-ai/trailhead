@@ -128,6 +128,10 @@ install; for duplicate `core` registrations, remove the extra one with
 `lore vault delete core` (not `--remove-from-disk`), check `lore vault ls`, and
 re-run install.
 
+`trailhead update` runs the same step, whether or not it had anything to pull, so
+changed core records are searchable as soon as it finishes. If the step declines or
+fails, update says why and still completes the rest.
+
 **Rollback.** An older lore refuses a config that carries a read-only entry. Before
 downgrading, run `lore vault delete core` with the current lore, then remove
 `~/.local/state/trailhead/core-vault` and
