@@ -5,6 +5,10 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- On a host switched to cmux, `camp stop` is refused from inside any of the session's own terminals,
+  through tmux too, also when the cmux environment variable is missing or stale. Running a stop again
+  after some terminals did not end tries those terminals again. `camp remove` run from inside its own
+  session exits nonzero when the final close fails, and says what is still running.
 - `trailhead update` now refreshes the bundled core vault and its search index, as `trailhead install`
   does, so changed core records are searchable without a reinstall. If that step declines or fails,
   the update says why and still completes everything else. The update that brings this change in
