@@ -202,6 +202,10 @@ this host's own cmux server, named `<group>/<slug>@<host>` (the host's
   operator adds later are theirs, started however cmux starts a tab.
 - **cmux not answering** (nothing at its socket, a timeout) is the same
   refusal as tmux not answering, in cmux's own words.
+- cmux finds its server's socket through `XDG_RUNTIME_DIR`, else `TMPDIR`,
+  else `/tmp`, so an ssh login and the server can disagree on where it is. When
+  nothing is at the path cmux would use, camp looks in the other places, takes
+  only a socket this user owns, and names it to cmux with `--socket`.
 - camp never moves a row: it creates rows where cmux puts new ones and never
   places, groups, pins or reorders one.
 

@@ -19,7 +19,9 @@ with nothing running at its socket is "did not answer": on a host switched to
 cmux the server is expected to be up, and camp does not start one.
 
 Every call goes through one argv, ``[<cmux_bin>, *args]``, run with
-``subprocess.run`` and a timeout; the runner is injectable for tests. The one
+``subprocess.run`` and a timeout; the runner is injectable for tests. When the
+server's socket is not where cmux would look from this shell, ``--socket`` names
+it ahead of the arguments (:func:`socket_args`). The one
 command camp does not run here is the text client
 (:meth:`Cmux.text_client_argv`), which the handover execs in camp's place.
 """
@@ -27,6 +29,7 @@ command camp does not run here is the text client
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import time
 from dataclasses import dataclass
@@ -57,6 +60,39 @@ _NO_PROCESS = "no live child process"
 _ENV_BIN = "/usr/bin/env"
 
 Runner = Callable[..., subprocess.CompletedProcess]
+
+
+def socket_args(env: Mapping[str, str]) -> list[str]:
+    """``["--socket", <path>]`` when this user's cmux server is not where cmux
+    looks from a shell with *env*; else ``[]``, leaving the choice to cmux.
+
+    cmux keeps its default session's socket in ``cmux-tui-<uid>`` under
+    ``XDG_RUNTIME_DIR``, else ``TMPDIR``, else ``/tmp``, read from the
+    environment of each process. A server started without a login's variables
+    (by a remote cmux app, say) and an ssh login that has them therefore
+    disagree, and cmux says no session is running. So when nothing is at the
+    path cmux would use, camp looks in the other places a server of this user
+    could have put it. Only a socket this user owns counts: ``/tmp`` is shared,
+    and another user could put one there.
+
+    A shell that names its socket in ``CMUX_TUI_SOCKET`` is left alone.
+    """
+    if env.get("CMUX_TUI_SOCKET"):
+        return []
+    uid = os.getuid()
+    named = [d for d in (env.get("XDG_RUNTIME_DIR"), env.get("TMPDIR")) if d]
+    default, *others = [
+        Path(d) / f"cmux-tui-{uid}" / "main.sock" for d in (*named, "/tmp", f"/run/user/{uid}")
+    ]
+    if default.exists():
+        return []
+    for candidate in others:
+        try:
+            if candidate.lstat().st_uid == uid:
+                return ["--socket", str(candidate)]
+        except OSError:
+            continue
+    return []
 
 
 def row_name(group_name: str, slug: str, host: str) -> str:
@@ -110,7 +146,7 @@ class Cmux:
     def _call(self, args: Sequence[str], *, timeout: float | None = None) -> subprocess.CompletedProcess:
         """Run cmux; raises ``OSError`` / ``subprocess.TimeoutExpired``."""
         return self._runner(
-            [self.binary, *args],
+            [self.binary, *socket_args(os.environ), *args],
             capture_output=True,
             text=True,
             timeout=timeout if timeout is not None else self.timeout,
@@ -227,7 +263,7 @@ class Cmux:
         """The command that shows this server in the current terminal: cmux's
         own text client. It takes no row to open; a new client opens on the
         row the server last focused, so call :meth:`focus` first."""
-        return [self.binary, "attach"]
+        return [self.binary, *socket_args(os.environ), "attach"]
 
     def show_in_app(
         self, row_id: str, *, wait_seconds: float = 15.0, poll_seconds: float = 0.25

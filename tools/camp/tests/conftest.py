@@ -85,6 +85,17 @@ def _outside_a_cmux_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CMUX_TUI_TERMINAL_ID", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _no_live_cmux_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep camp from finding the developer's running cmux server.
+
+    camp looks for the server's socket in the shared runtime directories
+    unless `CMUX_TUI_SOCKET` names one. Naming one that does not exist stops
+    the search, for subprocesses too. A test about the search unsets it.
+    """
+    monkeypatch.setenv("CMUX_TUI_SOCKET", str(tmp_path / "no-cmux-server.sock"))
+
+
 #: Claude Code's real global config file, resolved ONCE at import time — before any
 #: fixture redirects `HOME` — so the watchdog below always watches the operator's
 #: own file rather than whatever a test redirected to.

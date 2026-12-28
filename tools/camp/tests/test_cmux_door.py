@@ -55,7 +55,7 @@ def _open_from_a_terminal(
     cmux.write_text(
         "#!/bin/sh\n"
         'case "$*" in\n'
-        '  "workspace list "*) echo \'[{"id": "ws_other", "name": "g/other@h"}, '
+        '  *"workspace list "*) echo \'[{"id": "ws_other", "name": "g/other@h"}, '
         '{"id": "ws_row7", "name": "g/w@h"}]\' ;;\n'
         f'  *) echo "$*" >> "{record}"; {focus} ;;\n'
         "esac\n",
@@ -88,6 +88,31 @@ def test_attach_shows_the_row_and_opens_the_text_client_only_outside_cmux(
     assert code == 0
     assert calls == ["workspace ws_row7 focus"]
     assert handed == ([] if inside else [[str(cmux), "attach"]])
+
+
+def test_attach_reaches_a_cmux_server_started_with_another_runtime_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """cmux derives its socket path from the shell's environment, so an ssh
+    login can look in a directory the running server does not use. Both the
+    focus and the text client must reach the running one."""
+    import os
+
+    server_dir = tmp_path / "server" / f"cmux-tui-{os.getuid()}"
+    server_dir.mkdir(parents=True)
+    socket = server_dir / "main.sock"
+    socket.touch()
+    login_dir = tmp_path / "login"
+    login_dir.mkdir()
+    monkeypatch.delenv("CMUX_TUI_SOCKET")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(login_dir))
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "server"))
+
+    code, cmux, calls, handed = _open_from_a_terminal(tmp_path, monkeypatch, focus="exit 0")
+
+    assert code == 0
+    assert calls == [f"--socket {socket} workspace ws_row7 focus"]
+    assert handed == [[str(cmux), "--socket", str(socket), "attach"]]
 
 
 def test_attach_from_a_tmux_pane_outside_cmux_warns_about_the_key_prefix_first(
