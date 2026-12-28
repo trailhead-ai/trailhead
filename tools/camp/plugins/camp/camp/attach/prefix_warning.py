@@ -64,6 +64,20 @@ def inside_multiplexer(env: dict[str, str] | None = None) -> bool:
     return bool(env.get(_MULTIPLEXER_ENV_VAR))
 
 
+def _own_terminal() -> str | None:
+    """The terminal device this process runs on, or ``None`` when none of its
+    standard streams names one. A stream reopened from ``/dev/tty`` goes by
+    that name, which does not say which terminal it is."""
+    for fd in (0, 1, 2):
+        try:
+            name = os.ttyname(fd)
+        except OSError:
+            continue
+        if name != "/dev/tty":
+            return name
+    return None
+
+
 def inside_cmux_terminal(env: dict[str, str] | None = None) -> bool:
     """Whether the terminal the operator is looking at is a cmux terminal — the
     case where opening a cmux session switches the app to its row rather than
@@ -71,14 +85,17 @@ def inside_cmux_terminal(env: dict[str, str] | None = None) -> bool:
 
     Outside tmux, *env* (defaulting to ``os.environ``) says so. Inside tmux,
     the environment of the client showing this pane does. When that cannot be
-    learned (no client is attached, or its environment is unreadable), *env*
-    is the best answer left. A client that itself runs in another tmux's pane
+    learned (no client is attached, its environment is unreadable, or this
+    terminal only inherited tmux's variables and is not a pane), *env* is the
+    best answer left. A client that itself runs in another tmux's pane
     is taken at its word, so its answer is that outer server's.
     """
     if env is None:
         env = os.environ
     if inside_multiplexer(env):
-        client = Tmux().current_client_pid()
+        # A popup has a terminal of its own that is no pane's, and no pane id.
+        terminal = _own_terminal() if env.get("TMUX_PANE") else None
+        client = Tmux().current_client_pid(terminal)
         if client is not None:
             try:
                 return started_with_variable(client, _CMUX_TERMINAL_ENV_VAR)

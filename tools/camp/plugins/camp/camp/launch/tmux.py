@@ -641,18 +641,27 @@ class Tmux:
             return None
         return [int(line) for line in done.stdout.split() if line.isdigit()]
 
-    def current_client_pid(self) -> int | None:
+    def current_client_pid(self, terminal: str | None) -> int | None:
         """The pid of the client the caller's pane is being used through, or
-        ``None`` when tmux did not answer or no client shows the pane's
-        session. With several clients on the session, tmux picks the one last
+        ``None`` when tmux did not answer, no client shows the pane's
+        session, or the caller is not in the pane at all: *terminal*, the
+        device the caller runs on, is not the pane's. Something started from
+        a pane can hand tmux's variables to terminals of its own, as a cmux
+        server does. A caller with no terminal (``None``) is taken to be in
+        the pane. With several clients on the session, tmux picks the one last
         used, which is the one the operator just typed the command in. For a
         session no client shows, tmux names some other session's client, so
         the session's client count is read beside it."""
-        done = self._run(["display-message", "-p", "#{session_attached} #{client_pid}"])
+        done = self._run(["display-message", "-p", "#{session_attached} #{client_pid} #{pane_tty}"])
         if done is None or done.returncode != 0:
             return None
-        attached, _, pid = done.stdout.strip().partition(" ")
-        return int(pid) if pid.isdigit() and attached != "0" else None
+        fields = done.stdout.split()
+        if len(fields) != 3:
+            return None
+        attached, pid, pane_terminal = fields
+        if attached == "0" or not pid.isdigit() or terminal not in (None, pane_terminal):
+            return None
+        return int(pid)
 
     def clients_showing(self, pids: Collection[int]) -> list[int] | None:
         """The pids of the clients attached to every session that has a pane

@@ -216,8 +216,10 @@ to the row, and the session never opens inside the current terminal. "A cmux
 terminal" means the one the operator is looking at. In a tmux pane that is not
 what the pane's own environment says, since a pane inherits it from whatever
 started the tmux server: camp asks tmux which client the command was typed in,
-and reads whether that client was started in a cmux terminal. From any
-other terminal (an ssh login, another terminal app) the process then becomes
+and reads whether that client was started in a cmux terminal. A terminal that
+only inherited tmux's variables (a cmux server started from a tmux pane passes
+them on) is not on the pane's terminal device, and there its own environment
+is right. From any other terminal (an ssh login, another terminal app) the process then becomes
 cmux's own text client, `<cmux_bin> attach`. The client has no option naming
 a row; a new one opens on the row the server last focused, which is why the
 focus comes first. Clients already attached keep the row they show. The
