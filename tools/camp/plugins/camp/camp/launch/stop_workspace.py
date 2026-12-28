@@ -63,13 +63,15 @@ import os
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Collection, Mapping, Sequence
 
+from .cmux_leftovers import leftovers_path, read_leftovers, write_leftovers
 from .naming import workspace_session_name
 from .recovery import printable_path
 from .stop import POLL_INTERVAL_SECONDS, POLL_TIMEOUT_SECONDS, poll_for_absence
 from .tmux import WindowListing
 from .window_reconcile import Reconciled, reconcile_workspace_record, render_reconcile_lines
+from .workspace_processes import CallerPlaceUnknown, ProcessTableUnreadable
 
 
 @dataclass(frozen=True)
@@ -176,27 +178,36 @@ class RefusedTmuxUnanswered(StopOutcome):
 @dataclass(frozen=True)
 class RefusedCmuxUnsettled(StopOutcome):
     """cmux could not settle the stop, for `reason`: it did not answer,
-    more than one row carries the session's name, or the row's terminals
-    could not be read or did not all end. `tmux_session` carries the row
-    name."""
+    more than one row carries the session's name, the row's terminals could
+    not be read or did not all end, or camp could not tell whether it runs in
+    one of them. `tmux_session` carries the row name."""
 
     slug: str
     group: str
     tmux_session: str
     preview: StopPreview = field(default_factory=StopPreview)
     reason: str = ""
+    #: What the operator can do next, true only while the workspace exists.
+    next_step: str = ""
+    #: Set when nothing was closed because camp could not tell whether it runs
+    #: inside: the session as it would be closed from inside, every terminal
+    #: counted as possibly the caller's.
+    maybe_inside: RefusedInsideSession | None = None
 
 
 @dataclass(frozen=True)
 class RefusedInsideSession(StopOutcome):
     """The caller runs in one of the cmux row's own terminals: closing the
     row would end camp partway through ending the row's terminals.
-    `tmux_session` carries the row name."""
+    `tmux_session` carries the row name, `terminals` every terminal the stop
+    would have ended, and `own_terminals` those of them the caller runs in."""
 
     slug: str
     group: str
     tmux_session: str
     preview: StopPreview = field(default_factory=StopPreview)
+    terminals: tuple[str, ...] = ()
+    own_terminals: tuple[str, ...] = ()
 
 
 #: The common shell basenames camp treats as an idle shell, regardless of
@@ -498,28 +509,39 @@ def stop_cmux_session(
     slug: str,
     row: str,
     *,
+    workspace_dir: Path,
     cmux: Any,
     caller_terminal: str | None,
+    caller_lineage: Callable[[], Collection[int]],
     poll_timeout: float = POLL_TIMEOUT_SECONDS,
     poll_interval: float = POLL_INTERVAL_SECONDS,
     sleep: Callable[[float], None] = time.sleep,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> StopOutcome:
     """`camp stop`'s engine for a session that is a cmux row named *row*:
-    close the row, end its terminals, and confirm the row is gone.
+    close the row, end its terminals, and confirm all of them are gone.
 
     The row is found once, by exactly its name (the cmux seam's ``find``),
     and everything after acts on that one row's id: a row whose name only
     resembles it — another workspace's — is never closed, and two rows
-    carrying the name are refused rather than one picked. Its terminals are
-    read once, and the same list decides whether the caller is inside and
-    which terminals are ended. Anything cmux cannot settle — it did not
-    answer, the terminals could not be read, or one did not end — is
-    :class:`RefusedCmuxUnsettled`, never read as "not running" or "stopped".
+    carrying the name are refused rather than one picked. The terminals to end
+    are the row's, read once, and any an earlier stop left running
+    (:mod:`camp.launch.cmux_leftovers`); the same list decides whether the
+    caller is inside. It is recorded before the row is closed, and the record
+    is dropped only when cmux confirms every terminal ended, so running a
+    failed or interrupted stop again finishes it. Anything cmux cannot settle
+    — it did not answer, the terminals could not be read, or one did not end —
+    is :class:`RefusedCmuxUnsettled`, never read as "not running" or
+    "stopped".
 
-    *caller_terminal* is the id of the cmux terminal camp runs in, when it
-    runs in one. If it is one of the row's own terminals the stop is
-    :class:`RefusedInsideSession` before anything is closed.
+    The caller is inside when either signal says so: *caller_terminal*, the
+    terminal id in camp's environment, is one of the terminals, or the process
+    cmux started in one of them is in *caller_lineage()*, the pids camp
+    descends from. The environment alone never says the caller is outside,
+    since it may be missing or name a terminal in another row. Inside is
+    :class:`RefusedInsideSession`; a lineage that cannot be read (it raises
+    ``ProcessTableUnreadable`` or ``CallerPlaceUnknown``) is unsettled. Both
+    are decided before anything is closed.
 
     No preview is built and the workspace's window record is not touched:
     the record describes tmux windows, and a cmux session is not rebuilt
@@ -528,27 +550,70 @@ def stop_cmux_session(
     """
     unlisted = StopPreview(listed=False)
 
-    def unsettled(why: str | None) -> RefusedCmuxUnsettled:
+    def unsettled(why: str | None, **more: Any) -> RefusedCmuxUnsettled:
         return RefusedCmuxUnsettled(
-            slug=slug, group=group, tmux_session=row, preview=unlisted, reason=why or "cmux did not answer"
+            slug=slug, group=group, tmux_session=row, preview=unlisted, reason=why or "cmux did not answer", **more
         )
 
+    def inside(own: Sequence[str]) -> RefusedInsideSession:
+        return RefusedInsideSession(
+            slug=slug, group=group, tmux_session=row, preview=unlisted,
+            terminals=tuple(terminals), own_terminals=tuple(own),
+        )
+
+    leftovers, why = read_leftovers(workspace_dir)
+    if leftovers is None:
+        return unsettled(why)
     rows, why = cmux.find(row)
     if rows is None:
         return unsettled(why)
-    if not rows:
+    if not rows and not leftovers:
         return NotRunning(slug=slug, group=group, tmux_session=row, preview=unlisted)
     if len(rows) > 1:
         return unsettled(f"{len(rows)} cmux rows are named {row}")
-    terminals, why = cmux.row_terminals(rows[0].id)
-    if terminals is None:
-        return unsettled(why)
-    if caller_terminal and caller_terminal in terminals:
-        return RefusedInsideSession(slug=slug, group=group, tmux_session=row, preview=unlisted)
+    terminals: list[str] | None = []
+    if rows:
+        terminals, why = cmux.row_terminals(rows[0].id)
+        if terminals is None:
+            return unsettled(why)
+    terminals = list(dict.fromkeys([*terminals, *leftovers]))
 
-    why = cmux.close_row(rows[0].id, terminals)
+    own, why = _own_terminals(cmux, terminals, caller_terminal, caller_lineage)
+    if own is None:
+        return unsettled(
+            f"camp cannot tell whether it runs inside one of its terminals — {why}", maybe_inside=inside(terminals)
+        )
+    if own:
+        return inside(own)
+
+    why = write_leftovers(workspace_dir, terminals)
+    if why is None and rows:
+        # A terminal opened since the row was read is neither recorded nor
+        # known not to be the caller's.
+        now, why = cmux.row_terminals(rows[0].id)
+        if now is not None and not set(now) <= set(terminals):
+            return unsettled(
+                "a terminal was opened in the row during the stop, so nothing was closed", next_step="run it again"
+            )
+    if why is None and rows:
+        why = cmux.close_row(rows[0].id)
     if why is not None:
         return unsettled(why)
+    left = cmux.end_terminals(
+        terminals, poll_timeout=poll_timeout, poll_interval=poll_interval, sleep=sleep, monotonic=monotonic
+    )
+    # Not being able to shorten the record is harmless: a terminal that has
+    # ended is found ended by the next stop.
+    write_leftovers(workspace_dir, list(left))
+    if left:
+        return unsettled(
+            f"{'the row closed but its ' if rows else ''}terminals {', '.join(left)} did not end "
+            f"({_reasons(left)})",
+            next_step=(
+                "running this again tries them again; to keep one running instead, "
+                f"delete {leftovers_path(workspace_dir)}"
+            ),
+        )
 
     result = poll_for_absence(
         cmux,
@@ -563,3 +628,96 @@ def stop_cmux_session(
     if result:
         return Stopped(slug=slug, group=group, tmux_session=row, preview=unlisted)
     return StillPresent(slug=slug, group=group, tmux_session=row, preview=unlisted, backend="cmux")
+
+
+def _reasons(left: Mapping[str, str]) -> str:
+    return "; ".join(dict.fromkeys(left.values()))
+
+
+def _own_terminals(
+    cmux: Any,
+    terminals: list[str],
+    caller_terminal: str | None,
+    caller_lineage: Callable[[], Collection[int]],
+) -> tuple[tuple[str, ...] | None, str | None]:
+    """Those of *terminals* the caller runs in, or ``(None, why)`` when camp
+    cannot tell. The environment naming one settles that the caller is inside
+    even when its lineage cannot be read, but not where: any of them may then
+    be the caller's."""
+    named = [t for t in terminals if t == caller_terminal]
+    found: list[str] | None = []
+    why = None
+    if terminals:
+        try:
+            found, why = cmux.terminals_running(terminals, caller_lineage())
+        except (ProcessTableUnreadable, CallerPlaceUnknown) as exc:
+            found, why = None, str(exc)
+    if found is None and not named:
+        return None, why
+    if found is None:
+        return tuple(terminals), None
+    return tuple(dict.fromkeys([*named, *found])), None
+
+
+def close_own_cmux_session(
+    inside: RefusedInsideSession,
+    *,
+    cmux: Any,
+    poll_timeout: float = POLL_TIMEOUT_SECONDS,
+    poll_interval: float = POLL_INTERVAL_SECONDS,
+) -> str | None:
+    """Close the cmux session the caller itself runs in, which
+    :func:`stop_cmux_session` refused as *inside*: for `camp remove`, once
+    everything else it had to do is done.
+
+    The other terminals go first, each taken out of the row and ended, while
+    the row still shows the caller's own: when one does not end, the row and
+    the caller's terminals are left, so camp lives to report it where the
+    operator can read it. Then the row is closed and the caller's terminals
+    are ended, which normally ends camp. Returns ``None`` when the session is
+    gone, else why not and what still runs. A row the operator closed in the
+    meantime only leaves its terminals to end.
+    """
+    row = inside.tmux_session
+    terminals = inside.terminals
+
+    def not_closed(why: str | None) -> str:
+        names = f" with terminals {', '.join(terminals)}" if terminals else ""
+        return f"{why or 'cmux did not answer'}; still running: cmux row {row}{names}"
+
+    rows, why = cmux.find(row)
+    if rows is None:
+        return not_closed(why)
+    if len(rows) > 1:
+        return not_closed(f"{len(rows)} cmux rows are named {row}")
+    if rows:
+        tabs, why = cmux.row_tabs(rows[0].id)
+        if tabs is None:
+            return not_closed(why)
+        terminals = tuple(dict.fromkeys([*terminals, *(terminal for _tab, terminal in tabs)]))
+        for tab, terminal in tabs:
+            if terminal not in inside.own_terminals:
+                why = cmux.close_tab(tab)
+                if why is not None:
+                    return not_closed(why)
+    wait = {"poll_timeout": poll_timeout, "poll_interval": poll_interval}
+    left = cmux.end_terminals([t for t in terminals if t not in inside.own_terminals], **wait)
+    if left:
+        terminals = (*left, *inside.own_terminals)
+        return not_closed(_reasons(left))
+    terminals = inside.own_terminals
+    if rows:
+        now, why = cmux.row_terminals(rows[0].id)
+        if now is None:
+            return not_closed(why)
+        opened = [t for t in now if t not in terminals]
+        if opened:
+            terminals = (*opened, *terminals)
+            return not_closed("a terminal was opened in the row during the removal")
+        why = cmux.close_row(rows[0].id)
+        if why is not None:
+            return not_closed(why)
+    left = cmux.end_terminals(terminals, **wait)
+    if left:
+        return f"its row closed but {_reasons(left)}; still running: terminals {', '.join(left)}"
+    return None

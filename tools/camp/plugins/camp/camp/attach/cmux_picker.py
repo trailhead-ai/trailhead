@@ -297,7 +297,10 @@ def _close_own_row(cmux, env: Mapping[str, str]) -> None:
     if row_id is None:
         return
     terminals, _why = cmux.row_terminals(row_id)
-    cmux.close_row(row_id, terminals or [terminal], last=terminal)
+    if cmux.close_row(row_id) is None:
+        # Its own terminal last: ending it ends the picker.
+        others = [t for t in terminals or [] if t != terminal]
+        cmux.end_terminals([*others, terminal], poll_timeout=0, poll_interval=0)
 
 
 def _open(plan: Plan, cmux, camp: list[str], env: Mapping[str, str]) -> str | None:

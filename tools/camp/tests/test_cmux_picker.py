@@ -191,3 +191,34 @@ def test_the_picker_finds_the_row_that_shows_its_own_terminal(terminal, row):
         return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(tree), stderr="")
 
     assert Cmux("cmux", runner=runner).row_holding(terminal)[0] == row
+
+
+def test_a_cancelled_pick_closes_the_pickers_row_and_ends_its_terminal(tmp_path, monkeypatch):
+    from camp.attach import cmux_picker
+
+    from .test_stop_cmux import _cmux_host, _state
+
+    state = _cmux_host(
+        tmp_path,
+        [
+            {"id": "ws_a", "name": "levr/heavy@h", "terminals": ["term_a"]},
+            {"id": "ws_pick", "name": "camp pick", "terminals": ["term_pick"]},
+        ],
+    )
+    fzf = tmp_path / "bin" / "fzf"
+    fzf.parent.mkdir()
+    fzf.write_text("#!/bin/sh\nexit 130\n", encoding="utf-8")
+    fzf.chmod(0o755)
+    camp = tmp_path / "bin" / "camp"
+    camp.write_text("#!/bin/sh\necho '[]'\n", encoding="utf-8")
+    camp.chmod(0o755)
+    monkeypatch.setattr(cmux_picker, "_camp_command", lambda: [str(camp)])
+
+    code = cmux_picker.run(
+        {"PATH": str(fzf.parent), "HOME": str(tmp_path), "CAMP_CONFIG_DIR": str(tmp_path / "config"),
+         "CMUX_TUI_TERMINAL_ID": "term_pick"}
+    )
+
+    assert code == 0
+    assert [r["id"] for r in _state(state)["rows"]] == ["ws_a"]
+    assert _state(state)["closed_terminals"] == ["term_pick"]
