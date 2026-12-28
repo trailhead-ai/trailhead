@@ -136,7 +136,10 @@ def test_attach_from_a_tmux_pane_goes_by_the_terminal_showing_it(
 ) -> None:
     """A pane inherits cmux's variable, or its absence, from whatever started
     the tmux server. The attached client's own environment says which
-    terminal the operator is looking at, so here the two always disagree."""
+    terminal the operator is looking at, so here the two always disagree.
+
+    Switching the app's row can change which client tmux says was last used,
+    so tmux stops answering here once cmux has been told to focus the row."""
     import os
     import subprocess
 
@@ -156,7 +159,8 @@ def test_attach_from_a_tmux_pane_goes_by_the_terminal_showing_it(
         tmux.parent.mkdir()
         tmux.write_text(
             "#!/bin/sh\n"
-            f'case "$*" in "display-message -p #{{client_pid}}") echo {client.pid} ;; *) exit 1 ;; esac\n',
+            f'[ -e "{tmp_path}/calls" ] && exit 1\n'
+            f'case "$*" in "display-message -p "*) echo 1 {client.pid} ;; *) exit 1 ;; esac\n',
             encoding="utf-8",
         )
         tmux.chmod(0o755)

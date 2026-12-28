@@ -241,7 +241,12 @@ def hand_over_to_cmux_row(cmux: Cmux, row: str, *, env: Mapping[str, str]) -> No
     last. Text clients already attached keep the row they show. Detaching
     from the client returns to the shell and leaves the session running. In a
     tmux pane the client nests inside tmux, so the prefix warning comes first.
+
+    Which terminal this is gets settled before the focus: in tmux the answer
+    is the client last used, and switching the app's row can make a cmux tab
+    showing the same tmux session count as used.
     """
+    in_cmux = inside_cmux_terminal(dict(env))
     done, why = cmux.focus(row)
     if done is None:
         print(printable_path(f"camp: could not switch cmux to {row} — {why}"), file=sys.stderr)
@@ -249,7 +254,7 @@ def hand_over_to_cmux_row(cmux: Cmux, row: str, *, env: Mapping[str, str]) -> No
     if done.returncode != 0:
         print(printable_path(f"camp: {Cmux.failure_text(done)}"), file=sys.stderr)
         sys.exit(done.returncode)
-    if not inside_cmux_terminal(dict(env)):
+    if not in_cmux:
         warn_if_nested(dict(env))
         handoff(cmux.text_client_argv())
     sys.exit(0)

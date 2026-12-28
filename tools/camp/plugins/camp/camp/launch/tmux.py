@@ -645,12 +645,14 @@ class Tmux:
         """The pid of the client the caller's pane is being used through, or
         ``None`` when tmux did not answer or no client shows the pane's
         session. With several clients on the session, tmux picks the one last
-        used, which is the one the operator just typed the command in."""
-        done = self._run(["display-message", "-p", "#{client_pid}"])
+        used, which is the one the operator just typed the command in. For a
+        session no client shows, tmux names some other session's client, so
+        the session's client count is read beside it."""
+        done = self._run(["display-message", "-p", "#{session_attached} #{client_pid}"])
         if done is None or done.returncode != 0:
             return None
-        pid = done.stdout.strip()
-        return int(pid) if pid.isdigit() else None
+        attached, _, pid = done.stdout.strip().partition(" ")
+        return int(pid) if pid.isdigit() and attached != "0" else None
 
     def clients_showing(self, pids: Collection[int]) -> list[int] | None:
         """The pids of the clients attached to every session that has a pane

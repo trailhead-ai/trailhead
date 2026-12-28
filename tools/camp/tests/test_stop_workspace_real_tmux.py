@@ -217,6 +217,13 @@ def test_a_pane_knows_whether_the_terminal_it_is_typed_in_is_a_cmux_one(
             answers[out.name] = out.read_text(encoding="utf-8")
 
         assert list(answers.values()) == ["True", "False", "True"]
+
+        # Nobody is looking at this session, so the clients of the other one
+        # say nothing about it and the pane's own environment decides.
+        out = tmp_path / "answer-detached"
+        _sock_run(sock, "new-session", "-d", "-s", "unseen", f"{sys.executable} {ask} {out}")
+        wait_for(out.exists, "no answer from the detached session")
+        assert out.read_text(encoding="utf-8") == str(server_started_in_cmux)
     finally:
         for client in clients:
             client.kill()
