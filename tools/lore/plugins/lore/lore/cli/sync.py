@@ -122,6 +122,7 @@ from .common import (
     vault_refusal_condition,
 )
 import re
+import unicodedata
 
 from ..config.agent_ruleset import EVENTS_DIR
 from .init import _SITES_DIR
@@ -1581,28 +1582,45 @@ def _mirror_ref(vault: Path) -> "str | None":
     return ref if _git(vault, "rev-parse", "--verify", "--quiet", ref)[0] == 0 else None
 
 
-def _untracked_in_the_way(vault: Path, target: str) -> "list[str] | None":
-    """Untracked files, ignored ones included, that checking out ``target`` would destroy.
+def _mirror_obstacle(vault: Path, target: str) -> "str | None":
+    """Why resetting ``vault`` to ``target`` could destroy work git cannot bring back.
 
-    ``git reset --hard`` silently overwrites an untracked file at a path the target
-    has, and removes an untracked folder where the target has a file. Compared
-    case-insensitively, as macOS's filesystem does. ``None`` when git cannot say.
+    ``git reset --hard`` silently overwrites an untracked or ignored file at a path
+    the target has, removes an untracked folder where the target has a file, and can
+    reach into the repository of a submodule. So a submodule on either side is an
+    obstacle, and so is any untracked path that meets one of the target's. Names are
+    compared as macOS's filesystem does: without regard to case or Unicode form.
+    ``None`` when nothing is in the way.
     """
-    rc_local, local, _ = _git(vault, "ls-files", "--others", "-z")
-    rc_target, incoming, _ = _git(vault, "ls-tree", "-r", "--name-only", "-z", target)
-    if rc_local != 0 or rc_target != 0:
-        return None
-    files = {p.casefold() for p in incoming.split("\0") if p}
-    folders = {str(parent) for p in files for parent in PurePosixPath(p).parents}
+    # Both listings start each entry with a tag, because `_git` strips its output
+    # and a bare listing would lose a first name's leading space.
+    rc_index, index, _ = _git(vault, "ls-files", "--stage", "-z")
+    rc_local, local, _ = _git(vault, "ls-files", "--others", "-t", "-z")
+    rc_target, incoming, _ = _git(vault, "ls-tree", "-r", "-z", target)
+    if rc_index != 0 or rc_local != 0 or rc_target != 0:
+        return "cannot tell whether untracked files would be overwritten"
+    entries = [e for e in incoming.split("\0") if e]
+    if any(e.startswith("160000 ") for e in [*entries, *index.split("\0")]):
+        return "a vault holding a git submodule cannot be mirrored"
+
+    def folded(path: str) -> PurePosixPath:
+        return PurePosixPath(unicodedata.normalize("NFC", path).casefold())
+
+    files = {folded(e.split("\t", 1)[1]) for e in entries}
+    folders = {parent for path in files for parent in path.parents}
     blocked = []
-    for path in filter(None, local.split("\0")):
-        # An embedded repository is listed as one folder with a trailing slash.
-        mine = PurePosixPath(path.casefold())
-        if str(mine) in files or any(str(p) in files for p in mine.parents):
+    for path in (e[2:] for e in local.split("\0") if e):
+        # A nested repository is listed as one folder, so it meets a target folder too.
+        mine = folded(path)
+        if mine in files or mine in folders or not files.isdisjoint(mine.parents):
             blocked.append(path)
-        elif str(mine) in folders and not path.endswith("/"):
-            blocked.append(path)
-    return blocked
+    if not blocked:
+        return None
+    more = f" (and {len(blocked) - 5} more)" if len(blocked) > 5 else ""
+    return (
+        "origin has files where this vault has untracked ones — "
+        f"move or delete: {', '.join(blocked[:5])}{more}"
+    )
 
 
 def _mirror_one(vault: Path, say, say_err) -> tuple[int, bool]:
@@ -1613,7 +1631,7 @@ def _mirror_one(vault: Path, say, say_err) -> tuple[int, bool]:
     commits and tracked edits made in it locally are discarded, never rebased,
     merged or kept, and a discarded commit's ID is printed so it can be recovered.
     Untracked files are never touched: one at a path the remote branch also has
-    stops the mirror (:func:`_untracked_in_the_way`), since git could not bring it
+    stops the mirror (:func:`_mirror_obstacle`), since git could not bring it
     back. Nothing is staged, committed or pushed.
 
     No vault write lock is taken: the lock refuses a read-only root, and no lore
@@ -1635,19 +1653,16 @@ def _mirror_one(vault: Path, say, say_err) -> tuple[int, bool]:
         say_err(f"error: cannot resolve {ref}: {err} — skipped")
         return 1, False
     head = _git(vault, "rev-parse", "--verify", "--quiet", "HEAD")[1]
-    tracked_dirty = bool(_git(vault, "status", "--porcelain", "--untracked-files=no")[1])
+    rc, changes, err = _git(vault, "status", "--porcelain", "--untracked-files=no")
+    if rc != 0:
+        say_err(f"error: git status failed: {err} — skipped")
+        return 1, False
+    tracked_dirty = bool(changes)
     if head == target and not tracked_dirty:
         return 0, False
-    blocked = _untracked_in_the_way(vault, target)
-    if blocked is None:
-        say_err("error: cannot tell whether untracked files would be overwritten — skipped")
-        return 1, False
-    if blocked:
-        more = f" (and {len(blocked) - 5} more)" if len(blocked) > 5 else ""
-        say_err(
-            "error: origin has files where this vault has untracked ones — nothing changed\n"
-            f"  move or delete: {', '.join(blocked[:5])}{more}"
-        )
+    obstacle = _mirror_obstacle(vault, target)
+    if obstacle is not None:
+        say_err(f"error: {obstacle} — nothing changed")
         return 1, False
     pulled = _git(vault, "rev-list", "--count", f"{head}..{target}" if head else target)[1]
     commits_dropped = bool(head) and (

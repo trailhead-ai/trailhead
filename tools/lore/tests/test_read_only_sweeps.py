@@ -110,15 +110,22 @@ class _Install:
         assert r.returncode == 0, r.stderr
         return r.stdout.strip()
 
-    def push_ahead(self, name: str) -> str:
-        """Land one commit on *name*'s bare remote from a throwaway clone; return its sha."""
+    def push_ahead(self, name: str, path: str | None = None) -> str:
+        """Land one commit adding *path* on *name*'s bare remote from a throwaway clone.
+
+        Returns its sha. *path* defaults to ``task/ahead-<name>.md``.
+        """
         clone = self.tmp / f"clone-{name}"
         subprocess.run(
             ["git", "clone", "-q", str(self.remotes[name]), str(clone)],
             check=True, capture_output=True,
         )
         ident = ["-c", "user.email=t@e.st", "-c", "user.name=T", "-c", "commit.gpgsign=false"]
-        (clone / "task" / f"ahead-{name}.md").write_text("# from another device\n")
+        # Record the name as given, where macOS's git would rewrite its Unicode form.
+        _git(clone, "config", "core.precomposeunicode", "false")
+        added = clone / (path or f"task/ahead-{name}.md")
+        added.parent.mkdir(parents=True, exist_ok=True)
+        added.write_text("# from another device\n")
         _git(clone, "add", "-A")
         subprocess.run(
             ["git", "-C", str(clone), *ident, "commit", "-q", "-m", "ahead"],
@@ -262,22 +269,60 @@ def test_sync_mirrors_origin_whatever_the_read_only_vaults_branch_tracks(install
     _assert_mirrored(install, ro_sha)
 
 
-@pytest.mark.parametrize("shape", ["file", "folder", "ignored file"])
-def test_sync_stops_rather_than_overwrite_an_untracked_file_in_the_read_only_vault(install, shape):
-    install.push_ahead("ro")
-    incoming = install.ro / "task" / "ahead-ro.md"
-    mine = incoming / "notes.md" if shape == "folder" else incoming
-    mine.parent.mkdir(exist_ok=True)
-    mine.write_text("only copy\n")
-    if shape == "ignored file":
-        (install.ro / ".git" / "info").mkdir(exist_ok=True)
-        (install.ro / ".git" / "info" / "exclude").write_text("ahead-ro.md\n")
+@pytest.mark.parametrize(
+    ("incoming", "mine"),
+    [
+        pytest.param("task/new.md", "task/new.md", id="same path"),
+        pytest.param("task/new.md", "task/new.md/notes.md", id="folder where origin has a file"),
+        pytest.param("new/notes.md", "new", id="file where origin has a folder"),
+        pytest.param("task/ignored.md", "task/ignored.md", id="ignored file"),
+        pytest.param("nested/notes.md", "nested/notes.md", id="inside a nested repository"),
+        pytest.param("task/new.md", "task/NEW.md", id="name differing in case"),
+        pytest.param(
+            "task/cafe\N{COMBINING ACUTE ACCENT}.md",
+            "task/caf\N{LATIN SMALL LETTER E WITH ACUTE}.md",
+            id="name differing in Unicode form",
+        ),
+        pytest.param(" first.md", " first.md", id="name starting with a space"),
+    ],
+)
+def test_sync_stops_rather_than_overwrite_an_untracked_file_in_the_read_only_vault(
+    install, incoming, mine
+):
+    install.push_ahead("ro", incoming)
+    ours = install.ro / mine
+    ours.parent.mkdir(exist_ok=True)
+    ours.write_text("only copy\n")
+    (install.ro / " earlier.md").write_text("listed before every other name\n")
+    (install.ro / ".git" / "info").mkdir(exist_ok=True)
+    (install.ro / ".git" / "info" / "exclude").write_text("ignored.md\n")
+    if mine.startswith("nested/"):
+        assert _git(ours.parent, "init", "-q").returncode == 0
     head = _git(install.ro, "rev-parse", "HEAD").stdout
     r = install.run(["sync", "--vault", "ro"])
     assert r.returncode == 1, r.stdout + r.stderr
-    assert mine.read_text() == "only copy\n"
+    assert ours.read_text() == "only copy\n"
     assert _git(install.ro, "rev-parse", "HEAD").stdout == head
-    assert str(mine.relative_to(install.ro)) in r.stderr, r.stderr
+    assert mine.split("/")[0] in r.stderr, r.stderr
+
+
+@pytest.mark.parametrize("where", ["in the vault", "arriving from origin"])
+def test_sync_refuses_to_reset_a_read_only_vault_across_a_submodule(install, where):
+    """A reset can reach into a submodule's own repository, or delete its folder."""
+    ro, before = install.ro, _git(install.ro, "rev-parse", "HEAD").stdout.strip()
+    _git(ro, "update-index", "--add", "--cacheinfo", f"160000,{before},sub")
+    _git(ro, "commit", "-m", "a submodule")
+    if where == "arriving from origin":
+        assert _git(ro, "push", "origin", _branch(ro)).returncode == 0
+        _git(ro, "reset", "--soft", before)
+        _git(ro, "rm", "--cached", "-q", "sub")
+    else:
+        install.push_ahead("ro")
+    head = _git(ro, "rev-parse", "HEAD").stdout
+    r = install.run(["sync", "--vault", "ro"])
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "submodule" in r.stderr, r.stderr
+    assert _git(ro, "rev-parse", "HEAD").stdout == head
 
 
 def test_sync_fails_when_origin_no_longer_has_the_read_only_vaults_branch(install):
