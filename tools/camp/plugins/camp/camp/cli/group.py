@@ -634,8 +634,9 @@ def _door_dispatch_for_new(
     window record with entries — the resurrection dispatch, shared with
     `camp attach`'s door at `cli/session.py:_open_workspace_door`); the
     handover is `launch.backend.hand_over` — for cmux, switching the app to
-    the row; for tmux, `host.handoff.hand_over_to_session` (the exec and
-    `switch-client` arms). The `Tmux` seam is constructed from
+    the row or, outside cmux, opening its text client there; for tmux,
+    `host.handoff.hand_over_to_session` (the exec and `switch-client`
+    arms). The `Tmux` seam is constructed from
     `launch.stop`'s re-export — the same factory attribute attach's own
     tests monkeypatch. `harness` is forwarded to the resurrection planner
     unchanged (`None` when the caller could not resolve one for the

@@ -5,7 +5,9 @@ attach-session -t =<derived name>``) — `=`-qualified through
 :func:`camp.launch.tmux.target`, the one tmux invocation in camp that
 bypasses the `Tmux` class itself (an interactive `exec`, which cannot go
 through `subprocess.run`) but still routes its target through the seam's
-own normalization. Remote: one general builder,
+own normalization. A session in this host's cmux server goes through
+:func:`hand_over_to_cmux_row` instead: the app's row from a cmux terminal,
+cmux's own text client from any other. Remote: one general builder,
 :func:`remote_camp_argv`, composes ``ssh [-t] <destination> <camp_bin>
 <camp args...>`` for any camp argument list and serves every cross-host verb
 that hands this process over — the two door verbs with a terminal, attach
@@ -52,7 +54,7 @@ import os
 import sys
 from typing import Callable, Mapping, NoReturn, Sequence
 
-from ..attach.prefix_warning import inside_cmux_terminal, inside_multiplexer
+from ..attach.prefix_warning import inside_cmux_terminal, inside_multiplexer, warn_if_nested
 from ..launch.cmux import Cmux
 from ..launch.recovery import printable_path
 from ..launch.tmux import Tmux, server_start_dir, target
@@ -226,23 +228,28 @@ def hand_over_to_cmux_row(cmux: Cmux, row: str, *, env: Mapping[str, str]) -> No
     """Show the cmux session *row* to the operator and end the invocation —
     the door's handover for a session that lives in cmux.
 
+    Both arms start by focusing the row in this host's cmux server. When cmux
+    refuses, or cannot be asked, that is the end: its own words on stderr and
+    a nonzero exit.
+
     From a cmux terminal (:func:`camp.attach.prefix_warning.inside_cmux_terminal`)
-    it switches the app to the row and never opens the session inside the
-    current terminal; it exits on that switch's result, printing cmux's own
-    words when it refused. From any other terminal there is nothing camp can
-    show the session in yet, so it says where the session is and exits 0:
-    the session itself was opened.
+    the focus is the whole handover: it switches the app to the row, and the
+    session is never opened inside the current terminal. From any other
+    terminal the process then becomes cmux's own text client
+    (:meth:`~camp.launch.cmux.Cmux.text_client_argv`), which opens on the
+    focused row; without the focus it would open on whichever row was focused
+    last. Text clients already attached keep the row they show. Detaching
+    from the client returns to the shell and leaves the session running. In a
+    tmux pane the client nests inside tmux, so the prefix warning comes first.
     """
-    if inside_cmux_terminal(dict(env)):
-        done, why = cmux.focus(row)
-        if done is None:
-            print(printable_path(f"camp: could not switch cmux to {row} — {why}"), file=sys.stderr)
-            sys.exit(1)
-        if done.returncode != 0:
-            print(printable_path(f"camp: {Cmux.failure_text(done)}"), file=sys.stderr)
+    done, why = cmux.focus(row)
+    if done is None:
+        print(printable_path(f"camp: could not switch cmux to {row} — {why}"), file=sys.stderr)
+        sys.exit(1)
+    if done.returncode != 0:
+        print(printable_path(f"camp: {Cmux.failure_text(done)}"), file=sys.stderr)
         sys.exit(done.returncode)
-    print(
-        printable_path(f"camp: {row} is a cmux session — open it from the cmux app"),
-        file=sys.stderr,
-    )
+    if not inside_cmux_terminal(dict(env)):
+        warn_if_nested(dict(env))
+        handoff(cmux.text_client_argv())
     sys.exit(0)

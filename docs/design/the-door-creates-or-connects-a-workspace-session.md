@@ -170,8 +170,8 @@ which is right. From inside one it nests a second tmux in the first, and the nes
 prefix key fights the outer one's — which camp currently responds to with a stderr warning
 (`camp/attach/prefix_warning.py`) and attaches anyway. Inside the multiplexer the operator's
 intent is to *move this client to that session*, and `switch-client` is the call that does it.
-The warning becomes unreachable on the door's path, because the condition it warns about no
-longer happens there.
+The warning is unreachable on the door's path to a tmux session, because the condition it warns
+about does not happen there; the path to a cmux session still prints it (*On a host using cmux*).
 
 `switch-client` needs a current client on the same tmux server and exits 1 with
 `no current client` when it has none. That is not a case the door reaches: `TMUX` being set is
@@ -202,12 +202,26 @@ this host's own cmux server, named `<group>/<slug>@<host>` (the host's
   operator adds later are theirs, started however cmux starts a tab.
 - **cmux not answering** (nothing at its socket, a timeout) is the same
   refusal as tmux not answering, in cmux's own words.
+- cmux finds its server's socket through `XDG_RUNTIME_DIR`, else `TMPDIR`,
+  else `/tmp`, so an ssh login and the server can disagree on where it is. When
+  nothing is at the path cmux would use, camp looks in the other places, takes
+  only a socket this user owns, and names it to cmux with `--socket`.
 - camp never moves a row: it creates rows where cmux puts new ones and never
   places, groups, pins or reorders one.
 
-Handing over: from a cmux terminal, the door switches the app to the row and
-never opens the session inside the current terminal. From any other terminal
-it says the session is open in cmux and exits 0.
+Handing over: the door first focuses the row in this host's cmux server. A
+cmux that refuses ends the attach there, in cmux's own words with a nonzero
+exit. From a cmux terminal the focus is the whole handover: the app switches
+to the row, and the session never opens inside the current terminal. From any
+other terminal (an ssh login, another terminal app) the process then becomes
+cmux's own text client, `<cmux_bin> attach`. The client has no option naming
+a row; a new one opens on the row the server last focused, which is why the
+focus comes first. Clients already attached keep the row they show. The
+client shows the whole server, sidebar included, not only the one row.
+Detaching (`Ctrl-b d` by default) returns to the shell with the session still
+running. In a tmux pane the client nests inside that tmux, whose default
+prefix is the same, so camp prints the prefix warning first; there
+`Ctrl-b Ctrl-b d` detaches the client, and `Ctrl-b d` the outer tmux.
 
 ## What the door reports
 

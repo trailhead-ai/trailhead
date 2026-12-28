@@ -1,6 +1,7 @@
-"""On a host switched to cmux, a cmux that does not answer is a refusal in
-cmux's own words, never a traceback or a hang — the failure an operator meets
-when the host's cmux server is not running or ``cmux_bin`` names nothing."""
+"""`camp attach` on a host switched to cmux, against a stand-in cmux command
+line: which row it shows and where it hands the terminal, and that a cmux that
+refuses or does not answer is reported in cmux's own words, never as a
+traceback or a hang."""
 
 from __future__ import annotations
 
@@ -21,16 +22,15 @@ from test_one_door_real_tmux import _wire_group_listing  # noqa: E402
 from test_stop_cli import _run  # noqa: E402
 
 
-def test_attach_refuses_in_cmuxs_words_when_the_hosts_cmux_does_not_answer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
+def _host_using_cmux(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cmux_bin: Path) -> None:
+    """Make this host ``h``, switched to the cmux at *cmux_bin*, with one
+    workspace ``w`` in the group ``g``."""
     from camp.group.manifest import workspace_dir
 
     config_dir = tmp_path / "config"
     (config_dir / "groups").mkdir(parents=True)
-    missing = tmp_path / "no-cmux-here"
     (config_dir / "hosts.toml").write_text(
-        f'self_name = "h"\nsession_backend = "cmux"\ncmux_bin = "{missing}"\n', encoding="utf-8"
+        f'self_name = "h"\nsession_backend = "cmux"\ncmux_bin = "{cmux_bin}"\n', encoding="utf-8"
     )
     (config_dir / "groups" / "g.toml").write_text(
         '[group]\nname = "g"\n\n[[members]]\nname = "m"\nrepo_root = "/tmp/x"\n', encoding="utf-8"
@@ -40,6 +40,113 @@ def test_attach_refuses_in_cmuxs_words_when_the_hosts_cmux_does_not_answer(
     ws_dir = workspace_dir("g", "w", env={"CAMP_STATE_DIR": str(tmp_path / "state")})
     ws_dir.mkdir(parents=True)
     _wire_group_listing(monkeypatch, ws_dir=ws_dir, slug="w")
+
+
+def _open_from_a_terminal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, focus: str
+) -> tuple[int, Path, list[str], list[list[str]]]:
+    """Run `camp attach w` from a terminal on a host whose cmux holds the
+    session's row beside another one, and answers a focus by running the shell
+    text *focus*. Returns the exit code, the cmux command line, the calls it
+    got other than the row lookups, and the commands the terminal was handed to."""
+    import camp.host.handoff as handoff
+
+    cmux, record = tmp_path / "cmux", tmp_path / "calls"
+    cmux.write_text(
+        "#!/bin/sh\n"
+        'case "$*" in\n'
+        '  *"workspace list "*) echo \'[{"id": "ws_other", "name": "g/other@h"}, '
+        '{"id": "ws_row7", "name": "g/w@h"}]\' ;;\n'
+        f'  *) echo "$*" >> "{record}"; {focus} ;;\n'
+        "esac\n",
+        encoding="utf-8",
+    )
+    cmux.chmod(0o755)
+    _host_using_cmux(tmp_path, monkeypatch, cmux)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    handed: list[list[str]] = []
+    monkeypatch.setattr(handoff, "handoff", lambda argv: handed.append(list(argv)))
+
+    code = _run(["attach", "w", "--group", "g"], monkeypatch)
+    calls = record.read_text(encoding="utf-8").splitlines() if record.exists() else []
+    return code, cmux, calls, handed
+
+
+@pytest.mark.parametrize("inside", [False, True], ids=["outside-cmux", "inside-cmux"])
+def test_attach_shows_the_row_and_opens_the_text_client_only_outside_cmux(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inside: bool
+) -> None:
+    """cmux's text client opens on the row its server last focused, so camp
+    focuses the session's own row before it hands over the terminal. Inside
+    cmux the focus is the whole handover."""
+    if inside:
+        monkeypatch.setenv("CMUX_TUI_TERMINAL_ID", "term_1")
+
+    code, cmux, calls, handed = _open_from_a_terminal(tmp_path, monkeypatch, focus="exit 0")
+
+    assert code == 0
+    assert calls == ["workspace ws_row7 focus"]
+    assert handed == ([] if inside else [[str(cmux), "attach"]])
+
+
+def test_attach_reaches_a_cmux_server_started_with_another_runtime_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """cmux derives its socket path from the shell's environment, so an ssh
+    login can look in a directory the running server does not use. Both the
+    focus and the text client must reach the running one."""
+    import os
+
+    server_dir = tmp_path / "server" / f"cmux-tui-{os.getuid()}"
+    server_dir.mkdir(parents=True)
+    socket = server_dir / "main.sock"
+    socket.touch()
+    login_dir = tmp_path / "login"
+    login_dir.mkdir()
+    monkeypatch.delenv("CMUX_TUI_SOCKET")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(login_dir))
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "server"))
+
+    code, cmux, calls, handed = _open_from_a_terminal(tmp_path, monkeypatch, focus="exit 0")
+
+    assert code == 0
+    assert calls == [f"--socket {socket} workspace ws_row7 focus"]
+    assert handed == [[str(cmux), "--socket", str(socket), "attach"]]
+
+
+def test_attach_from_a_tmux_pane_outside_cmux_warns_about_the_key_prefix_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """tmux and the text client share a default prefix, so the keys that leave
+    the client reach the outer tmux instead."""
+    monkeypatch.setenv("TMUX", "/tmp/tmux-1000/default,1234,0")
+
+    code, cmux, _calls, handed = _open_from_a_terminal(tmp_path, monkeypatch, focus="exit 0")
+
+    assert code == 0
+    assert "prefix may conflict" in capsys.readouterr().err
+    assert handed == [[str(cmux), "attach"]]
+
+
+def test_attach_from_outside_cmux_shows_cmuxs_refusal_and_opens_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """Without the focus the text client would open on some other row."""
+    refusal = """echo '{"code": "x", "message": "the session is restoring"}' >&2; exit 3"""
+
+    code, _cmux, _calls, handed = _open_from_a_terminal(tmp_path, monkeypatch, focus=refusal)
+
+    assert code == 3
+    assert "camp: the session is restoring" in capsys.readouterr().err
+    assert handed == []
+
+
+def test_attach_refuses_in_cmuxs_words_when_the_hosts_cmux_does_not_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    missing = tmp_path / "no-cmux-here"
+    _host_using_cmux(tmp_path, monkeypatch, missing)
 
     code = _run(["attach", "w", "--group", "g"], monkeypatch)
     err = capsys.readouterr().err
@@ -57,10 +164,6 @@ def test_attach_json_names_the_cmux_backend_and_the_rows_id(
     camp needs to switch its own cmux app to the row."""
     import json
 
-    from camp.group.manifest import workspace_dir
-
-    config_dir = tmp_path / "config"
-    (config_dir / "groups").mkdir(parents=True)
     cmux = tmp_path / "cmux"
     cmux.write_text(
         "#!/bin/sh\n"
@@ -71,17 +174,7 @@ def test_attach_json_names_the_cmux_backend_and_the_rows_id(
         encoding="utf-8",
     )
     cmux.chmod(0o755)
-    (config_dir / "hosts.toml").write_text(
-        f'self_name = "h"\nsession_backend = "cmux"\ncmux_bin = "{cmux}"\n', encoding="utf-8"
-    )
-    (config_dir / "groups" / "g.toml").write_text(
-        '[group]\nname = "g"\n\n[[members]]\nname = "m"\nrepo_root = "/tmp/x"\n', encoding="utf-8"
-    )
-    monkeypatch.setenv("CAMP_CONFIG_DIR", str(config_dir))
-    monkeypatch.setenv("CAMP_STATE_DIR", str(tmp_path / "state"))
-    ws_dir = workspace_dir("g", "w", env={"CAMP_STATE_DIR": str(tmp_path / "state")})
-    ws_dir.mkdir(parents=True)
-    _wire_group_listing(monkeypatch, ws_dir=ws_dir, slug="w")
+    _host_using_cmux(tmp_path, monkeypatch, cmux)
 
     code = _run(["attach", "w", "--group", "g", "--json"], monkeypatch)
     answer = json.loads(capsys.readouterr().out)
