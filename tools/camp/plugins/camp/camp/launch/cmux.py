@@ -19,7 +19,9 @@ with nothing running at its socket is "did not answer": on a host switched to
 cmux the server is expected to be up, and camp does not start one.
 
 Every call goes through one argv, ``[<cmux_bin>, *args]``, run with
-``subprocess.run`` and a timeout; the runner is injectable for tests.
+``subprocess.run`` and a timeout; the runner is injectable for tests. The one
+command camp does not run here is the text client
+(:meth:`Cmux.text_client_argv`), which the handover execs in camp's place.
 """
 
 from __future__ import annotations

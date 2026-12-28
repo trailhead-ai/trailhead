@@ -54,7 +54,7 @@ import os
 import sys
 from typing import Callable, Mapping, NoReturn, Sequence
 
-from ..attach.prefix_warning import inside_cmux_terminal, inside_multiplexer
+from ..attach.prefix_warning import inside_cmux_terminal, inside_multiplexer, warn_if_nested
 from ..launch.cmux import Cmux
 from ..launch.recovery import printable_path
 from ..launch.tmux import Tmux, server_start_dir, target
@@ -239,7 +239,8 @@ def hand_over_to_cmux_row(cmux: Cmux, row: str, *, env: Mapping[str, str]) -> No
     (:meth:`~camp.launch.cmux.Cmux.text_client_argv`), which opens on the
     focused row; without the focus it would open on whichever row was focused
     last. Text clients already attached keep the row they show. Detaching
-    from the client returns to the shell and leaves the session running.
+    from the client returns to the shell and leaves the session running. In a
+    tmux pane the client nests inside tmux, so the prefix warning comes first.
     """
     done, why = cmux.focus(row)
     if done is None:
@@ -249,5 +250,6 @@ def hand_over_to_cmux_row(cmux: Cmux, row: str, *, env: Mapping[str, str]) -> No
         print(printable_path(f"camp: {Cmux.failure_text(done)}"), file=sys.stderr)
         sys.exit(done.returncode)
     if not inside_cmux_terminal(dict(env)):
+        warn_if_nested(dict(env))
         handoff(cmux.text_client_argv())
     sys.exit(0)

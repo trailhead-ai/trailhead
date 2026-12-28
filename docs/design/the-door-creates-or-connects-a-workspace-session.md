@@ -170,8 +170,8 @@ which is right. From inside one it nests a second tmux in the first, and the nes
 prefix key fights the outer one's — which camp currently responds to with a stderr warning
 (`camp/attach/prefix_warning.py`) and attaches anyway. Inside the multiplexer the operator's
 intent is to *move this client to that session*, and `switch-client` is the call that does it.
-The warning becomes unreachable on the door's path, because the condition it warns about no
-longer happens there.
+The warning is unreachable on the door's path to a tmux session, because the condition it warns
+about does not happen there; the path to a cmux session still prints it (*On a host using cmux*).
 
 `switch-client` needs a current client on the same tmux server and exits 1 with
 `no current client` when it has none. That is not a case the door reaches: `TMUX` being set is
@@ -215,7 +215,9 @@ a row; a new one opens on the row the server last focused, which is why the
 focus comes first. Clients already attached keep the row they show. The
 client shows the whole server, sidebar included, not only the one row.
 Detaching (`Ctrl-b d` by default) returns to the shell with the session still
-running.
+running. In a tmux pane the client nests inside that tmux, whose default
+prefix is the same, so camp prints the prefix warning first; there
+`Ctrl-b Ctrl-b d` detaches the client, and `Ctrl-b d` the outer tmux.
 
 ## What the door reports
 

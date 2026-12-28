@@ -90,6 +90,20 @@ def test_attach_shows_the_row_and_opens_the_text_client_only_outside_cmux(
     assert handed == ([] if inside else [[str(cmux), "attach"]])
 
 
+def test_attach_from_a_tmux_pane_outside_cmux_warns_about_the_key_prefix_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """tmux and the text client share a default prefix, so the keys that leave
+    the client reach the outer tmux instead."""
+    monkeypatch.setenv("TMUX", "/tmp/tmux-1000/default,1234,0")
+
+    code, cmux, _calls, handed = _open_from_a_terminal(tmp_path, monkeypatch, focus="exit 0")
+
+    assert code == 0
+    assert "prefix may conflict" in capsys.readouterr().err
+    assert handed == [[str(cmux), "attach"]]
+
+
 def test_attach_from_outside_cmux_shows_cmuxs_refusal_and_opens_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
