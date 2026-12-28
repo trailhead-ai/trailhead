@@ -7,9 +7,12 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `lore sync` now updates a read-only vault that is its own git repository with an `origin` remote:
   it fetches and resets the vault to the remote branch, with or without `--pull-only` or `--vault`.
-  Commits and edits to tracked files made in that folder are discarded, and the output says so;
-  untracked files stay, and nothing is committed or pushed. A read-only vault with no `origin` is
-  still skipped, or refused when named.
+  Commits and edits to tracked files made in that folder are discarded, and the output says so and
+  names the last commit dropped. Untracked files are never overwritten: sync stops and names any that
+  are in the way. Nothing is committed or pushed. A read-only vault with no `origin` is still
+  skipped, or refused when named; one on a detached HEAD or mid-rebase now fails the sync.
+- Lore commands run from a git hook or alias act on the vault, not on the repository the hook belongs
+  to. `lore sync` could previously commit and push to that repository.
 - `trailhead update` now refreshes the bundled core vault and its search index, as `trailhead install`
   does, so changed core records are searchable without a reinstall. If that step declines or fails,
   the update says why and still completes everything else. The update that brings this change in

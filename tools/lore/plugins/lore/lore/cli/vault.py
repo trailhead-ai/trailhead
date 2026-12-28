@@ -705,7 +705,8 @@ def add_vault_subparser(sub) -> None:
         "--scope", required=True,
         choices=sorted(vault_config_mod.VALID_SCOPES),
         help="Vault scope (precedence repo > product > suite > team > default; "
-        "read-only is a folder lore never writes to)",
+        "read-only is a folder lore never writes records to, and one that is a git "
+        "clone is reset to its origin by `lore sync`, discarding local commits and edits)",
     )
     p_vault_add.add_argument("--path", default=None, help="Override the on-disk path")
     p_vault_add.add_argument(

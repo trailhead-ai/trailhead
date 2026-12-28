@@ -179,6 +179,7 @@ def test_sync_discards_a_local_commit_in_the_read_only_vault_and_pushes_nothing(
     assert r.returncode == 0, r.stdout + r.stderr
     _assert_mirrored(install, ro_sha)
     assert _git(install.ro, "merge-base", "--is-ancestor", local_sha, "HEAD").returncode != 0
+    assert local_sha in r.stdout, "the discarded commit must be recoverable from the output"
     assert _snapshot(install.remotes["ro"]) == remote_before
 
 
@@ -219,6 +220,86 @@ def test_sync_never_resets_the_repository_a_read_only_folder_sits_inside(install
         _refused(r)
     else:
         assert _skip_lines(r) == [SKIP_LINE], r.stdout + r.stderr
+
+
+def test_sync_run_from_a_git_hook_acts_on_the_vaults_and_never_on_the_hooks_repository(install):
+    """Git exports ``GIT_DIR`` to a hook, and every git child would otherwise obey it."""
+    project = make_git_vault(install.tmp / "project")
+    install.remotes["project"] = make_bare_remote(install.tmp / "remotes" / "project.git")
+    (project / "task").mkdir(exist_ok=True)
+    (project / "task" / "source.txt").write_text("committed\n")
+    _git(project, "add", "-A")
+    _git(project, "commit", "-m", "source")
+    _git(project, "remote", "add", "origin", str(install.remotes["project"]))
+    assert _git(project, "push", "-u", "origin", _branch(project)).returncode == 0
+    install.push_ahead("project")
+    shutil.rmtree(install.ro / ".git")
+    project_before, ro_before = _snapshot(project), _snapshot(install.ro)
+    install.env["GIT_DIR"] = str(project / ".git")
+
+    r = install.run(["sync"])
+
+    assert _snapshot(project) == project_before
+    assert _snapshot(install.ro) == ro_before
+    assert _skip_lines(r) == [SKIP_LINE], r.stdout + r.stderr
+    w1 = install.vaults["w1"]
+    assert "by-hand.md" in _git(w1, "ls-tree", "-r", "--name-only", "HEAD").stdout
+    assert _remote_head(install.remotes["w1"], _branch(w1)) == _git(w1, "rev-parse", "HEAD").stdout.strip()
+
+
+@pytest.mark.parametrize("tracks", ["another remote", "a local branch"])
+def test_sync_mirrors_origin_whatever_the_read_only_vaults_branch_tracks(install, tracks):
+    ro, branch = install.ro, _branch(install.ro)
+    if tracks == "another remote":
+        _git(ro, "remote", "add", "fork", str(make_bare_remote(install.tmp / "remotes" / "fork.git")))
+        assert _git(ro, "push", "-u", "fork", branch).returncode == 0
+    else:
+        _git(ro, "branch", "other")
+        assert _git(ro, "branch", "--set-upstream-to=other").returncode == 0
+    ro_sha = install.push_ahead("ro")
+    r = install.run(["sync"])
+    assert r.returncode == 0, r.stdout + r.stderr
+    _assert_mirrored(install, ro_sha)
+
+
+@pytest.mark.parametrize("shape", ["file", "folder", "ignored file"])
+def test_sync_stops_rather_than_overwrite_an_untracked_file_in_the_read_only_vault(install, shape):
+    install.push_ahead("ro")
+    incoming = install.ro / "task" / "ahead-ro.md"
+    mine = incoming / "notes.md" if shape == "folder" else incoming
+    mine.parent.mkdir(exist_ok=True)
+    mine.write_text("only copy\n")
+    if shape == "ignored file":
+        (install.ro / ".git" / "info").mkdir(exist_ok=True)
+        (install.ro / ".git" / "info" / "exclude").write_text("ahead-ro.md\n")
+    head = _git(install.ro, "rev-parse", "HEAD").stdout
+    r = install.run(["sync", "--vault", "ro"])
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert mine.read_text() == "only copy\n"
+    assert _git(install.ro, "rev-parse", "HEAD").stdout == head
+    assert str(mine.relative_to(install.ro)) in r.stderr, r.stderr
+
+
+def test_sync_fails_when_origin_no_longer_has_the_read_only_vaults_branch(install):
+    branch = _branch(install.ro)
+    assert _git(install.remotes["ro"], "branch", "-m", branch, "renamed").returncode == 0
+    head = _git(install.ro, "rev-parse", "HEAD").stdout
+    r = install.run(["sync", "--vault", "ro", "--json"])
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "no branch to mirror" in r.stderr, r.stderr
+    assert json.loads(r.stdout[r.stdout.index("{"):])["vaults"] == []
+    assert _git(install.ro, "rev-parse", "HEAD").stdout == head
+
+
+def test_sync_refuses_a_read_only_vault_on_a_detached_head_and_names_the_condition(install):
+    install.push_ahead("ro")
+    _git(install.ro, "checkout", "--detach")
+    head = _git(install.ro, "rev-parse", "HEAD").stdout
+    r = install.run(["sync", "--vault", "ro", "--json"])
+    assert r.returncode == 1, r.stdout + r.stderr
+    report = json.loads(r.stdout[r.stdout.index("{"):])["vaults"]
+    assert report == [{"vault": "ro", "outcome": "refused", "condition": "detached-head"}]
+    assert _git(install.ro, "rev-parse", "HEAD").stdout == head
 
 
 def test_sync_skips_a_read_only_vault_with_no_origin_and_leaves_it_untouched(install):

@@ -99,7 +99,7 @@ import stat
 import sys
 import time
 from contextlib import ExitStack
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Callable
 
 from .. import locking
@@ -494,8 +494,13 @@ PULL_AWAITING_PERSON = SYNC_AWAITING_PERSON
 PULL_DISCARDED = PUBLISH_DISCARDED
 
 
-def _fetch_origin(vault: Path, say_err, *, pull_only: bool = False) -> bool:
+def _fetch_origin(
+    vault: Path, say_err, *, pull_only: bool = False, prune: bool = False
+) -> bool:
     """Fetch ``origin``. Returns ``True`` on success, reporting on failure.
+
+    With *prune*, remote-tracking refs for branches ``origin`` no longer has are
+    dropped, so a deleted branch reads as missing rather than as up to date.
 
     A failed fetch is always SOFT — the network is not the vault. The notice
     differs only in what it promises about the rest of the run: the full sync
@@ -503,7 +508,7 @@ def _fetch_origin(vault: Path, say_err, *, pull_only: bool = False) -> bool:
     pull-only run has no push to skip and reports the consequence that actually
     matters to its caller — the vault may be stale.
     """
-    rc_fetch, _, stderr_fetch = _git(vault, "fetch", "origin")
+    rc_fetch, _, stderr_fetch = _git(vault, "fetch", *(["--prune"] if prune else []), "origin")
     if rc_fetch == 0:
         return True
     if pull_only:
@@ -1559,15 +1564,57 @@ def _select_targets(vault_filter: str | None) -> tuple[list, list, int]:
     return writable, mirrors, 0
 
 
+def _mirror_ref(vault: Path) -> "str | None":
+    """The ``origin`` branch a read-only ``vault`` mirrors, as a full ref, or ``None``.
+
+    The branch's upstream when that is on ``origin``, else ``origin``'s branch of
+    the same name. An upstream anywhere else (another remote, a local branch) is
+    never used: only ``origin`` is fetched, so it could be stale or unpublished.
+    """
+    rc, upstream, _ = _git(vault, "rev-parse", "--symbolic-full-name", "@{u}")
+    if rc == 0 and upstream.startswith("refs/remotes/origin/"):
+        return upstream
+    rc, branch, _ = _git(vault, "symbolic-ref", "--quiet", "--short", "HEAD")
+    if rc != 0 or not branch:
+        return None
+    ref = f"refs/remotes/origin/{branch}"
+    return ref if _git(vault, "rev-parse", "--verify", "--quiet", ref)[0] == 0 else None
+
+
+def _untracked_in_the_way(vault: Path, target: str) -> "list[str] | None":
+    """Untracked files, ignored ones included, that checking out ``target`` would destroy.
+
+    ``git reset --hard`` silently overwrites an untracked file at a path the target
+    has, and removes an untracked folder where the target has a file. Compared
+    case-insensitively, as macOS's filesystem does. ``None`` when git cannot say.
+    """
+    rc_local, local, _ = _git(vault, "ls-files", "--others", "-z")
+    rc_target, incoming, _ = _git(vault, "ls-tree", "-r", "--name-only", "-z", target)
+    if rc_local != 0 or rc_target != 0:
+        return None
+    files = {p.casefold() for p in incoming.split("\0") if p}
+    folders = {str(parent) for p in files for parent in PurePosixPath(p).parents}
+    blocked = []
+    for path in filter(None, local.split("\0")):
+        # An embedded repository is listed as one folder with a trailing slash.
+        mine = PurePosixPath(path.casefold())
+        if str(mine) in files or any(str(p) in files for p in mine.parents):
+            blocked.append(path)
+        elif str(mine) in folders and not path.endswith("/"):
+            blocked.append(path)
+    return blocked
+
+
 def _mirror_one(vault: Path, say, say_err) -> tuple[int, bool]:
-    """Make the read-only ``vault`` an exact copy of its ``origin`` branch.
+    """Make the read-only ``vault``'s tracked files an exact copy of its ``origin`` branch.
 
     A read-only vault's content is published elsewhere; this host only reads it.
-    So the vault is fetched and hard-reset to the remote branch it tracks
-    (:func:`_vault_upstream_ref`): commits and tracked edits made in it locally
-    are discarded, never rebased, merged or kept. Untracked files are left in
-    place — a reset does not remove them, and the ``outpost/`` and ``sites/``
-    folders may hold uncommitted content. Nothing is staged, committed or pushed.
+    So the vault is fetched and hard-reset to the branch :func:`_mirror_ref` names:
+    commits and tracked edits made in it locally are discarded, never rebased,
+    merged or kept, and a discarded commit's ID is printed so it can be recovered.
+    Untracked files are never touched: one at a path the remote branch also has
+    stops the mirror (:func:`_untracked_in_the_way`), since git could not bring it
+    back. Nothing is staged, committed or pushed.
 
     No vault write lock is taken: the lock refuses a read-only root, and no lore
     writer works inside one, so there is nothing to serialise against.
@@ -1577,32 +1624,44 @@ def _mirror_one(vault: Path, say, say_err) -> tuple[int, bool]:
     with no branch matching the local one is a hard failure: there is nothing to
     mirror, and the operator has to fix the clone.
     """
-    if not _fetch_origin(vault, say_err, pull_only=True):
+    if not _fetch_origin(vault, say_err, pull_only=True, prune=True):
         return 0, False
-    ref = _vault_upstream_ref(vault)
+    ref = _mirror_ref(vault)
     if ref is None:
-        say_err("error: origin has no branch to mirror for this vault's HEAD — skipped")
+        say_err("error: origin has no branch to mirror for this vault's branch — skipped")
         return 1, False
     rc, target, err = _git(vault, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
     if rc != 0 or not target:
         say_err(f"error: cannot resolve {ref}: {err} — skipped")
         return 1, False
     head = _git(vault, "rev-parse", "--verify", "--quiet", "HEAD")[1]
-    behind = _commits_behind(vault)
     tracked_dirty = bool(_git(vault, "status", "--porcelain", "--untracked-files=no")[1])
     if head == target and not tracked_dirty:
         return 0, False
+    blocked = _untracked_in_the_way(vault, target)
+    if blocked is None:
+        say_err("error: cannot tell whether untracked files would be overwritten — skipped")
+        return 1, False
+    if blocked:
+        more = f" (and {len(blocked) - 5} more)" if len(blocked) > 5 else ""
+        say_err(
+            "error: origin has files where this vault has untracked ones — nothing changed\n"
+            f"  move or delete: {', '.join(blocked[:5])}{more}"
+        )
+        return 1, False
+    pulled = _git(vault, "rev-list", "--count", f"{head}..{target}" if head else target)[1]
+    commits_dropped = bool(head) and (
+        _git(vault, "merge-base", "--is-ancestor", head, target)[0] != 0
+    )
     rc, _, err = _git(vault, "reset", "--hard", "--quiet", target)
     if rc != 0:
         say_err(f"error: reset to {ref} failed: {err}")
         return 1, False
-    discarded = tracked_dirty or (
-        head != target and _git(vault, "merge-base", "--is-ancestor", head, target)[0] != 0
-    )
-    note = "; local changes discarded" if discarded else ""
-    say(f"Mirrored origin ({behind} commit(s) pulled{note}).")
+    note = "; local changes discarded" if tracked_dirty or commits_dropped else ""
+    if commits_dropped:
+        note += f", last local commit was {head}"
+    say(f"Mirrored origin ({pulled} commit(s) pulled{note}).")
     return 0, True
-
 
 def _pull_only_unpublished_count(vault: Path) -> int:
     """Return how many commits of ``vault`` exist on no remote ref (``0`` if none).
@@ -1928,6 +1987,13 @@ def cmd_sync(args) -> int:
     # pull-only one, since neither may publish anything from a read-only vault.
     for name, vault in mirrors:
         say, say_err = _make_emitters(name, width)
+        refusal = vault_refusal_condition(Path(vault))
+        if refusal is not None:
+            say_err(f"error: refused — {SYNC_REFUSAL_MESSAGES[refusal]}: {vault} — skipped")
+            outcomes[name] = "refused"
+            refusal_conditions[name] = refusal
+            failed.append(name)
+            continue
         rc_one, changed = _mirror_one(Path(vault), say, say_err)
         if rc_one != 0:
             failed.append(name)
@@ -1985,7 +2051,8 @@ def add_sync_subparser(sub) -> None:
     p_sync = sub.add_parser(
         "sync", help="Stage, commit, pull, and push every configured vault",
         description=(
-            "Stage, commit, pull, and push every configured vault. "
+            "Stage, commit, pull, and push every configured vault. A read-only vault "
+            "with an origin remote is only reset to it, discarding local commits and edits. "
             "Breaking change: a conflict at either replay site (the pull's "
             "rebase, the push's moved-history replay) is now handed to the "
             "resolver instead of being reported with a `lore resolve` "

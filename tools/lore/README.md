@@ -73,7 +73,7 @@ The `lore` CLI handles the deterministic operations skills delegate to it.
 ```
 lore init                 Scaffold the default vault
 lore flush                Evaluate session candidates and wrap the session (dirty → clean), commit, and request a background publish for every vault (--wait to sync inline, --no-sync to skip)
-lore sync                 Stage, commit, pull, and push every configured vault (--vault <name> for one)
+lore sync                 Stage, commit, pull, and push every configured vault (--vault <name> for one); a read-only vault with an origin is reset to it instead, discarding local commits and edits
 lore status               Report ruleset drift, host signing state, and any vault holding unsynced records (--json: the same host prerequisites as data, which `trailhead doctor` reads)
 lore search <query>       Query all records (KQL-subset: field:value, full-text, and/or/not); --filter NAME=VALUE narrows by kind, vault, status, age or author, and --json --counts adds how many results each value of those has
 lore record show <id>     Read a record's body (add --json for the sidecar and, for a spec or task, everything beneath it: each child's title, status, stage, tier, dependencies and Done when text, at every depth)

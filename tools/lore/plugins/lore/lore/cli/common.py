@@ -503,19 +503,37 @@ def _partition_writable_vaults(vaults) -> tuple[list, list]:
     return writable, shared
 
 
+#: The variables that tell git which repository to act on. They outrank ``-C``, and
+#: git exports them to its hooks and shell aliases, so a lore command started from
+#: one would otherwise act on the hook's repository instead of the vault.
+_GIT_REPOSITORY_VARS = (
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+    "GIT_COMMON_DIR", "GIT_PREFIX", "GIT_NAMESPACE", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+)
+
+
+def vault_git_env() -> dict[str, str]:
+    """The environment for a git child that acts on a vault.
+
+    The inherited one, without the variables that would point git at another
+    repository, plus the host signing overrides
+    (:func:`signing.apply_env_overrides`) when a usable host key is configured.
+    """
+    env = {k: v for k, v in os.environ.items() if k not in _GIT_REPOSITORY_VARS}
+    return signing_mod.apply_env_overrides(env)
+
+
 def _git(vault: Path, *args: str) -> tuple[int, str, str]:
     """Run a git command in the vault. Returns (returncode, stdout, stderr).
 
-    The environment carries the host signing overrides
-    (:func:`signing.apply_env_overrides`) when a usable host key is
-    configured — the single choke point every vault-mutating git call in
-    ``sync``, ``flush``, ``resolve`` and ``resolve_state`` goes through, so
-    a commit made anywhere through this helper signs with the host key. With
-    no key configured, the environment handed to git is exactly the
-    inherited one.
+    Runs under :func:`vault_git_env` — the single choke point every
+    vault-mutating git call in ``sync``, ``flush``, ``resolve`` and
+    ``resolve_state`` goes through, so a commit made anywhere through this helper
+    signs with the host key, and none can land in a repository other than the
+    vault's.
     """
     try:
-        env = signing_mod.apply_env_overrides(dict(os.environ))
+        env = vault_git_env()
         result = subprocess.run(
             ["git", "-C", str(vault), *args],
             capture_output=True, text=True, timeout=60, env=env,
