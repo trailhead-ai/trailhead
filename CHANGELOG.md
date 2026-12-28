@@ -5,6 +5,10 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- `trailhead update` now refreshes the bundled core vault and its search index, as `trailhead install`
+  does, so changed core records are searchable without a reinstall. If that step declines or fails,
+  the update says why and still completes everything else. The update that brings this change in
+  still runs the old code: run `trailhead update` once more to refresh the core vault.
 - `lore task next <name>` prints the one record to do next in a spec or task's tree, the same answer
   as Next on Outpost's In flight tab. `--json` gives its kind, name, title and status.
 - `/craft:map-stage` places each task it writes beneath its spec and sets the order of the spec's

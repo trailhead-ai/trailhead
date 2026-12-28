@@ -20,8 +20,10 @@ import pytest
 
 from trailhead import update
 from trailhead.compose import UnknownSubagentError
+from trailhead.core_vault import CoreVaultOutcome, core_copy_dir
 from trailhead.install_config import ResolvedConfig, ResolvedHarness, ResolvedPlugin
 from trailhead.provenance import read_stamp
+from trailhead.tests.test_core_vault import FakeLore, _entry
 from trailhead.wire import WireError, wire_lock
 
 _OLD_SHA = "a" * 40
@@ -1543,6 +1545,7 @@ class TestUpdateRebuildsTheCliShims:
         repo = tmp_path / "repo"
         (repo / "bin").mkdir(parents=True)
         monkeypatch.setattr(install, "_REPO_ROOT", repo)
+        monkeypatch.setattr(install, "install_core_vault", lambda **k: CoreVaultOutcome("up_to_date", "stub"))
         monkeypatch.setattr(update, "resolve_config_for_env", lambda e: _FakeCfg(cli_flags=flags))
         monkeypatch.setattr(update, "wire_all_harnesses", lambda *a, **k: {})
         runner, calls = _make_runner(
@@ -1727,3 +1730,74 @@ class TestUpdateUninstallsPluginsTheCheckoutNoLongerShips:
 
         assert rc == 0
         assert "Uninstall the gone-tool plugin from claude_code yourself" in capsys.readouterr().err
+
+
+class _StuckLore(FakeLore):
+    """A lore that never answers: it ends only when the caller set a time limit."""
+
+    def __call__(self, args, **kw):
+        assert kw.get("timeout"), "an unlimited call to a stuck lore would never return"
+        raise subprocess.TimeoutExpired(args, kw["timeout"])
+
+
+class TestUpdateRefreshesTheCoreVault:
+    """`trailhead update` runs install's core-vault step, so agents read the
+    checkout's core records without a reinstall or a manual reindex."""
+
+    def _update(self, tmp_path, monkeypatch, *, lore, remote_sha=_NEW_SHA):
+        """Update a host whose registered core copy holds "old" to a checkout holding "new".
+
+        The new record arrives with the fast-forward, or is already in the checkout
+        when there is nothing to pull. Returns the exit code, the record as each
+        reindex saw it, the git calls and the env.
+        """
+        env = _env(tmp_path)
+        source = _install_stamp(tmp_path, env) / "core-vault" / "adr" / "rule.md"
+        source.parent.mkdir(parents=True)
+        source.write_text("old" if remote_sha == _NEW_SHA else "new")
+        copy = core_copy_dir(env)
+        (copy / "adr").mkdir(parents=True)
+        (copy / "adr" / "rule.md").write_text("old")
+        lore.vaults = [_entry("core", str(copy))]
+        monkeypatch.setattr(update, "resolve_config_for_env", lambda e: _FakeCfg(cli_flags={"lore": True}))
+        monkeypatch.setattr(update, "wire_all_harnesses", lambda *a, **k: {})
+        git, calls = _make_runner(remote_branch_sha=remote_sha, probe_sha=remote_sha, head_sha=_OLD_SHA)
+        indexed: list[str] = []
+
+        def runner(args, **kw):
+            if args[0] != "git":
+                if args[1:] == ["reindex"]:
+                    indexed.append((copy / "adr" / "rule.md").read_text())
+                return lore(args, **kw)
+            if _git_sub(args) == "merge":
+                source.write_text("new")
+            return git(args, **kw)
+
+        rc = update.run_update_apply(env=env, runner=runner, assume_yes=True)
+        return rc, indexed, calls, env
+
+    @pytest.mark.parametrize("remote_sha", [_NEW_SHA, _OLD_SHA], ids=["upgrade", "already-current"])
+    def test_changed_core_records_are_copied_and_reindexed(self, tmp_path, monkeypatch, remote_sha):
+        rc, indexed, _, _ = self._update(tmp_path, monkeypatch, lore=FakeLore(), remote_sha=remote_sha)
+
+        assert rc == 0
+        assert indexed == ["new"]
+
+    @pytest.mark.parametrize(
+        "lore, warning",
+        [
+            (FakeLore(reindex_rc=1), "core vault: reindex failed (exit 1)"),
+            (_StuckLore(), "core vault: the refresh stopped (TimeoutExpired)"),
+        ],
+        ids=["step-reports-a-failure", "lore-never-answers"],
+    )
+    def test_a_failed_core_step_warns_and_the_rest_of_the_update_completes(
+        self, tmp_path, monkeypatch, capsys, lore, warning
+    ):
+        rc, _, calls, env = self._update(tmp_path, monkeypatch, lore=lore)
+
+        assert rc == 0
+        assert warning in capsys.readouterr().err
+        assert not any(_git_sub(c) == "reset" for c in calls)
+        assert read_stamp(env=env)["sha"] == _NEW_SHA
+        assert (Path(env["TRAILHEAD_STATE_DIR"]) / "bin" / "lore").exists()

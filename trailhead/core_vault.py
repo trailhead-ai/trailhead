@@ -5,7 +5,7 @@ Contract:
 
 * The repo's ``core-vault/`` folder is the source: hand-edited, reviewed like
   source, never written by lore. Install copies it into a directory trailhead
-  owns (``core_copy_dir``); nothing else writes there.
+  owns (``core_copy_dir``); nothing but this step, run by install and update, writes there.
 * ``sync_core_copy`` makes ``dest`` hold exactly the source's regular files,
   compared by relative path and bytes. Dot-files and dot-directories in the source
   (such as ``.DS_Store``) are ignored and never copied. The copy is compared strictly:
@@ -66,7 +66,8 @@ downgrading, run ``lore vault delete core`` with the current lore, then remove
 the copy and the marker. On a machine an older lore already refuses, delete the
 ``core`` entry from lore's ``config.json`` by hand.
 
-Update, uninstall and doctor do not handle the core vault here.
+``trailhead update`` runs this same step while it holds the wire lock, so the step
+takes no lock of its own. Uninstall and doctor do not handle the core vault.
 
 Standard library only; every path comes from ``trailhead.paths``.
 """
