@@ -49,7 +49,8 @@ def save():
 def tree(row):
     return {"id": row["id"], "name": row["name"],
             "panes": [{"id": "pane_" + row["id"],
-                       "tabs": [{"content_kind": "terminal", "content_id": t} for t in row["terminals"]]}]}
+                       "tabs": [{"id": "tab_" + t, "content_kind": "terminal", "content_id": t}
+                                for t in row["terminals"]]}]}
 
 if state.get("unanswered"):
     save()
@@ -81,6 +82,12 @@ elif args[0] == "workspace" and args[2:] == ["close"]:
     state["tabless"] += [t for r in state["rows"] if r["id"] == args[1] for t in r["terminals"]]
     state["rows"] = [r for r in state["rows"] if r["id"] != args[1]]
     save()
+elif args[0] == "tab" and args[2:] == ["close"]:
+    for row in state["rows"]:
+        for t in [t for t in row["terminals"] if "tab_" + t == args[1]]:
+            row["terminals"].remove(t)
+            state["tabless"].append(t)
+    save()
 elif args[0] == "terminal" and args[2:] == ["close", "--if-unplaced"]:
     if args[1] in state["refuse_to_end"] or args[1] not in state["tabless"]:
         save()
@@ -91,8 +98,9 @@ elif args[0] == "terminal" and args[2:] == ["close", "--if-unplaced"]:
     save()
 elif args[:2] == ["terminal", "list"]:
     save()
-    if state.get("terminal_list_unanswered"):
-        sys.exit(1)
+    if "terminal_list_answer" in state:
+        print(state["terminal_list_answer"])
+        sys.exit(0 if state["terminal_list_answer"] is not None else 1)
     placed = [t for r in state["rows"] for t in r["terminals"]]
     print(json.dumps(
         [{"id": t, "lifecycle": "exited" if t in state["exited"] else "running"}
@@ -100,6 +108,9 @@ elif args[:2] == ["terminal", "list"]:
         + [{"id": t, "lifecycle": "exited"} for t in state["closed_terminals"]]))
 elif args[0] == "terminal" and args[2:4] == ["process", "show"]:
     save()
+    if args[1] in state["no_process"]:
+        sys.stderr.write('{"message": "terminal has no live child process"}')
+        sys.exit(1)
     if state.get("process_unanswered") or args[1] in state["exited"]:
         sys.stderr.write('{"message": "no answer about the process"}')
         sys.exit(1)
@@ -120,7 +131,8 @@ def _cmux_host(
     state.write_text(
         json.dumps(
             {"rows": rows, "calls": [], "closed_terminals": [], "watch": str(watch) if watch else None,
-             "watch_at_close": [], "tabless": [], "refuse_to_end": [], "exited": [], "pids": {}, **flags}
+             "watch_at_close": [], "tabless": [], "refuse_to_end": [], "exited": [], "no_process": [],
+             "pids": {}, **flags}
         ),
         encoding="utf-8",
     )
@@ -260,7 +272,7 @@ def test_stop_from_inside_one_of_the_sessions_own_terminals_is_refused(
     assert after["closed_terminals"] == []
 
 
-@pytest.mark.parametrize("terminal", [None, "term_other", "term_gone"], ids=["unset", "another-rows", "of-no-row"])
+@pytest.mark.parametrize("terminal", [None, "term_other"], ids=["unset", "another-rows"])
 @pytest.mark.parametrize("through_tmux", [False, True], ids=["directly", "through-a-tmux-client"])
 def test_stop_from_inside_is_refused_whatever_the_environment_says(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, terminal, through_tmux
@@ -299,7 +311,7 @@ def test_a_caller_in_tmux_shown_by_no_terminal_of_the_row_may_stop_it(
     assert code == 0, capsys.readouterr().err
 
 
-@pytest.mark.parametrize("unknown", ["process-table", "terminal-process", "tmux-clients"])
+@pytest.mark.parametrize("unknown", ["process-table", "terminal-process", "tmux-clients", "tmux-in-tmux"])
 def test_a_stop_that_cannot_tell_whether_it_runs_inside_is_refused_and_closes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, unknown
 ) -> None:
@@ -316,6 +328,10 @@ def test_a_stop_that_cannot_tell_whether_it_runs_inside_is_refused_and_closes_no
     elif unknown == "tmux-clients":
         _process_table(monkeypatch, _proc(6000, 1, "tmux: server"), me_under=6000)
         tmux = _TmuxShownBy(None)
+    elif unknown == "tmux-in-tmux":
+        _process_table(monkeypatch, _proc(6000, 1, "tmux: server"), _proc(7000, 1, "tmux: server"),
+                       _proc(7001, 7000, "tmux: client"), me_under=6000)
+        tmux = _TmuxShownBy([7001])
 
     code = _stop(tmp_path, monkeypatch, tmux=tmux, terminal=None)
 
@@ -324,11 +340,12 @@ def test_a_stop_that_cannot_tell_whether_it_runs_inside_is_refused_and_closes_no
     assert not _closes(state)
 
 
+@pytest.mark.parametrize("gone", ["exited", "no_process"])
 def test_a_terminal_whose_process_already_exited_does_not_block_the_stop(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, gone
 ) -> None:
     _isolated_env(tmp_path, monkeypatch)
-    _cmux_host(tmp_path, _rows_with_neighbours(), exited=["term_a"])
+    _cmux_host(tmp_path, _rows_with_neighbours(), **{gone: ["term_a"]})
 
     code = _stop(tmp_path, monkeypatch, tmux=_ScriptedTmux(initial=False), terminal=None)
 
@@ -437,20 +454,21 @@ def test_a_rerun_from_inside_a_terminal_a_first_stop_left_running_is_refused(
     assert _state(state)["tabless"] == ["term_b"]
 
 
+@pytest.mark.parametrize("answer", [None, ""], ids=["no-answer", "empty-answer"])
 def test_a_stop_cmux_does_not_confirm_is_not_reported_stopped_and_a_rerun_finishes_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, answer
 ) -> None:
     _isolated_env(tmp_path, monkeypatch)
-    state = _cmux_host(tmp_path, _rows_with_neighbours(), terminal_list_unanswered=True)
+    state = _cmux_host(tmp_path, _rows_with_neighbours(), terminal_list_answer=answer)
 
     assert _stop(tmp_path, monkeypatch, tmux=_ScriptedTmux(initial=False), terminal=None) == 1
     assert "stopped" not in capsys.readouterr().out
 
-    _change(state, lambda s: s.update(terminal_list_unanswered=False))
+    _change(state, lambda s: s.pop("terminal_list_answer"))
     assert _stop(tmp_path, monkeypatch, tmux=_ScriptedTmux(initial=False), terminal=None) == 0
 
 
-@pytest.mark.parametrize("broken", ["unreadable", "unwritable"])
+@pytest.mark.parametrize("broken", ["unreadable", "a-pipe", "unwritable"])
 def test_a_stop_that_cannot_keep_track_of_its_terminals_closes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, broken
 ) -> None:
@@ -461,6 +479,8 @@ def test_a_stop_that_cannot_keep_track_of_its_terminals_closes_nothing(
     ws = _wire_one_workspace(monkeypatch, tmp_path=tmp_path, tmux=None, slug="w")
     if broken == "unreadable":
         leftovers_path(ws).write_text("{", encoding="utf-8")
+    elif broken == "a-pipe":
+        os.mkfifo(leftovers_path(ws))
     else:
         ws.chmod(0o500)
 

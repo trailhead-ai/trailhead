@@ -2239,7 +2239,7 @@ class TestCampRemoveOnAHostSwitchedToCmux:
         [
             ({"refuse_to_end": ["term_b"]}, ["term_b", "term_a"], []),
             ({"refuse_to_end": ["term_a"]}, ["term_a"], ["term_b"]),
-            ({"row_close_fails": True}, ["removegroup/feat-cmux@h", "term_a", "term_b"], []),
+            ({"row_close_fails": True}, ["removegroup/feat-cmux@h", "term_a"], ["term_b"]),
         ],
         ids=["another-terminal-refuses", "the-callers-terminal-refuses", "the-row-does-not-close"],
     )
@@ -2258,6 +2258,10 @@ class TestCampRemoveOnAHostSwitchedToCmux:
         assert [name for name in still_running if name not in still] == []
         assert not any(t in still for t in closed_terminals)
         assert state["closed_terminals"] == closed_terminals
+        # While another terminal is what still runs, the row still shows the
+        # caller's own, where the message is read.
+        own_shown = any("term_a" in r["terminals"] for r in state["rows"])
+        assert own_shown == (flags.get("refuse_to_end") != ["term_a"])
         # A failed removal hands the shell no path to move to.
         assert captured.out == ""
         assert not g["ws_dir"].exists()
@@ -2283,6 +2287,24 @@ class TestCampRemoveOnAHostSwitchedToCmux:
         assert "the cmux app is not running" in captured.err
         assert "still running: cmux row removegroup/feat-cmux@h" in captured.err
         assert len(state["rows"]) == 2
+
+    def test_a_forced_removal_that_cannot_tell_where_it_runs_closes_the_session_last(
+        self, provisioned, monkeypatch
+    ):
+        import camp.launch.workspace_processes as workspace_processes
+
+        def unreadable(**kw):
+            raise workspace_processes.ProcessTableUnreadable("no table here")
+
+        g = provisioned
+        monkeypatch.setattr(workspace_processes, "read_table", unreadable)
+
+        _load_cli_module()._cmd_remove_group_cli(["feat-cmux", "--force"], g["group"], g["env"], dry_run=False)
+
+        state = json.loads(g["cmux_state"].read_text(encoding="utf-8"))
+        assert sorted(state["closed_terminals"]) == ["term_a", "term_b"]
+        assert state["watch_at_close"] == [False]
+        assert not g["ws_dir"].exists()
 
     def test_dry_run_names_the_row_it_would_stop_and_closes_nothing(self, provisioned, capsys):
         g = provisioned

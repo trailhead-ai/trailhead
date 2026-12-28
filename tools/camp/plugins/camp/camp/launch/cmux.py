@@ -245,10 +245,11 @@ class Cmux:
                 return done, why
             time.sleep(poll_seconds)
 
-    def row_terminals(self, row_id: str) -> tuple[list[str] | None, str | None]:
-        """The terminal ids in the row *row_id*'s tabs, or ``(None, why)``
-        when cmux did not answer. Only the row cmux reports with exactly that
-        id is read, whatever else its answer holds."""
+    def row_tabs(self, row_id: str) -> tuple[list[tuple[str, str]] | None, str | None]:
+        """The row *row_id*'s terminal tabs, each as its tab id and the id of
+        the terminal it shows, or ``(None, why)`` when cmux did not answer.
+        Only the row cmux reports with exactly that id is read, whatever else
+        its answer holds."""
         done, why = self._ask(["workspace", "list", "--id", row_id, "--tree", "--json"])
         if done is None:
             return None, why
@@ -259,7 +260,7 @@ class Cmux:
             if not rows:
                 return None, f"cmux's answer held no row {row_id}"
             return [
-                tab["content_id"]
+                (str(tab["id"]), tab["content_id"])
                 for row in rows
                 for pane in row.get("panes", [])
                 for tab in pane.get("tabs", [])
@@ -267,6 +268,12 @@ class Cmux:
             ], None
         except (ValueError, AttributeError, TypeError, KeyError) as exc:
             return None, f"cmux answered something camp cannot read — {exc}"
+
+    def row_terminals(self, row_id: str) -> tuple[list[str] | None, str | None]:
+        """The terminal ids in the row *row_id*'s tabs, or ``(None, why)``
+        when cmux did not answer."""
+        tabs, why = self.row_tabs(row_id)
+        return (None, why) if tabs is None else ([terminal for _tab, terminal in tabs], None)
 
     def row_holding(self, terminal_id: str) -> tuple[str | None, str | None]:
         """The id of the row whose tabs show the terminal *terminal_id*, or
@@ -295,11 +302,10 @@ class Cmux:
         if done.returncode != 0:
             return None, self.failure_text(done)
         try:
-            return {
-                str(t["id"])
-                for t in json.loads(done.stdout or "[]")
-                if t.get("lifecycle") not in _ENDED_LIFECYCLES
-            }, None
+            listed = json.loads(done.stdout)
+            if not isinstance(listed, list):
+                return None, "cmux answered something camp cannot read — no list of terminals"
+            return {str(t["id"]) for t in listed if t.get("lifecycle") not in _ENDED_LIFECYCLES}, None
         except (ValueError, AttributeError, TypeError, KeyError) as exc:
             return None, f"cmux answered something camp cannot read — {exc}"
 
@@ -337,53 +343,37 @@ class Cmux:
                 found.append(terminal)
         return found, None
 
-    def close_row(self, row_id: str) -> str | None:
-        """Close the row *row_id*, leaving its terminals running with no tab.
-        Returns ``None`` when it closed, else why not, in cmux's words."""
-        done, why = self._ask(["workspace", row_id, "close"])
+    def _close(self, noun: str, target: str) -> str | None:
+        done, why = self._ask([noun, target, "close"])
         if done is None:
             return why
         return None if done.returncode == 0 else self.failure_text(done)
+
+    def close_row(self, row_id: str) -> str | None:
+        """Close the row *row_id*, leaving its terminals running with no tab.
+        Returns ``None`` when it closed, else why not, in cmux's words."""
+        return self._close("workspace", row_id)
+
+    def close_tab(self, tab_id: str) -> str | None:
+        """Close the one tab *tab_id*, as :meth:`close_row` closes a row."""
+        return self._close("tab", tab_id)
 
     def end_terminals(
         self,
         terminals: Sequence[str],
         *,
-        own: Collection[str] = (),
         poll_timeout: float,
         poll_interval: float,
         sleep: Callable[[float], None] = time.sleep,
         monotonic: Callable[[], float] = time.monotonic,
     ) -> dict[str, str]:
-        """End *terminals*, each only when nothing else shows it (``close
-        --if-unplaced``), and wait until cmux lists none of them as live.
-
-        *own* are the terminals camp itself runs in. They are ended after the
-        others, and only once every other has ended: ending them ends camp,
-        which could then no longer say what was left.
+        """End *terminals* in order, each only when nothing else shows it
+        (``close --if-unplaced``), and wait until cmux lists none of them as
+        live.
 
         Returns the terminals that did not end, each with why. One cmux would
         not confirm is among them, never read as ended.
         """
-        others = [t for t in terminals if t not in own]
-        last = [t for t in terminals if t in own]
-        wait = {
-            "poll_timeout": poll_timeout, "poll_interval": poll_interval, "sleep": sleep, "monotonic": monotonic,
-        }
-        left = self._end_and_confirm(others, **wait)
-        if left:
-            return {**left, **{t: "camp runs in it" for t in last}}
-        return self._end_and_confirm(last, **wait)
-
-    def _end_and_confirm(
-        self,
-        terminals: Sequence[str],
-        *,
-        poll_timeout: float,
-        poll_interval: float,
-        sleep: Callable[[float], None],
-        monotonic: Callable[[], float],
-    ) -> dict[str, str]:
         if not terminals:
             return {}
         refused: dict[str, str] = {}

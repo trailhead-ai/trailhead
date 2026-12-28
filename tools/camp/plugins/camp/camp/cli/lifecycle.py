@@ -409,7 +409,8 @@ def _stop_cmux_row(
     Returns the engine's refusal when the caller runs in one of the session's
     own terminals: the session is then closed last, after the teardown, as a
     tmux session the caller runs in is. A stop that could not be confirmed
-    refuses the removal unless *force*.
+    refuses the removal unless *force*; when camp could not tell whether it
+    runs inside, *force* closes the session last too.
     """
     from ..launch.cmux import CALLER_TERMINAL_ENV
     from ..launch.stop_workspace import (
@@ -439,6 +440,8 @@ def _stop_cmux_row(
         return outcome
     if isinstance(outcome, RefusedCmuxUnsettled):
         reason = f"cmux could not settle the stop of {target.name} — {outcome.reason}"
+        if not force and outcome.next_step:
+            reason += f"; {outcome.next_step}"
     elif isinstance(outcome, StillPresent):
         reason = f"cmux row {target.name} is still present after the stop"
     else:
@@ -447,7 +450,7 @@ def _stop_cmux_row(
     if not force:
         _die(f"camp remove: {reason}; re-run with --force to remove the workspace anyway")
     print(f"camp remove: {reason}; continuing (--force)", file=sys.stderr)
-    return None
+    return getattr(outcome, "maybe_inside", None)
 
 
 def _reap_workspace_processes(ws_dir: Path, *, force: bool, workspace_processes) -> None:

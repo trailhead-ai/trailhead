@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import tempfile
 from pathlib import Path
 from typing import Sequence
@@ -34,10 +35,13 @@ def read_leftovers(ws_dir: Path) -> tuple[list[str] | None, str | None]:
     """The recorded terminal ids (empty with no record), or ``(None, why)``."""
     path = leftovers_path(ws_dir)
     try:
+        # Only a regular file is opened: reading a pipe would wait forever.
+        if not stat.S_ISREG(path.stat().st_mode):
+            raise OSError("it is not a regular file")
         ids = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return [], None
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         return None, f"camp cannot read {path}, the terminals an earlier stop left running: {exc}"
     if not isinstance(ids, list) or not all(isinstance(i, str) and _TERMINAL_ID_RE.fullmatch(i) for i in ids):
         return None, f"{path}, the terminals an earlier stop left running, does not hold a list of terminal ids"

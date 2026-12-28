@@ -240,7 +240,8 @@ def caller_lineage_through_tmux(table: Sequence[Proc], self_pid: int, tmux) -> f
     A tmux server is no child of the terminal it is viewed from, so the
     caller's own ancestors stop at the server; its clients lead back to the
     terminals the caller is really in. tmux not saying which clients those are
-    raises :class:`CallerPlaceUnknown`.
+    raises :class:`CallerPlaceUnknown`, as does a client that itself runs in
+    tmux: the outer tmux may be another server, which camp has no way to ask.
     """
     lineage = caller_lineage(table, self_pid)
     if not any(p.pid in lineage and is_tmux_server(p) for p in table):
@@ -248,7 +249,11 @@ def caller_lineage_through_tmux(table: Sequence[Proc], self_pid: int, tmux) -> f
     clients = tmux.clients_showing(lineage)
     if clients is None:
         raise CallerPlaceUnknown("camp runs in tmux, and tmux did not say which terminals show its session")
-    return lineage.union(*(caller_lineage(table, client) for client in clients))
+    # The clients themselves are tmux too, so only what they run under is looked at.
+    around = set().union(*(ancestors(client, table) for client in clients))
+    if any(p.pid in around and is_tmux_server(p) for p in table):
+        raise CallerPlaceUnknown("camp runs in a tmux that is itself shown inside tmux; run it from outside tmux")
+    return lineage.union(around, clients)
 
 
 def select_victims(

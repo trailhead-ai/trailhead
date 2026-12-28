@@ -63,9 +63,9 @@ import os
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Callable, Collection, Mapping
+from typing import Any, Callable, Collection, Mapping, Sequence
 
-from .cmux_leftovers import read_leftovers, write_leftovers
+from .cmux_leftovers import leftovers_path, read_leftovers, write_leftovers
 from .naming import workspace_session_name
 from .recovery import printable_path
 from .stop import POLL_INTERVAL_SECONDS, POLL_TIMEOUT_SECONDS, poll_for_absence
@@ -187,6 +187,12 @@ class RefusedCmuxUnsettled(StopOutcome):
     tmux_session: str
     preview: StopPreview = field(default_factory=StopPreview)
     reason: str = ""
+    #: What the operator can do next, true only while the workspace exists.
+    next_step: str = ""
+    #: Set when nothing was closed because camp could not tell whether it runs
+    #: inside: the session as it would be closed from inside, every terminal
+    #: counted as possibly the caller's.
+    maybe_inside: RefusedInsideSession | None = None
 
 
 @dataclass(frozen=True)
@@ -544,9 +550,15 @@ def stop_cmux_session(
     """
     unlisted = StopPreview(listed=False)
 
-    def unsettled(why: str | None) -> RefusedCmuxUnsettled:
+    def unsettled(why: str | None, **more: Any) -> RefusedCmuxUnsettled:
         return RefusedCmuxUnsettled(
-            slug=slug, group=group, tmux_session=row, preview=unlisted, reason=why or "cmux did not answer"
+            slug=slug, group=group, tmux_session=row, preview=unlisted, reason=why or "cmux did not answer", **more
+        )
+
+    def inside(own: Sequence[str]) -> RefusedInsideSession:
+        return RefusedInsideSession(
+            slug=slug, group=group, tmux_session=row, preview=unlisted,
+            terminals=tuple(terminals), own_terminals=tuple(own),
         )
 
     leftovers, why = read_leftovers(workspace_dir)
@@ -568,12 +580,11 @@ def stop_cmux_session(
 
     own, why = _own_terminals(cmux, terminals, caller_terminal, caller_lineage)
     if own is None:
-        return unsettled(f"camp cannot tell whether it runs inside one of its terminals — {why}")
-    if own:
-        return RefusedInsideSession(
-            slug=slug, group=group, tmux_session=row, preview=unlisted,
-            terminals=tuple(terminals), own_terminals=own,
+        return unsettled(
+            f"camp cannot tell whether it runs inside one of its terminals — {why}", maybe_inside=inside(terminals)
         )
+    if own:
+        return inside(own)
 
     why = write_leftovers(workspace_dir, terminals)
     if why is None and rows:
@@ -589,7 +600,11 @@ def stop_cmux_session(
     if left:
         return unsettled(
             f"{'the row closed but its ' if rows else ''}terminals {', '.join(left)} did not end "
-            f"({_reasons(left)}); running this again tries them again"
+            f"({_reasons(left)})",
+            next_step=(
+                "running this again tries them again; to keep one running instead, "
+                f"delete {leftovers_path(workspace_dir)}"
+            ),
         )
 
     result = poll_for_absence(
@@ -644,11 +659,13 @@ def close_own_cmux_session(
     :func:`stop_cmux_session` refused as *inside*: for `camp remove`, once
     everything else it had to do is done.
 
-    The caller's own terminals are ended last, which normally ends camp; when
-    another terminal does not end they are left, so camp lives to report it.
-    Returns ``None`` when the session is gone, else why not and what still
-    runs. A row the operator closed in the meantime only leaves its terminals
-    to end.
+    The other terminals go first, each taken out of the row and ended, while
+    the row still shows the caller's own: when one does not end, the row and
+    the caller's terminals are left, so camp lives to report it where the
+    operator can read it. Then the row is closed and the caller's terminals
+    are ended, which normally ends camp. Returns ``None`` when the session is
+    gone, else why not and what still runs. A row the operator closed in the
+    meantime only leaves its terminals to end.
     """
     row = inside.tmux_session
     terminals = inside.terminals
@@ -663,19 +680,26 @@ def close_own_cmux_session(
     if len(rows) > 1:
         return not_closed(f"{len(rows)} cmux rows are named {row}")
     if rows:
-        now, why = cmux.row_terminals(rows[0].id)
-        if now is None:
+        tabs, why = cmux.row_tabs(rows[0].id)
+        if tabs is None:
             return not_closed(why)
-        terminals = tuple(dict.fromkeys([*terminals, *now]))
+        terminals = tuple(dict.fromkeys([*terminals, *(terminal for _tab, terminal in tabs)]))
+        for tab, terminal in tabs:
+            if terminal not in inside.own_terminals:
+                why = cmux.close_tab(tab)
+                if why is not None:
+                    return not_closed(why)
+    wait = {"poll_timeout": poll_timeout, "poll_interval": poll_interval}
+    left = cmux.end_terminals([t for t in terminals if t not in inside.own_terminals], **wait)
+    if left:
+        terminals = (*left, *inside.own_terminals)
+        return not_closed(_reasons(left))
+    terminals = inside.own_terminals
+    if rows:
         why = cmux.close_row(rows[0].id)
         if why is not None:
             return not_closed(why)
-    left = cmux.end_terminals(
-        terminals, own=inside.own_terminals, poll_timeout=poll_timeout, poll_interval=poll_interval
-    )
+    left = cmux.end_terminals(terminals, **wait)
     if left:
-        return (
-            f"the row closed but not all of its terminals ended ({_reasons(left)}); "
-            f"still running: terminals {', '.join(left)}"
-        )
+        return f"its row closed but {_reasons(left)}; still running: terminals {', '.join(left)}"
     return None

@@ -240,7 +240,8 @@ def _cmd_stop_cli(args: list[str], env: dict[str, str] | None = None) -> None:
     if isinstance(outcome, RefusedCmuxUnsettled):
         _refuse(
             outcome,
-            f"cmux could not settle the stop of {outcome.tmux_session} — {outcome.reason}",
+            f"cmux could not settle the stop of {outcome.tmux_session} — {outcome.reason}"
+            + (f"; {outcome.next_step}" if outcome.next_step else ""),
             as_json=parsed.json,
         )
     if isinstance(outcome, RefusedInsideSession):
