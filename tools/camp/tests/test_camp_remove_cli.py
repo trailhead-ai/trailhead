@@ -2239,9 +2239,12 @@ class TestCampRemoveOnAHostSwitchedToCmux:
         [
             ({"refuse_to_end": ["term_b"]}, ["term_b", "term_a"], []),
             ({"refuse_to_end": ["term_a"]}, ["term_a"], ["term_b"]),
+            # Opened after the removal read the row for the last time but one.
+            ({"opens_during_stop": [None, None, "term_new"]}, ["term_new", "term_a"], ["term_b"]),
             ({"row_close_fails": True}, ["removegroup/feat-cmux@h", "term_a"], ["term_b"]),
         ],
-        ids=["another-terminal-refuses", "the-callers-terminal-refuses", "the-row-does-not-close"],
+        ids=["another-terminal-refuses", "the-callers-terminal-refuses", "a-terminal-opened-meanwhile",
+             "the-row-does-not-close"],
     )
     def test_a_final_close_that_fails_exits_nonzero_naming_what_still_runs(
         self, provisioned, monkeypatch, capsys, flags, still_running, closed_terminals

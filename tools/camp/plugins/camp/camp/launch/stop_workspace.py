@@ -592,7 +592,9 @@ def stop_cmux_session(
         # known not to be the caller's.
         now, why = cmux.row_terminals(rows[0].id)
         if now is not None and not set(now) <= set(terminals):
-            why = "a terminal was opened in the row during the stop, so nothing was closed; run it again"
+            return unsettled(
+                "a terminal was opened in the row during the stop, so nothing was closed", next_step="run it again"
+            )
     if why is None and rows:
         why = cmux.close_row(rows[0].id)
     if why is not None:
@@ -705,6 +707,13 @@ def close_own_cmux_session(
         return not_closed(_reasons(left))
     terminals = inside.own_terminals
     if rows:
+        now, why = cmux.row_terminals(rows[0].id)
+        if now is None:
+            return not_closed(why)
+        opened = [t for t in now if t not in terminals]
+        if opened:
+            terminals = (*opened, *terminals)
+            return not_closed("a terminal was opened in the row during the removal")
         why = cmux.close_row(rows[0].id)
         if why is not None:
             return not_closed(why)
