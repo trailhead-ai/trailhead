@@ -19,7 +19,8 @@ only supplies the bytes.
     have to be read together: stated apart, an agent applies the prohibition to
     a zone and refuses a write the hook and the deny rules both allow. Every
     zone ``lore init`` exempts must be named here; an unnamed one is a zone
-    agents will not use.
+    agents will not use.  It also says how a read-only vault's records change
+    (by hand, at the vault's source), since lore refuses to write them.
   * ``PRIMER`` — a short (≤20-line) disposition primer: what lore is, the capture
     disposition (``lore session candidate`` is the default for findings during
     work; ``lore record`` is the direct-write exception for authored artifacts;
@@ -69,6 +70,13 @@ does everything else in the vault.
 `@EVENTS@/` directory holds craft's append-only event logs and is written only by
 craft's event writer. Never edit, rewrite, move or delete anything under it, by hand
 or as an agent; `lore sync` commits it with the rest of the vault.
+
+**Read-only vaults are edited at their source, not through lore:** lore refuses to
+write a vault whose scope is `read-only` in `lore vault ls`. Change its records by
+hand, outside lore, where the vault's source lives, and have the change reviewed like
+source code. For trailhead's `core` vault that is the `core-vault/` folder of a
+trailhead checkout, never the installed copy at the path `lore vault ls` prints.
+Every other vault keeps the rules above.
 
 Capture and read records via the CLI: `lore session candidate …` to capture
 findings during work and `lore record …` to write a durable record directly;
