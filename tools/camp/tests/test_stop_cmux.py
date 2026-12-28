@@ -67,6 +67,10 @@ if args[:2] == ["workspace", "list"]:
         sys.exit(1)
     # `--id` is not applied: every row comes back, so only camp's own id
     # check keeps another row's terminals out of the session's.
+    if "--id" in args and state["opens_during_stop"]:
+        opened = state["opens_during_stop"].pop(0)
+        if opened:
+            next(r for r in rows if r["id"] == args[args.index("--id") + 1])["terminals"].append(opened)
     out = [tree(r) if "--tree" in args else {"id": r["id"], "name": r["name"]} for r in rows]
     save()
     print(json.dumps(out))
@@ -96,6 +100,9 @@ elif args[0] == "terminal" and args[2:] == ["close", "--if-unplaced"]:
     state["tabless"].remove(args[1])
     state["closed_terminals"].append(args[1])
     save()
+    if args[1] in state["hangs_up"]:
+        import os, signal
+        os.kill(state["hangs_up"][args[1]], signal.SIGHUP)
 elif args[:2] == ["terminal", "list"]:
     save()
     if "terminal_list_answer" in state:
@@ -132,7 +139,7 @@ def _cmux_host(
         json.dumps(
             {"rows": rows, "calls": [], "closed_terminals": [], "watch": str(watch) if watch else None,
              "watch_at_close": [], "tabless": [], "refuse_to_end": [], "exited": [], "no_process": [],
-             "pids": {}, **flags}
+             "opens_during_stop": [], "hangs_up": {}, "pids": {}, **flags}
         ),
         encoding="utf-8",
     )
@@ -378,6 +385,20 @@ def test_a_stop_cmux_cannot_settle_is_refused_and_closes_nothing(
     assert code == 1
     assert f"cmux could not settle the stop of {_ROW}" in err
     assert not _closes(state)
+
+
+def test_a_terminal_opened_during_the_stop_is_not_left_running_behind_a_reported_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    _isolated_env(tmp_path, monkeypatch)
+    state = _cmux_host(tmp_path, _rows_with_neighbours(), opens_during_stop=[None, "term_new"])
+
+    assert _stop(tmp_path, monkeypatch, tmux=_ScriptedTmux(initial=False), terminal=None) == 1
+    assert "opened in the row during the stop" in capsys.readouterr().err
+    assert not _closes(state)
+
+    assert _stop(tmp_path, monkeypatch, tmux=_ScriptedTmux(initial=False), terminal=None) == 0
+    assert "term_new" in _state(state)["closed_terminals"]
 
 
 def test_two_rows_carrying_the_sessions_name_are_refused_and_neither_is_closed(

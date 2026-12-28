@@ -588,6 +588,12 @@ def stop_cmux_session(
 
     why = write_leftovers(workspace_dir, terminals)
     if why is None and rows:
+        # A terminal opened since the row was read is neither recorded nor
+        # known not to be the caller's.
+        now, why = cmux.row_terminals(rows[0].id)
+        if now is not None and not set(now) <= set(terminals):
+            why = "a terminal was opened in the row during the stop, so nothing was closed; run it again"
+    if why is None and rows:
         why = cmux.close_row(rows[0].id)
     if why is not None:
         return unsettled(why)
@@ -634,7 +640,8 @@ def _own_terminals(
 ) -> tuple[tuple[str, ...] | None, str | None]:
     """Those of *terminals* the caller runs in, or ``(None, why)`` when camp
     cannot tell. The environment naming one settles that the caller is inside
-    even when its lineage cannot be read."""
+    even when its lineage cannot be read, but not where: any of them may then
+    be the caller's."""
     named = [t for t in terminals if t == caller_terminal]
     found: list[str] | None = []
     why = None
@@ -645,7 +652,9 @@ def _own_terminals(
             found, why = None, str(exc)
     if found is None and not named:
         return None, why
-    return tuple(dict.fromkeys([*named, *(found or [])])), None
+    if found is None:
+        return tuple(terminals), None
+    return tuple(dict.fromkeys([*named, *found])), None
 
 
 def close_own_cmux_session(

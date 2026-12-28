@@ -20,7 +20,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterable, Sequence
+from typing import Callable, Collection, Iterable, Sequence
 
 GRACE_SECONDS = 3.0
 POLL_INTERVAL_SECONDS = 0.05
@@ -257,15 +257,15 @@ def caller_lineage_through_tmux(table: Sequence[Proc], self_pid: int, tmux) -> f
 
 
 def select_victims(
-    workspace: Path, table: Sequence[Proc], *, uid: int, self_pid: int
+    workspace: Path, table: Sequence[Proc], *, uid: int, self_pid: int, spare: Collection[int] = ()
 ) -> list[Proc]:
     """The user's processes rooted in *workspace*, minus the caller, its
-    ancestors, and tmux servers.
+    ancestors, the pids in *spare*, and tmux servers.
 
     A tmux server hosts every workspace's session; one whose own cwd landed in
     this workspace must not take the others down with it.
     """
-    spared = caller_lineage(table, self_pid)
+    spared = caller_lineage(table, self_pid).union(spare)
     return [
         p
         for p in table

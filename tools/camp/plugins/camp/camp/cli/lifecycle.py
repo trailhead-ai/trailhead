@@ -367,15 +367,22 @@ def _caller_inside_session(session: str, table, workspace_processes) -> bool:
 
 
 def _close_own_cmux_session(inside, cmux) -> None:
-    """Close the cmux session the caller itself runs in. That normally ends
-    camp, so what it has printed is flushed first; a close that failed exits
-    nonzero, naming what still runs."""
+    """Close the cmux session the caller itself runs in. That may end camp, so
+    what it has printed is flushed first. The hangup its own terminal sends as
+    it ends is ignored, so terminals listed after that one are ended too. A
+    close that failed exits nonzero, naming what still runs."""
+    import signal
+
     from ..launch.recovery import printable_path
     from ..launch.stop_workspace import close_own_cmux_session
 
     sys.stdout.flush()
     sys.stderr.flush()
-    why = close_own_cmux_session(inside, cmux=cmux)
+    on_hangup = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        why = close_own_cmux_session(inside, cmux=cmux)
+    finally:
+        signal.signal(signal.SIGHUP, on_hangup)
     if why is not None:
         print(
             printable_path(f"camp remove: could not close cmux session {inside.tmux_session}: {why}"),
@@ -401,6 +408,14 @@ def _session_to_stop(group_name: str, slug: str, *, env: dict[str, str], force: 
         return None
 
 
+def _caller_lineage(table, workspace_processes):
+    """The pids the caller runs under, followed through tmux; raises when they
+    cannot be told."""
+    if table is None:
+        raise workspace_processes.ProcessTableUnreadable("the process table could not be read")
+    return workspace_processes.caller_lineage_through_tmux(table, os.getpid(), _tmux())
+
+
 def _stop_cmux_row(
     group_name: str, slug: str, ws_dir: Path, target, table, *, env: dict[str, str], force: bool, workspace_processes
 ):
@@ -422,11 +437,6 @@ def _stop_cmux_row(
     from ..launch.recovery import printable_path
     from ..spine import _die
 
-    def caller_lineage():
-        if table is None:
-            raise workspace_processes.ProcessTableUnreadable("the process table could not be read")
-        return workspace_processes.caller_lineage_through_tmux(table, os.getpid(), _tmux())
-
     outcome = stop_cmux_session(
         group_name,
         slug,
@@ -434,7 +444,7 @@ def _stop_cmux_row(
         workspace_dir=ws_dir,
         cmux=target.cmux,
         caller_terminal=env.get(CALLER_TERMINAL_ENV),
-        caller_lineage=caller_lineage,
+        caller_lineage=lambda: _caller_lineage(table, workspace_processes),
     )
     if isinstance(outcome, RefusedInsideSession):
         return outcome
@@ -453,8 +463,10 @@ def _stop_cmux_row(
     return getattr(outcome, "maybe_inside", None)
 
 
-def _reap_workspace_processes(ws_dir: Path, *, force: bool, workspace_processes) -> None:
-    """Kill every process of this user still rooted in *ws_dir*."""
+def _reap_workspace_processes(ws_dir: Path, *, force: bool, workspace_processes, keep_view: bool = False) -> None:
+    """Kill every process of this user still rooted in *ws_dir*. With
+    *keep_view*, the shells whose terminals show the caller through tmux are
+    spared too: their terminals are ended last, with the caller's session."""
     from ..launch.recovery import printable_path
     from ..spine import _die
 
@@ -467,8 +479,14 @@ def _reap_workspace_processes(ws_dir: Path, *, force: bool, workspace_processes)
             file=sys.stderr,
         )
         return
+    spare = frozenset()
+    if keep_view:
+        try:
+            spare = _caller_lineage(table, workspace_processes)
+        except workspace_processes.CallerPlaceUnknown:
+            pass
     victims = workspace_processes.select_victims(
-        ws_dir, table, uid=os.getuid(), self_pid=os.getpid()
+        ws_dir, table, uid=os.getuid(), self_pid=os.getpid(), spare=spare
     )
     for proc in victims:
         print(printable_path(f"camp remove: killing pid {proc.pid} ({proc.comm})"), file=sys.stderr)
@@ -691,7 +709,9 @@ def _cmd_remove_group_cli(
         stop_last = target if _caller_inside_session(target.name, table, workspace_processes) else None
         if stop_last is None:
             _stop_workspace_session(group_name, slug, ws_dir, force=force)
-    _reap_workspace_processes(ws_dir, force=force, workspace_processes=workspace_processes)
+    _reap_workspace_processes(
+        ws_dir, force=force, workspace_processes=workspace_processes, keep_view=own_cmux_session is not None
+    )
 
     if parked:
         noun = "conversation" if parked == 1 else "conversations"

@@ -2288,21 +2288,72 @@ class TestCampRemoveOnAHostSwitchedToCmux:
         assert "still running: cmux row removegroup/feat-cmux@h" in captured.err
         assert len(state["rows"]) == 2
 
-    def test_a_forced_removal_that_cannot_tell_where_it_runs_closes_the_session_last(
-        self, provisioned, monkeypatch
-    ):
+    def test_a_removal_run_in_tmux_does_not_kill_the_shell_it_is_viewed_through(self, provisioned, monkeypatch):
+        import camp.launch.tmux as tmux_mod
         import camp.launch.workspace_processes as workspace_processes
+
+        g = provisioned
+
+        class ShownInTermA(_FakeTmux):
+            def clients_showing(self, pids):
+                return [5010]
+
+        def proc(pid, ppid, comm, cwd=None):
+            return workspace_processes.Proc(
+                pid=pid, ppid=ppid, uid=os.getuid(), started="0", comm=comm, argv=(comm,), cwd=cwd
+            )
+
+        table = [
+            proc(5002, 1, "sh", str(g["ws_dir"])), proc(5010, 5002, "tmux: client", str(g["ws_dir"])),
+            proc(5099, 1, "node", str(g["ws_dir"])),
+            proc(6000, 1, "tmux: server"), proc(os.getpid(), 6000, "python"),
+        ]
+        killed = []
+        monkeypatch.setattr(tmux_mod, "Tmux", lambda *a, **kw: ShownInTermA(g["ws_dir"], initial=False))
+        monkeypatch.setattr(workspace_processes, "read_table", lambda **kw: table)
+        monkeypatch.setattr(
+            workspace_processes, "kill_processes", lambda procs, **kw: killed.extend(p.pid for p in procs) or []
+        )
+        before = json.loads(g["cmux_state"].read_text(encoding="utf-8"))
+        g["cmux_state"].write_text(json.dumps({**before, "pids": {"term_a": 5002}}), encoding="utf-8")
+
+        _load_cli_module()._cmd_remove_group_cli(["feat-cmux"], g["group"], g["env"], dry_run=False)
+
+        assert killed == [5099]
+        state = json.loads(g["cmux_state"].read_text(encoding="utf-8"))
+        assert state["closed_terminals"] == ["term_b", "term_a"]
+
+    @pytest.mark.parametrize("terminal", [None, "term_b"], ids=["unset", "stale-id-of-this-row"])
+    def test_a_forced_removal_that_cannot_tell_where_it_runs_closes_the_session_last(
+        self, provisioned, monkeypatch, terminal
+    ):
+        """term_a is the one the caller is really in: ending it hangs up on
+        the caller, and the rest of the session is ended all the same."""
+        import signal
+
+        import camp.launch.workspace_processes as workspace_processes
+
+        def hung_up(*_):
+            raise AssertionError("the hangup ended the removal")
 
         def unreadable(**kw):
             raise workspace_processes.ProcessTableUnreadable("no table here")
 
         g = provisioned
         monkeypatch.setattr(workspace_processes, "read_table", unreadable)
+        before = json.loads(g["cmux_state"].read_text(encoding="utf-8"))
+        g["cmux_state"].write_text(json.dumps({**before, "hangs_up": {"term_a": os.getpid()}}), encoding="utf-8")
+        env = {**g["env"], **({"CMUX_TUI_TERMINAL_ID": terminal} if terminal else {})}
 
-        _load_cli_module()._cmd_remove_group_cli(["feat-cmux", "--force"], g["group"], g["env"], dry_run=False)
+        previous = signal.signal(signal.SIGHUP, hung_up)
+        try:
+            _load_cli_module()._cmd_remove_group_cli(["feat-cmux", "--force"], g["group"], env, dry_run=False)
+        finally:
+            signal.signal(signal.SIGHUP, previous)
 
         state = json.loads(g["cmux_state"].read_text(encoding="utf-8"))
-        assert sorted(state["closed_terminals"]) == ["term_a", "term_b"]
+        assert state["closed_terminals"] == ["term_a", "term_b"]
+        assert ["tab", "tab_term_a", "close"] not in state["calls"]
         assert state["watch_at_close"] == [False]
         assert not g["ws_dir"].exists()
 
