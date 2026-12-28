@@ -16,6 +16,7 @@ on a tree listing, so only camp's own id check reads the right row.
 from __future__ import annotations
 
 import json
+import os
 import stat
 import sys
 from pathlib import Path
@@ -69,17 +70,40 @@ if args[:2] == ["workspace", "list"]:
     save()
     print(json.dumps(out))
 elif args[0] == "workspace" and args[2:] == ["close"]:
+    if state.get("row_close_fails"):
+        save()
+        sys.stderr.write('{"message": "the row is busy"}')
+        sys.exit(1)
     if state["watch"]:
         import os
         state["watch_at_close"].append(os.path.isdir(state["watch"]))
+    # As cmux does, closing a row leaves its terminals running with no tab.
+    state["tabless"] += [t for r in state["rows"] if r["id"] == args[1] for t in r["terminals"]]
     state["rows"] = [r for r in state["rows"] if r["id"] != args[1]]
     save()
 elif args[0] == "terminal" and args[2:] == ["close", "--if-unplaced"]:
-    if state.get("terminal_close_fails"):
+    if args[1] in state["refuse_to_end"] or args[1] not in state["tabless"]:
         save()
+        sys.stderr.write('{"message": "the terminal is marked keep"}')
         sys.exit(1)
+    state["tabless"].remove(args[1])
     state["closed_terminals"].append(args[1])
     save()
+elif args[:2] == ["terminal", "list"]:
+    save()
+    if state.get("terminal_list_unanswered"):
+        sys.exit(1)
+    placed = [t for r in state["rows"] for t in r["terminals"]]
+    print(json.dumps(
+        [{"id": t, "lifecycle": "exited" if t in state["exited"] else "running"}
+         for t in placed + state["tabless"]]
+        + [{"id": t, "lifecycle": "exited"} for t in state["closed_terminals"]]))
+elif args[0] == "terminal" and args[2:4] == ["process", "show"]:
+    save()
+    if state.get("process_unanswered") or args[1] in state["exited"]:
+        sys.stderr.write('{"message": "no answer about the process"}')
+        sys.exit(1)
+    print(json.dumps({"pid": state["pids"].get(args[1], 900001), "argv": ["sh"], "children": []}))
 else:
     save()
     sys.exit(9)
@@ -96,7 +120,7 @@ def _cmux_host(
     state.write_text(
         json.dumps(
             {"rows": rows, "calls": [], "closed_terminals": [], "watch": str(watch) if watch else None,
-             "watch_at_close": [], **flags}
+             "watch_at_close": [], "tabless": [], "refuse_to_end": [], "exited": [], "pids": {}, **flags}
         ),
         encoding="utf-8",
     )
@@ -121,6 +145,49 @@ def _rows_with_neighbours() -> list[dict]:
 
 def _state(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _change(path: Path, change) -> None:
+    state = _state(path)
+    change(state)
+    path.write_text(json.dumps(state), encoding="utf-8")
+
+
+def _closes(path: Path) -> list[list[str]]:
+    """Every call that asked cmux to close a row or a terminal."""
+    return [c for c in _state(path)["calls"] if c[2:3] == ["close"]]
+
+
+def _proc(pid: int, ppid: int, comm: str = "sh"):
+    from camp.launch.workspace_processes import Proc
+
+    return Proc(pid=pid, ppid=ppid, uid=os.getuid(), started="0", comm=comm, argv=(comm,), cwd=None)
+
+
+def _process_table(monkeypatch: pytest.MonkeyPatch, *procs, me_under: int = 1) -> None:
+    """The machine runs *procs* and this process, a child of *me_under*."""
+    from camp.launch import workspace_processes
+
+    table = [*procs, _proc(os.getpid(), me_under, "python")]
+    monkeypatch.setattr(workspace_processes, "read_table", lambda **kw: table)
+
+
+@pytest.fixture(autouse=True)
+def _outside_every_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The caller descends from no cmux terminal unless a test says so."""
+    _process_table(monkeypatch)
+
+
+class _TmuxShownBy(_ScriptedTmux):
+    """A tmux without the workspace's session, whose sessions holding the
+    caller are shown by the client processes *clients* (None: no answer)."""
+
+    def __init__(self, clients: list[int] | None) -> None:
+        super().__init__(initial=False)
+        self._clients = clients
+
+    def clients_showing(self, pids):
+        return self._clients
 
 
 def _stop(tmp_path, monkeypatch, *, tmux, terminal: str | None, json_out: bool = False) -> int:
@@ -193,6 +260,81 @@ def test_stop_from_inside_one_of_the_sessions_own_terminals_is_refused(
     assert after["closed_terminals"] == []
 
 
+@pytest.mark.parametrize("terminal", [None, "term_other", "term_gone"], ids=["unset", "another-rows", "of-no-row"])
+@pytest.mark.parametrize("through_tmux", [False, True], ids=["directly", "through-a-tmux-client"])
+def test_stop_from_inside_is_refused_whatever_the_environment_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, terminal, through_tmux
+) -> None:
+    """The caller descends from the process term_b runs, or runs in a tmux
+    pane whose session a client in term_b shows; the variable is missing or
+    names a terminal elsewhere."""
+    _isolated_env(tmp_path, monkeypatch)
+    state = _cmux_host(tmp_path, _rows_with_neighbours(), pids={"term_b": 5002})
+    if through_tmux:
+        _process_table(monkeypatch, _proc(5002, 1), _proc(5010, 5002, "tmux: client"),
+                       _proc(6000, 1, "tmux: server"), _proc(6001, 6000), me_under=6001)
+        tmux = _TmuxShownBy([5010])
+    else:
+        _process_table(monkeypatch, _proc(5002, 1), _proc(5003, 5002), me_under=5003)
+        tmux = _ScriptedTmux(initial=False)
+
+    code = _stop(tmp_path, monkeypatch, tmux=tmux, terminal=terminal)
+    err = capsys.readouterr().err
+
+    assert code == 1
+    assert f"from inside one of {_ROW}'s own terminals" in err
+    assert not _closes(state)
+
+
+def test_a_caller_in_tmux_shown_by_no_terminal_of_the_row_may_stop_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    _isolated_env(tmp_path, monkeypatch)
+    _cmux_host(tmp_path, _rows_with_neighbours(), pids={"term_b": 5002})
+    _process_table(monkeypatch, _proc(5002, 1), _proc(7000, 1, "tmux: client"),
+                   _proc(6000, 1, "tmux: server"), _proc(6001, 6000), me_under=6001)
+
+    code = _stop(tmp_path, monkeypatch, tmux=_TmuxShownBy([7000]), terminal=None)
+
+    assert code == 0, capsys.readouterr().err
+
+
+@pytest.mark.parametrize("unknown", ["process-table", "terminal-process", "tmux-clients"])
+def test_a_stop_that_cannot_tell_whether_it_runs_inside_is_refused_and_closes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, unknown
+) -> None:
+    from camp.launch import workspace_processes
+
+    _isolated_env(tmp_path, monkeypatch)
+    state = _cmux_host(tmp_path, _rows_with_neighbours(), process_unanswered=unknown == "terminal-process")
+    tmux = _ScriptedTmux(initial=False)
+    if unknown == "process-table":
+        def unreadable(**kw):
+            raise workspace_processes.ProcessTableUnreadable("no table here")
+
+        monkeypatch.setattr(workspace_processes, "read_table", unreadable)
+    elif unknown == "tmux-clients":
+        _process_table(monkeypatch, _proc(6000, 1, "tmux: server"), me_under=6000)
+        tmux = _TmuxShownBy(None)
+
+    code = _stop(tmp_path, monkeypatch, tmux=tmux, terminal=None)
+
+    assert code == 1
+    assert "cannot tell whether it runs inside" in capsys.readouterr().err
+    assert not _closes(state)
+
+
+def test_a_terminal_whose_process_already_exited_does_not_block_the_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    _isolated_env(tmp_path, monkeypatch)
+    _cmux_host(tmp_path, _rows_with_neighbours(), exited=["term_a"])
+
+    code = _stop(tmp_path, monkeypatch, tmux=_ScriptedTmux(initial=False), terminal=None)
+
+    assert code == 0, capsys.readouterr().err
+
+
 @pytest.mark.parametrize(
     ("flags", "terminal"),
     [
@@ -218,7 +360,7 @@ def test_a_stop_cmux_cannot_settle_is_refused_and_closes_nothing(
 
     assert code == 1
     assert f"cmux could not settle the stop of {_ROW}" in err
-    assert not any(c[2:3] == ["close"] or c[:1] == ["terminal"] for c in _state(state)["calls"])
+    assert not _closes(state)
 
 
 def test_two_rows_carrying_the_sessions_name_are_refused_and_neither_is_closed(
@@ -239,14 +381,97 @@ def test_a_terminal_that_does_not_end_is_reported_never_stopped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
     _isolated_env(tmp_path, monkeypatch)
-    _cmux_host(tmp_path, _rows_with_neighbours(), terminal_close_fails=True)
+    _cmux_host(tmp_path, _rows_with_neighbours(), refuse_to_end=["term_a", "term_b"])
 
     code = _stop(tmp_path, monkeypatch, tmux=_ScriptedTmux(initial=False), terminal=None)
     captured = capsys.readouterr()
 
     assert code == 1
     assert "terminals term_a, term_b did not end" in captured.err
+    assert "the terminal is marked keep" in captured.err
     assert "stopped" not in captured.out
+
+
+@pytest.mark.parametrize("reopened", [False, True], ids=["row-gone", "row-opened-again"])
+def test_a_rerun_tries_the_terminals_that_did_not_end_until_they_have(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, reopened
+) -> None:
+    _isolated_env(tmp_path, monkeypatch)
+    state = _cmux_host(tmp_path, _rows_with_neighbours(), refuse_to_end=["term_b"])
+
+    def stop() -> tuple[int, str, str]:
+        code = _stop(tmp_path, monkeypatch, tmux=_ScriptedTmux(initial=False), terminal=None)
+        captured = capsys.readouterr()
+        return code, captured.out, captured.err
+
+    assert stop()[0] == 1
+    if reopened:
+        _change(state, lambda s: s["rows"].append({"id": "ws_new", "name": _ROW, "terminals": ["term_c"]}))
+
+    code, out, err = stop()
+    assert code == 1
+    assert "term_b did not end" in err
+    assert out == ""
+
+    _change(state, lambda s: s.update(refuse_to_end=[]))
+    code, out, err = stop()
+    assert (code, out.splitlines()) == (0, [f"stopped {_ROW}"]), err
+    assert _state(state)["closed_terminals"] == ["term_a"] + (["term_c"] if reopened else []) + ["term_b"]
+
+    assert stop()[:2] == (0, f"not running {_ROW}\n")
+
+
+def test_a_rerun_from_inside_a_terminal_a_first_stop_left_running_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    _isolated_env(tmp_path, monkeypatch)
+    state = _cmux_host(tmp_path, _rows_with_neighbours(), refuse_to_end=["term_b"], pids={"term_b": 5002})
+    assert _stop(tmp_path, monkeypatch, tmux=_ScriptedTmux(initial=False), terminal=None) == 1
+    _change(state, lambda s: s.update(refuse_to_end=[]))
+    _process_table(monkeypatch, _proc(5002, 1), me_under=5002)
+
+    code = _stop(tmp_path, monkeypatch, tmux=_ScriptedTmux(initial=False), terminal=None)
+
+    assert code == 1
+    assert "own terminals" in capsys.readouterr().err
+    assert _state(state)["tabless"] == ["term_b"]
+
+
+def test_a_stop_cmux_does_not_confirm_is_not_reported_stopped_and_a_rerun_finishes_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    _isolated_env(tmp_path, monkeypatch)
+    state = _cmux_host(tmp_path, _rows_with_neighbours(), terminal_list_unanswered=True)
+
+    assert _stop(tmp_path, monkeypatch, tmux=_ScriptedTmux(initial=False), terminal=None) == 1
+    assert "stopped" not in capsys.readouterr().out
+
+    _change(state, lambda s: s.update(terminal_list_unanswered=False))
+    assert _stop(tmp_path, monkeypatch, tmux=_ScriptedTmux(initial=False), terminal=None) == 0
+
+
+@pytest.mark.parametrize("broken", ["unreadable", "unwritable"])
+def test_a_stop_that_cannot_keep_track_of_its_terminals_closes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, broken
+) -> None:
+    from camp.launch.cmux_leftovers import leftovers_path
+
+    _isolated_env(tmp_path, monkeypatch)
+    state = _cmux_host(tmp_path, _rows_with_neighbours())
+    ws = _wire_one_workspace(monkeypatch, tmp_path=tmp_path, tmux=None, slug="w")
+    if broken == "unreadable":
+        leftovers_path(ws).write_text("{", encoding="utf-8")
+    else:
+        ws.chmod(0o500)
+
+    try:
+        code = _stop(tmp_path, monkeypatch, tmux=_ScriptedTmux(initial=False), terminal=None)
+    finally:
+        ws.chmod(0o700)
+
+    assert code == 1
+    assert str(leftovers_path(ws)) in capsys.readouterr().err
+    assert not _closes(state)
 
 
 @pytest.mark.parametrize(

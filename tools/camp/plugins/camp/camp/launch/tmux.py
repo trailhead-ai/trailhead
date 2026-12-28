@@ -80,7 +80,7 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass
-from typing import Mapping, Sequence
+from typing import Collection, Mapping, Sequence
 
 #: Bound on any single tmux call that does not name its own timeout.
 TMUX_TIMEOUT_SECONDS = 5.0
@@ -640,6 +640,23 @@ class Tmux:
         if done is None or done.returncode != 0:
             return None
         return [int(line) for line in done.stdout.split() if line.isdigit()]
+
+    def clients_showing(self, pids: Collection[int]) -> list[int] | None:
+        """The pids of the clients attached to every session that has a pane
+        whose first process is one of *pids*, or ``None`` when tmux did not
+        answer or no pane runs any of them."""
+        panes = self._run(["list-panes", "-a", "-F", "#{pane_pid} #{session_id}"])
+        if panes is None or panes.returncode != 0:
+            return None
+        rows = [line.split() for line in panes.stdout.splitlines()]
+        sessions = {row[1] for row in rows if len(row) == 2 and row[0].isdigit() and int(row[0]) in pids}
+        if not sessions:
+            return None
+        clients = self._run(["list-clients", "-F", "#{client_pid} #{session_id}"])
+        if clients is None or clients.returncode != 0:
+            return None
+        rows = [line.split() for line in clients.stdout.splitlines()]
+        return [int(row[0]) for row in rows if len(row) == 2 and row[0].isdigit() and row[1] in sessions]
 
     def kill_session(
         self, name: str, *, timeout: float | None = None

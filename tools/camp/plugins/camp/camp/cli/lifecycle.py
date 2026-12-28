@@ -366,24 +366,22 @@ def _caller_inside_session(session: str, table, workspace_processes) -> bool:
     return bool(mine & set(panes))
 
 
-def _stop_session_last(target, *, env: dict[str, str]) -> None:
-    """End the session the caller itself is running in — its tmux session, or
-    its cmux row and the row's terminals. Nothing runs after it, so everything
-    the caller prints is flushed first."""
-    from ..launch.tmux import Tmux
+def _close_own_cmux_session(inside, cmux) -> None:
+    """Close the cmux session the caller itself runs in. That normally ends
+    camp, so what it has printed is flushed first; a close that failed exits
+    nonzero, naming what still runs."""
+    from ..launch.recovery import printable_path
+    from ..launch.stop_workspace import close_own_cmux_session
 
     sys.stdout.flush()
     sys.stderr.flush()
-    if target.cmux is not None:
-        from ..launch.cmux import CALLER_TERMINAL_ENV
-        from ..launch.recovery import printable_path
-
-        why = target.cmux.kill_session(target.name, last=env.get(CALLER_TERMINAL_ENV))
-        if why is not None:
-            print(printable_path(f"camp remove: could not close cmux row {target.name}: {why}"), file=sys.stderr)
-            sys.stderr.flush()
-    else:
-        Tmux().kill_session(target.name)
+    why = close_own_cmux_session(inside, cmux=cmux)
+    if why is not None:
+        print(
+            printable_path(f"camp remove: could not close cmux session {inside.tmux_session}: {why}"),
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
 
 def _session_to_stop(group_name: str, slug: str, *, env: dict[str, str], force: bool):
@@ -403,13 +401,15 @@ def _session_to_stop(group_name: str, slug: str, *, env: dict[str, str], force: 
         return None
 
 
-def _stop_cmux_row(group_name: str, slug: str, target, *, env: dict[str, str], force: bool):
+def _stop_cmux_row(
+    group_name: str, slug: str, ws_dir: Path, target, table, *, env: dict[str, str], force: bool, workspace_processes
+):
     """Stop the workspace's cmux row through the engine `camp stop` uses.
 
-    Returns *target* when the caller runs in one of the row's own terminals:
-    the row is then closed last, after the teardown, as a tmux session the
-    caller runs in is. A stop that could not be confirmed refuses the removal
-    unless *force*.
+    Returns the engine's refusal when the caller runs in one of the session's
+    own terminals: the session is then closed last, after the teardown, as a
+    tmux session the caller runs in is. A stop that could not be confirmed
+    refuses the removal unless *force*.
     """
     from ..launch.cmux import CALLER_TERMINAL_ENV
     from ..launch.stop_workspace import (
@@ -421,11 +421,22 @@ def _stop_cmux_row(group_name: str, slug: str, target, *, env: dict[str, str], f
     from ..launch.recovery import printable_path
     from ..spine import _die
 
+    def caller_lineage():
+        if table is None:
+            raise workspace_processes.ProcessTableUnreadable("the process table could not be read")
+        return workspace_processes.caller_lineage_through_tmux(table, os.getpid(), _tmux())
+
     outcome = stop_cmux_session(
-        group_name, slug, target.name, cmux=target.cmux, caller_terminal=env.get(CALLER_TERMINAL_ENV)
+        group_name,
+        slug,
+        target.name,
+        workspace_dir=ws_dir,
+        cmux=target.cmux,
+        caller_terminal=env.get(CALLER_TERMINAL_ENV),
+        caller_lineage=caller_lineage,
     )
     if isinstance(outcome, RefusedInsideSession):
-        return target
+        return outcome
     if isinstance(outcome, RefusedCmuxUnsettled):
         reason = f"cmux could not settle the stop of {target.name} — {outcome.reason}"
     elif isinstance(outcome, StillPresent):
@@ -546,8 +557,9 @@ def _cmd_remove_group_cli(
     fully succeeded AND the invoking cwd was inside the removed workspace, so
     the shellenv `camp()` wrapper can `cd "$(camp rm)"` out of the deleted
     directory. Every confirmation and diagnostic goes to stderr. On any failure
-    (including partial removal) stdout is EMPTY and the exit is nonzero — the
-    wrapper stays put.
+    (including partial removal, and a cmux session the caller runs in that did
+    not fully close after the teardown) stdout is EMPTY and the exit is
+    nonzero — the wrapper stays put.
 
     Ownership notice (stderr only, never stdout): before proceeding, this
     verb compares the workspace's recorded owner (`owner_of`, None means
@@ -664,10 +676,14 @@ def _cmd_remove_group_cli(
         _die(str(e))
 
     target = _session_to_stop(group_name, slug, env=resolved_env, force=force)
+    stop_last = own_cmux_session = None
     if target is None:
-        stop_last = None
+        pass
     elif target.cmux is not None:
-        stop_last = _stop_cmux_row(group_name, slug, target, env=resolved_env, force=force)
+        own_cmux_session = _stop_cmux_row(
+            group_name, slug, ws_dir, target, table, env=resolved_env, force=force,
+            workspace_processes=workspace_processes,
+        )
     else:
         stop_last = target if _caller_inside_session(target.name, table, workspace_processes) else None
         if stop_last is None:
@@ -712,6 +728,11 @@ def _cmd_remove_group_cli(
         file=sys.stderr,
     )
 
+    # Before the return path: a final close that fails exits nonzero, and a
+    # nonzero exit leaves stdout empty.
+    if own_cmux_session is not None:
+        _close_own_cmux_session(own_cmux_session, target.cmux)
+
     # The caller's shell is now sitting in a deleted directory — hand it the
     # first member's repo_root as the ONLY stdout line so the shellenv wrapper
     # can cd there. Without the wrapper active (no CAMP_SHELL_INTEGRATION
@@ -725,6 +746,9 @@ def _cmd_remove_group_cli(
             )
         print(str(group["members"][0]["repo_root"]))
     if stop_last is not None:
-        _stop_session_last(stop_last, env=resolved_env)
+        # This ends camp, so everything it printed is flushed first.
+        sys.stdout.flush()
+        sys.stderr.flush()
+        _tmux().kill_session(stop_last.name)
 
 

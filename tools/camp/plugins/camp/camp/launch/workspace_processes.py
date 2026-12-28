@@ -229,6 +229,28 @@ def caller_lineage(table: Iterable[Proc], self_pid: int) -> frozenset[int]:
     return frozenset(ancestors(self_pid, table) | {self_pid})
 
 
+class CallerPlaceUnknown(Exception):
+    """Camp cannot tell which terminals it is running in."""
+
+
+def caller_lineage_through_tmux(table: Sequence[Proc], self_pid: int, tmux) -> frozenset[int]:
+    """:func:`caller_lineage`, and, when the caller runs in a tmux pane, the
+    lineage of every client showing that pane's session.
+
+    A tmux server is no child of the terminal it is viewed from, so the
+    caller's own ancestors stop at the server; its clients lead back to the
+    terminals the caller is really in. tmux not saying which clients those are
+    raises :class:`CallerPlaceUnknown`.
+    """
+    lineage = caller_lineage(table, self_pid)
+    if not any(p.pid in lineage and is_tmux_server(p) for p in table):
+        return lineage
+    clients = tmux.clients_showing(lineage)
+    if clients is None:
+        raise CallerPlaceUnknown("camp runs in tmux, and tmux did not say which terminals show its session")
+    return lineage.union(*(caller_lineage(table, client) for client in clients))
+
+
 def select_victims(
     workspace: Path, table: Sequence[Proc], *, uid: int, self_pid: int
 ) -> list[Proc]:

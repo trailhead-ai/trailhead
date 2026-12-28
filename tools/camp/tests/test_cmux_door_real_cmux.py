@@ -376,6 +376,58 @@ def test_stopping_a_cmux_session_closes_its_row_ends_its_terminals_and_spares_a_
     assert terminals and not any(t in listed.stdout for t in terminals)
 
 
+@pytest.mark.needs_process_table
+def test_a_process_started_in_a_sessions_terminal_is_found_inside_it_without_the_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, make_server
+) -> None:
+    from camp.host.config import session_backend
+    from camp.launch.cmux import Cmux
+    from camp.launch.stop_workspace import RefusedInsideSession, stop_cmux_session
+    from camp.launch.workspace_processes import caller_lineage, read_table
+
+    server = make_server()
+    assert _run(["attach", _SLUG, "--group", _GROUP], monkeypatch) == 0, capsys.readouterr().err
+    terminal = _camp_rows(server)[0]["panes"][0]["tabs"][0]["content_id"]
+    pid_file = tmp_path / "pid"
+    command = f"sh -c 'echo $$ > {pid_file}.tmp; mv {pid_file}.tmp {pid_file}; sleep 60; :'"
+    assert server.call("terminal", terminal, "send", "--text", command, "--wait", "none").returncode == 0
+    deadline = time.monotonic() + 15
+    while not pid_file.exists():
+        assert time.monotonic() < deadline, "the terminal never ran the command"
+        time.sleep(0.05)
+
+    outcome = stop_cmux_session(
+        _GROUP, _SLUG, _ROW,
+        workspace_dir=server.workspace_dir(),
+        cmux=Cmux(session_backend(server.env).cmux_bin),
+        caller_terminal=None,
+        caller_lineage=lambda: caller_lineage(read_table(), int(pid_file.read_text())),
+    )
+
+    assert isinstance(outcome, RefusedInsideSession), outcome
+    assert outcome.own_terminals == (terminal,)
+    assert len(_camp_rows(server)) == 1
+
+
+@pytest.mark.needs_process_table
+def test_a_terminal_cmux_would_not_end_is_ended_by_a_later_stop(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, make_server
+) -> None:
+    server = make_server()
+    assert _run(["attach", _SLUG, "--group", _GROUP], monkeypatch) == 0, capsys.readouterr().err
+    terminal = _camp_rows(server)[0]["panes"][0]["tabs"][0]["content_id"]
+    assert server.call("terminal", terminal, "keep", "on").returncode == 0
+
+    assert _run(["stop", _SLUG, "--group", _GROUP], monkeypatch) == 1
+    assert terminal in capsys.readouterr().err
+    assert _camp_rows(server) == []
+
+    assert server.call("terminal", terminal, "keep", "off").returncode == 0
+    assert _run(["stop", _SLUG, "--group", _GROUP], monkeypatch) == 0, capsys.readouterr().err
+    listed = json.loads(server.call("terminal", "list", "--json").stdout)
+    assert not [t for t in listed if t["id"] == terminal and t["lifecycle"] != "exited"]
+
+
 _REAL_TMUX = shutil.which("tmux")
 
 

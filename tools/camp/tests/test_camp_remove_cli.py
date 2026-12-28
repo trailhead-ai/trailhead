@@ -2194,19 +2194,24 @@ class TestCampRemoveOnAHostSwitchedToCmux:
         return g
 
     @pytest.mark.parametrize(
-        ("terminal", "workspace_present_at_close", "closed_terminals"),
+        ("terminal", "pids", "workspace_present_at_close", "closed_terminals"),
         [
-            (None, True, ["term_a", "term_b"]),
-            ("term_near", True, ["term_a", "term_b"]),
+            (None, {}, True, ["term_a", "term_b"]),
+            ("term_near", {}, True, ["term_a", "term_b"]),
             # The caller's own terminal is ended last: ending it ends camp.
-            ("term_a", False, ["term_b", "term_a"]),
+            ("term_a", {}, False, ["term_b", "term_a"]),
+            # This process is the one term_a runs, whatever the variable says.
+            ("term_near", {"term_a": os.getpid()}, False, ["term_b", "term_a"]),
         ],
-        ids=["outside-cmux", "in-another-rows-terminal", "in-the-rows-own-terminal"],
+        ids=["outside-cmux", "in-another-rows-terminal", "in-the-rows-own-terminal",
+             "in-the-rows-own-terminal-with-another-rows-id"],
     )
     def test_removal_closes_exactly_the_workspaces_row(
-        self, provisioned, monkeypatch, terminal, workspace_present_at_close, closed_terminals
+        self, provisioned, monkeypatch, terminal, pids, workspace_present_at_close, closed_terminals
     ):
         g = provisioned
+        before = json.loads(g["cmux_state"].read_text(encoding="utf-8"))
+        g["cmux_state"].write_text(json.dumps({**before, "pids": pids}), encoding="utf-8")
         env = {**g["env"], **({"CMUX_TUI_TERMINAL_ID": terminal} if terminal else {})}
 
         _load_cli_module()._cmd_remove_group_cli(["feat-cmux"], g["group"], env, dry_run=False)
@@ -2216,6 +2221,68 @@ class TestCampRemoveOnAHostSwitchedToCmux:
         assert state["closed_terminals"] == closed_terminals
         assert state["watch_at_close"] == [workspace_present_at_close]
         assert not g["ws_dir"].exists()
+
+    def _run_from_the_rows_own_terminal(self, g, monkeypatch, capsys, *, cwd=None):
+        if cwd is not None:
+            monkeypatch.chdir(cwd)
+        code = 0
+        try:
+            _load_cli_module()._cmd_remove_group_cli(
+                ["feat-cmux"], g["group"], {**g["env"], "CMUX_TUI_TERMINAL_ID": "term_a"}, dry_run=False
+            )
+        except SystemExit as exc:
+            code = exc.code
+        return code, capsys.readouterr(), json.loads(g["cmux_state"].read_text(encoding="utf-8"))
+
+    @pytest.mark.parametrize(
+        ("flags", "still_running", "closed_terminals"),
+        [
+            ({"refuse_to_end": ["term_b"]}, ["term_b", "term_a"], []),
+            ({"refuse_to_end": ["term_a"]}, ["term_a"], ["term_b"]),
+            ({"row_close_fails": True}, ["removegroup/feat-cmux@h", "term_a", "term_b"], []),
+        ],
+        ids=["another-terminal-refuses", "the-callers-terminal-refuses", "the-row-does-not-close"],
+    )
+    def test_a_final_close_that_fails_exits_nonzero_naming_what_still_runs(
+        self, provisioned, monkeypatch, capsys, flags, still_running, closed_terminals
+    ):
+        g = provisioned
+        g["cmux_state"].write_text(
+            json.dumps({**json.loads(g["cmux_state"].read_text(encoding="utf-8")), **flags}), encoding="utf-8"
+        )
+
+        code, captured, state = self._run_from_the_rows_own_terminal(g, monkeypatch, capsys, cwd=g["ws_dir"])
+
+        assert code == 1
+        still = captured.err.split("still running: ", 1)[1].splitlines()[0]
+        assert [name for name in still_running if name not in still] == []
+        assert not any(t in still for t in closed_terminals)
+        assert state["closed_terminals"] == closed_terminals
+        # A failed removal hands the shell no path to move to.
+        assert captured.out == ""
+        assert not g["ws_dir"].exists()
+
+    def test_a_final_close_cmux_does_not_answer_exits_nonzero(self, provisioned, monkeypatch, capsys):
+        """cmux answers until the row is found to hold the caller, then stops."""
+        from camp.provision import reconcile
+
+        g = provisioned
+        real_break = reconcile.reconcile_break
+
+        def break_then_silence(*args, **kwargs):
+            result = real_break(*args, **kwargs)
+            state = json.loads(g["cmux_state"].read_text(encoding="utf-8"))
+            g["cmux_state"].write_text(json.dumps({**state, "unanswered": True}), encoding="utf-8")
+            return result
+
+        monkeypatch.setattr(reconcile, "reconcile_break", break_then_silence)
+
+        code, captured, state = self._run_from_the_rows_own_terminal(g, monkeypatch, capsys)
+
+        assert code == 1
+        assert "the cmux app is not running" in captured.err
+        assert "still running: cmux row removegroup/feat-cmux@h" in captured.err
+        assert len(state["rows"]) == 2
 
     def test_dry_run_names_the_row_it_would_stop_and_closes_nothing(self, provisioned, capsys):
         g = provisioned

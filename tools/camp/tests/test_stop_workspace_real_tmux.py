@@ -19,6 +19,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -121,3 +122,36 @@ def test_stop_workspace_kills_a_real_session_and_previews_the_sleep_window(
 
     after = _sock_run(sock, "has-session", "-t", f"={session}")
     assert after.returncode != 0
+
+
+@pytest.mark.skipif(_REAL_TMUX is None, reason="no tmux binary on PATH (captured at import time)")
+def test_the_clients_showing_a_panes_session_are_the_ones_attached_to_it(real_tmux_socket: str) -> None:
+    import pty
+
+    from camp.launch.tmux import Tmux
+
+    sock = real_tmux_socket
+    panes = {}
+    for name in ("shown", "detached"):
+        made = _sock_run(sock, "new-session", "-d", "-s", name, "-P", "-F", "#{pane_pid}", "sleep", "100000")
+        assert made.returncode == 0, made.stderr
+        panes[name] = int(made.stdout)
+    ours, theirs = pty.openpty()
+    client = subprocess.Popen(
+        [_REAL_TMUX, "-L", sock, "attach-session", "-t", "=shown"],
+        stdin=theirs, stdout=theirs, stderr=theirs, env={**os.environ, "TERM": "xterm"}, start_new_session=True,
+    )
+    try:
+        deadline = time.monotonic() + 10
+        while not _sock_run(sock, "list-clients").stdout.strip():
+            assert time.monotonic() < deadline, "the client never attached"
+            time.sleep(0.05)
+
+        assert Tmux().clients_showing({panes["shown"]}) == [client.pid]
+        assert Tmux().clients_showing({panes["detached"]}) == []
+        assert Tmux().clients_showing({1}) is None
+    finally:
+        client.kill()
+        client.wait()
+        os.close(ours)
+        os.close(theirs)

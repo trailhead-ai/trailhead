@@ -206,6 +206,7 @@ def _cmd_stop_cli(args: list[str], env: dict[str, str] | None = None) -> None:
             # on stdout.
             print(line)
 
+    from ..launch import workspace_processes
     from ..launch.backend import CMUX, BackendUnknown, session_to_stop
     from ..launch.cmux import CALLER_TERMINAL_ENV
     from ..launch.stop_workspace import stop_cmux_session
@@ -226,8 +227,12 @@ def _cmd_stop_cli(args: list[str], env: dict[str, str] | None = None) -> None:
             group_name,
             parsed.slug,
             target.name,
+            workspace_dir=ws_dir,
             cmux=target.cmux,
             caller_terminal=resolved_env.get(CALLER_TERMINAL_ENV),
+            caller_lineage=lambda: workspace_processes.caller_lineage_through_tmux(
+                workspace_processes.read_table(), os.getpid(), tmux
+            ),
         )
     else:
         outcome = stop_workspace(group_name, parsed.slug, ws_dir, tmux=tmux, emit=emit)
