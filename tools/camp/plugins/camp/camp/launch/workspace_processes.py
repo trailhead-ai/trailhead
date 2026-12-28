@@ -14,6 +14,7 @@ recorded belongs to a different process and is never signalled.
 from __future__ import annotations
 
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -27,6 +28,7 @@ POLL_INTERVAL_SECONDS = 0.05
 KILL_SETTLE_SECONDS = 1.0
 
 _PS_ARGV = ["ps", "-A", "-o", "pid=,ppid=,uid=,stat=,lstart=,command="]
+_PS_ENVIRONMENT_ARGV = ["ps", "-E", "-ww", "-o", "command=", "-p"]
 _LSOF_ARGV = ["lsof", "-a", "-d", "cwd", "-Fpn"]
 _TOOL_TIMEOUT_SECONDS = 10.0
 
@@ -178,6 +180,34 @@ def _read_lsof_cwds(run) -> dict[int, Path]:
     if not cwds and done.returncode != 0:
         raise ProcessTableUnreadable(f"{_LSOF_ARGV[0]} exited {done.returncode} and listed no working directories")
     return cwds
+
+
+def started_with_variable(
+    pid: int,
+    name: str,
+    *,
+    proc_root: Path = Path("/proc"),
+    platform: str | None = None,
+    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+) -> bool:
+    """Whether process *pid* was started with the environment variable *name*
+    set to something. Raises :class:`ProcessTableUnreadable` when its
+    environment cannot be read, or reads as empty: darwin's `ps` leaves the
+    environment out, without an error, for a process it may not inspect.
+    """
+    if _is_darwin(platform):
+        # The arguments and the environment come as one line of words.
+        words = _tool(run, [*_PS_ENVIRONMENT_ARGV, str(pid)]).stdout.split()
+    else:
+        try:
+            raw = (Path(proc_root) / str(pid) / "environ").read_bytes()
+        except OSError as exc:
+            raise ProcessTableUnreadable(f"cannot read the environment of process {pid}: {exc}") from exc
+        words = raw.decode(errors="replace").split("\0")
+    variables = [w for w in words if re.match(r"[A-Za-z_]\w*=", w)]
+    if not variables:
+        raise ProcessTableUnreadable(f"process {pid} shows no environment")
+    return any(v.startswith(f"{name}=") and v != f"{name}=" for v in variables)
 
 
 def _tool(run, argv: list[str], *, strict: bool = True) -> subprocess.CompletedProcess:

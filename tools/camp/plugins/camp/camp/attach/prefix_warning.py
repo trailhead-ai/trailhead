@@ -1,4 +1,5 @@
-"""The nested-multiplexer prefix-conflict warning.
+"""What the operator's own terminal is: the nested-multiplexer
+prefix-conflict warning, and whether that terminal is a cmux one.
 
 `camp attach` hands the operator's terminal to `tmux attach`. If the operator
 is already inside a tmux session — indicated by the ``TMUX`` environment
@@ -18,8 +19,14 @@ the local terminal's outer tmux, not anything the target machine runs. The
 target's own `TMUX` (if it happens to be set on that machine, e.g. because
 the operator left a stray session running there) is irrelevant to whether
 attaching from *here* nests inside a multiplexer already wrapping *this*
-terminal, and this module has no path to reach it at all: it takes exactly
+terminal, and the warning has no path to reach it at all: it takes exactly
 one environment mapping and consults exactly one key in it.
+
+Whether the terminal is a cmux one (:func:`inside_cmux_terminal`) is also a
+local question, but inside tmux the caller's environment cannot answer it: a
+pane inherits the environment of whatever started the tmux server, not of
+the terminal showing it. There the answer comes from the attached tmux client,
+which the operator's terminal did start.
 """
 
 from __future__ import annotations
@@ -27,9 +34,10 @@ from __future__ import annotations
 import os
 import sys
 
-#: Set by cmux in every terminal it starts. Its presence means the caller runs
-#: in a cmux terminal, where opening a cmux session switches the app to that
-#: session's row instead of nesting anything in this terminal.
+from ..launch.tmux import Tmux
+from ..launch.workspace_processes import ProcessTableUnreadable, started_with_variable
+
+#: Set by cmux in every terminal it starts, and inherited by what runs there.
 _CMUX_TERMINAL_ENV_VAR = "CMUX_TUI_TERMINAL_ID"
 
 #: Set by tmux in every pane it starts. Its presence is the standard signal
@@ -57,11 +65,25 @@ def inside_multiplexer(env: dict[str, str] | None = None) -> bool:
 
 
 def inside_cmux_terminal(env: dict[str, str] | None = None) -> bool:
-    """Whether *env* (defaulting to ``os.environ``) indicates the caller runs
-    in a cmux terminal — the case where opening a cmux session switches the
-    app to its row rather than taking over this terminal."""
+    """Whether the terminal the operator is looking at is a cmux terminal — the
+    case where opening a cmux session switches the app to its row rather than
+    taking over this terminal.
+
+    Outside tmux, *env* (defaulting to ``os.environ``) says so. Inside tmux,
+    the environment of the client showing this pane does. When that cannot be
+    learned (no client is attached, or its environment is unreadable), *env*
+    is the best answer left. A client that itself runs in another tmux's pane
+    is taken at its word, so its answer is that outer server's.
+    """
     if env is None:
         env = os.environ
+    if inside_multiplexer(env):
+        client = Tmux().current_client_pid()
+        if client is not None:
+            try:
+                return started_with_variable(client, _CMUX_TERMINAL_ENV_VAR)
+            except ProcessTableUnreadable:
+                pass
     return bool(env.get(_CMUX_TERMINAL_ENV_VAR))
 
 

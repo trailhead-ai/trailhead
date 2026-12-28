@@ -212,7 +212,11 @@ this host's own cmux server, named `<group>/<slug>@<host>` (the host's
 Handing over: the door first focuses the row in this host's cmux server. A
 cmux that refuses ends the attach there, in cmux's own words with a nonzero
 exit. From a cmux terminal the focus is the whole handover: the app switches
-to the row, and the session never opens inside the current terminal. From any
+to the row, and the session never opens inside the current terminal. "A cmux
+terminal" means the one the operator is looking at. In a tmux pane that is not
+what the pane's own environment says, since a pane inherits it from whatever
+started the tmux server: camp asks tmux which client the command was typed in,
+and reads whether that client was started in a cmux terminal. From any
 other terminal (an ssh login, another terminal app) the process then becomes
 cmux's own text client, `<cmux_bin> attach`. The client has no option naming
 a row; a new one opens on the row the server last focused, which is why the

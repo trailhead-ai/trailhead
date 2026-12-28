@@ -196,6 +196,34 @@ class TestReadTableFromPsAndLsof:
         with pytest.raises(ProcessTableUnreadable):
             read_table(platform="darwin", run=self._run(ps_rc=1))
 
+    @pytest.mark.parametrize(
+        ("line", "answer"),
+        [
+            ("tmux attach TERM=xterm CMUX_TUI_TERMINAL_ID=term_1 HOME=/h\n", True),
+            ("tmux attach TERM=xterm HOME=/h\n", False),
+            ("tmux attach\n", None),
+        ],
+        ids=["set", "not-set", "environment-withheld"],
+    )
+    def test_a_variable_is_read_from_the_environment_ps_prints(self, line, answer):
+        """`ps` prints only the command of a process it may not inspect, which
+        must not read as "the variable is not set"."""
+        from camp.launch.workspace_processes import ProcessTableUnreadable, started_with_variable
+
+        def ask():
+            return started_with_variable(
+                200,
+                "CMUX_TUI_TERMINAL_ID",
+                platform="darwin",
+                run=lambda argv, **kw: subprocess.CompletedProcess(argv, 0, line, ""),
+            )
+
+        if answer is None:
+            with pytest.raises(ProcessTableUnreadable):
+                ask()
+        else:
+            assert ask() is answer
+
     def test_an_lsof_that_cannot_run_is_an_error_not_a_table_of_unknown_cwds(self):
         from camp.launch.workspace_processes import ProcessTableUnreadable, read_table
 
