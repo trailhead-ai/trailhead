@@ -205,9 +205,17 @@ this host's own cmux server, named `<group>/<slug>@<host>` (the host's
 - camp never moves a row: it creates rows where cmux puts new ones and never
   places, groups, pins or reorders one.
 
-Handing over: from a cmux terminal, the door switches the app to the row and
-never opens the session inside the current terminal. From any other terminal
-it says the session is open in cmux and exits 0.
+Handing over: the door first focuses the row in this host's cmux server. A
+cmux that refuses ends the attach there, in cmux's own words with a nonzero
+exit. From a cmux terminal the focus is the whole handover: the app switches
+to the row, and the session never opens inside the current terminal. From any
+other terminal (an ssh login, another terminal app) the process then becomes
+cmux's own text client, `<cmux_bin> attach`. The client has no option naming
+a row; a new one opens on the row the server last focused, which is why the
+focus comes first. Clients already attached keep the row they show. The
+client shows the whole server, sidebar included, not only the one row.
+Detaching (`Ctrl-b d` by default) returns to the shell with the session still
+running.
 
 ## What the door reports
 

@@ -217,8 +217,15 @@ class Cmux:
         return self._ask(["workspace", rows[0].id, *verb])
 
     def focus(self, name: str) -> tuple[subprocess.CompletedProcess | None, str | None]:
-        """Switch the app to the row *name*."""
+        """Focus the row *name* in this server: the cmux app on this host
+        switches to it, and the next text client to attach opens on it."""
         return self._on_row(name, ["focus"])
+
+    def text_client_argv(self) -> list[str]:
+        """The command that shows this server in the current terminal: cmux's
+        own text client. It takes no row to open; a new client opens on the
+        row the server last focused, so call :meth:`focus` first."""
+        return [self.binary, "attach"]
 
     def show_in_app(
         self, row_id: str, *, wait_seconds: float = 15.0, poll_seconds: float = 0.25

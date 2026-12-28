@@ -5,6 +5,9 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- On a host switched to cmux, `camp attach` and `camp new` from a terminal outside cmux (an ssh
+  login, another terminal app) open the session in that terminal, in cmux's own text client.
+  `Ctrl-b d` leaves it and keeps the session running. They previously said to open it from the app.
 - `lore sync` now updates a read-only vault that is its own git repository with an `origin` remote:
   it fetches and resets the vault to the remote branch, with or without `--pull-only` or `--vault`.
   Commits and edits to tracked files made in that folder are discarded, and the output says so and

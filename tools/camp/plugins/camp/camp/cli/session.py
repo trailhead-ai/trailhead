@@ -488,8 +488,9 @@ def _open_workspace_door(
     window record with entries — the resurrection dispatch, shared with
     `camp new`'s door at `cli/group.py:_door_dispatch_for_new`); the
     handover is `launch.backend.hand_over` — for cmux, switching the app to
-    the row; for tmux, `host.handoff.hand_over_to_session` (the exec and
-    `switch-client` arms). What is `camp attach`'s alone, and stays here, is
+    the row or, outside cmux, opening its text client there; for tmux,
+    `host.handoff.hand_over_to_session` (the exec and `switch-client`
+    arms). What is `camp attach`'s alone, and stays here, is
     that every failure state is a refusal — the session is all this verb
     has, so an unanswered tmux, a failed create, a create refused by
     policy, or an unreadable window record each end in `camp attach: …` and
