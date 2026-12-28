@@ -20,7 +20,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterable, Sequence
+from typing import Callable, Collection, Iterable, Sequence
 
 GRACE_SECONDS = 3.0
 POLL_INTERVAL_SECONDS = 0.05
@@ -229,16 +229,43 @@ def caller_lineage(table: Iterable[Proc], self_pid: int) -> frozenset[int]:
     return frozenset(ancestors(self_pid, table) | {self_pid})
 
 
+class CallerPlaceUnknown(Exception):
+    """Camp cannot tell which terminals it is running in."""
+
+
+def caller_lineage_through_tmux(table: Sequence[Proc], self_pid: int, tmux) -> frozenset[int]:
+    """:func:`caller_lineage`, and, when the caller runs in a tmux pane, the
+    lineage of every client showing that pane's session.
+
+    A tmux server is no child of the terminal it is viewed from, so the
+    caller's own ancestors stop at the server; its clients lead back to the
+    terminals the caller is really in. tmux not saying which clients those are
+    raises :class:`CallerPlaceUnknown`, as does a client that itself runs in
+    tmux: the outer tmux may be another server, which camp has no way to ask.
+    """
+    lineage = caller_lineage(table, self_pid)
+    if not any(p.pid in lineage and is_tmux_server(p) for p in table):
+        return lineage
+    clients = tmux.clients_showing(lineage)
+    if clients is None:
+        raise CallerPlaceUnknown("camp runs in tmux, and tmux did not say which terminals show its session")
+    # The clients themselves are tmux too, so only what they run under is looked at.
+    around = set().union(*(ancestors(client, table) for client in clients))
+    if any(p.pid in around and is_tmux_server(p) for p in table):
+        raise CallerPlaceUnknown("camp runs in a tmux that is itself shown inside tmux; run it from outside tmux")
+    return lineage.union(around, clients)
+
+
 def select_victims(
-    workspace: Path, table: Sequence[Proc], *, uid: int, self_pid: int
+    workspace: Path, table: Sequence[Proc], *, uid: int, self_pid: int, spare: Collection[int] = ()
 ) -> list[Proc]:
     """The user's processes rooted in *workspace*, minus the caller, its
-    ancestors, and tmux servers.
+    ancestors, the pids in *spare*, and tmux servers.
 
     A tmux server hosts every workspace's session; one whose own cwd landed in
     this workspace must not take the others down with it.
     """
-    spared = caller_lineage(table, self_pid)
+    spared = caller_lineage(table, self_pid).union(spare)
     return [
         p
         for p in table
