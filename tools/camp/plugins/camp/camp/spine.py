@@ -1,40 +1,34 @@
 """Worktree-spine for camp.
 
 Contains slug handling, manifest/cwd resolution, git wrappers, and the
-worktree command handlers (cmd_status, cmd_sync, cmd_ls, cmd_path,
-cmd_foreach, cmd_doctor, cmd_help).
+worktree command handlers (cmd_status, cmd_ls, cmd_path, cmd_doctor,
+cmd_help).
 
 Notable structure:
 - No _SIBLING_REPOS constant — the member set comes from the group config.
 - cmd_doctor: dev-env probes stripped; keeps asdf + consistency checks.
-- _canonical_root() is sourced from the CAMP_CANONICAL_ROOT env var.
 - _check_trailhead_paths_importable() is the shared import guard.
 """
 
 from __future__ import annotations
 
-import argparse
-
 import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import textwrap
 import time
 from pathlib import Path
 from typing import IO, Any, NoReturn
 
-from .gitutil import _git_is_dirty, _git_out, _git_repo_status
+from .gitutil import _git_out, _git_repo_status
 from .workspace.verb_taxonomy import (
-    DISABLED_VERBS,
-    LEGACY_REDIRECTS,
     NEEDS_GROUP_VERBS,
     VERB_ALIASES,
     bare_slug_message,
+    canonical_verb,
     needs_group_message,
-    resolve_verb,
 )
 from .cli.parser import CampParser
 
@@ -49,15 +43,13 @@ _NORMALIZE_RE = re.compile(r"[^a-z0-9-]+")
 
 # RESERVED — every token that must NOT be dispatched as a bare slug. It is a
 # SUPERSET of the verb taxonomy: the taxonomy-OWNED tokens are
-# DERIVED from verb_taxonomy so adding/renaming an alias, legacy redirect, disabled
-# verb, or needs-group verb is a single-place edit (no drift vs. the dispatchers).
+# DERIVED from verb_taxonomy so adding/renaming an alias or needs-group verb is a
+# single-place edit (no drift vs. the dispatchers).
 # The remainder — verbs the taxonomy tables do not model — stays an explicit
 # literal. The membership-parity test (test_verb_aliases) pins the full union, so
 # drift in EITHER half fails loudly rather than silently changing slug validation.
 _TAXONOMY_RESERVED = (
     set(VERB_ALIASES)  # alias keys: rm, ls
-    | set(LEGACY_REDIRECTS)  # open, break, init, ai, enter, launch, resume, bookmark, sessions, kill
-    | set(DISABLED_VERBS)  # restock, sweep, code, fire
     | set(NEEDS_GROUP_VERBS)  # new, remove, pwd, activate, setup
 )
 
@@ -74,33 +66,18 @@ _STATIC_RESERVED = frozenset(
         #
         # Read-only group listing.
         "groups",
-        # Dev environments on this machine and on opted-in hosts (dispatched
-        # pre-group-resolve in cli/dispatch.py).
-        "env",
-        # What this host answers about itself, for the transfer preflight's
-        # sending side.
-        "transfer-probe",
-        # The peer side of a workspace move (begin/finish).
-        "transfer-receive",
         # The remote half of a site fetch (dispatched pre-group-resolve in
         # cli/camp): writes one workspace site's tar to binary stdout.
         "site-export",
         # The local half of a site fetch (dispatched pre-group-resolve in
         # cli/camp): pulls one remote site into a fresh local directory.
         "site-fetch",
-        # The operator-facing dry-run verb. Needs a resolved group (self host,
-        # workspace ownership, peer declaration) — unlike "transfer-probe" and
-        # "groups" above, it is NOT intercepted before group resolution;
-        # main() reaches spine.main() for it only when no group resolves,
-        # which routes it through cmd_needs_group below like every other
-        # group-dependent verb.
-        "transfer",
+        # The cmux picker over every session on every host (dispatched
+        # pre-group-resolve in cli/dispatch.py).
+        "pick",
         "list",
         "status",
-        "sync",
-        "rebase",
         "path",
-        "foreach",
         "doctor",
         # Both resolve their group internally (`_resolve_group_for_attach`)
         # and are dispatched from spine — reserved so a workspace slug of
@@ -114,7 +91,6 @@ _STATIC_RESERVED = frozenset(
         # Hook-handler subcommands (dispatched pre-group-resolve in cli/camp).
         "session-bootstrap",
         "record-conversation",
-        "worktree-cleanup",
     }
 )
 
@@ -166,17 +142,6 @@ def _check_trailhead_paths_importable(
 # ---------------------------------------------------------------------------
 
 
-def _canonical_root() -> Path:
-    """Return the canonical camp root.
-
-    CAMP_CANONICAL_ROOT overrides the derived path for test isolation.
-    Defaults to the parent of the plugin dir.
-    """
-    override = os.environ.get("CAMP_CANONICAL_ROOT")
-    if override:
-        return Path(override)
-    # Default: tools/camp/plugins/camp -> tools/camp (tool root)
-    return Path(__file__).resolve().parents[3]
 
 
 def _workspace_root() -> Path:
@@ -206,13 +171,6 @@ def _is_dry_run(argv: list[str], *, verb: str | None = None) -> bool:
     )
 
 
-def _dry_run_print(cmd: list[str], *, env_extras: dict[str, str] | None = None) -> None:
-    parts = []
-    if env_extras:
-        for k, v in sorted(env_extras.items()):
-            parts.append(f"{k}={v!r}")
-    parts.extend(cmd)
-    print(f"[dry-run] would exec: {' '.join(parts)}", file=sys.stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -508,21 +466,12 @@ def cmd_help(args: list[str]) -> None:
         "                                    tasks in the background, first waiting\n"
         "                                    for boot-readiness unless --no-wait\n"
         "  camp pwd <slug>                   Print workspace path\n"
+        "  camp pick                         Fuzzy-pick a session on any host in cmux\n"
+        "                                    and open it, or create one (needs fzf)\n"
         "\n"
         "Setup:\n"
         "  camp group <name> [options]       Wire hooks and author a group config\n"
         "  camp groups [--json]              List every configured group (any cwd)\n"
-        "  camp env ls [HOST]                List dev environments on this machine and\n"
-        "                                    on the hosts env_hosts names, or only on\n"
-        "                                    HOST: a declared host (whether or not\n"
-        "                                    env_hosts opts it in) or this machine\n"
-        "                                    (local or its self_name) (any cwd)\n"
-        "  camp env attach TARGET            Put an environment on this machine's\n"
-        "                                    localhost at its standard ports: a background\n"
-        "                                    ssh forward for one on a declared host, a\n"
-        "                                    local relay for one on this machine (any cwd)\n"
-        "  camp env status                   Show what is attached on this machine\n"
-        "  camp env detach                   End what is attached and free its ports\n"
         "\n"
         "Workspace commands:\n"
         "  camp list [--json]                List all worktrees (alias: ls)\n"
@@ -580,68 +529,15 @@ def cmd_help(args: list[str]) -> None:
         "                                    Stop a workspace on one declared\n"
         "                                    remote machine; the group resolves\n"
         "                                    locally and is forwarded\n"
-        "  camp transfer <slug> --to <peer> [--dry-run] [--overwrite] [--json]\n"
-        "                                    Move a workspace's committed history\n"
-        "                                    and working-tree content directly to\n"
-        "                                    a declared peer host; --dry-run\n"
-        "                                    previews without moving anything.\n"
-        "                                    Ownership moves to the peer as the\n"
-        "                                    transfer's last step. A workspace\n"
-        "                                    already present on the peer and owned\n"
-        "                                    by this host needs --overwrite\n"
         "  camp remove [--force] [--name <slug>] Tear down a worktree (alias: rm);\n"
         "                                    run from inside it, returns you to the group repo\n"
         "  camp remove <slug> --host <name> [--group <name>] [--force] [--dry-run]\n"
         "                                    Tear down a worktree on one declared\n"
         "                                    remote machine (stop it there first);\n"
         "                                    the far side's checks still apply\n"
-        "  camp sync [--force]               Fast-forward canonical siblings to origin/main\n"
-        "  camp rebase [--onto <branch>]     Rebase worktree branches onto origin/main\n"
-        "  camp foreach [--fail-fast] <cmd>  Run a command in each member worktree\n"
         "\n"
         "Health:\n"
         "  camp doctor [--json]              Read-only workspace health check\n"
-        "\n"
-        "Retired (prints its replacement and exits nonzero):\n"
-        "  camp open       → camp new\n"
-        "  camp break      → camp remove\n"
-        "  camp init       → camp group\n"
-        "  camp ai         → camp new\n"
-        "  camp enter      → camp activate\n"
-        "  camp launch     → camp attach\n"
-        "  camp resume     → camp attach\n"
-        "  camp bookmark   → camp attach\n"
-        "  camp sessions   → camp list\n"
-        "  camp kill       → camp stop\n"
-        "\n"
-        "Exit codes (camp transfer):\n"
-        "  0                Every check passed — a clean verdict, or (without\n"
-        "                   --dry-run) the transfer completed\n"
-        "  1                An unexpected/local error (bad flags, malformed config)\n"
-        "  3                Not clean, for a reason with no more specific code\n"
-        "                   below — read the rendered checks\n"
-        "  4                This host does not own the workspace\n"
-        "  5                The peer could not be reached\n"
-        "  6                No workspace is recorded here for that slug\n"
-        "  7                The named peer is not declared in hosts.toml\n"
-        "  8                The workspace already exists on the peer, owned by\n"
-        "                   this host — pass --overwrite to replace it\n"
-        "  9                A move phase failed before ownership moved —\n"
-        "                   nothing after it ran; re-running the transfer\n"
-        "                   is safe\n"
-        "  10               A move phase failed AFTER ownership had already\n"
-        "                   moved to the peer — not safe to re-run; continue\n"
-        "                   the work on the peer and compare the two hosts'\n"
-        "                   records to confirm they disagree\n"
-        "  11               Ownership moved cleanly but at least one crossed\n"
-        "                   conversation's release failed — this host may\n"
-        "                   still hold a resumable copy of it; see the FAILED\n"
-        "                   line(s) printed for which one(s) need cleaning up\n"
-        "                   by hand\n"
-        "  12               Whether ownership moved is genuinely unknown, even\n"
-        "                   after re-probing the peer — check the peer\n"
-        "                   directly with `camp transfer-probe` before doing\n"
-        "                   anything else\n"
         "\n"
         "Exit codes (camp attach):\n"
         "  0                camp's own part succeeded — the exit status becomes\n"
@@ -658,268 +554,6 @@ def cmd_help(args: list[str]) -> None:
         "  --dry-run        Print what camp would exec; do not run it\n"
         "  CAMP_DRY_RUN=1   Equivalent to --dry-run\n"
     )
-
-
-# ---------------------------------------------------------------------------
-# camp sync — update canonical siblings
-# ---------------------------------------------------------------------------
-
-
-def _sibling_under_workspace(repo_root: Path, workspace_root: Path) -> bool:
-    """Validate a canonical sibling path is a proper subdirectory of WORKSPACE_ROOT."""
-    try:
-        resolved = repo_root.resolve()
-        ws = workspace_root.resolve()
-    except OSError:
-        return False
-    resolved_s = str(resolved)
-    ws_s = str(ws)
-    return resolved_s.startswith(ws_s + os.sep)
-
-
-def _git_current_branch(repo_root: Path) -> str:
-    return _git_out(repo_root, "rev-parse", "--abbrev-ref", "HEAD")
-
-
-def _git_head_sha(repo_root: Path) -> str:
-    return _git_out(repo_root, "rev-parse", "HEAD")
-
-
-def cmd_sync(args: list[str], dry_run: bool = False) -> None:
-    """camp sync [--force] [--json]
-
-    Bring each canonical sibling to latest origin/main and reinstall deps.
-    SAFE BY DEFAULT: dirty or off-main siblings are SKIPPED.
-    --force reproduces the legacy reset behavior.
-
-    This is the no-group path — the standalone fallback used when no group
-    config resolves for cwd, so there is nothing to iterate but the trailhead
-    repo itself. Group usage is served by
-    `camp.provision.lifecycle.cmd_sync_group`, which syncs every member of the
-    resolved group.
-    """
-    parser = CampParser(verb="sync")
-    parser.add_argument("--json", action="store_true")
-    parser.add_argument("--force", action="store_true")
-    parser.add_argument("--dry-run", action="store_true")
-    parsed = parser.parse_args(args)
-    as_json = parsed.json
-    force = parsed.force
-
-    workspace_root = _workspace_root()
-    # No-group path: trailhead only. A resolved group iterates its own
-    # members via cmd_sync_group instead of reaching this body.
-    sibling_repos = [("trailhead", workspace_root / "trailhead")]
-
-    siblings: dict[str, Any] = {}
-    moved: list[str] = []
-    errors = 0
-
-    for repo, repo_root in sibling_repos:
-        entry: dict[str, Any] = {}
-
-        if not (repo_root / ".git").exists():
-            entry["action"] = "absent"
-            siblings[repo] = entry
-            continue
-
-        if not _sibling_under_workspace(repo_root, workspace_root):
-            entry["action"] = "rejected"
-            entry["rejected"] = True
-            siblings[repo] = entry
-            continue
-
-        if dry_run:
-            _dry_run_print(["git", "-C", str(repo_root), "fetch", "origin", "--quiet"])
-        else:
-            subprocess.run(
-                ["git", "-C", str(repo_root), "fetch", "origin", "--quiet"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-
-        is_dirty = _git_is_dirty(repo_root)
-        branch = _git_current_branch(repo_root)
-        on_main = branch == "main"
-
-        if not force and is_dirty:
-            entry["action"] = "skip-dirty"
-            siblings[repo] = entry
-            continue
-        if not force and not on_main:
-            entry["action"] = "skip-off-main"
-            entry["branch"] = branch
-            siblings[repo] = entry
-            continue
-
-        action = "reset-force" if force else "ff"
-        entry["action"] = action
-        before = _git_head_sha(repo_root)
-
-        if dry_run:
-            if force:
-                _dry_run_print(["git", "-C", str(repo_root), "reset", "--hard", "origin/main"])
-            else:
-                _dry_run_print(["git", "-C", str(repo_root), "merge", "--ff-only", "origin/main"])
-            siblings[repo] = entry
-            continue
-
-        if force:
-            subprocess.run(
-                ["git", "-C", str(repo_root), "checkout", "main", "--quiet"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            update = subprocess.run(
-                ["git", "-C", str(repo_root), "reset", "--hard", "origin/main", "--quiet"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        else:
-            update = subprocess.run(
-                ["git", "-C", str(repo_root), "merge", "--ff-only", "origin/main"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-
-        if update.returncode != 0:
-            entry["error"] = update.stderr.strip() or "update failed"
-            errors += 1
-            siblings[repo] = entry
-            continue
-
-        after = _git_head_sha(repo_root)
-        if after != before:
-            moved.append(repo)
-
-        siblings[repo] = entry
-
-    status = "ok" if errors == 0 else "ok_with_warnings"
-    report = {"status": status, "moved": moved, "errors": errors, "siblings": siblings}
-
-    if as_json:
-        print(json.dumps(report))
-    else:
-        print(f"camp sync: status={status} moved={moved} errors={errors}")
-        for repo, e in siblings.items():
-            print(f"  {repo}: {e.get('action', '?')}")
-
-
-# ---------------------------------------------------------------------------
-# camp foreach
-# ---------------------------------------------------------------------------
-
-
-def cmd_foreach(args: list[str], dry_run: bool = False) -> None:
-    """camp foreach [--name <slug>] [--fail-fast] [--json] <cmd…>
-
-    Run <cmd> in each member worktree of the resolved camp. shell=False.
-    """
-    # `payload` is declared REMAINDER so option parsing STOPS at the first
-    # non-option token: everything from the wrapped command onwards is forwarded
-    # verbatim, including tokens that spell camp's own flags. `camp foreach git
-    # log -g` sends `-g` to git, and `camp foreach git status --json` sends
-    # `--json` to git rather than reading it as camp's own.
-    parser = CampParser(verb="foreach")
-    parser.add_argument("--name", metavar="SLUG")
-    parser.add_argument("--fail-fast", action="store_true")
-    parser.add_argument("--json", action="store_true")
-    parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("payload", nargs=argparse.REMAINDER)
-    parsed = parser.parse_args(args)
-
-    fail_fast = parsed.fail_fast
-    as_json = parsed.json
-    # Declared on this parser AND passed in by the fallback dispatcher: whichever
-    # entry point read it, one of the two carries it.
-    dry_run = dry_run or parsed.dry_run
-
-    slug, wt = _resolve_target(parsed.name)
-
-    manifest_path = wt / _MANIFEST_FILENAME
-    if not manifest_path.is_file():
-        _die(f"camp foreach: manifest not found at {manifest_path}")
-    manifest = _read_manifest(manifest_path)
-    if manifest is None:
-        _die(f"camp foreach: could not read manifest at {manifest_path}")
-
-    repos = manifest.get("repos") or []
-    cmd_list = parsed.payload
-    if not cmd_list:
-        _die(
-            "camp foreach: a command is required\n"
-            "  usage: camp foreach [--name <slug>] [--fail-fast] [--json] <cmd…>"
-        )
-
-    results: list[dict[str, Any]] = []
-    any_failed = False
-
-    for repo_entry in repos:
-        if not isinstance(repo_entry, dict):
-            continue
-        repo_name = repo_entry.get("name", "?")
-        wt_path_str = repo_entry.get("worktree_path", "")
-        wt_path = Path(wt_path_str) if wt_path_str else wt
-
-        if not wt_path.is_dir():
-            if not as_json:
-                print(
-                    f"camp foreach: skip {repo_name!r} — worktree absent at {wt_path}",
-                    file=sys.stderr,
-                )
-            results.append(
-                {
-                    "repo": repo_name,
-                    "worktree_path": str(wt_path),
-                    "skipped": True,
-                    "reason": "absent",
-                }
-            )
-            continue
-
-        if dry_run:
-            print(f"[dry-run] {repo_name}: would exec in {wt_path}: {cmd_list}", file=sys.stderr)
-            results.append(
-                {
-                    "repo": repo_name,
-                    "worktree_path": str(wt_path),
-                    "dry_run": True,
-                    "argv": cmd_list,
-                }
-            )
-            continue
-
-        proc = subprocess.run(cmd_list, capture_output=True, text=True, cwd=str(wt_path))
-        entry: dict[str, Any] = {
-            "repo": repo_name,
-            "worktree_path": str(wt_path),
-            "exit_code": proc.returncode,
-            "stdout": proc.stdout,
-            "stderr": proc.stderr,
-        }
-        results.append(entry)
-
-        if not as_json:
-            print(f"=== {repo_name} [exit {proc.returncode}] ===")
-            if proc.stdout:
-                sys.stdout.write(proc.stdout)
-            if proc.stderr:
-                sys.stderr.write(proc.stderr)
-
-        if proc.returncode != 0:
-            any_failed = True
-            if fail_fast:
-                break
-
-    if as_json:
-        print(json.dumps(results))
-
-    if any_failed:
-        sys.exit(1)
 
 
 # ---------------------------------------------------------------------------
@@ -1146,69 +780,12 @@ def cmd_status(args: list[str], dry_run: bool = False) -> None:
 
 
 # ---------------------------------------------------------------------------
-# camp break
+# camp remove
 # ---------------------------------------------------------------------------
 
 
-def _parse_last_json_line(stdout: str) -> dict[str, Any]:
-    for line in reversed(stdout.splitlines()):
-        line = line.strip()
-        if line.startswith("{"):
-            try:
-                return json.loads(line)
-            except json.JSONDecodeError:
-                pass
-    return {}
 
 
-def cmd_rebase(args: list[str], dry_run: bool = False) -> None:
-    """camp rebase [--onto <branch>] [--name <slug>]"""
-    parser = CampParser(verb="rebase")
-    parser.add_argument("--onto", metavar="BRANCH")
-    parser.add_argument("--name", metavar="SLUG")
-    parser.add_argument("--dry-run", action="store_true")
-    parsed = parser.parse_args(args)
-    onto = parsed.onto
-    slug, _wt_path = _resolve_target(parsed.name)
-
-    canonical_root = _canonical_root()
-    rebase_script = canonical_root / "scripts" / "pickup-rebase.sh"
-
-    cmd = ["bash", str(rebase_script), slug]
-    if onto is not None:
-        cmd.extend(["--onto", onto])
-
-    if dry_run:
-        _dry_run_print(cmd)
-        return
-
-    if not rebase_script.is_file():
-        _die(
-            f"camp rebase: rebase script not found at {rebase_script}"
-        )
-
-    result = subprocess.run(cmd, capture_output=True, text=True)
-    stdout = result.stdout.strip()
-    stderr = result.stderr.strip()
-    parsed = _parse_last_json_line(stdout)
-    status = parsed.get("status", "failed" if result.returncode != 0 else "ok")
-
-    if stderr:
-        print(stderr, file=sys.stderr)
-
-    if status == "ok":
-        name = parsed.get("name") or slug
-        print(f"camp rebase: {name!r} rebased successfully")
-        return
-
-    if status == "conflict":
-        conflicted = parsed.get("conflicted_repo") or "unknown"
-        _die(
-            f"camp rebase: conflict in repo {conflicted!r}.\n"
-            f"  Resolve the conflict in {conflicted!r}, then run 'camp rebase' again."
-        )
-
-    _die(f"camp rebase: failed — {parsed.get('reason') or 'unknown error'}")
 
 
 # ---------------------------------------------------------------------------
@@ -1254,7 +831,7 @@ def _doctor_account_roster(env: dict[str, str] | None = None) -> list[dict[str, 
 
     Built from every group config THIS machine's own group-config directory
     holds, fed into the same addressable-store pool `camp remove`'s
-    teardown guard and `camp transfer` already answer from
+    teardown guard already answers from
     (:func:`camp.cli.session._addressable_harnesses`, read here, never
     rebuilt) — deduplicated by each store's RESOLVED binding, not by the
     declared account string, so two groups spelling one
@@ -1509,12 +1086,6 @@ def cmd_doctor(
 # Canonical verb handlers
 # ---------------------------------------------------------------------------
 
-_DISABLED_MESSAGE = (
-    "temporarily disabled while the worktree flow stabilizes.\n"
-    "  Use 'camp new <slug>' to work with worktrees."
-)
-
-
 def cmd_needs_group(verb: str) -> None:
     """Spine fallback for a NEEDS_GROUP verb (new/remove/pwd/activate/setup).
 
@@ -1527,30 +1098,6 @@ def cmd_needs_group(verb: str) -> None:
     _die(needs_group_message(verb))
 
 
-def cmd_disabled(verb: str) -> None:
-    """Print the standard disabled message and exit non-zero."""
-    print(
-        f"camp {verb}: {_DISABLED_MESSAGE}",
-        file=sys.stderr,
-    )
-    sys.exit(1)
-
-
-def cmd_legacy_redirect(old_verb: str, new_verb: str) -> None:
-    """Print a redirect message for a retired verb and exit non-zero.
-
-    "Replaced" rather than "renamed": this message is shared by verbs that
-    were literally renamed (open, break, init, ai, enter) and verbs whose job
-    moved to a different verb entirely (launch, resume, bookmark → attach).
-    "Replaced" is true of both; "renamed" is not.
-    """
-    print(
-        f"camp {old_verb}: this command has been replaced — use 'camp {new_verb}' instead.",
-        file=sys.stderr,
-    )
-    sys.exit(1)
-
-
 # ---------------------------------------------------------------------------
 # Main dispatcher
 # ---------------------------------------------------------------------------
@@ -1559,55 +1106,23 @@ def cmd_legacy_redirect(old_verb: str, new_verb: str) -> None:
 def main() -> None:
     argv = sys.argv[1:]
 
-    # `foreach` forwards everything after its own options verbatim, so a
-    # `--dry-run` sitting in that payload belongs to the wrapped command. Reading
-    # it here would put camp into dry-run over a flag aimed elsewhere, and
-    # removing it would hand the command a different invocation than the one
-    # typed. The verb declares and honours its own instead; the router draws the
-    # same line with the same set.
-    from .cli.dispatch import _OPAQUE_PAYLOAD_VERBS
-
     verb = argv[0] if argv else None
-    if verb is not None and resolve_verb(verb)[0] in _OPAQUE_PAYLOAD_VERBS:
-        # Only the ARGV read is excluded. `CAMP_DRY_RUN` is documented as
-        # equivalent to `--dry-run` and names no token in the payload, so it
-        # still applies — and applies most here, since this is the verb that
-        # shells an arbitrary command into every member worktree.
-        dry_run = bool(os.environ.get("CAMP_DRY_RUN"))
-    else:
-        dry_run = _is_dry_run(argv, verb=verb)
-        argv = [a for a in argv if a != "--dry-run"]
+    dry_run = _is_dry_run(argv, verb=verb)
+    argv = [a for a in argv if a != "--dry-run"]
 
     if not argv:
         cmd_help([])
         return
 
-    # One resolver classifies alias→disabled→legacy in a single
-    # defined order, shared with cli/camp's group-aware router, so a token resolves
-    # identically at both entry points. Disabled/legacy are handled here up front;
-    # a "live" kind falls through to the verb dispatch on the canonical name.
-    first, kind = resolve_verb(argv[0])
+    first = canonical_verb(argv[0])
     rest = argv[1:]
-
-    if kind == "disabled":
-        cmd_disabled(first)
-        return
-    if kind == "legacy":
-        cmd_legacy_redirect(first, LEGACY_REDIRECTS[first])
-        return
 
     if first == "list":
         cmd_ls(rest)
-    elif first == "foreach":
-        cmd_foreach(rest, dry_run=dry_run)
-    elif first == "sync":
-        cmd_sync(rest, dry_run=dry_run)
     elif first == "doctor":
         cmd_doctor(rest, dry_run=dry_run)
     elif first == "status":
         cmd_status(rest, dry_run=dry_run)
-    elif first == "rebase":
-        cmd_rebase(rest, dry_run=dry_run)
     elif first == "path":
         cmd_path(rest, dry_run=dry_run)
     elif first in ("help", "--help", "-h"):
@@ -1630,13 +1145,6 @@ def main() -> None:
         from .cli.stop import _cmd_stop_cli
 
         _cmd_stop_cli(rest)
-    # "transfer" needs a resolved group exactly like NEEDS_GROUP_VERBS does,
-    # but it is not a member of that taxonomy set (its real handler lives on
-    # the group-aware path via an explicit dispatch, not the taxonomy-derived
-    # routing those verbs share) — reaching spine.main() for it means no
-    # group resolved, same fallback message.
-    elif first == "transfer":
-        cmd_needs_group(first)
     # Canonical verb surface — these need a resolved group; reaching spine
     # means none resolved (single NEEDS_GROUP_VERBS source of truth).
     elif first in NEEDS_GROUP_VERBS:

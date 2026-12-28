@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 import _portage_cli  # noqa: F401  (defines PLUGIN_ROOT)
@@ -31,25 +30,17 @@ class TestBinResolvesThroughSymlink:
         result = _run([str(link), "--help"], cwd=tmp_path)
         assert result.returncode == 0, result.stderr
         # The resolved shim reached the real dispatch and listed its subcommands.
-        assert "detect-repos" in result.stdout and "merge" in result.stdout
+        assert "eval" in result.stdout and "merge" in result.stdout
 
     def test_command_through_symlink_reaches_provider(self, tmp_path):
         link = tmp_path / "portage"
         link.symlink_to(_BIN_PORTAGE)
-        missing = tmp_path / "nope" / "manifest.json"
-        result = _run([str(link), "detect-repos", "--manifest", str(missing)], cwd=tmp_path)
-        # Full path exercised: wrapper → cli/portage shim → dispatch → provider.
+        missing = tmp_path / "nope"
+        result = _run([str(link), "eval", "start", "--plugin", "p", "--case", "c", "--repo", str(missing)],
+                      cwd=tmp_path)
+        # Full path exercised: wrapper → cli/portage shim → dispatch → command.
         assert result.returncode == 2, f"{result.returncode}\n{result.stdout}\n{result.stderr}"
         assert str(missing) in result.stderr
-
-
-class TestCliShimResolvesPackage:
-    def test_cli_shim_runs_directly(self, tmp_path):
-        """cli/portage run directly (as bin/portage execs it) resolves the package."""
-        cli = _portage_cli.PLUGIN_ROOT / "cli" / "portage"
-        result = _run([sys.executable, str(cli), "--help"], cwd=tmp_path)
-        assert result.returncode == 0, result.stderr
-        assert "wait-for-actionable" in result.stdout
 
 
 class TestSiblingCliWinsOverPluginRoot:

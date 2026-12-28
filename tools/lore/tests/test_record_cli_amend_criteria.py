@@ -12,7 +12,6 @@ from conftest import make_vault as _make_vault, run_cli as _run
 from test_record_cli_amend import _amend, _body, _create, _refused, _revert, _set_history
 from test_record_cli_amend import _sidecar, _snapshot
 
-from lore.record import criteria as criteria_mod
 from lore.record import model as record_model
 
 
@@ -159,9 +158,6 @@ def test_revert_restores_a_removed_criterion(tmp_path):
     assert r.returncode == 0, r.stderr
     assert _body(vault, rid) == original
     assert "removed criteria" not in r.stdout
-    state_now = criteria_mod.criteria_state(_body(vault, rid), _sidecar(vault, rid)["change-history"])
-    assert state_now["removed"] == []
-    assert state_now["declared"] == ["AC1", "AC2", "AC3"]
 
 
 def test_revert_skips_numbering_checks(tmp_path):
@@ -191,12 +187,6 @@ def test_a_non_spec_amend_never_gets_a_criteria_field(tmp_path):
     assert "removed criteria" not in r.stdout
     [entry] = _sidecar(vault, rid)["change-history"]
     assert set(entry) == {"at", "by", "initiated-by", "reason", "diff"}
-
-
-def test_amend_help_exits_zero(tmp_path):
-    vault, state = _make_vault(tmp_path)
-    r = _run(["record", "amend", "--help"], vault=vault, state_dir=state)
-    assert r.returncode == 0
 
 
 def test_history_in_a_shared_vault_shows_the_removal_line_inside_the_fence(tmp_path):
@@ -287,3 +277,18 @@ def test_model_refuses_an_over_long_removed_id_and_takes_nine_digits():
     for long_id in ("AC" + "1" * 10, "AC1" + "0" * 4999):
         errors = record_model.validate(_sidecar_with({"removed": [long_id]})).errors
         assert any("change-history" in e and "criteria" in e for e in errors)
+
+
+def test_a_spec_whose_stored_history_carries_criterion_marks_stays_amendable(tmp_path):
+    vault, state, rid = _make_spec(tmp_path, range(1, 5))
+    assert _amend(vault, state, rid, _spec([1, 2, 3])).returncode == 0
+    history = _sidecar(vault, rid)["change-history"]
+    history[0]["criteria"] = {"removed": ["AC4"], "reopened": ["AC2"], "ledger": ["wire-the-queue"]}
+    _set_history(vault, rid, history)
+
+    r = _amend(vault, state, rid, _spec([1, 2, 3], edits={1: "criterion one, reworded"}))
+    assert r.returncode == 0, r.stderr
+    assert "criterion one, reworded" in _body(vault, rid)
+    refused = _amend(vault, state, rid, _spec([1, 2, 3, 4]))
+    assert refused.returncode != 0
+    assert "AC4" in refused.stderr

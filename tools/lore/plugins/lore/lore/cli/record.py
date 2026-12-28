@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import warnings
 from pathlib import Path
@@ -172,8 +173,7 @@ def _add_record_field_flags(parser) -> None:
     )
     # depends-on: a bare TASK name on a task record, or a qualified
     # KIND/NAME[@STAGE] target (kind spec or adr) on a spec/adr record.
-    # --parent stays task-only, rejected on every other kind by validate(), and
-    # takes the same bare-name grammar --depends-on does.
+    # --parent and --child-order are containment, valid on a spec or a task.
     parser.add_argument(
         "--depends-on", dest="depends_on", action="append", default=[],
         metavar="TASK|KIND/NAME[@STAGE]",
@@ -197,12 +197,21 @@ def _add_record_field_flags(parser) -> None:
         metavar="KIND/NAME",
     )
     parser.add_argument(
-        "--parent", dest="parent", default=None, metavar="TASK",
-        help="Set this task's parent: a bare TASK name (task-only).",
+        "--parent", dest="parent", default=None, metavar="KIND/NAME",
+        help="Set the parent: a spec/ or task/ record in this vault.",
     )
     parser.add_argument(
         "--unset-parent", dest="unset_parent", action="store_true", default=False,
-        help="Clear this task's parent.",
+        help="Clear this record's parent.",
+    )
+    parser.add_argument(
+        "--child-order", dest="child_order", action="append", default=[],
+        metavar="KIND/NAME",
+        help="Order the children, one flag each; replaces the order.",
+    )
+    parser.add_argument(
+        "--unset-child-order", dest="unset_child_order", action="store_true", default=False,
+        help="Clear the child order.",
     )
 
 
@@ -408,7 +417,7 @@ def _vault_name_for_root(vault_root) -> str | None:
 
 
 def cmd_record(args) -> int:
-    """Dispatch ``lore record <action>`` — create / update / amend / delete / show / history / criteria / rename.
+    """Dispatch ``lore record <action>`` — create / update / amend / delete / show / history / links / rename.
 
     Thin shell over ``record_store``. Routes to the appropriate handler
     by ``record_action``; all handlers are argv→library adapters with no
@@ -429,18 +438,117 @@ def cmd_record(args) -> int:
         return _cmd_record_show(args)
     if action == "history":
         return _cmd_record_history(args)
-    if action == "criteria":
-        return _cmd_record_criteria(args)
+    if action == "links":
+        return _cmd_record_links(args)
     if action == "rename":
         return _cmd_record_rename(args)
     print(
         f"lore record: unknown action {action!r}. "
         f"Use 'lore record create', 'lore record update', "
         f"'lore record amend', 'lore record supersede', 'lore record rename', 'lore record delete', "
-        f"'lore record history', 'lore record criteria', or 'lore record show'.",
+        f"'lore record history', 'lore record links', or 'lore record show'.",
         file=sys.stderr,
     )
     return 1
+
+
+def _fenced_sidecar_and_body(loc, body: str, shared: bool) -> tuple[dict[str, Any], str]:
+    """The sidecar dict and body ``record show --json`` reports for a located record.
+
+    Shared by ``record show`` and ``lore search --with-sidecar`` so the two
+    cannot drift: an unreadable sidecar reads as ``{}``, and a shared-vault
+    record has every string entity-escaped.
+    """
+    from ..search import xml_escape
+
+    sidecar: dict[str, Any] = {}
+    if loc.sidecar_path.exists():
+        try:
+            sidecar = json.loads(loc.sidecar_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            sidecar = {}
+    if shared:
+        body = xml_escape.xml_body_escape(body)
+        sidecar = xml_escape.map_strings(sidecar, xml_escape.xml_body_escape)
+    return sidecar, body
+
+
+def read_record_for_search(record_id: str, vault_root: str) -> tuple[dict[str, Any], str] | None:
+    """``(sidecar, body)`` for ``record_id`` in ``vault_root``, or ``None`` when unreadable."""
+    from ..record import store as record_store_mod
+
+    try:
+        loc = record_store_mod.locate_record(record_id, vault_root=vault_root)
+        _, shared_flag = _vault_trust(vault_root)
+        body, _ = record_store_mod.read_stored_body(loc.body_path)
+    except Exception:
+        return None
+    return _fenced_sidecar_and_body(loc, body, shared_flag != 0)
+
+
+_SAFE_SEGMENT = re.compile(r"[a-z0-9][a-z0-9-]*")
+
+
+def _successors(record_id: str, vault_root: str) -> list[str]:
+    """``<kind>/<name>`` of each record whose ``supersedes`` lists *record_id*.
+
+    Read from the search index's forward ``supersedes`` facet (kept current by
+    every record write). Successors in *vault_root* win; other vaults' are used only
+    when it holds none, since a supersession may cross vaults. An id whose kind
+    or name falls outside the record-id charset is skipped: it was read from
+    vault content, possibly a shared vault's, and is printed as an instruction
+    to run. No index yet, or an unreadable one, reads as no successor.
+    """
+    from ..search import index as index_store
+
+    try:
+        if not index_store._resolve_index_path().exists():
+            return []
+        conn = index_store.open_index()
+        try:
+            rows = index_store.superseding_records(conn, record_id)
+        finally:
+            conn.close()
+    except Exception:
+        return []
+    here = Path(vault_root).resolve()
+    same_vault = [r for r in rows if Path(r[0]).resolve() == here]
+    # A ``supersedes`` ref carries no vault, so another vault's record naming a
+    # same-named record there is only trusted when this vault holds no successor.
+    ordered = same_vault or sorted(rows, key=lambda r: (r[1], r[2]))
+    found: list[str] = []
+    for _, kind, name in ordered:
+        ref = f"{kind}/{name}"
+        if (_SAFE_SEGMENT.fullmatch(kind) and _SAFE_SEGMENT.fullmatch(name)
+                and ref not in found):
+            found.append(ref)
+    return found
+
+
+def _stored_status(loc) -> object:
+    """The record's sidecar ``status`` as stored, or ``None`` when unreadable."""
+    try:
+        return json.loads(loc.sidecar_path.read_text(encoding="utf-8")).get("status")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _retired_notice(record_id: str, status: object, successors: list[str]) -> str | None:
+    """The line ``record show`` prints ahead of a superseded or dropped record."""
+    if status == "superseded":
+        if successors:
+            named = ", ".join(successors)
+            return (
+                f"note: this record is superseded by {named}; read that instead: "
+                f"lore record show {successors[0]}"
+            )
+        return (
+            "note: this record is superseded; no record names it in `supersedes` "
+            "(run `lore reindex` if one should)"
+        )
+    if status == "dropped":
+        return "note: this record was dropped; it no longer applies"
+    return None
 
 
 def _render_record(
@@ -467,7 +575,7 @@ def _render_record(
     **The shared-layer trust fence.** A record read out of a ``shared: true``
     vault is content this operator did not author, on its way into an agent's
     context, and this is the command a bulk-processing caller must use to get a
-    full body — so the marker ``lore search`` and the pipeline board apply to
+    full body — so the marker ``lore search`` applies to
     shared content applies here too, by the same two-mode contract. Human mode
     splices the body into the ``<external-memory layer="shared" source="…">``
     data channel, which entity-escapes what it wraps. ``--json`` carries a
@@ -493,6 +601,21 @@ def _render_record(
     sets it, ``session show`` does not) a record that has been amended also gets
     one stderr line, ``amended once; see `lore record history <id>``` (``amended N times; ...`` from two on), so a
     reader knows the body was corrected while a piped consumer sees no change.
+
+    **Retired records.** A superseded record names its successors — the records
+    whose ``supersedes`` lists it (:func:`_successors`) — and a dropped record
+    says it was dropped, so neither reads as current. Plain mode prints that
+    notice on stderr before the body is written (stdout stays the body);
+    ``--json`` carries the successors as top-level ``superseded_by`` (an empty
+    list for any record not superseded).
+
+    **Children.** A spec or task lists its children (:func:`_ordered_children`)
+    in its order: ``--json`` carries them as top-level ``children`` (qualified
+    ids, an empty list for a record with none), and plain mode prints a
+    ``children:`` block on stderr, one numbered ``kind/name [status]`` line each,
+    so stdout stays the body. ``--json`` also carries everything beneath the
+    record as top-level ``beneath`` (:func:`_beneath`), entity-escaped like the
+    sidecar in a shared vault.
 
     **The revision.** The SHA-256 hex of the stored body bytes (computed before
     any shared-vault escaping), the token ``record amend --base`` compares.
@@ -526,16 +649,16 @@ def _render_record(
 
     body, revision = record_store_mod.read_stored_body(loc.body_path)
 
+    status = _stored_status(loc)
+    successors = _successors(record_id, vault_root) if status == "superseded" else []
+    scope_graph = _scope_graph(loc)
+    kids = _ordered_children(loc, scope_graph)
+
     if as_json:
-        sidecar: dict[str, Any] = {}
-        if loc.sidecar_path.exists():
-            try:
-                sidecar = json.loads(loc.sidecar_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                sidecar = {}
+        sidecar, body = _fenced_sidecar_and_body(loc, body, shared)
+        beneath = _beneath(loc, scope_graph)
         if shared:
-            body = xml_escape.xml_body_escape(body)
-            sidecar = xml_escape.map_strings(sidecar, xml_escape.xml_body_escape)
+            beneath = xml_escape.map_strings(beneath, xml_escape.xml_body_escape)
         payload = {
             "record_id": record_id,
             "kind": loc.kind,
@@ -547,14 +670,31 @@ def _render_record(
             "sidecar": sidecar,
             "body": body,
             "revision": revision,
+            "superseded_by": successors,
+            "children": [
+                xml_escape.xml_body_escape(child) if shared else child
+                for child, _ in kids
+            ],
+            "beneath": beneath,
         }
         print(json.dumps(payload, indent=2, sort_keys=True))
-    elif shared:
-        sys.stdout.write(
-            "\n".join(xml_escape.wrap_shared(vault_name, body.split("\n"))) + "\n"
-        )
     else:
-        sys.stdout.write(body)
+        notice = _retired_notice(record_id, status, successors)
+        if notice:
+            print(notice, file=sys.stderr, flush=True)
+        if shared:
+            sys.stdout.write(
+                "\n".join(xml_escape.wrap_shared(vault_name, body.split("\n"))) + "\n"
+            )
+        else:
+            sys.stdout.write(body)
+    if kids and not as_json:
+        print("children:", file=sys.stderr)
+        for position, (child, child_status) in enumerate(kids, 1):
+            print(
+                f"  {position}. {_printable(_neutral(child))} [{_printable(_neutral(child_status))}]",
+                file=sys.stderr,
+            )
     if history_note and not as_json:
         print(f"revision: {revision}", file=sys.stderr)
         count = len(record_store_mod.read_change_history(loc.sidecar_path))
@@ -565,6 +705,113 @@ def _render_record(
                 file=sys.stderr,
             )
     return 0
+
+
+def _scope_graph(loc) -> dict[str, dict]:
+    """The spec and task sidecars of the located record's vault, by qualified id.
+
+    Only a spec or a task can be a parent; for any other kind this is empty and
+    no sidecar is read.
+    """
+    from ..record import graph as graph_mod
+    from ..record import guards as guards_mod
+
+    if loc.kind not in graph_mod.SCOPE_KINDS:
+        return {}
+    return guards_mod.load_scope_sidecars(loc.vault_root)
+
+
+def _ordered_children(loc, graph: dict[str, dict]) -> list[tuple[str, str]]:
+    """The located record's children, in its ``child-order``, with each one's status.
+
+    Membership is every spec or task in *graph* (:func:`_scope_graph`) whose
+    ``parent`` names the record (:func:`record.graph.ordered_children`).
+    """
+    from ..record import graph as graph_mod
+
+    kids = graph_mod.ordered_children(graph, f"{loc.kind}/{loc.name}")
+    return [(child, str(graph[child].get("status", "unknown"))) for child in kids]
+
+
+def _text_or_none(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _done_when(record_id: str, vault_root: str) -> str | None:
+    """The text of the record's ``## Done when`` section, uninterpreted.
+
+    ``None`` when it has none, or when its body cannot be read: one bad record
+    beneath a spec never costs the rest of the answer. *record_id* comes from a
+    listing of the vault, so its spelling is not checked against the directory
+    again (``locate_record`` lists the directory each time, which dominates a read of
+    many children); it is still confined to the vault, which a symlink could leave.
+    """
+    from ..record import sections as sections_mod
+    from ..record import store as record_store_mod
+
+    try:
+        _, _, body_path, _ = record_store_mod.confine_record_id(record_id, vault_root)
+        body, _ = record_store_mod.read_stored_body(body_path)
+    except (OSError, ValueError, record_store_mod.InvalidRecordIdError):
+        return None
+    return sections_mod.text_under_heading(body, "## Done when")
+
+
+def _beneath(loc, graph: dict[str, dict]) -> list[dict[str, Any]]:
+    """Every record beneath the located one, as a tree in each parent's ``child-order``.
+
+    A node is ``{record_id, title, status, stage, tier, depends_on, done_when,
+    beneath}``: ``stage`` and ``tier`` are its ``craft/stage`` and ``craft/tier``
+    labels, ``depends_on`` is ``[{record_id, title, status}]`` for records in the
+    same vault, inside the tree or not, and its own ``beneath`` has the same form.
+    Whatever a record does not carry, or a dependency that does not exist, reads as
+    ``None``. Each record appears once, so a ``parent`` loop in the stored records ends.
+
+    The strings are as stored; the caller escapes them for a shared vault.
+    """
+    from ..record import graph as graph_mod
+    from ..record import guards as guards_mod
+
+    children = graph_mod.ordered_children_map(graph)
+    known = graph
+    seen = {f"{loc.kind}/{loc.name}"}
+
+    def _dependency(target: str) -> dict[str, Any]:
+        nonlocal known
+        if target.startswith("adr/") and known is graph:
+            known = {**graph, **guards_mod.load_design_sidecars(loc.vault_root)}
+        sidecar = known.get(target, {})
+        return {
+            "record_id": target,
+            "title": _text_or_none(sidecar.get("title")),
+            "status": _text_or_none(sidecar.get("status")),
+        }
+
+    def _nodes(parent: str) -> list[dict[str, Any]]:
+        nodes = []
+        for child in children.get(parent, []):
+            if child in seen:
+                continue
+            seen.add(child)
+            sidecar = graph[child]
+            labels = sidecar.get("labels")
+            if not isinstance(labels, dict):
+                labels = {}
+            nodes.append({
+                "record_id": child,
+                "title": _text_or_none(sidecar.get("title")),
+                "status": _text_or_none(sidecar.get("status")),
+                "stage": _text_or_none(labels.get("craft/stage")),
+                "tier": _text_or_none(labels.get("craft/tier")),
+                "depends_on": [
+                    _dependency(target) for target in graph_mod.dependency_ids(child, sidecar)
+                ],
+                "done_when": _done_when(child, loc.vault_root),
+                "beneath": _nodes(child),
+            })
+        return nodes
+
+    return _nodes(f"{loc.kind}/{loc.name}")
 
 
 def _neutral(value: object) -> str:
@@ -750,84 +997,6 @@ def _cmd_record_history(args) -> int:
     return 0
 
 
-def _cmd_record_criteria(args) -> int:
-    """``lore record criteria <spec-id> [--vault NAME]`` — a spec's criteria state.
-
-    Prints one JSON object, ``{"record": "spec/<name>", "declared": [...],
-    "removed": [...]}``, computed by :func:`lore.record.criteria.criteria_state`
-    from the stored body and the sidecar's ``change-history``: ``declared`` is the
-    identifiers the body declares in document order, ``removed`` the identifiers a
-    history entry recorded as removed in numeric order. A spec whose criteria
-    section declares no identifiers prints two empty lists. ``reopened`` and
-    ``closed`` (from :func:`~lore.record.criteria.criteria_state`) are printed only
-    when non-empty, so a spec with no marks prints exactly the three keys above.
-
-    Read-only: it takes no vault lock and writes no journal entry, so it follows
-    ``record history``'s read path, including ``--vault`` resolution. A record
-    that is not a spec, a missing record or malformed id, a missing or duplicated
-    criteria heading, or a stored history that is not a list or whose
-    ``criteria`` object is malformed → non-zero + ``lore: <msg>`` on stderr, no
-    traceback, nothing on stdout. A stored sidecar is validated only on the write
-    path, so this command fails closed on a hand-corrupted one.
-    """
-    from ..record import criteria as criteria_mod
-    from ..record import journal
-    from ..record import store as record_store_mod
-
-    record_id = args.record_id
-
-    vault_name = getattr(args, "vault", None)
-    if vault_name:
-        named_vault = _resolve_named_vault(vault_name)
-        if named_vault is None:
-            return 1
-        vault_root = str(named_vault.path)
-    else:
-        try:
-            vault_root = _resolve_record_op_vault(record_id, args)
-        except record_store_mod.InvalidRecordIdError as exc:
-            print(f"lore: {exc}", file=sys.stderr)
-            return 1
-
-    journal.recover_if_pending(vault_root)
-    try:
-        loc = record_store_mod.locate_record(record_id, vault_root=vault_root)
-    except (
-        record_store_mod.RecordNotFoundError,
-        record_store_mod.InvalidRecordIdError,
-    ) as exc:
-        print(f"lore: {exc}", file=sys.stderr)
-        return 1
-    except Exception as exc:
-        print(f"lore: record criteria failed: {exc}", file=sys.stderr)
-        return 1
-
-    if loc.kind != "spec":
-        print(
-            f"lore: {loc.record_id} is a {loc.kind}, not a spec: only a spec "
-            "declares acceptance criteria",
-            file=sys.stderr,
-        )
-        return 1
-
-    body = (
-        loc.body_path.read_text(encoding="utf-8") if loc.body_path.exists() else ""
-    )
-    try:
-        history = record_store_mod.read_stored_change_history_strict(loc.sidecar_path)
-        state = criteria_mod.criteria_state(body, history)
-    except record_store_mod.SidecarUnreadableError as exc:
-        print(f"lore: {loc.record_id}: {exc}", file=sys.stderr)
-        return 1
-    except criteria_mod.CriteriaError as exc:
-        print(f"lore: {loc.record_id}: {exc}", file=sys.stderr)
-        return 1
-
-    shown = {k: v for k, v in state.items() if v or k in ("declared", "removed")}
-    sys.stdout.write(json.dumps({"record": loc.record_id, **shown}) + "\n")
-    return 0
-
-
 def _cmd_record_show(args) -> int:
     """``lore record show <kind>/<name> [--json] [--vault NAME]`` — the canonical
     record reader.
@@ -878,6 +1047,91 @@ def _cmd_record_show(args) -> int:
         print(f"lore: {exc}", file=sys.stderr)
         return 1
     return _render_record(record_id, vault_root, as_json, history_note=True)
+
+
+def _cmd_record_links(args) -> int:
+    """``lore record links <kind>/<name> [--vault NAME] [--json]`` — a record's links.
+
+    Lists the records whose ``related``, ``supersedes``, ``depends-on`` or ``parent``
+    field, or a body wikilink, points at this one, grouped by link type. Answered
+    from the search index alone: no record file is opened, and a link written by any
+    single record write shows at once (:func:`search.index.links_into` holds the rule
+    for which vault and kind a link points at).
+
+    Without ``--vault`` the record is the first one of that id in config order. A record
+    the index does not hold is an error naming ``lore reindex``, never an empty answer.
+    ``--json`` emits ``{record_id, vault, links: {<type>: [{vault, kind, name, title,
+    status, shared}]}, links_out: {<type>: [{target, record, ambiguous_kinds}]}}`` with
+    every type present; ``links_out`` is the links the record itself makes, each with the
+    record it points at (:func:`search.index.links_out_of`). Plain output lists only the
+    records linking in, and fences the records of
+    ``shared: true`` vaults as ``lore search`` does.
+    """
+    from ..record import rename as rename_mod
+    from ..search import engine as search_mod
+    from ..search import index as index_store
+    from ..search import xml_escape
+
+    record_id = _require_record_id(args)
+    if record_id is None:
+        return 1
+    kind, _, name = record_id.partition("/")
+
+    vault_order = [str(v.root) for v in rename_mod.sweep_vaults()]
+    candidates = vault_order
+    if getattr(args, "vault", None):
+        named_vault = _resolve_named_vault(args.vault)
+        if named_vault is None:
+            return 1
+        candidates = [str(named_vault.path)]
+
+    conn = index_store.open_index()
+    try:
+        held = {
+            row[0] for row in conn.execute(
+                "SELECT vault FROM records WHERE kind = ? AND name = ?", (kind, name)
+            )
+        }
+        vault = next((v for v in candidates if v in held), None)
+        if vault is None:
+            print(
+                f"lore: record not in the index: {_printable(record_id)} "
+                "(run `lore reindex` if it exists)",
+                file=sys.stderr,
+            )
+            return 1
+        links = index_store.links_into(conn, vault, kind, name, vault_order)
+        links_out = index_store.links_out_of(conn, vault, kind, name, vault_order)
+    finally:
+        conn.close()
+
+    linked = [entry for entries in links.values() for entry in entries]
+    linked += [link["record"] for made in links_out.values() for link in made if link["record"]]
+    for entry in linked:
+        entry["shared"] = 1 if search_mod._is_shared(entry["shared"]) else 0
+
+    if getattr(args, "json", False):
+        print(json.dumps(
+            {"record_id": record_id, "vault": vault, "links": links, "links_out": links_out},
+            indent=2,
+        ))
+        return 0
+
+    own: list[str] = []
+    fenced: dict[str, list[str]] = {}
+    for link_type, entries in links.items():
+        for entry in entries:
+            line = _printable(
+                f"{link_type}: {entry['kind']}/{entry['name']} — {entry['title']} [{entry['status']}]"
+            )
+            (fenced.setdefault(entry["vault"], []) if entry["shared"] else own).append(line)
+    if not own and not fenced:
+        print(f"nothing links into {record_id}")
+    for line in own:
+        print(line)
+    for source, lines in fenced.items():
+        print("\n".join(xml_escape.wrap_shared(source, lines)))
+    return 0
 
 
 def _cmd_record_delete(args) -> int:
@@ -972,7 +1226,8 @@ def _cmd_record_delete(args) -> int:
 
     # The inbound-reference guard: computed before the lock, so a refused delete
     # never even creates a lock sidecar, and off the vaults as they are on disk
-    # rather than the index — body wikilinks are not indexed at all.
+    # rather than the index — a delete must see a link made outside lore, and a
+    # file it cannot read must block rather than pass for no link.
     inbound = rename_mod.find_inbound_references(
         rename_mod.sweep_vaults(), kind, name, source_root=vault_root
     )
@@ -1467,8 +1722,7 @@ def _resolve_named_vault(name: str):
 
     The single *locate-by-vault* path, shared by every verb that takes a
     ``--vault NAME`` argument (``record show``'s, ``record delete``'s, and
-    ``record update``'s current-location targeting, and ``lore task list``'s
-    per-vault listing — see ``cli/task.py:_cmd_task_list``): loads ``config.json`` via
+    and ``record update``'s current-location targeting): loads ``config.json`` via
     :func:`vault_config.load_config` and matches on the normalized name. An
     unreadable config or a name absent from it prints ``lore: <msg>`` to stderr
     and returns ``None`` — callers treat ``None`` as "stop, nothing located,
@@ -1689,6 +1943,7 @@ def _read_apply_and_guard(
     status_set: str | None = None,
     supplied_depends_on: list[str] | None = None,
     parent_supplied: bool = False,
+    child_order_supplied: bool = False,
     allow_new_body: bool = False,
 ) -> tuple[dict, str, list[str], str]:
     """The read / resolve-body / apply / guard half of a record read-modify-write.
@@ -1777,6 +2032,7 @@ def _read_apply_and_guard(
         status_set=status_set,
         supplied_depends_on=list(supplied_depends_on or []),
         parent_supplied=parent_supplied,
+        child_order_supplied=child_order_supplied,
         prior_status=existing_sidecar.get("status"),
         prior_body=existing_body,
         allowed_body=new_body if allow_new_body else None,
@@ -1908,7 +2164,7 @@ def _cmd_record_update(args) -> int:
     half (so the relocation path re-checks it) the stored body's revision is
     compared with it by :func:`_check_base_revision`, and a mismatch writes
     nothing. It is required when the update creates, edits or removes the
-    ``## Follow-ups`` or ``## Waiting`` section of a spec at a frozen status
+    ``## Follow-ups`` section of a spec at a frozen status
     (:func:`_require_base_for_ledger_change`); any other update may omit it.
     """
     from contextlib import ExitStack
@@ -2042,6 +2298,7 @@ def _cmd_record_update(args) -> int:
                     status_set=getattr(args, "status", None),
                     supplied_depends_on=list(getattr(args, "depends_on", None) or []),
                     parent_supplied=getattr(args, "parent", None) is not None,
+                    child_order_supplied=bool(getattr(args, "child_order", None)),
                 )
                 _require_base_for_ledger_change(location, base, existing_body, new_body)
                 return sidecar, new_body, notices
@@ -2389,6 +2646,7 @@ def _cmd_record_supersede(args) -> int:
                     kind=loc.kind, name=loc.name, sidecar=sidecar, body=body,
                     vault_root=loc.vault_root, status_set=status_set,
                     supplied_depends_on=[], parent_supplied=False,
+                    child_order_supplied=False,
                     prior_status=prior_status, prior_body=body,
                     allow_superseded_status=True,
                 )
@@ -2529,25 +2787,17 @@ def _check_base_revision(
 
 
 _FOLLOW_UPS_HEADING = "## Follow-ups"
-_WAITING_HEADING = "## Waiting"
-_SLICES_HEADING = "## Slices"
 
 
 def _require_base_for_ledger_change(
     location, base: str | None, existing_body: str, new_body: str
 ) -> None:
-    """Refuse a frozen spec's ledger change that names no ``--base``.
+    """Refuse a frozen spec's ``## Follow-ups`` change that names no ``--base``.
 
-    ``## Follow-ups`` and ``## Waiting`` are ledgers other writers append to, and
-    a body composed from an earlier read would silently erase their entry.
-    Creating a section counts: a creator composing from a stale copy could drop a
-    ``## Slices`` row added since. The refusal names each changed ledger and that
-    ledger's own gate. A ``## Waiting`` change that arrives together with a
-    ``## Slices`` change may be the stale-copy side effect of a slice write, so
-    its remedy is conditional: re-read and reapply the slice change if the
-    Waiting change was unintended, otherwise run ``waiting_gate.py --prior``.
-    MUST be called with the write lock held; raises :class:`_UpdateAborted`
-    after printing the refusal.
+    Map-stage marks entries in that section of a ready spec, and a body composed
+    from an earlier read would silently erase another writer's entry. Creating
+    the section counts. MUST be called with the write lock held; raises
+    :class:`_UpdateAborted` after printing the refusal.
     """
     from ..record import guards as guards_mod
     from ..record.sections import section_changed
@@ -2557,37 +2807,14 @@ def _require_base_for_ledger_change(
     prior_status = _stored_sidecar(location).get("status")
     if prior_status not in guards_mod.FROZEN_STATUSES["spec"]:
         return
-    changed = [
-        heading
-        for heading in (_FOLLOW_UPS_HEADING, _WAITING_HEADING)
-        if section_changed(existing_body, new_body, heading)
-    ]
-    if not changed:
+    if not section_changed(existing_body, new_body, _FOLLOW_UPS_HEADING):
         return
-    gates = []
-    if _FOLLOW_UPS_HEADING in changed:
-        gates.append(
-            f"for a {_FOLLOW_UPS_HEADING} write, re-run followups_gate.py --prior on that read"
-        )
-    if _WAITING_HEADING in changed:
-        if section_changed(existing_body, new_body, _SLICES_HEADING):
-            gates.append(
-                f"if your {_WAITING_HEADING} change was not intended (your copy "
-                f"predates another writer's entry), re-read the spec and reapply your "
-                f"{_SLICES_HEADING} change to it; if it was intended, re-run "
-                "waiting_gate.py --prior on that read"
-            )
-        else:
-            gates.append(
-                f"for a {_WAITING_HEADING} write, re-run waiting_gate.py --prior on that read"
-            )
-    noun = "section" if len(changed) == 1 else "sections"
     print(
         f"error: --base is required when an update changes the "
-        f"{' and '.join(changed)} {noun} of a {prior_status} spec. Nothing was "
+        f"{_FOLLOW_UPS_HEADING} section of a {prior_status} spec. Nothing was "
         f"written. To proceed: {_revision_hint(location)}, reapply your change "
-        f"to that fresh body ({'; '.join(gates)}), then update with --base set "
-        "to that read's revision, never a newer one fetched separately.",
+        "to that fresh body, then update with --base set to that read's "
+        "revision, never a newer one fetched separately.",
         file=sys.stderr,
     )
     raise _UpdateAborted()
@@ -2642,26 +2869,6 @@ def _cmd_record_amend(args) -> int:
     is not protected; and an older lore build refuses writes to a spec once an
     entry carries ``criteria`` (reads are unaffected), the only recovery being to
     update lore.
-
-    **Criterion marks (spec records only).** ``--reopen ACn`` and ``--close ACn``
-    (each repeatable) record a human decision about a criterion in the entry's
-    ``criteria`` as ``reopened`` / ``closed``. A reopen voids the coverage
-    recorded before the amend: the entry stores ``ledger``, the task ids of the
-    ``## Slices`` entries in the *stored* body, read under the write lock — a
-    ledger line the new body adds is never part of the snapshot. A second reopen
-    is allowed (it voids what was recorded since); a second close is refused as
-    already closed; a close undoes a mistaken reopen. Reopening after a mistaken
-    close voids all earlier coverage, so the prior partial state returns only
-    when a slice records it again. With marks and no stdin the amend is
-    marks-only: the body is unchanged, the entry's diff is empty and ``--base``
-    is optional (checked if given). With marks and a body (full or ``--diff``)
-    one entry carries both. Marks on a non-spec record, marks with
-    ``--revert-to``, and every :func:`criteria.check_criteria_marks` refusal
-    print ``error: ...`` naming the ID, the problem and the fix, then
-    ``nothing was written``. Success prints ``reopened criteria: AC2 (voids
-    coverage from task/a, task/b)`` (or ``(nothing to void)``), ``closed
-    criteria: ...`` and the ``removed criteria:`` line. The reason is permanent
-    and must never hold secrets.
 
     **The revision handshake.** ``--base REVISION`` (the SHA-256 of the body as
     ``record show`` printed it) is required with a full-body stdin and optional
@@ -2727,18 +2934,7 @@ def _cmd_record_amend(args) -> int:
     use_diff = bool(getattr(args, "diff", False))
     revert_raw = getattr(args, "revert_to", None)
     revert_to = None
-    reopen_ids = list(getattr(args, "reopen", None) or [])
-    close_ids = list(getattr(args, "close", None) or [])
-    has_marks = bool(reopen_ids or close_ids)
     if revert_raw is not None:
-        if has_marks:
-            print(
-                "error: --reopen/--close cannot be combined with --revert-to: a "
-                "revert restores an earlier body, so run the revert, then amend "
-                "again with the marks\nnothing was written",
-                file=sys.stderr,
-            )
-            return 1
         if use_diff:
             print(
                 "error: --revert-to cannot be combined with --diff: it computes "
@@ -2761,15 +2957,13 @@ def _cmd_record_amend(args) -> int:
             file=sys.stderr,
         )
         return 1
-    if stdin_text == "" and revert_to is None and not has_marks:
+    if stdin_text == "" and revert_to is None:
         print(
-            "error: no body on stdin: pipe the new body, pass --diff with a "
-            "unified diff, or pass --reopen/--close to mark criteria without "
-            "changing the body\nnothing was written",
+            "error: no body on stdin: pipe the new body, or pass --diff with a "
+            "unified diff\nnothing was written",
             file=sys.stderr,
         )
         return 1
-    marks_only = has_marks and stdin_text == ""
 
     _pull_before_write(record_id, named_vault)
 
@@ -2794,30 +2988,13 @@ def _cmd_record_amend(args) -> int:
                 )
                 raise _UpdateAborted()
 
-            if has_marks and location.kind.casefold() != "spec":
-                print(
-                    f"error: --reopen/--close apply only to spec records, and "
-                    f"{location.record_id} is a {location.kind}: drop the flag\n"
-                    "nothing was written",
-                    file=sys.stderr,
-                )
-                raise _UpdateAborted()
-
             locks.enter_context(locking_mod.vault_write_lock(location.vault_root))
 
             _check_base_revision(
                 location,
                 getattr(args, "base", None),
-                required=not use_diff and not marks_only,
+                required=not use_diff,
             )
-
-            if marks_only:
-                use_diff = False
-                stdin_text = (
-                    location.body_path.read_text(encoding="utf-8")
-                    if location.body_path.exists()
-                    else ""
-                )
 
             if revert_to is not None:
                 stdin_text = _reconstruct_from_stored(location, revert_to, "--revert-to")
@@ -2835,7 +3012,7 @@ def _cmd_record_amend(args) -> int:
 
             stored_before = record_store_mod.neutralize_fences(existing_body)
             stored_after = record_store_mod.neutralize_fences(new_body)
-            if stored_after == stored_before and not has_marks:
+            if stored_after == stored_before:
                 print(
                     "error: the new body is identical to the stored body: nothing to amend",
                     file=sys.stderr,
@@ -2891,34 +3068,6 @@ def _cmd_record_amend(args) -> int:
             criteria_entry: dict = {}
             if removed_now:
                 criteria_entry["removed"] = removed_now
-            voided: dict[str, list[str]] = {}
-            if has_marks:
-                try:
-                    voided, mark_refusals = criteria_mod.check_criteria_marks(
-                        stored_before, stored_after, stored_history, reopen_ids, close_ids
-                    )
-                except criteria_mod.CriteriaError as exc:
-                    print(
-                        f"error: {location.record_id} has a malformed change-history "
-                        f"criteria record ({exc}): marking criteria would lose track "
-                        "of earlier marks. Restore the field from the record's vault "
-                        f"git history (git log -p -- {location.kind}/{location.name}.json), "
-                        "then amend again\nnothing was written",
-                        file=sys.stderr,
-                    )
-                    raise _UpdateAborted()
-                if mark_refusals:
-                    for refusal in mark_refusals:
-                        print(f"error: {refusal}", file=sys.stderr)
-                    print("nothing was written", file=sys.stderr)
-                    raise _UpdateAborted()
-                if reopen_ids:
-                    criteria_entry["reopened"] = reopen_ids
-                    criteria_entry["ledger"] = list(dict.fromkeys(
-                        task for task, _, _ in criteria_mod.ledger_entries(stored_before)
-                    ))
-                if close_ids:
-                    criteria_entry["closed"] = close_ids
             if criteria_entry:
                 entry["criteria"] = criteria_entry
             sidecar["change-history"] = [*stored_history, entry]
@@ -2947,33 +3096,10 @@ def _cmd_record_amend(args) -> int:
     from . import publish as publish_mod
 
     publish_mod.request_publish(dest_root)
-    for ident in reopen_ids:
-        tasks = voided.get(ident)
-        effect = (
-            "voids coverage from " + ", ".join(f"task/{t}" for t in tasks)
-            if tasks
-            else "nothing to void"
-        )
-        print(f"reopened criteria: {ident} ({effect})")
-    if close_ids:
-        print("closed criteria: " + ", ".join(close_ids))
     if removed_now:
         print("removed criteria: " + ", ".join(removed_now))
     print(new_id)
     return 0
-
-
-_AMEND_MARKS_HELP = (
-    'Spec criteria marks. --reopen ACn (repeatable) voids the coverage recorded before the amend: the '
-    'snapshot is the ledger entries stored at the amend, never ones the new body adds. --close ACn '
-    '(repeatable) closes a criterion without a slice fully covering it, and undoes a mistaken reopen. A second '
-    'reopen is allowed (it voids what was recorded since); a second close is refused as already closed. '
-    'Reopening after a mistaken close voids all earlier coverage, so the prior partial state returns only'
-    ' when a slice records it again. With no stdin the amend is marks-only (body unchanged, --base '
-    'optional but checked if given); with a body (full or --diff) one entry carries both. Marks apply to '
-    'spec records only and cannot be combined with --revert-to. The reason is permanent: never put '
-    'secrets in it.'
-)
 
 
 # Stated once per parser description instead of restated in every --unset-<field>
@@ -3080,8 +3206,7 @@ def add_record_subparser(sub) -> None:
     p_record_update.add_argument(
         "--base", dest="base", default=None, metavar="REVISION",
         help="Revision from 'lore record show'; stale is refused. Needed to "
-             "edit a frozen spec's '## Follow-ups' or '## Waiting' "
-             "(waiting.py, waiting_gate.py).",
+             "edit a frozen spec's '## Follow-ups'.",
     )
     p_record_update.add_argument(
         "--vault", dest="vault", default=None, metavar="NAME",
@@ -3152,7 +3277,7 @@ def add_record_subparser(sub) -> None:
         help="Amend a record's body in place (even a frozen record), recording why",
         usage="lore record amend RECORD_ID --reason REASON --initiated-by "
               "{operator,agent} [--base REVISION] [--diff | --revert-to N] "
-              "[--reopen ACn] [--close ACn] [--vault NAME]",
+              "[--vault NAME]",
         description="Replace a record's body with the one piped on stdin (or, with "
                     "--diff, apply a unified diff to it) and append a "
                     "change-history entry: when, by whom, who asked, why, and the "
@@ -3190,7 +3315,7 @@ def add_record_subparser(sub) -> None:
                "removed outside amend (e.g. in a draft) is not recorded, so "
                "its number is not protected; an older lore refuses writes to a "
                "spec once an entry carries 'criteria' (reads still work), and "
-               "only updating lore recovers it. " + _AMEND_MARKS_HELP,
+               "only updating lore recovers it.",
     )
     p_record_amend.add_argument(
         "record_id",
@@ -3219,17 +3344,6 @@ def add_record_subparser(sub) -> None:
              "'revision' in --json, 'revision: <hex>' on stderr). Required with a "
              "full-body stdin; optional with --diff. The amend is refused, "
              "writing nothing, if the stored body's revision differs.",
-    )
-    p_record_amend.add_argument(
-        "--reopen", dest="reopen", action="append", default=None, metavar="ACn",
-        help="Reopen spec criterion ACn, voiding the coverage recorded before "
-             "this amend. Repeatable; spec records only; not with --revert-to.",
-    )
-    p_record_amend.add_argument(
-        "--close", dest="close", action="append", default=None, metavar="ACn",
-        help="Close spec criterion ACn without a slice fully covering it (also undoes "
-             "a mistaken reopen). Repeatable; refused if ACn is already closed "
-             "or no slice has covered or partially covered it; spec records only; not with --revert-to.",
     )
     p_record_amend.add_argument(
         "--revert-to", dest="revert_to", default=None, metavar="N",
@@ -3348,33 +3462,34 @@ def add_record_subparser(sub) -> None:
     p_record_history.add_argument("--team", default=None, help=argparse.SUPPRESS)
     p_record_history.set_defaults(func=cmd_record)
 
-    p_record_criteria = p_record_sub.add_parser(
-        "criteria",
-        help="Print a spec's declared and removed acceptance criteria as JSON",
-        description="Print one JSON object, {\"record\", \"declared\", \"removed\"}: "
-                    "the criterion identifiers a spec's body declares (document "
-                    "order) and the ones its change-history recorded as removed "
-                    "(numeric order). Two more keys appear only when non-empty: "
-                    "\"reopened\" ({id: [the ledger task ids stored at the reopen; only "
-                    "those entries' coverage of that id stops counting]}) and "
-                    "\"closed\" ([ids] closed without a slice fully covering them). "
-                    "Read-only.",
+    p_record_links = p_record_sub.add_parser(
+        "links",
+        help="List the records that link into a record, by link type",
+        description="List the records that link into a record, by link type: related, "
+                    "supersedes, wikilink, depends_on and parent. --json also gives the "
+                    "links the record itself makes, with the record each points at. "
+                    "Answered from the search index, without opening record files.",
     )
-    p_record_criteria.add_argument(
+    p_record_links.add_argument(
         "record_id",
         metavar="RECORD_ID",
-        help="The spec ID to read (spec/<name>)",
+        help="The record linked to (<kind>/<name>)",
     )
-    p_record_criteria.add_argument(
+    p_record_links.add_argument(
+        "--json",
+        action="store_true",
+        default=False,
+        help="Emit {record_id, vault, links: {TYPE: [{vault, kind, name, title, status, shared}]}, "
+             "links_out: {TYPE: [{target, record, ambiguous_kinds}]}}: links is the records "
+             "linking in, links_out the links this record makes, record being null when a "
+             "target does not exist or several kinds share its bare name",
+    )
+    p_record_links.add_argument(
         "--vault", dest="vault", default=None, metavar="NAME",
-        help="Read the record from exactly this configured vault by name, "
-             "instead of scanning every vault in config order.",
+        help="The record in exactly this configured vault by name, instead of the first "
+             "vault in config order that holds it.",
     )
-    p_record_criteria.add_argument("--repo", default=None, help=argparse.SUPPRESS)
-    p_record_criteria.add_argument("--product", default=None, help=argparse.SUPPRESS)
-    p_record_criteria.add_argument("--suite", default=None, help=argparse.SUPPRESS)
-    p_record_criteria.add_argument("--team", default=None, help=argparse.SUPPRESS)
-    p_record_criteria.set_defaults(func=cmd_record)
+    p_record_links.set_defaults(func=cmd_record)
 
     p_record_show = p_record_sub.add_parser(
         "show",
@@ -3389,7 +3504,11 @@ def add_record_subparser(sub) -> None:
         "--json",
         action="store_true",
         default=False,
-        help="Emit {record_id, kind, name, sidecar, body} as JSON",
+        help="Emit the record as JSON: {record_id, kind, name, layer, sidecar, body, revision, "
+             "superseded_by, children, beneath}. children is a spec's or task's child ids in "
+             "order; beneath is everything under it, each {record_id, title, status, stage, "
+             "tier, depends_on: [{record_id, title, status}], done_when, beneath}, null where "
+             "a record has no such value",
     )
     p_record_show.add_argument(
         "--vault", dest="vault", default=None, metavar="NAME",

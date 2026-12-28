@@ -258,7 +258,7 @@ class TestGroupResolutionBareExceptNarrowed:
 
 
 class TestFix9VerbTaxonomy:
-    @pytest.mark.parametrize("verb", ["new", "setup"])
+    @pytest.mark.parametrize("verb", ["new"])
     def test_needs_group_configure_message(self, verb, capsys):
         import camp.spine as spine
 
@@ -268,7 +268,7 @@ class TestFix9VerbTaxonomy:
         err = capsys.readouterr().err
         assert "no camp group resolves from this directory" in err
 
-    @pytest.mark.parametrize("verb", ["remove", "pwd", "activate"])
+    @pytest.mark.parametrize("verb", ["remove"])
     def test_needs_group_pass_group_message(self, verb, capsys):
         import camp.spine as spine
 

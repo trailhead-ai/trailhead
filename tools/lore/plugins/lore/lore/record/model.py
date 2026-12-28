@@ -33,8 +33,8 @@ Invariants:
   checks live at the write-time guard layer, not here — this module only fixes its
   key's type.
 - ``depends-on`` and ``parent`` are gated per field (``KIND_GATED_FIELDS``):
-  ``depends-on`` is accepted on ``task``, ``spec``, and ``adr``; ``parent`` on
-  ``task`` alone. Present on any other kind, they are rejected naming both the
+  ``depends-on`` is accepted on ``task``, ``spec``, and ``adr``; ``parent`` and
+  ``child-order`` on ``task`` and ``spec``. Present on any other kind, they are rejected naming both the
   field and the kind.
 - The validator checks **shape, not referential integrity**: ``related`` keys must
   be valid kinds and values ``list[str]``, but referenced names are *not* verified
@@ -56,8 +56,9 @@ Invariants:
   string), ``initiated-by`` (``operator`` or ``agent``), ``reason`` (non-empty,
   single line) and ``diff`` (string; the unified diff from the prior body, as
   produced by ``record.store.make_unified_diff``; ``""`` only when the entry's
-  ``criteria`` reopens or closes a criterion, since such an amend leaves the body
-  untouched), plus an optional ``criteria`` object whose shape
+  ``criteria`` carries a ``reopened`` or ``closed`` mark, which lore accepts in
+  stored history and never writes; such an entry left the body untouched), plus an
+  optional ``criteria`` object whose shape
   :func:`lore.record.criteria.criteria_problem` defines. A malformed entry is refused
   naming ``change-history`` and the entry's index. An unsupported key is refused
   naming the key and pointing at a newer lore as the likely cause.
@@ -199,6 +200,7 @@ FIELDS_V1: dict[str, FieldSpec] = {
     "annotations": FieldSpec(required=False, type_tag=_MAP_STR_STR),
     "depends-on": FieldSpec(required=False, type_tag=_LIST_STR),
     "parent": FieldSpec(required=False, type_tag=_STR),
+    "child-order": FieldSpec(required=False, type_tag=_LIST_STR),
     "supersedes": FieldSpec(required=False, type_tag=_LIST_STR),
     "change-history": FieldSpec(required=False, type_tag=_CHANGE_HISTORY),
 }
@@ -213,7 +215,9 @@ _SCHEMAS: dict[str, dict[str, FieldSpec]] = {"v1": FIELDS_V1}
 #: field absent from this table is ungated — valid on any kind, as before this
 #: table existed.
 #:
-#: ``parent`` is a ``task``-only containment edge. ``depends-on`` is a dependency
+#: ``parent`` is the containment edge between specs and tasks (either may be a
+#: parent, either a child), and ``child-order`` is the order a parent gives its
+#: children. ``depends-on`` is a dependency
 #: edge on every kind that carries a dependency graph: a ``task`` names bare task
 #: names (the task graph), while a ``spec``/``adr`` names qualified design
 #: targets (``kind/name`` with an optional ``@stage`` tail). This table is a
@@ -221,7 +225,8 @@ _SCHEMAS: dict[str, dict[str, FieldSpec]] = {"v1": FIELDS_V1}
 #: entry grammar is enforced by the write-time graph guards, not here.
 KIND_GATED_FIELDS: dict[str, frozenset[str]] = {
     "depends-on": frozenset({"task", "spec", "adr"}),
-    "parent": frozenset({"task"}),
+    "parent": frozenset({"task", "spec"}),
+    "child-order": frozenset({"task", "spec"}),
 }
 
 # Derived key sets are constant per version, so compute them once at import

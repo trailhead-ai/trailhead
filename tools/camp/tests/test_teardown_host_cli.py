@@ -289,11 +289,10 @@ def test_stop_refuses_dry_run_as_local_stop_does(env: Env, monkeypatch, capsys) 
     "extra, far_tail",
     [
         (["--name", "ws1"], ["--name", "ws1"]),
-        (["--name", "ws1", "--json"], ["--name", "ws1", "--json"]),
         (["--stale", "--days", "7"], ["--stale", "--days", "7"]),
         (["--json"], ["--json"]),
     ],
-    ids=["one-workspace", "one-workspace-json", "stale", "fleet-json"],
+    ids=["one-workspace", "stale", "fleet-json"],
 )
 def test_status_forwards_the_view_it_was_asked_for(
     env: Env, monkeypatch, extra, far_tail

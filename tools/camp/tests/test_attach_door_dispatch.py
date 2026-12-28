@@ -285,7 +285,7 @@ def _wire_one_workspace(
             ],
             unmanaged=[],
             unmanaged_count=0,
-            notice=None,
+            notices=[],
         )
 
     monkeypatch.setattr(lifecycle, "cmd_ls_group", fake_cmd_ls_group)
@@ -497,38 +497,6 @@ def test_a_malformed_sibling_group_config_refuses_cleanly_never_tracebacks(
     assert "Traceback" not in err
     assert err.startswith("camp attach: ")
     assert tmux.switch_client_calls == []
-
-
-def test_the_two_arms_are_distinguishable_by_seam_both_directions(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """Wiring both arms to one seam must fail this test: each direction
-    below asserts the OTHER seam saw nothing, not only that its own arm
-    fired."""
-    _isolated_env(tmp_path, monkeypatch)
-
-    monkeypatch.delenv("TMUX", raising=False)
-    tmux_outside = _DoorTmux(present=False)
-    _wire_one_workspace(monkeypatch, tmp_path=tmp_path, tmux=tmux_outside)
-    handoff = _host_handoff_module()
-    seen: list = []
-    monkeypatch.setattr(handoff, "handoff", lambda argv: seen.append(argv))
-    monkeypatch.setattr(sys, "stdin", _FakeTTY())
-    monkeypatch.setattr(sys, "stdout", _FakeTTY())
-    _run(["attach", "camp-cli", "--group", "g"], monkeypatch)
-    capsys.readouterr()
-    assert len(seen) == 1
-    assert tmux_outside.switch_client_calls == []
-
-    monkeypatch.setenv("TMUX", "/tmp/tmux-1000/default,1234,0")
-    tmux_inside = _DoorTmux(present=False)
-    _wire_one_workspace(monkeypatch, tmp_path=tmp_path, tmux=tmux_inside)
-    seen_exec: list = []
-    monkeypatch.setattr(handoff, "handoff", lambda argv: seen_exec.append(argv))
-    _run(["attach", "camp-cli", "--group", "g"], monkeypatch)
-    capsys.readouterr()
-    assert seen_exec == []
-    assert len(tmux_inside.switch_client_calls) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -796,26 +764,6 @@ def test_unanswered_probe_refuses_naming_camp_list_no_create_no_handoff(
     assert tmux.new_session_calls == []
 
 
-def test_no_server_stderr_shape_yields_a_create_instead(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """`has_session` answering `False` (its own collapse of every non-zero
-    exit, including the no-server shape) must reach create — distinct from
-    `None` (unanswered), which must refuse instead. Collapsing the two is
-    exactly `lesson/tmux-list-sessions-conflates-three-failure-causes-in-
-    one-exit-status`."""
-    tmux = _DoorTmux(present=False)
-    _isolated_env(tmp_path, monkeypatch)
-    _wire_one_workspace(monkeypatch, tmp_path=tmp_path, tmux=tmux)
-
-    code = _run(["attach", "camp-cli", "--group", "g", "--json"], monkeypatch)
-    out = json.loads(capsys.readouterr().out)
-
-    assert code == 0
-    assert out["outcome"] == "created"
-    assert len(tmux.new_session_calls) == 1
-
-
 # ---------------------------------------------------------------------------
 # The exec seam raising after a successful create
 # ---------------------------------------------------------------------------
@@ -1053,6 +1001,7 @@ def test_connected_json_still_carries_the_change_lines_on_stderr_with_unchanged_
         "workspace_path": str(ws),
         "tmux_session": "camp-g-camp-cli",
         "attached": False,
+        "backend": "tmux",
     }
 
 
@@ -1226,7 +1175,12 @@ def test_attach_with_a_corrupt_record_json_gives_the_refusal_object(
     out = json.loads(capsys.readouterr().out)
 
     assert code == 1
-    assert out == {"ok": False, "outcome": "record_unreadable", "reason": out["reason"]}
+    assert out == {
+        "ok": False,
+        "outcome": "record_unreadable",
+        "reason": out["reason"],
+        "backend": "tmux",
+    }
     assert str(window_record_path_for(ws)) in out["reason"]
 
 

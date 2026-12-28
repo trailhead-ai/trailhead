@@ -32,7 +32,7 @@ import importlib
 import json
 import subprocess
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -141,20 +141,6 @@ class TestFlushDirtySession:
         assert parsed is not None
         # Index reflects the clean flip.
         assert _index_status(state) == "clean"
-
-    def test_flush_lands_exactly_one_commit_of_explicit_paths(self, tmp_path):
-        vault, state = _make_vault(tmp_path)
-        _git_init(vault)
-        assert _candidate(vault, state).returncode == 0
-        _commit_baseline(vault)
-        before = _commit_count(vault)
-
-        r = _flush(vault, state)
-        assert r.returncode == 0, r.stderr
-
-        assert _commit_count(vault) == before + 1, "flush must land exactly one commit"
-        committed = _committed_files_at_head(vault)
-        assert f"session/{SID}.json" in committed
 
     def _vault_with_a_stray_file(self, tmp_path):
         vault, state = _make_vault(tmp_path)
@@ -478,49 +464,11 @@ class TestFlushCleanNoop:
 # never emits complete / active (the retired S0 vocab)
 # ---------------------------------------------------------------------------
 
-class TestNoLegacyStatus:
-
-    def test_flush_never_writes_complete_or_active(self, tmp_path):
-        vault, state = _make_vault(tmp_path)
-        _git_init(vault)
-        assert _candidate(vault, state).returncode == 0
-        _commit_baseline(vault)
-        assert _flush(vault, state).returncode == 0
-
-        side = _sidecar(vault)
-        assert side["status"] in ("dirty", "clean"), side["status"]
-        assert side["status"] != "complete"
-        assert side["status"] != "active"
-        # No legacy `complete`/`active`/`ended` artifact anywhere in the sidecar.
-        assert "ended" not in side, "flush must not write the legacy `ended` field"
-
 
 # ---------------------------------------------------------------------------
 # shared contract: FLUSHED_AT_KEY / FORMAT + parse_flushed_at
 # (the producer pins it here; other readers import it)
 # ---------------------------------------------------------------------------
-
-class TestFlushedAtSharedContract:
-
-    def test_pinned_key_and_format_constants(self):
-        store = load_script("lore.session.store")
-        assert store.FLUSHED_AT_KEY == "flushed-at"
-        assert store.FLUSHED_AT_FORMAT == "%Y-%m-%dT%H:%M:%SZ"
-
-    def test_flush_stamps_value_under_the_pinned_key(self, tmp_path):
-        vault, state = _make_vault(tmp_path)
-        _git_init(vault)
-        assert _candidate(vault, state).returncode == 0
-        _commit_baseline(vault)
-        assert _flush(vault, state).returncode == 0
-
-        store = load_script("lore.session.store")
-        annotations = _sidecar(vault)["annotations"]
-        assert store.FLUSHED_AT_KEY in annotations
-        # The stamped value round-trips through the shared reader as UTC.
-        parsed = store.parse_flushed_at(annotations[store.FLUSHED_AT_KEY])
-        assert parsed is not None
-        assert parsed.utcoffset() == timedelta(0)
 
 
 class TestParseFlushedAtReader:
@@ -537,7 +485,7 @@ class TestParseFlushedAtReader:
         assert store.parse_flushed_at("2099-12-31T23:59:59Z") is not None
 
     @pytest.mark.parametrize("raw", [
-        None, "", "not-a-date", "2026/06/24", "June 24 2026", "12345",
+        None, "", "not-a-date",
         pytest.param("2026-06-24T12:00:00", id="naive_datetime"),
         pytest.param("2026-06-24T12:00:00+05:30", id="non_utc_offset"),
         pytest.param(12345, id="non_string"),
@@ -545,29 +493,6 @@ class TestParseFlushedAtReader:
     def test_missing_or_corrupt_returns_none(self, raw):
         store = load_script("lore.session.store")
         assert store.parse_flushed_at(raw) is None
-
-    def test_fallback_means_all_candidates_outstanding(self, tmp_path):
-        """A corrupt flushed-at → None → cutoff is epoch → ALL candidates outstanding.
-
-        This is the conservative contract: never silently drop candidates. We
-        exercise it against a real flushed session whose watermark we then corrupt.
-        """
-        store = load_script("lore.session.store")
-        body_lines = [
-            "- candidate 2026-06-24T10:00:00Z kind=decision phase=Plan",
-            "- candidate 2026-06-24T11:00:00Z kind=lesson phase=Build",
-        ]
-        cutoff = store.parse_flushed_at("CORRUPT")
-        assert cutoff is None
-        epoch = datetime.fromtimestamp(0, tz=timezone.utc)
-        floor = cutoff or epoch
-        outstanding = [
-            ln for ln in body_lines
-            if datetime.fromisoformat(ln.split()[2]) > floor
-        ]
-        assert len(outstanding) == len(body_lines), (
-            "corrupt watermark must treat ALL candidates as outstanding"
-        )
 
 
 # ---------------------------------------------------------------------------

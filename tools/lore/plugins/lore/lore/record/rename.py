@@ -242,11 +242,15 @@ def rewrite_sidecar(
     that cannot be the target of an edge can never be referenced by one (see
     :data:`model.KIND_GATED_FIELDS`):
 
-    - ``task`` rewrites ``depends-on`` and ``parent`` in every vault. ``parent``
-      is a single string, not a list, so it is rewritten in place rather than
-      mapped.
+    - ``task`` rewrites ``depends-on`` in every vault, and ``parent`` (bare or
+      ``task/``-qualified) only within the renamed record's own vault, where a
+      parent resolves. ``parent`` is a single string, not a list, so it is
+      rewritten in place rather than mapped.
     - ``spec``/``adr`` rewrite ``depends-on`` **only within the renamed record's
-      own vault**.
+      own vault**, and a ``spec`` also its children's ``parent: spec/<old>``
+      there.
+    - ``spec`` and ``task`` rewrite ``child-order`` entries (``<kind>/<old>``)
+      only within the renamed record's own vault, where a parent resolves.
 
     **Security posture of the own-vault gate.** A design ``depends-on`` target is
     resolved vault-locally, so ``spec/foo`` in another vault names that vault's
@@ -288,7 +292,7 @@ def rewrite_sidecar(
                 updated["depends-on"] = deps
                 changed = True
 
-        if isinstance(updated.get("parent"), str):
+        if own_vault and isinstance(updated.get("parent"), str):
             parent = _rewrite_entry(updated["parent"], kind, old_stem, new_stem)
             if parent != updated["parent"]:
                 updated["parent"] = parent
@@ -303,6 +307,19 @@ def rewrite_sidecar(
             if deps != updated["depends-on"]:
                 updated["depends-on"] = deps
                 changed = True
+        # A spec parent is only ever written qualified (a bare parent means a
+        # task), so only ``spec/<old>`` is rewritten.
+        if kind in graph.SCOPE_KINDS and updated.get("parent") == f"{kind}/{old_stem}":
+            updated["parent"] = f"{kind}/{new_stem}"
+            changed = True
+
+    # A parent's ``child-order`` names its children qualified, in its own vault.
+    if kind in graph.SCOPE_KINDS and own_vault and isinstance(updated.get("child-order"), list):
+        qualified = f"{kind}/{old_stem}"
+        order = [f"{kind}/{new_stem}" if e == qualified else e for e in updated["child-order"]]
+        if order != updated["child-order"]:
+            updated["child-order"] = order
+            changed = True
 
     return updated, changed
 

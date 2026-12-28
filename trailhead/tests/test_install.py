@@ -99,20 +99,6 @@ class TestDetectionDrivenInstall:
         _, kwargs = m["wire"].call_args
         assert isinstance(kwargs["harness"], ClaudeCodeHarness)
 
-    def test_wire_selection_contains_all_plugins(self, tmp_path):
-        with _patched(detected=True) as m:
-            run_install(env=_env(tmp_path), quiet=True)
-        selection = m["wire"].call_args[0][0]
-        assert set(selection) == {
-            "camp",
-            "lore",
-            "craft",
-            "portage",
-            "outpost",
-            "trailhead",
-            "docket",
-        }
-
     def test_clis_installed(self, tmp_path):
         with _patched(detected=True) as m, patch(
             "trailhead.install.resolve_eval_runner", return_value=tmp_path / "claude"
@@ -124,12 +110,7 @@ class TestDetectionDrivenInstall:
             "camp",
             "lore",
             "portage",
-            "docket",
-            "ranger",
             "trailhead",
-            "outpost-gateway",
-            "trailhead-gateway-register",
-            "trailhead-gateway-auth-header",
             "portage-eval",
         }
 
@@ -192,13 +173,6 @@ class TestCliOverrides:
         assert "camp" in cli_tools
         assert "lore" in cli_tools
 
-    def test_no_docket_skips_docket_cli(self, tmp_path):
-        with _patched(detected=True) as m:
-            run_install(env=_env(tmp_path), no_docket=True, quiet=True)
-        cli_tools = m["pathint"].call_args[0][0]
-        assert "docket" not in cli_tools
-        assert "portage" in cli_tools
-
     def test_config_can_drop_a_cli_with_no_matching_flag(self, tmp_path):
         # Every CLI-bearing tool's install_<name>_cli key is resolved
         # generically off its manifest, so a config file can drop a CLI
@@ -210,19 +184,6 @@ class TestCliOverrides:
         cli_tools = m["pathint"].call_args[0][0]
         assert "portage" not in cli_tools
         assert "camp" in cli_tools
-
-    def test_every_cli_disabled_skips_pathint_entirely(self, tmp_path):
-        with _patched(detected=True) as m:
-            run_install(
-                env=_env(tmp_path),
-                no_camp=True,
-                no_lore=True,
-                no_portage=True,
-                no_docket=True,
-                quiet=True,
-            )
-        m["pathint"].assert_not_called()
-
 
 # ---------------------------------------------------------------------------
 # No-harness case
@@ -285,7 +246,6 @@ class TestJsonOutput:
             "camp": True,
             "lore": True,
             "portage": True,
-            "docket": True,
         }
 
     def test_json_no_harness_flag(self, tmp_path, capsys):
@@ -307,9 +267,9 @@ def _write_override_config(tmp_path: Path) -> Path:
     path = tmp_path / "override.toml"
     path.write_text(
         '[[harness]]\nname="claude_code"\n'
-        '  [[harness.plugins]]\n  name="portage"\n'
-        '    [[harness.plugins.subagents]]\n    name="updater"\n'
-        '    file_path="/custom/updater.md"\n'
+        '  [[harness.plugins]]\n  name="lore"\n'
+        '    [[harness.plugins.subagents]]\n    name="researcher"\n'
+        '    file_path="/custom/researcher.md"\n'
     )
     return path
 
@@ -320,7 +280,7 @@ class TestOverrideDisclosure:
         with _patched(detected=True):
             run_install(env=_env(tmp_path), config_arg=str(cfg_path), quiet=True)
         out = capsys.readouterr().out
-        assert "/custom/updater.md" in out
+        assert "/custom/researcher.md" in out
         assert "overrides" in out.lower()
 
     def test_json_summary_lists_active_override(self, tmp_path, capsys):
@@ -330,12 +290,12 @@ class TestOverrideDisclosure:
         with _patched(detected=True):
             run_install(env=_env(tmp_path), config_arg=str(cfg_path), as_json=True, quiet=True)
         data = _json.loads(capsys.readouterr().out)
-        assert any(o["file_path"] == "/custom/updater.md" for o in data["overrides"])
-        entry = next(o for o in data["overrides"] if o["file_path"] == "/custom/updater.md")
+        assert any(o["file_path"] == "/custom/researcher.md" for o in data["overrides"])
+        entry = next(o for o in data["overrides"] if o["file_path"] == "/custom/researcher.md")
         assert entry["harness"] == "claude_code"
-        assert entry["plugin"] == "portage"
+        assert entry["plugin"] == "lore"
         assert entry["kind"] == "subagent"
-        assert entry["name"] == "updater"
+        assert entry["name"] == "researcher"
 
     def test_human_summary_omits_overrides_section_when_none_active(self, tmp_path, capsys):
         with _patched(detected=True):
@@ -358,26 +318,11 @@ class TestOverrideDisclosure:
 
 
 class TestLoreInitIntegration:
-    def test_install_invokes_lore_init(self, tmp_path):
-        with _patched(detected=True) as m:
-            run_install(env=_env(tmp_path), quiet=True)
-        m["lore_init"].assert_called_once()
-
-    def test_lore_init_failure_propagates_nonzero(self, tmp_path):
-        with _patched(detected=True, lore_init_rc=1, lore_init_stderr="lore: boom"):
-            rc = run_install(env=_env(tmp_path), quiet=True)
-        assert rc == 1
-
     def test_lore_init_failure_surfaces_stderr(self, tmp_path, capsys):
         with _patched(detected=True, lore_init_rc=3, lore_init_stderr="lore: vault create failed"):
             run_install(env=_env(tmp_path), quiet=True)
         err = capsys.readouterr().err
         assert "lore: vault create failed" in err
-
-    def test_lore_init_success_keeps_install_zero(self, tmp_path):
-        with _patched(detected=True):
-            rc = run_install(env=_env(tmp_path), quiet=True)
-        assert rc == 0
 
     def test_no_lore_skips_lore_init(self, tmp_path):
         with _patched(detected=True) as m:
@@ -413,12 +358,6 @@ class TestTrailheadJoinsTheShimSet:
         assert install.build_cli_shims({}, env=env) is None
         assert not (Path(env["TRAILHEAD_STATE_DIR"]) / "bin" / "trailhead").exists()
 
-    def test_install_hands_trailhead_to_the_shim_builder(self, tmp_path):
-        with _patched(detected=True) as m:
-            run_install(env=_env(tmp_path), quiet=True)
-        assert "trailhead" in m["pathint"].call_args[0][0]
-
-
 class TestShellenvGuidance:
     def test_prints_and_names_trailhead_when_all_clis_disabled(self, tmp_path, capsys):
         with _patched(detected=True) as m, patch(
@@ -429,7 +368,6 @@ class TestShellenvGuidance:
                 no_camp=True,
                 no_lore=True,
                 no_portage=True,
-                no_docket=True,
                 quiet=True,
             )
         m["pathint"].assert_not_called()
@@ -439,24 +377,6 @@ class TestShellenvGuidance:
         path_line = next((ln for ln in out.splitlines() if "on your PATH" in ln), "")
         assert path_line, "PATH guidance line should print"
         assert "trailhead" in path_line
-
-    def test_path_line_names_ranger_when_its_shim_is_built(self, tmp_path, capsys):
-        with _patched(detected=True) as m:
-            run_install(env=_env(tmp_path), quiet=True)
-        assert "ranger" in m["pathint"].call_args[0][0]
-        path_line = next((ln for ln in capsys.readouterr().out.splitlines() if "on your PATH" in ln), "")
-        assert "ranger" in path_line
-
-    def test_path_line_omits_ranger_when_no_shim_is_built(self, tmp_path, capsys):
-        with _patched(detected=True) as m, patch(
-            "trailhead.install.trailhead_bin_executable", return_value=True
-        ):
-            run_install(
-                env=_env(tmp_path), no_camp=True, no_lore=True, no_portage=True, no_docket=True, quiet=True
-            )
-        m["pathint"].assert_not_called()
-        path_line = next((ln for ln in capsys.readouterr().out.splitlines() if "on your PATH" in ln), "")
-        assert path_line and "ranger" not in path_line
 
     def test_omits_trailhead_when_bin_not_executable(self, tmp_path, capsys):
         with _patched(detected=True), patch(

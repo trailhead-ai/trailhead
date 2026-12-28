@@ -9,8 +9,10 @@ group-config tree.
 Schema:
   self_name = "<name>"       # optional; this host's own declared name
   connect_timeout = <seconds>  # optional; overrides the transport's ConnectTimeout
-  env_hosts = ["<name>", ...]  # optional; hosts `camp env ls` reads, each a
-                               # declared [hosts.<name>] or self_name
+  session_backend = "tmux" | "cmux"  # optional; this host's session backend,
+                                     # tmux when absent
+  cmux_bin = "<path>"          # optional; the cmux command line camp drives
+                               # on this host (see default_cmux_bin)
   [hosts.<name>]
   ssh = "<ssh destination>"   # optional; defaults to the table key <name>
   camp_bin = "<path or bare command>"  # optional; defaults to "camp"
@@ -29,14 +31,16 @@ keys this module itself recognizes, so an older camp that predates this key
 tolerates a file that carries it, exactly as it already tolerates
 ``self_name``.
 
-``env_hosts`` is a third reserved top-level setting, read only by
-`env_host_names`: `load_hosts` never looks at it, so a mistake in it cannot
-break any other verb, and an older camp tolerates a file that carries it.
+``session_backend`` and ``cmux_bin`` are read only by `session_backend`: they
+describe THIS host, like ``self_name``, because each host's own camp creates
+that host's sessions in its own multiplexer.
 """
 from __future__ import annotations
 
 import math
+import os
 import re
+import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -165,7 +169,7 @@ def _read_top_level(env: dict[str, str] | None) -> tuple[Path, dict[str, Any]] |
     """hosts.toml's path and parsed document, or None when there is no file.
 
     Shared by the readers of the reserved top-level settings (``self_name``,
-    ``connect_timeout``, ``env_hosts``), so a file that cannot be read or
+    ``connect_timeout``), so a file that cannot be read or
     parsed fails each of them with the same `HostConfigError`.
     """
     import trailhead.paths as _paths
@@ -302,66 +306,79 @@ def connect_timeout_seconds(env: dict[str, str] | None = None) -> float:
     return float(value)
 
 
-def env_host_names(env: dict[str, str] | None = None) -> list[str]:
-    """Return the host names ``camp env`` reads, in the setting's own order.
+#: The session backends a host can name. tmux is the default: a host that
+#: names none keeps every session in tmux.
+SESSION_BACKENDS = ("tmux", "cmux")
+DEFAULT_SESSION_BACKEND = "tmux"
 
-    Reads the reserved top-level list ``env_hosts`` from
-    ``config_dir("camp")/hosts.toml``. No file, or a file with no
-    ``env_hosts`` key, returns ``[]``. Each entry must be a string in camp's
-    host-name charset, must name a declared ``[hosts.<name>]`` table or equal
-    ``self_name``, and may appear only once.
+#: The cmux command line on a Mac: the one inside the cmux NIGHTLY app. The
+#: `cmux` on PATH belongs to the stable app, whose remote support cannot reach
+#: the other hosts, so camp never defaults to it.
+_MAC_CMUX_BIN = "/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux"
 
-    Args:
-        env: Override os.environ for path resolution (for hermetic tests).
-             Defaults to os.environ.
+#: The cmux command line on Linux, relative to the home directory: where
+#: cmux installs its terminal-only build.
+_LINUX_CMUX_BIN = (".local", "bin", "cmux-tui")
+
+
+@dataclass(frozen=True)
+class SessionBackendSetting:
+    """This host's session backend and, for cmux, the binary to drive."""
+
+    kind: str
+    cmux_bin: str
+
+
+def _home(env: dict[str, str] | None) -> str:
+    return (env if env is not None else os.environ).get("HOME") or os.path.expanduser("~")
+
+
+def default_cmux_bin(env: dict[str, str] | None = None, *, platform: str | None = None) -> str:
+    """The cmux binary camp drives when hosts.toml names none: the NIGHTLY
+    app's on a Mac, `~/.local/bin/cmux-tui` elsewhere."""
+    platform = platform if platform is not None else sys.platform
+    if platform == "darwin":
+        return _MAC_CMUX_BIN
+    return os.path.join(_home(env), *_LINUX_CMUX_BIN)
+
+
+def session_backend(
+    env: dict[str, str] | None = None, *, platform: str | None = None
+) -> SessionBackendSetting:
+    """This host's session backend, read from the top-level
+    ``session_backend`` and ``cmux_bin`` settings of hosts.toml.
+
+    No file, or no ``session_backend`` key, is tmux. ``cmux_bin`` falls back to
+    :func:`default_cmux_bin`; a leading ``~`` is expanded against *env*'s HOME.
 
     Raises:
-        HostConfigError: If hosts.toml cannot be read, is malformed TOML, or
-            ``env_hosts`` is present but not a list of unique, valid, declared
-            names. The message names the file and the offending entry.
+        HostConfigError: If hosts.toml cannot be read or parsed, if
+            ``session_backend`` is not one of :data:`SESSION_BACKENDS`, or if
+            the backend is cmux and ``cmux_bin`` is not a non-empty string that
+            does not begin with ``-`` (it is the first word of every cmux
+            command camp runs).
     """
+    fallback_bin = default_cmux_bin(env, platform=platform)
     document = _read_top_level(env)
     if document is None:
-        return []
+        return SessionBackendSetting(DEFAULT_SESSION_BACKEND, fallback_bin)
     path, raw = document
 
-    if "env_hosts" not in raw:
-        return []
-
-    entries = raw["env_hosts"]
-    if not isinstance(entries, list):
+    kind = raw.get("session_backend", DEFAULT_SESSION_BACKEND)
+    if kind not in SESSION_BACKENDS:
         raise HostConfigError(
-            f"{path}: field 'env_hosts' must be a list of host names, got "
-            f"{type(entries).__name__}"
+            f"{path}: field 'session_backend' must be one of "
+            f"{', '.join(SESSION_BACKENDS)}, got {kind!r}"
         )
 
-    hosts_raw = raw.get("hosts")
-    declared = set(hosts_raw) if isinstance(hosts_raw, dict) else set()
-    self_name = raw.get("self_name")
-    if isinstance(self_name, str):
-        declared.add(self_name)
+    if kind != "cmux":
+        return SessionBackendSetting(kind, fallback_bin)
 
-    names: list[str] = []
-    for entry in entries:
-        if not isinstance(entry, str):
-            raise HostConfigError(
-                f"{path}: field 'env_hosts' entry {entry!r} must be a string, "
-                f"got {type(entry).__name__}"
-            )
-        if not _VALID_HOST_NAME_RE.match(entry):
-            raise HostConfigError(
-                f"{path}: field 'env_hosts' entry {entry!r} must start with a "
-                "lowercase letter or digit and contain only lowercase letters, "
-                "digits, and hyphens (^[a-z0-9][a-z0-9-]*$)"
-            )
-        if entry in names:
-            raise HostConfigError(
-                f"{path}: field 'env_hosts' lists {entry!r} more than once"
-            )
-        if entry not in declared:
-            raise HostConfigError(
-                f"{path}: field 'env_hosts' entry {entry!r} is neither a "
-                "declared [hosts.<name>] table nor this machine's self_name"
-            )
-        names.append(entry)
-    return names
+    cmux_bin = raw.get("cmux_bin", fallback_bin)
+    if not isinstance(cmux_bin, str) or not cmux_bin or cmux_bin.startswith("-"):
+        raise HostConfigError(
+            f"{path}: field 'cmux_bin' must be a path to the cmux command line, got {cmux_bin!r}"
+        )
+    if cmux_bin.startswith("~"):
+        cmux_bin = _home(env) + cmux_bin[1:]
+    return SessionBackendSetting(kind, cmux_bin)

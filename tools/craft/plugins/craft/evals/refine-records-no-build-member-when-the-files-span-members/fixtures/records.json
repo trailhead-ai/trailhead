@@ -1,8 +1,0 @@
-[
- {
-  "kind": "task",
-  "title": "Add a dry-run flag to the export cleanup command and document it",
-  "status": "open",
-  "body": "The export cleanup command in `app/cleanup.py` deletes stale exports and gives the operator no way to see what it will delete first. Add a `--dry-run` flag to it: with the flag the command prints one path per line for each export it would delete, deletes nothing and exits 0; without the flag it behaves as it does now. The flag name, the output format and the exit code are decided. Cover it in `app/tests/test_cleanup.py` and document it on the cleanup page of the docs site, `site/docs/cleanup.md`.\n"
- }
-]

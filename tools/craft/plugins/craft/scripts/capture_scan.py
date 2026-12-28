@@ -35,7 +35,7 @@ two such shapes occur in this repository:
 
   - lore record URLs, e.g. `7313/records/harborlight/spec/dock` — a
     `records/<vault>/<kind>/<slug-fragment>` segment run
-  - repository paths, e.g. `tools/craft/plugins/craft/skills/slice/SKILL`
+  - repository paths, e.g. `tools/craft/plugins/craft/skills/build/SKILL`
     (printed without its extension — `.` is not in the base64 character
     class, so the match truncates at the first `.`)
 
@@ -96,7 +96,7 @@ neither is a shape:
     as it was matched, and a shorter one is not a match of this class at all.
     The rule is narrow on purpose. It applies only to a JSON stream (`scan_file`
     passes `json_stream=True`; `scan_text` defaults to plain text, where JSON
-    escapes do not exist and `followup_gather.sanitize_text` relies on that). Only
+    escapes do not exist). Only
     a control-character escape counts, since JSON requires those escaped and
     they cannot sit inside a real token; `\\u003d`, `\\u0022` and the like can be
     a token's own text. And the backslash run in front of the `u` must be odd,
@@ -210,7 +210,7 @@ def _resolves_to_repo_path(segments: list[str]) -> bool:
     """True when `segments`, walked from the repo root, name a real file or
     directory at every step. The base64 character class excludes `.`, `-`,
     and other path-legal characters, so a real path involving them (e.g.
-    `skills/slice/steps/propose.md`, `evals/ritual-deliverable-.../runs`) prints
+    `skills/build/steps/draft.md`, `evals/ritual-deliverable-.../runs`) prints
     truncated — a segment is accepted when it exactly names an entry, or is
     an unambiguous prefix of exactly one entry, at that level.
     """

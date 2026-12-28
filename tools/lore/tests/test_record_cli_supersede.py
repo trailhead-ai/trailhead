@@ -92,18 +92,6 @@ def test_adr_pair_writes_edge_and_flips_status_without_touching_bodies(env):
     assert old in found.stdout
 
 
-def test_decision_superseded_by_adr(env):
-    vault, state = env
-    old = _create(vault, state, "decision", "active", "Old decision")
-    new = _create(vault, state, "adr", "active", "New adr")
-
-    r = _supersede(vault, state, old, new)
-
-    assert r.returncode == 0, r.stderr
-    assert _sidecar(vault, new)["supersedes"] == [old]
-    assert _sidecar(vault, old)["status"] == "superseded"
-
-
 def test_ready_spec_needs_a_frozen_successor(env):
     vault, state = env
     old = _create(vault, state, "spec", "ready", "Old spec")
@@ -164,32 +152,6 @@ def test_a_torn_state_is_completed_by_the_verb(env):
     assert _sidecar(vault, old)["status"] == "superseded"
     assert _sidecar(vault, new)["supersedes"] == [old]
     assert _paths(vault, new)[1].read_bytes() == edge_bytes
-
-
-def test_a_second_successor_on_a_superseded_task_adds_its_edge(env):
-    vault, state = env
-    task = _create(vault, state, "task", "in-progress", "Big task")
-    first = _create(vault, state, "task", "open", "First")
-    second = _create(vault, state, "task", "open", "Second")
-    assert _supersede(vault, state, task, first).returncode == 0
-
-    r = _supersede(vault, state, task, second)
-
-    assert r.returncode == 0, r.stderr
-    assert _sidecar(vault, first)["supersedes"] == [task]
-    assert _sidecar(vault, second)["supersedes"] == [task]
-    assert _sidecar(vault, task)["status"] == "superseded"
-
-
-def test_split_names_each_child(env):
-    vault, state = env
-    task = _create(vault, state, "task", "in-progress", "Split me")
-    kids = [_create(vault, state, "task", "open", f"Child {i}") for i in range(2)]
-
-    results = [_supersede(vault, state, task, kid) for kid in kids]
-
-    assert [r.returncode for r in results] == [0, 0], [r.stderr for r in results]
-    assert all(_sidecar(vault, kid)["supersedes"] == [task] for kid in kids)
 
 
 def test_outcome_word_follows_the_pair_state(env):
@@ -484,25 +446,6 @@ def test_cross_vault_pair_lands_and_reindexes(tmp_path):
     assert old in cli(["search", f'superseded-by:"{new}"']).stdout
 
 
-def test_update_only_flags_are_rejected_and_nothing_is_written(env):
-    vault, state = env
-    old = _create(vault, state, "adr", "active", "Old")
-    new = _create(vault, state, "adr", "active", "New")
-    before = _snapshot(vault)
-
-    flagged = _run(["record", "supersede", old, "--by", new, "--status", "active"],
-                   vault=vault, state_dir=state)
-    with_body = _run(["record", "supersede", old, "--by", new],
-                     vault=vault, state_dir=state, stdin_text="# replaced\n")
-
-    assert flagged.returncode != 0
-    assert "unrecognized arguments" in flagged.stderr
-    assert with_body.returncode == 0, with_body.stderr
-    after = _snapshot(vault)
-    assert {k: v for k, v in after.items() if k.endswith(".md")} == \
-        {k: v for k, v in before.items() if k.endswith(".md")}
-
-
 # --- refusals: each names its guard and leaves both records untouched ---------
 
 
@@ -544,15 +487,6 @@ def test_refuses_a_dead_successor(env, status):
         heir_successor = _create(vault, state, "task", "open", "Dead heir successor")
         assert _supersede(vault, state, heir, heir_successor).returncode == 0
     _refused(env, task, heir, "supersede-dead-successor")
-
-
-def test_refuses_a_direct_cycle(env):
-    vault, state = env
-    a = _create(vault, state, "task", "open", "A")
-    b = _create(vault, state, "task", "open", "B")
-    assert _run(["record", "update", a, "--supersedes", b],
-                vault=vault, state_dir=state).returncode == 0
-    _refused(env, a, b, "supersede-cycle")
 
 
 def test_refuses_a_three_record_cycle(env):

@@ -28,19 +28,11 @@ if str(PLUGIN_ROOT) not in sys.path:
 
 @pytest.fixture(autouse=True)
 def contained_tempdir(tmp_path, monkeypatch):
-    """Keep every ``tempfile`` default (the eval-gate state dir) under the test's own tmp_path.
+    """Keep every ``tempfile`` default under the test's own tmp_path.
 
-    Eval-gate test modules activate it with
+    Test modules activate it with
     ``from _portage_cli import contained_tempdir  # noqa: F401``.
     """
     scratch = tmp_path / "system-tmp"
     scratch.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(scratch))
-    from portage.eval_gate import sandbox
-
-    no_mounts = tmp_path / "no-mounts"
-    no_mounts.write_text("")
-    monkeypatch.setattr(sandbox, "MOUNTINFO", no_mounts)
-    account = tmp_path / "account-home"
-    (account / sandbox.STATE_UNDER_HOME / "db").mkdir(parents=True)
-    monkeypatch.setattr(sandbox, "account_home", lambda: account)

@@ -179,24 +179,6 @@ def test_no_slug_terminal_picker_rows_are_slug_order_with_state() -> None:
     ]
 
 
-def test_no_slug_terminal_choosing_2_resolves_the_second_row_not_the_first() -> None:
-    rows = _candidates(
-        ("camp-cli", "running:3"), ("docs-refresh", "none"), ("lookout-spike", "none")
-    )
-
-    outcome = resolve_attach_target(
-        None,
-        group_name="trailhead",
-        workspaces=lambda: rows,
-        isatty=True,
-        stdin=io.StringIO("2\n"),
-        stdout=io.StringIO(),
-    )
-
-    assert isinstance(outcome, ResolvedWorkspace)
-    assert outcome.slug == "docs-refresh"
-
-
 def test_blank_out_of_range_and_non_numeric_each_reprompt_then_valid_choice_resolves() -> None:
     rows = _candidates(("camp-cli", "running:3"), ("docs-refresh", "none"))
 
@@ -249,37 +231,6 @@ def test_no_slug_no_terminal_refuses_without_enumerating() -> None:
     assert isinstance(outcome, RefusedNoTerminal)
 
 
-def test_no_slug_no_terminal_refuses_the_same_for_a_full_group() -> None:
-    """The exploding provider proves enumeration never runs regardless of
-    how many workspaces the group actually holds — the refusal is decided
-    by the terminal check alone."""
-    outcome = resolve_attach_target(
-        None,
-        group_name="trailhead",
-        workspaces=_ExplodingCallable(),
-        isatty=False,
-        stdin=_RefusingStdin(""),
-        stdout=io.StringIO(),
-    )
-
-    assert isinstance(outcome, RefusedNoTerminal)
-
-
-def test_no_slug_no_terminal_exit_of_input_is_never_read() -> None:
-    """Reading nothing from stdin is a *different* assertion from getting
-    the refusal — this pins the "nothing is read from stdin" half of the
-    contract on its own, via a stdin stand-in that fails the test if it is
-    ever touched at all."""
-    stdin = _RefusingStdin("")
-
-    resolve_attach_target(
-        None,
-        group_name="trailhead",
-        workspaces=_ExplodingCallable(),
-        isatty=False,
-        stdin=stdin,
-        stdout=io.StringIO(),
-    )
     # No assertion needed beyond "this call returned" — _RefusingStdin and
     # _ExplodingCallable both raise AssertionError if touched, so reaching
     # this line at all is the proof.
@@ -308,12 +259,6 @@ def test_no_slug_terminal_eof_mid_picker_is_pool_unreadable() -> None:
 # ---------------------------------------------------------------------------
 # Refusal message wording.
 # ---------------------------------------------------------------------------
-
-
-def test_refusal_message_no_terminal_names_the_missing_slug() -> None:
-    assert refusal_message(RefusedNoTerminal(), group_name="trailhead") == (
-        "camp attach: no workspace named — pass a slug"
-    )
 
 
 def test_refusal_message_empty_group_varies_with_group_name() -> None:

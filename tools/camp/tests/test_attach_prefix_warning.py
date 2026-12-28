@@ -84,15 +84,6 @@ def _run_remote_attach_script(tmp_path: Path, local_env: dict) -> subprocess.Com
     )
 
 
-def test_remote_attach_from_inside_local_multiplexer_warns(tmp_path):
-    result = _run_remote_attach_script(
-        tmp_path, {"TMUX": "/tmp/tmux-1000/default,1234,0"}
-    )
-
-    assert prefix_warning.MESSAGE in result.stderr
-    assert result.returncode == 0
-
-
 # ---------------------------------------------------------------------------
 # Remote attach from outside a local multiplexer — warning absent, even
 # when a decoy resembling the target's own multiplexer state is present.

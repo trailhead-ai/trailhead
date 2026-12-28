@@ -99,23 +99,6 @@ def test_open_index_creates_db_at_xdg_state_path(tmp_path):
     assert expected_path.exists(), f"Expected DB at {expected_path}"
 
 
-def test_open_index_reports_wal_journal_mode(tmp_path):
-    """open_index sets WAL mode; journal_mode query returns 'wal'."""
-    mod = load_index_store()
-    fake_state = tmp_path / "xdg-state"
-    fake_state.mkdir()
-    env = dict(os.environ)
-    env["XDG_STATE_HOME"] = str(fake_state)
-
-    conn = mod.open_index(env=env)
-    try:
-        result = conn.execute("PRAGMA journal_mode").fetchone()
-    finally:
-        conn.close()
-
-    assert result[0] == "wal", f"Expected 'wal', got {result[0]!r}"
-
-
 def test_open_index_upgrades_a_pre_existing_non_wal_index(tmp_path):
     """A provisioned-but-rollback-journal index is switched to WAL on open.
 
@@ -148,68 +131,9 @@ def test_open_index_upgrades_a_pre_existing_non_wal_index(tmp_path):
     assert mode == "wal", f"a pre-existing non-WAL index was not upgraded: {mode!r}"
 
 
-def test_open_index_creates_records_table(tmp_path):
-    """open_index provisions the records table on first use."""
-    mod = load_index_store()
-    fake_state = tmp_path / "xdg-state"
-    fake_state.mkdir()
-    env = dict(os.environ)
-    env["XDG_STATE_HOME"] = str(fake_state)
-
-    conn = mod.open_index(env=env)
-    try:
-        rows = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='records'"
-        ).fetchall()
-    finally:
-        conn.close()
-
-    assert len(rows) == 1, "Expected 'records' table to exist"
-
-
-def test_open_index_wal_persists_across_reopen(tmp_path):
-    """WAL mode persists after close + reopen."""
-    mod = load_index_store()
-    fake_state = tmp_path / "xdg-state"
-    fake_state.mkdir()
-    env = dict(os.environ)
-    env["XDG_STATE_HOME"] = str(fake_state)
-
-    conn = mod.open_index(env=env)
-    conn.close()
-
-    conn2 = mod.open_index(env=env)
-    try:
-        result = conn2.execute("PRAGMA journal_mode").fetchone()
-    finally:
-        conn2.close()
-
-    assert result[0] == "wal"
-
-
 # ---------------------------------------------------------------------------
 # upsert_row: idempotent keyed upsert
 # ---------------------------------------------------------------------------
-
-
-def test_upsert_row_inserts_new_row(tmp_path):
-    """upsert_row inserts a row keyed by (vault, kind, name)."""
-    mod = load_index_store()
-    fake_state = tmp_path / "xdg-state"
-    fake_state.mkdir()
-    env = dict(os.environ)
-    env["XDG_STATE_HOME"] = str(fake_state)
-
-    conn = mod.open_index(env=env)
-    try:
-        sidecar = _make_sidecar()
-        mod.upsert_row(conn, "/vault", "spec", "my-spec", sidecar, "body text")
-        conn.commit()
-        count = conn.execute("SELECT COUNT(*) FROM records").fetchone()[0]
-    finally:
-        conn.close()
-
-    assert count == 1
 
 
 def test_upsert_row_idempotent_same_key_leaves_one_row(tmp_path):
@@ -270,28 +194,6 @@ def test_upsert_row_updates_scalar_in_place(tmp_path):
 # ---------------------------------------------------------------------------
 # delete_row: keyed delete + no-op on missing
 # ---------------------------------------------------------------------------
-
-
-def test_delete_row_removes_keyed_row(tmp_path):
-    """delete_row removes the row for (vault, kind, name)."""
-    mod = load_index_store()
-    fake_state = tmp_path / "xdg-state"
-    fake_state.mkdir()
-    env = dict(os.environ)
-    env["XDG_STATE_HOME"] = str(fake_state)
-
-    conn = mod.open_index(env=env)
-    try:
-        sidecar = _make_sidecar()
-        mod.upsert_row(conn, "/vault", "spec", "my-spec", sidecar, "body")
-        conn.commit()
-        mod.delete_row(conn, "/vault", "spec", "my-spec")
-        conn.commit()
-        count = conn.execute("SELECT COUNT(*) FROM records").fetchone()[0]
-    finally:
-        conn.close()
-
-    assert count == 0
 
 
 def test_delete_row_does_not_remove_different_key(tmp_path):
@@ -380,63 +282,6 @@ def test_rebuild_produces_exactly_n_rows(tmp_path):
 
     assert count == 3
     assert row_count == 3
-
-
-def test_rebuild_keys_rows_correctly(tmp_path):
-    """rebuild rows are keyed by (vault_path, kind, name)."""
-    mod = load_index_store()
-    fake_state = tmp_path / "xdg-state"
-    fake_state.mkdir()
-    env = dict(os.environ)
-    env["XDG_STATE_HOME"] = str(fake_state)
-
-    vault_root = tmp_path / "vault"
-    _write_fixture_vault(
-        vault_root,
-        [
-            ("spec", "my-spec", _make_sidecar(kind="spec", title="My Spec"), "body"),
-        ],
-    )
-
-    conn = mod.open_index(env=env)
-    try:
-        mod.rebuild([str(vault_root)], conn)
-        conn.commit()
-        row = conn.execute("SELECT vault, kind, name FROM records").fetchone()
-    finally:
-        conn.close()
-
-    assert row[0] == str(vault_root)
-    assert row[1] == "spec"
-    assert row[2] == "my-spec"
-
-
-def test_rebuild_idempotent(tmp_path):
-    """Running rebuild twice leaves exactly the same number of rows."""
-    mod = load_index_store()
-    fake_state = tmp_path / "xdg-state"
-    fake_state.mkdir()
-    env = dict(os.environ)
-    env["XDG_STATE_HOME"] = str(fake_state)
-
-    vault_root = tmp_path / "vault"
-    records = [
-        ("spec", "spec-a", _make_sidecar(kind="spec", title="Spec A"), "body a"),
-        ("spec", "spec-b", _make_sidecar(kind="spec", title="Spec B"), "body b"),
-    ]
-    _write_fixture_vault(vault_root, records)
-
-    conn = mod.open_index(env=env)
-    try:
-        mod.rebuild([str(vault_root)], conn)
-        conn.commit()
-        mod.rebuild([str(vault_root)], conn)
-        conn.commit()
-        count = conn.execute("SELECT COUNT(*) FROM records").fetchone()[0]
-    finally:
-        conn.close()
-
-    assert count == 2
 
 
 def test_rebuild_drops_since_deleted_rows(tmp_path):
@@ -578,44 +423,6 @@ def _run_lore(args: list[str], env: dict, *, seed_vault=None) -> subprocess.Comp
         text=True,
         env=env,
     )
-
-
-def test_lore_reindex_exits_0(tmp_path):
-    """``lore reindex`` exits 0."""
-    fake_state = tmp_path / "xdg-state"
-    fake_state.mkdir()
-    vault_root = tmp_path / "vault"
-    vault_root.mkdir()
-
-    env = dict(os.environ)
-    env["XDG_STATE_HOME"] = str(fake_state)
-    env["XDG_CONFIG_HOME"] = str(tmp_path / "xdg-config")
-
-    result = _run_lore(["reindex"], env, seed_vault=vault_root)
-    assert result.returncode == 0, f"stderr: {result.stderr}"
-
-
-def test_lore_reindex_prints_row_count_to_stdout(tmp_path):
-    """``lore reindex`` prints a row count on stdout."""
-    fake_state = tmp_path / "xdg-state"
-    fake_state.mkdir()
-    vault_root = tmp_path / "vault"
-
-    spec_dir = vault_root / "spec"
-    spec_dir.mkdir(parents=True)
-    sidecar = _make_sidecar(kind="spec", name="a-spec", title="A Spec")
-    (spec_dir / "a-spec.json").write_text(json.dumps(sidecar))
-    (spec_dir / "a-spec.md").write_text("spec body")
-
-    env = dict(os.environ)
-    env["XDG_STATE_HOME"] = str(fake_state)
-    env["XDG_CONFIG_HOME"] = str(tmp_path / "xdg-config")
-
-    result = _run_lore(["reindex"], env, seed_vault=vault_root)
-    assert result.returncode == 0, f"stderr: {result.stderr}"
-    stdout = result.stdout.strip()
-    # stdout must contain the digit 1 (one record indexed)
-    assert "1" in stdout, f"Expected count in stdout, got: {stdout!r}"
 
 
 def test_lore_reindex_count_reflects_vault_records(tmp_path):

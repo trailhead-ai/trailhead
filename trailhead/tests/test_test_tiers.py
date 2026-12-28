@@ -20,23 +20,19 @@ ALL_TIERS_COMMAND = '-m "not benchmark"'
 CLOSING_PREFIX = "deselected tiers: "
 
 
-GATEWAY = "gateway-e2e"
-GATEWAY_NOTE = f" ({GATEWAY}: TRAILHEAD_GATEWAY_E2E=1, from a host terminal)"
-REAL_OUTPOST = "real-outpost"
-REAL_OUTPOST_NOTE = f" ({REAL_OUTPOST}: TRAILHEAD_REAL_OUTPOST=1, needs the sibling Outpost checkout)"
 SHIP_STATE = "ship-state-real"
 SHIP_STATE_NOTE = (
     f" ({SHIP_STATE}: TRAILHEAD_SHIP_STATE_REAL=1 with SHIP_STATE_REAL_REPO and SHIP_STATE_REAL_BRANCH naming"
     " a merged, deleted branch, and an authenticated gh)"
 )
-ALL_NAMES = f"{', '.join(TIERS)}, {GATEWAY}, {REAL_OUTPOST}, {SHIP_STATE}"
+ALL_NAMES = f"{', '.join(TIERS)}, {SHIP_STATE}"
 CLOSING = (
     f"{CLOSING_PREFIX}{ALL_NAMES} — run them with .venv/bin/python -m pytest "
-    f"{ALL_TIERS_COMMAND}{GATEWAY_NOTE}{REAL_OUTPOST_NOTE}{SHIP_STATE_NOTE}"
+    f"{ALL_TIERS_COMMAND}{SHIP_STATE_NOTE}"
 )
 
 
-GATES = ("TRAILHEAD_GATEWAY_E2E", "TRAILHEAD_REAL_OUTPOST", "TRAILHEAD_SHIP_STATE_REAL")
+GATES = ("TRAILHEAD_SHIP_STATE_REAL",)
 
 
 def _ungated_env():
@@ -65,10 +61,10 @@ def _collect_scratch(config: Path, tmp_path: Path) -> subprocess.CompletedProces
 
 @pytest.mark.parametrize("area", ["root", "craft", "lore", "camp"])
 def test_a_misspelled_marker_fails_collection_under_each_config(area, tmp_path):
-    _scratch_project(tmp_path, "import pytest\n\n@pytest.mark.chromum\ndef test_one():\n    pass\n")
+    _scratch_project(tmp_path, "import pytest\n\n@pytest.mark.seam_reel\ndef test_one():\n    pass\n")
     result = _collect_scratch(_config_of(area), tmp_path)
     assert result.returncode != 0
-    assert "chromum" in result.stdout + result.stderr
+    assert "seam_reel" in result.stdout + result.stderr
 
 
 @pytest.mark.parametrize("area", ["root", "craft", "lore", "camp"])
@@ -91,57 +87,34 @@ def test_a_tier_marked_test_is_left_out_of_the_default_selection_under_each_conf
     assert "test_scratch.py::test_one" in tier.stdout
 
 
-@pytest.mark.parametrize("area", ["craft", "lore", "camp"])
-def test_a_path_scoped_run_registers_the_tier_markers(area):
-    result = _pytest("--markers", f"tools/{area}/tests")
-    assert result.returncode == 0
-    for tier in TIERS:
-        assert f"@pytest.mark.{tier}:" in result.stdout
-
-
 def test_a_default_run_ends_by_naming_each_deselected_tier_and_the_all_tiers_command():
     result = _pytest("--collect-only", "-q", "trailhead/tests/test_paths.py")
     last = [line for line in result.stdout.splitlines() if line.strip()][-1]
     assert last == CLOSING
 
 
-def test_the_all_tiers_command_still_names_the_gateway_gate_until_it_is_set():
+def test_the_all_tiers_command_still_names_the_gated_tier_until_its_gate_is_set():
     result = _pytest("--collect-only", "-q", "-m", "not benchmark", "trailhead/tests/test_paths.py")
     last = [line for line in result.stdout.splitlines() if line.strip()][-1]
-    assert last.startswith(f"{CLOSING_PREFIX}{GATEWAY}, {REAL_OUTPOST}, {SHIP_STATE} ")
-    assert "chromium" not in last and "seam_real" not in last
+    assert last.startswith(f"{CLOSING_PREFIX}{SHIP_STATE} ")
+    assert "seam_real" not in last
 
 
-def test_the_all_tiers_command_with_the_gateway_gate_set_ends_without_the_closing_line():
-    env = {**_ungated_env(), "TRAILHEAD_GATEWAY_E2E": "1"}
-    result = _pytest("--collect-only", "-q", "-m", "not benchmark", "trailhead/tests/test_paths.py", env=env)
-    assert f"{CLOSING_PREFIX}{REAL_OUTPOST}, {SHIP_STATE} " in result.stdout
-    assert GATEWAY not in result.stdout.split(CLOSING_PREFIX)[-1].split(" — ")[0]
-
-
-def test_the_all_tiers_command_with_both_gates_set_ends_without_the_closing_line():
+def test_the_all_tiers_command_with_the_gate_set_ends_without_the_closing_line():
     env = {**_ungated_env(), **{gate: "1" for gate in GATES}}
     result = _pytest("--collect-only", "-q", "-m", "not benchmark", "trailhead/tests/test_paths.py", env=env)
     assert CLOSING_PREFIX not in result.stdout
 
 
-def test_the_closing_line_names_only_the_tiers_still_deselected():
-    result = _pytest(
-        "--collect-only", "-q", "-m", "not benchmark and not seam_real", "trailhead/tests/test_paths.py"
-    )
-    assert f"{CLOSING_PREFIX}seam_real, {GATEWAY}, {REAL_OUTPOST}, {SHIP_STATE} " in result.stdout
-    assert "chromium" not in result.stdout.split(CLOSING_PREFIX)[-1]
-
-
 def test_a_tier_selection_that_matches_no_test_exits_nonzero():
-    result = _pytest("-m", "chromium", "trailhead/tests/test_paths.py")
+    result = _pytest("-m", "seam_real", "trailhead/tests/test_paths.py")
     assert result.returncode != 0
 
 
 @pytest.mark.parametrize(
     "path",
     [
-        "tools/craft/tests/test_found_work.py",
+        "tools/craft/tests/test_criterion_gate.py",
         "tools/lore/tests/test_lore_cli.py",
         "tools/camp/tests/test_activation.py",
     ],

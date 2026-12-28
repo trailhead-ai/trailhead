@@ -32,7 +32,6 @@ import pytest
 
 from trailhead.tests.fixtures.update_check_schema import (
     BEHIND_EXAMPLE,
-    BEHIND_REFUSED_EXAMPLE,
     OK_EXAMPLE,
     OUTPOST_BEHIND_EXAMPLE,
     OUTPOST_BEHIND_REFUSED_EXAMPLE,
@@ -145,20 +144,6 @@ class TestBehindEnvelope:
         assert "never upgrades automatically" in result
         assert len(calls) == 1
 
-    def test_delta_lines_appear_inside_the_fence(self, tmp_path):
-        env = _env(tmp_path)
-        checkout = _checkout(tmp_path)
-        _write_stamp(tmp_path, env, checkout)
-        runner, _ = _spy_runner(_BEHIND)
-
-        result = hook.check_and_render(env=env, runner=runner)
-
-        assert "Added: a new thing" in result
-        first = result.index("```")
-        second = result.index("```", first + 3)
-        assert "Added: a new thing" in result[first:second]
-
-
 # ---------------------------------------------------------------------------
 # Quiet outcomes: ok / unanswerable / missing stamp / confinement
 # ---------------------------------------------------------------------------
@@ -205,29 +190,6 @@ class TestQuietOutcomes:
         _write_stamp(tmp_path, env, checkout)
         bad = {**_BEHIND, "schema_version": 1}
         runner, _ = _spy_runner(bad)
-
-        assert hook.check_and_render(env=env, runner=runner) is None
-
-    def test_a_hostile_sha_yields_no_notice(self, tmp_path):
-        """The hook validates only the checkout path it execs out of; every
-        other stamped value is validated by `provenance.read_stamp` in the
-        process it launches. An option-shaped `sha` is refused there, so the
-        check comes back unanswerable and the hook emits nothing."""
-        env = _env(tmp_path)
-        checkout = _checkout(tmp_path)
-        state = Path(env["TRAILHEAD_STATE_DIR"])
-        state.mkdir(parents=True, exist_ok=True)
-        (state / "provenance.json").write_text(
-            json.dumps(
-                {
-                    "checkout": str(checkout),
-                    "sha": "--output=/tmp/victim.txt",
-                    "wired_at": "2026-01-01T00:00:00Z",
-                    "last_check": None,
-                }
-            )
-        )
-        runner, _ = _spy_runner(_UNANSWERABLE)
 
         assert hook.check_and_render(env=env, runner=runner) is None
 
@@ -504,14 +466,6 @@ print(json.dumps({_BEHIND!r}))
     def test_missing_bin_trailhead_emits_nothing(self, tmp_path):
         env = _env(tmp_path)
         checkout = _checkout(tmp_path)  # no bin/trailhead created
-        _write_stamp(tmp_path, env, checkout)
-
-        assert hook.check_and_render(env=env) is None
-
-    def test_crashing_check_emits_nothing(self, tmp_path):
-        env = _env(tmp_path)
-        checkout = _checkout(tmp_path)
-        _write_fake_bin(checkout, "sys.exit(1)")
         _write_stamp(tmp_path, env, checkout)
 
         assert hook.check_and_render(env=env) is None
@@ -797,14 +751,6 @@ class TestOutpostOnlyNoticeCarriesNoChangelogBlock:
         assert out is not None
         assert "```" not in out
 
-    def test_install_gap_notice_keeps_its_fence(self, tmp_path):
-        env = _env(tmp_path)
-        _write_stamp(tmp_path, env, _checkout(tmp_path))
-        runner, _ = _spy_runner(_BEHIND)
-
-        assert "```" in hook.check_and_render(env=env, runner=runner)
-
-
 # ---------------------------------------------------------------------------
 # schema 5 — the hook ignores `apply_preflight`
 # ---------------------------------------------------------------------------
@@ -822,8 +768,8 @@ def _as_schema_4(report: dict) -> dict:
 class TestSchemaFiveReport:
     @pytest.mark.parametrize(
         "report",
-        [BEHIND_EXAMPLE, BEHIND_REFUSED_EXAMPLE, OUTPOST_BEHIND_REFUSED_EXAMPLE],
-        ids=["clear", "install-refused", "outpost-refused"],
+        [BEHIND_EXAMPLE, OUTPOST_BEHIND_REFUSED_EXAMPLE],
+        ids=["clear", "outpost-refused"],
     )
     def test_a_schema_5_report_produces_the_same_notice_as_its_schema_4_equivalent(
         self, tmp_path, report

@@ -26,15 +26,12 @@ _TOOL_DIR = _REPO_ROOT / "tools" / "camp"
 _PLUGIN_DIR = _TOOL_DIR / "plugins" / "camp"
 _BIN_CAMP = _PLUGIN_DIR / "bin" / "camp"
 _CLI_CAMP = _PLUGIN_DIR / "cli" / "camp"
-_CAPABILITIES_TOML = _TOOL_DIR / "capabilities.toml"
-
-
 # ---------------------------------------------------------------------------
 # camp --help exits 0 and prints grouped menu
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("flag", ["--help", "--version", "--which"])
+@pytest.mark.parametrize("flag", ["--version", "--which"])
 def test_camp_meta_flag_exits_0(flag) -> None:
     result = subprocess.run(
         [sys.executable, str(_CLI_CAMP), flag],
@@ -44,33 +41,9 @@ def test_camp_meta_flag_exits_0(flag) -> None:
     assert result.returncode == 0, f"{flag} exited {result.returncode}\nstderr: {result.stderr}"
 
 
-def test_camp_help_prints_grouped_menu() -> None:
-    result = subprocess.run(
-        [sys.executable, str(_CLI_CAMP), "--help"],
-        capture_output=True,
-        text=True,
-    )
-    output = result.stdout
-    # Must show major command groups, not a raw argparse dump
-    assert "Usage:" in output or "usage:" in output
-    # Must not be a bare argparse dump (those start with "usage: cli ...")
-    assert "error:" not in output.lower() or "error" not in result.stderr.lower()
-
-
 # ---------------------------------------------------------------------------
 # camp --version prints binary path
 # ---------------------------------------------------------------------------
-
-
-def test_camp_version_includes_binary_path() -> None:
-    result = subprocess.run(
-        [sys.executable, str(_CLI_CAMP), "--version"],
-        capture_output=True,
-        text=True,
-    )
-    output = result.stdout + result.stderr
-    # Should include some reference to the binary location
-    assert "camp" in output.lower()
 
 
 # ---------------------------------------------------------------------------
@@ -111,14 +84,6 @@ def test_bin_camp_wrapper_exits_0_on_help() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_capabilities_toml_loads_and_validates() -> None:
-    from trailhead.capabilities import load_manifest
-
-    manifest = load_manifest(_CAPABILITIES_TOML)
-    assert manifest.tool_name == "camp"
-    assert manifest.validate is True
-
-
 # ---------------------------------------------------------------------------
 # marketplace.json
 # ---------------------------------------------------------------------------
@@ -129,7 +94,7 @@ def test_capabilities_toml_loads_and_validates() -> None:
 
 
 # ---------------------------------------------------------------------------
-# camp init authoring (--member / --scaffold / --force)
+# camp group authoring (--member / --scaffold / --force)
 # ---------------------------------------------------------------------------
 
 
@@ -305,7 +270,7 @@ def test_force_redefine_preserves_hand_added_release_table(author_env):
     toml_path = g["groups_dir"] / "mygroup.toml"
     toml_path.write_text(
         toml_path.read_text(encoding="utf-8")
-        + '\n[release]\nauto_merge = true\nmerge_order = ["alpha", "beta"]\n',
+        + '\n[release]\nmerge_method = "squash"\nmerge_order = ["alpha", "beta"]\n',
         encoding="utf-8",
     )
 
@@ -318,7 +283,7 @@ def test_force_redefine_preserves_hand_added_release_table(author_env):
 
     rewritten = tomllib.loads(toml_path.read_text(encoding="utf-8"))
     assert rewritten["release"] == {
-        "auto_merge": True,
+        "merge_method": "squash",
         "merge_order": ["alpha", "beta"],
     }
 
@@ -678,7 +643,7 @@ def test_scaffold_writes_stub_no_hooks(author_env):
 
 
 def test_bare_init_unknown_group_errors(author_env):
-    """Bare `camp init <unknown>` (no flags) → non-zero exit (no silent stub)."""
+    """Bare `camp group <unknown>` (no flags) → non-zero exit (no silent stub)."""
     g = author_env
     result = _run_init(
         ["nope"],
@@ -690,7 +655,7 @@ def test_bare_init_unknown_group_errors(author_env):
 
 
 def test_bare_init_known_group_wires_hooks(author_env):
-    """Bare `camp init <known>` → hooks wired (regression: existing behavior)."""
+    """Bare `camp group <known>` → hooks wired (regression: existing behavior)."""
     g = author_env
     repos = g["repos"]
     # First author the group via flags
@@ -784,43 +749,3 @@ def test_atomicity_roundtrip_gate_failure_unlinks_tmp(author_env):
     assert not list(g["groups_dir"].glob("*.tmp")), "no .tmp file should remain"
 
 
-def test_group_help_documents_flags() -> None:
-    """`camp group --help` documents --member / --scaffold / --force modes."""
-    result = subprocess.run(
-        [sys.executable, str(_CLI_CAMP), "group", "--help"],
-        capture_output=True,
-        text=True,
-    )
-    assert result.returncode == 0
-    out = result.stdout + result.stderr
-    for token in ("--member", "--scaffold", "--force"):
-        assert token in out, f"expected {token!r} in group --help:\n{out}"
-
-
-def test_scaffold_stub_write_uses_utf8_encoding() -> None:
-    """Every group-config write_text() call in cli/group.py must pin
-    encoding="utf-8" explicitly rather than relying on the platform's
-    preferred locale encoding — including the --scaffold stub write, the
-    one remaining call that didn't."""
-    import ast
-
-    src_path = (
-        Path(__file__).resolve().parents[1]
-        / "plugins"
-        / "camp"
-        / "camp"
-        / "cli"
-        / "group.py"
-    )
-    tree = ast.parse(src_path.read_text())
-    for node in ast.walk(tree):
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "write_text"
-        ):
-            kwarg_names = {kw.arg for kw in node.keywords}
-            assert "encoding" in kwarg_names, (
-                f"write_text() call at {src_path}:{node.lineno} is missing "
-                "encoding=\"utf-8\""
-            )

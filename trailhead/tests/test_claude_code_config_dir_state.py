@@ -516,10 +516,9 @@ class TestAccountAuthenticationDefaultAccountResolution:
     """``None`` means "the caller declared nothing" and resolves to the
     harness's own default rather than inheriting from the ambient
     environment. ``TRAILHEAD_CLAUDE_DIR`` is a trailhead-only test seam the
-    real launched process never reads for the default account (the same
-    axiom ``session_launch_account_identity`` pins against ``_claude_dir``)
-    — so a conflicting value planted there must be ignored in favor of the
-    real default, ``HOME``/.claude."""
+    real launched process never reads for the default account — so a
+    conflicting value planted there must be ignored in favor of the real
+    default, ``HOME``/.claude."""
 
     def test_default_account_ignores_the_trailhead_seam_not_the_real_default(self, tmp_path):
         real_home = tmp_path / "home"

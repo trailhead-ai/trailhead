@@ -63,10 +63,10 @@ vault — but this module no longer requires anyone to.
 conflicted ``.md`` parks as slot ``body``. A conflict under the vault's
 top-level ``sites/`` tree, or at vault-root administrivia, is not a record at
 all — it is settled automatically by path CLASS, never by record id (see
-``_is_free_write_path``). The vault's OTHER free-write zone, ``outpost/``, is
-unreachable here by construction: it is gitignored at scaffold time, excluded
-from every status and staging probe, and never committed, so it can never
-appear in ``git ls-files -u`` and this module needs no case for it.
+``_is_free_write_path``). A top-level ``outpost/`` directory is unreachable
+here by construction: it is gitignored at scaffold time, excluded from every
+status and staging probe, and never committed, so it can never appear in
+``git ls-files -u`` and this module needs no case for it.
 
 **Exit codes.** A produced report is a SUCCESS: parked judgment conflicts exit 0,
 because reporting them is what this command is for, and the caller distinguishes
@@ -785,9 +785,14 @@ def write_record(vault: Path, record_id: str, sidecar: dict, body: str) -> None:
     # out of the pure graph layer — which must surface as a reported refusal, not
     # a traceback over a half-resolved vault.
     try:
+        # The merged parent and child-order are carried, not newly named: a
+        # parent that has since gone, or one whose sidecar is still conflicted
+        # (the loader skips it), must not hold the vault. The ancestor-loop and
+        # confinement checks still judge them.
         errors, _ = guards_mod.evaluate_graph_guards(
             kind=kind, name=name, sidecar=sidecar, body=body,
             vault_root=str(vault), status_set=None,
+            parent_supplied=False, child_order_supplied=False,
         )
     except (AttributeError, TypeError, ValueError, OSError) as exc:
         raise ResolveError(

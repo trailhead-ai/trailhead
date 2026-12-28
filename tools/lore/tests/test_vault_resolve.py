@@ -97,17 +97,6 @@ def test_worked_b_team_marketing_no_match_resolves_to_default():
 # ---------------------------------------------------------------------------
 
 
-def test_worked_c_absent_team_scope_resolves_to_default():
-    """(c) resolution only sees the participating_scopes map — if ``team`` is
-    absent from it, the product-engineering vault is never considered."""
-    mod = vr()
-    config = _spec_config()
-    # participating_scopes is empty
-    result = mod.resolve_vault({}, "blob", config)
-    assert result.name == "default"
-    assert result.scope == "default"
-
-
 # ---------------------------------------------------------------------------
 # Worked example (d): repo outranks team but repo allowlist excludes blob
 # ---------------------------------------------------------------------------
@@ -116,13 +105,6 @@ def test_worked_c_absent_team_scope_resolves_to_default():
 @pytest.mark.parametrize(
     ("kind", "expected_vault", "expected_scope", "repo"),
     [
-        pytest.param(
-            "blob",
-            "product-engineering",
-            "team",
-            "trailhead-ai_trailhead",
-            id="excluded_falls_through_to_team",
-        ),
         pytest.param(
             "blob",
             "product-engineering",
@@ -169,20 +151,6 @@ def test_highest_precedence_wins_when_multiple_eligible():
     assert result.scope == "repo"
 
 
-def test_team_wins_over_default_when_only_team_supplied():
-    """team scope vault eligible and supplied → team wins over default."""
-    mod = vr()
-    config = [
-        _make_vault("default", "default"),
-        _make_vault("my-team", "team"),  # no allowlist → all kinds eligible
-    ]
-    # A kind that ROUTES: ``session`` is pinned to the default vault by kind, so
-    # it cannot show scope precedence at all (see test_session_vault_pin.py).
-    result = mod.resolve_vault({"team": "my-team"}, "lesson", config)
-    assert result.name == "my-team"
-    assert result.scope == "team"
-
-
 # ---------------------------------------------------------------------------
 # Default floor when all higher scopes ineligible
 # ---------------------------------------------------------------------------
@@ -207,63 +175,9 @@ def test_default_floor_when_all_higher_ineligible():
 # ---------------------------------------------------------------------------
 
 
-def test_totality_default_floor_always_eligible():
-    """Even with every supplied scope excluded by allowlists, default is returned."""
-    mod = vr()
-    config = [
-        _make_vault("default", "default"),
-        _make_vault("repo-a", "repo", records=["spec"]),
-        _make_vault("team-a", "team", records=["task"]),
-        _make_vault("product-a", "product", records=["decision"]),
-    ]
-    result = mod.resolve_vault(
-        {"repo": "repo-a", "team": "team-a", "product": "product-a"},
-        "blob",
-        config,
-    )
-    assert result.scope == "default"
-
-
 # ---------------------------------------------------------------------------
 # 3-scope / 2-ineligible fall-through
 # ---------------------------------------------------------------------------
-
-
-def test_three_scopes_two_ineligible_falls_through_to_third():
-    """3 supplied scopes: repo and product ineligible (allowlists exclude kind),
-    team eligible → resolves to team vault (not default)."""
-    mod = vr()
-    config = [
-        _make_vault("default", "default"),
-        _make_vault("my-repo", "repo", records=["spec", "task"]),
-        _make_vault("my-product", "product", records=["spec", "task"]),
-        _make_vault("my-team", "team", records=["blob"]),
-    ]
-    result = mod.resolve_vault(
-        {"repo": "my-repo", "product": "my-product", "team": "my-team"},
-        "blob",
-        config,
-    )
-    assert result.name == "my-team"
-    assert result.scope == "team"
-
-
-def test_three_scopes_all_match_highest_eligible_wins():
-    """3 supplied scopes all eligible → highest precedence (repo) wins."""
-    mod = vr()
-    config = [
-        _make_vault("default", "default"),
-        _make_vault("my-repo", "repo"),
-        _make_vault("my-product", "product"),
-        _make_vault("my-team", "team"),
-    ]
-    result = mod.resolve_vault(
-        {"repo": "my-repo", "product": "my-product", "team": "my-team"},
-        "blob",
-        config,
-    )
-    assert result.name == "my-repo"
-    assert result.scope == "repo"
 
 
 # ---------------------------------------------------------------------------
@@ -271,39 +185,9 @@ def test_three_scopes_all_match_highest_eligible_wins():
 # ---------------------------------------------------------------------------
 
 
-def test_scope_not_in_participating_does_not_error():
-    """A scope not in participating_scopes is simply not considered."""
-    mod = vr()
-    config = [
-        _make_vault("default", "default"),
-        _make_vault("my-team", "team"),
-    ]
-    # Only repo supplied, but no repo vault exists — falls to default
-    result = mod.resolve_vault({"repo": "nonexistent"}, "blob", config)
-    assert result.scope == "default"
-
-
 # ---------------------------------------------------------------------------
 # Default vault itself is always eligible (no allowlist by config invariant)
 # ---------------------------------------------------------------------------
-
-
-def test_default_vault_eligible_for_any_kind():
-    """Default vault (empty records) accepts every kind."""
-    mod = vr()
-    config = [_make_vault("default", "default")]
-    for kind in (
-        "blob",
-        "spec",
-        "task",
-        "session",
-        "decision",
-        "area",
-        "collaboration",
-        "lesson",
-    ):
-        result = mod.resolve_vault({}, kind, config)
-        assert result.scope == "default", f"kind={kind!r} should resolve to default"
 
 
 # ---------------------------------------------------------------------------

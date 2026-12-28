@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""test-select — the test paths a change touches, for the run a worker makes before a pull request.
+
+CI runs the whole suite on every pull request, so the local run before one covers only the areas
+the change touches and the areas whose code depends on them. An area is one entry of `testpaths`
+in pyproject.toml: `trailhead/tests` is the area of everything under `trailhead/`, and
+`tools/<name>/tests` the area of everything under `tools/<name>/`.
+
+The change is every file that differs between --base (default: the merge base of HEAD and
+origin/main) and the working tree, a rename counting as both its paths, plus untracked files inside
+an area. A changed file under no area (the root config, `scripts/`, `conftest.py`, `.github/`,
+`docs/`) selects every area, since any test may read it. An empty untracked file under no area is
+left out: that is what the sandbox's placeholders (`.bashrc`, `.mcp.json`) at a session's root are.
+
+Two kinds of reader are selected beside the changed areas:
+
+- **An area that names a changed area**, in any of its Python files: imports its package
+  (`from lore.x import y`, `import camp`; `trailhead` is the package of `trailhead/`) or names its
+  directory (`tools/lore`, `"tools" / "lore"`, `TOOLS / "lore" / "plugins"`). The whole area is
+  selected.
+- **A file that names the tools directory itself** (`ROOT / "tools"`, `"tools/*/plugins"`), not
+  followed by one tool's name, is taken to read every tool, and is selected for a change to any tool
+  outside that tool's `tests/` directory: a test file alone; any other file (a `conftest.py`, a test
+  helper, the area's own code, such as `trailhead/wire.py` reading every tool's manifest) its whole
+  area.
+
+References are followed one step, not transitively: every area imports `trailhead`, so following
+them through it would select the whole suite for any change. What the scan cannot see is left to
+CI, which runs every area: a break reaching an area through a second area's code, and a test that
+reaches the tools directory without naming it (`Path(__file__).parents[2]`).
+
+Prints the selected test paths space-separated, areas in `testpaths` order and then single files,
+for `.venv/bin/python -m pytest -c pyproject.toml $(scripts/test-select)`, and says on stderr which
+it chose and why. An empty change prints every area: the run is then the full suite.
+Exits 2 with `test-select: <message>` when the config or git cannot be read.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+PROG = "test-select"
+DEFAULT_CONFIG = Path(__file__).resolve().parents[1] / "pyproject.toml"
+
+
+class SelectError(Exception):
+    pass
+
+
+def areas_of(testpaths: list[str]) -> dict[str, tuple[str, str]]:
+    """Map each area's source directory to (its test path, its package name)."""
+    areas: dict[str, tuple[str, str]] = {}
+    for test_path in testpaths:
+        source = str(Path(test_path).parent)
+        areas[source] = (test_path, Path(source).name)
+    return areas
+
+
+def area_of(path: str, areas: dict[str, tuple[str, str]]) -> str | None:
+    for source in areas:
+        if path == source or path.startswith(source + "/"):
+            return source
+    return None
+
+
+Deps = dict[str, tuple[set[str], list[str]]]
+
+
+def _tools_root_pattern(areas: dict[str, tuple[str, str]]) -> re.Pattern[str] | None:
+    """A string naming the directory that holds the tool areas, not followed by one tool's name."""
+    parents = {str(Path(source).parent) for source in areas if str(Path(source).parent) != "."}
+    if len(parents) != 1:
+        return None
+    root = re.escape(parents.pop())
+    names = "|".join(re.escape(package) for source, (_, package) in areas.items() if source.startswith(root))
+    return re.compile(
+        rf"""["']{root}["'](?!\s*[/,]\s*["'](?:{names})["'])|["']{root}/(?!(?:{names})\b)[^"'\s]"""
+    )
+
+
+def dependencies(root: Path, areas: dict[str, tuple[str, str]]) -> Deps:
+    """For each area, the other areas its Python files name, and its tests that read every tool."""
+    refs: dict[str, re.Pattern[str]] = {}
+    for source, (_, package) in areas.items():
+        pkg = re.escape(package)
+        quoted_path = r"""["']""" + re.escape(str(Path(source).parent)) + r"""["']\s*/\s*["']""" + pkg + r"""["']"""
+        plugin_path = r"""["']""" + pkg + r"""["']\s*/\s*["']plugins["']"""
+        refs[source] = re.compile(
+            rf"^\s*(?:from|import)\s+{pkg}\b|{re.escape(source)}\b|{quoted_path}|{plugin_path}", re.MULTILINE
+        )
+    tools_root = _tools_root_pattern(areas)
+    deps: Deps = {}
+    for source, (test_path, _) in areas.items():
+        names: set[str] = set()
+        readers: list[str] = []
+        for py in sorted((root / source).rglob("*.py")):
+            if ".venv" in py.parts:
+                continue
+            try:
+                text = py.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            names |= {other for other, pattern in refs.items() if other != source and pattern.search(text)}
+            rel = py.relative_to(root).as_posix()
+            if tools_root and tools_root.search(text):
+                is_test = rel.startswith(test_path + "/") and py.name.startswith("test_")
+                readers.append(rel if is_test else test_path)
+        deps[source] = (names, readers)
+    return deps
+
+
+def select(changed: list[str], testpaths: list[str], deps: Deps) -> tuple[list[str], str]:
+    """The test paths to run for *changed*, and one line saying why."""
+    areas = areas_of(testpaths)
+    if not changed:
+        return list(testpaths), "no change found: every area"
+    touched: set[str] = set()
+    tool_changed = False
+    for path in changed:
+        source = area_of(path, areas)
+        if source is None:
+            return list(testpaths), f"{path} is under no area: every area"
+        touched.add(source)
+        test_path = areas[source][0]
+        in_tools = str(Path(source).parent) != "."
+        tool_changed = tool_changed or (in_tools and not path.startswith(test_path + "/"))
+    reached = {s for s, (names, _) in deps.items() if s not in touched and names & touched}
+    chosen = touched | reached
+    files: list[str] = []
+    if tool_changed:
+        for source, (_, readers) in deps.items():
+            if source in chosen:
+                continue
+            if areas[source][0] in readers:
+                chosen.add(source)
+            else:
+                files.extend(readers)
+    why = f"changed: {', '.join(sorted(touched))}"
+    if reached:
+        why += f"; naming them: {', '.join(sorted(reached))}"
+    if files:
+        why += f"; reading every tool: {len(files)} test file(s)"
+    return [areas[s][0] for s in areas if s in chosen] + files, why
+
+
+def changed_files(root: Path, base: str | None, areas: dict[str, tuple[str, str]]) -> list[str]:
+    def git(*args: str) -> str:
+        result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+        if result.returncode != 0:
+            raise SelectError(f"git {' '.join(args)}: {result.stderr.strip()}")
+        return result.stdout
+
+    if base is None:
+        base = git("merge-base", "HEAD", "origin/main").strip()
+    tracked = git("diff", "--name-only", "--no-renames", base, "--").splitlines()
+    untracked = git("ls-files", "--others", "--exclude-standard").splitlines()
+    def counts(path: str) -> bool:
+        return area_of(path, areas) is not None or (root / path).stat().st_size > 0
+
+    return sorted({p for p in tracked if p} | {p for p in untracked if p and counts(p)})
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog=PROG, description=__doc__.splitlines()[0])
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="pyproject.toml to read")
+    parser.add_argument("--base", help="commit to diff against (default: merge base with origin/main)")
+    args = parser.parse_args(argv)
+    root = args.config.resolve().parent
+    try:
+        testpaths = tomllib.loads(args.config.read_text())["tool"]["pytest"]["ini_options"]["testpaths"]
+        changed = changed_files(root, args.base, areas_of(testpaths))
+    except (OSError, KeyError, tomllib.TOMLDecodeError, SelectError) as exc:
+        print(f"{PROG}: {exc}", file=sys.stderr)
+        return 2
+    paths, why = select(changed, testpaths, dependencies(root, areas_of(testpaths)))
+    print(f"{PROG}: {why}", file=sys.stderr)
+    print(" ".join(paths))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

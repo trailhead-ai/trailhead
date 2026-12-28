@@ -1,0 +1,14 @@
+[
+ {
+  "kind": "task",
+  "title": "Show amounts with a currency symbol",
+  "status": "open",
+  "body": "## What's wrong\n\nAmounts in the ledger carry no currency, so a reader cannot tell dollars from euros.\n\n## What to build\n\n`format_amount` in `ledger/money.py` puts a `$` before the amount.\n\n## Done when\n\n- `format_amount(1234)` returns `$12.34`.\n\n**Tier:** Normal. **Stage:** Prove.\n"
+ },
+ {
+  "kind": "task",
+  "title": "Group thousands in amounts",
+  "status": "ready",
+  "body": "## What's wrong\n\nAmounts of a thousand or more are hard to read in the ledger: `format_amount(123456)` gives `1234.56`.\n\n## What to build\n\n`format_amount` in `ledger/money.py` groups thousands with commas.\n\n## Done when\n\n- `format_amount(123456)` returns `1,234.56`, and amounts under a thousand come out as they do today.\n\n## Tests\n\nOne contract test for the grouping.\n\n**Tier:** Normal. **Stage:** Prove.\n"
+ }
+]

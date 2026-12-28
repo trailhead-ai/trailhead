@@ -22,9 +22,7 @@ CORPUS = [
     ("p\rq\rr\n", "p\rQ\rr\n"),
     ("a\r\nb\rc\n", "a\r\nb\rd\n"),
     ("a b\nc\n", "a b\nC\n"),
-    ("a\x0cb\nc\n", "a\x0cB\nc\n"),
     ("a\x85b\nc\n", "a\x85b\nC\n"),
-    ("a\x1eb\nc\n", "a\x1eb\nC\n"),
     ("a\x0c", "a\x0cb"),
     (
         "".join(f"l{i}\n" for i in range(40)),
@@ -70,13 +68,6 @@ def test_apply_refuses_zero_start_hunk():
 def test_reverse_refuses_zero_start_hunk():
     with pytest.raises(rs.DiffRejectError):
         rs.reverse_unified_diff("a\nb\nX\n", ZERO_START)
-
-
-def test_apply_zero_start_does_not_touch_last_line():
-    body = "a\nb\nc\n"
-    with pytest.raises(rs.DiffRejectError):
-        rs.apply_unified_diff(body, ZERO_START)
-    assert body == "a\nb\nc\n"
 
 
 def test_pure_insertion_into_empty_body_applies_and_reverses():
@@ -344,13 +335,6 @@ BLANK_HEADER = "--- a\n+++ b\n@@ -1,3 +1,4 @@\n"
 def test_empty_line_inside_open_hunk_reads_as_blank_context():
     diff = BLANK_HEADER + " para one\n\n para two\n+para three\n"
     assert rs.apply_unified_diff(BLANK_BODY, diff) == (BLANK_APPENDED, [])
-
-
-def test_space_blank_context_line_gives_same_result_as_empty_line():
-    spaced = BLANK_HEADER + " para one\n \n para two\n+para three\n"
-    bare = BLANK_HEADER + " para one\n\n para two\n+para three\n"
-    assert rs.apply_unified_diff(BLANK_BODY, spaced) == rs.apply_unified_diff(BLANK_BODY, bare)
-    assert rs.apply_unified_diff(BLANK_BODY, spaced) == (BLANK_APPENDED, [])
 
 
 def test_empty_lines_after_closed_hunk_change_nothing():

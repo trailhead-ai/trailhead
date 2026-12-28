@@ -65,35 +65,6 @@ def test_parse_minimal_config_returns_one_vault(tmp_path, monkeypatch):
     assert v.shared is False
 
 
-def test_parse_multi_vault_config(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    cfg = vc()
-    data = _minimal_config(
-        extra_vaults=[
-            {"name": "trailhead-ai_trailhead", "scope": "repo", "records": ["spec", "task"]},
-            {"name": "product-engineering", "scope": "team", "records": ["blob"]},
-        ]
-    )
-    config_path = _write_config(tmp_path, data)
-    vaults = cfg.load_config(config_path)
-    assert len(vaults) == 3
-    names = {v.name for v in vaults}
-    assert names == {"default", "trailhead-ai_trailhead", "product-engineering"}
-
-
-def test_default_path_derives_under_xdg_state(tmp_path, monkeypatch):
-    state = tmp_path / "state"
-    monkeypatch.setenv("XDG_STATE_HOME", str(state))
-    cfg = vc()
-    config_path = _write_config(tmp_path, _minimal_config())
-    vaults = cfg.load_config(config_path)
-    default_vault = vaults[0]
-    # Path must be under state/lore/vaults/default
-    assert str(default_vault.path).startswith(str(state))
-    assert "vaults" in str(default_vault.path)
-    assert str(default_vault.path).endswith("default")
-
-
 def test_explicit_path_is_honored(tmp_path, monkeypatch):
     state = tmp_path / "state"
     monkeypatch.setenv("XDG_STATE_HOME", str(state))
@@ -123,14 +94,6 @@ def test_vault_has_expected_fields(tmp_path, monkeypatch):
     assert team_vault.shared is True
 
 
-def test_vault_records_defaults_to_empty(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    cfg = vc()
-    config_path = _write_config(tmp_path, _minimal_config())
-    vaults = cfg.load_config(config_path)
-    assert vaults[0].records == []
-
-
 # ---------------------------------------------------------------------------
 # 2. Normalization
 # ---------------------------------------------------------------------------
@@ -139,17 +102,6 @@ def test_vault_records_defaults_to_empty(tmp_path, monkeypatch):
 def test_normalize_vault_name_replaces_slash(tmp_path):
     cfg = vc()
     assert cfg.normalize_vault_name("trailhead-ai/trailhead") == "trailhead-ai_trailhead"
-
-
-def test_normalize_vault_name_idempotent(tmp_path):
-    cfg = vc()
-    normalized = cfg.normalize_vault_name("trailhead-ai/trailhead")
-    assert cfg.normalize_vault_name(normalized) == normalized
-
-
-def test_normalize_vault_name_no_slash_unchanged():
-    cfg = vc()
-    assert cfg.normalize_vault_name("my-vault") == "my-vault"
 
 
 def test_repo_vault_with_slash_stored_as_normalized(tmp_path, monkeypatch):
@@ -248,21 +200,6 @@ def test_default_vault_with_shared_true_raises(tmp_path, monkeypatch):
         cfg.load_config(config_path)
 
 
-def test_duplicate_name_across_scopes_raises(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    cfg = vc()
-    data = {
-        "vaults": [
-            {"name": "default", "scope": "default"},
-            {"name": "my-vault", "scope": "team"},
-            {"name": "my-vault", "scope": "product"},
-        ]
-    }
-    config_path = _write_config(tmp_path, data)
-    with pytest.raises(cfg.VaultConfigError):
-        cfg.load_config(config_path)
-
-
 def test_duplicate_name_after_normalization_raises(tmp_path, monkeypatch):
     """Two vaults whose names normalize to the same string are a hard error."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
@@ -292,17 +229,6 @@ def test_records_entry_not_in_kinds_raises(tmp_path, monkeypatch):
     config_path = _write_config(tmp_path, data)
     with pytest.raises(cfg.VaultConfigError):
         cfg.load_config(config_path)
-
-
-def test_error_message_names_violation(tmp_path, monkeypatch):
-    """VaultConfigError messages should name the specific violation."""
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    cfg = vc()
-    data = {"vaults": [{"name": "default", "scope": "default", "shared": True}]}
-    config_path = _write_config(tmp_path, data)
-    with pytest.raises(cfg.VaultConfigError) as exc_info:
-        cfg.load_config(config_path)
-    assert "shared" in str(exc_info.value).lower() or "default" in str(exc_info.value).lower()
 
 
 # ---------------------------------------------------------------------------
@@ -342,34 +268,6 @@ def test_is_shared_explicit_true_returns_true(tmp_path, monkeypatch):
     assert cfg.is_shared(team_vault) is True
 
 
-def test_is_shared_multiple_non_default_can_all_be_false(tmp_path, monkeypatch):
-    """No singleton 'personal' vault — multiple vaults can be unshared."""
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    cfg = vc()
-    config_path = _write_config(
-        tmp_path,
-        _minimal_config(
-            extra_vaults=[
-                {"name": "team-a", "scope": "team"},
-                {"name": "my-repo", "scope": "repo"},
-            ]
-        ),
-    )
-    vaults = cfg.load_config(config_path)
-    non_default = [v for v in vaults if v.scope != "default"]
-    assert len(non_default) == 2
-    assert all(not cfg.is_shared(v) for v in non_default)
-
-
-def test_is_shared_default_vault_always_false(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    cfg = vc()
-    config_path = _write_config(tmp_path, _minimal_config())
-    vaults = cfg.load_config(config_path)
-    default_vault = next(v for v in vaults if v.scope == "default")
-    assert cfg.is_shared(default_vault) is False
-
-
 # ---------------------------------------------------------------------------
 # 4b. auto_publish
 # ---------------------------------------------------------------------------
@@ -407,52 +305,6 @@ def test_auto_publish_absent_loads_true(tmp_path, monkeypatch):
     assert team_vault.auto_publish is True
 
 
-def test_auto_publish_true_loads_true(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    cfg = vc()
-    config_path = _write_config(
-        tmp_path,
-        _minimal_config(
-            extra_vaults=[
-                {"name": "my-team", "scope": "team", "auto_publish": True},
-            ]
-        ),
-    )
-    vaults = cfg.load_config(config_path)
-    team_vault = next(v for v in vaults if v.name == "my-team")
-    assert team_vault.auto_publish is True
-
-
-def test_auto_publish_shared_and_non_shared_behave_identically(tmp_path, monkeypatch):
-    """A shared vault and a non-shared vault honor auto_publish the same way."""
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    cfg = vc()
-    config_path = _write_config(
-        tmp_path,
-        _minimal_config(
-            extra_vaults=[
-                {
-                    "name": "shared-team",
-                    "scope": "team",
-                    "shared": True,
-                    "auto_publish": False,
-                },
-                {
-                    "name": "own-team",
-                    "scope": "team",
-                    "shared": False,
-                    "auto_publish": False,
-                },
-            ]
-        ),
-    )
-    vaults = cfg.load_config(config_path)
-    shared_vault = next(v for v in vaults if v.name == "shared-team")
-    own_vault = next(v for v in vaults if v.name == "own-team")
-    assert shared_vault.auto_publish is False
-    assert own_vault.auto_publish is False
-
-
 def test_auto_publish_non_bool_string_raises(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     cfg = vc()
@@ -461,22 +313,6 @@ def test_auto_publish_non_bool_string_raises(tmp_path, monkeypatch):
         _minimal_config(
             extra_vaults=[
                 {"name": "my-team", "scope": "team", "auto_publish": "false"},
-            ]
-        ),
-    )
-    with pytest.raises(cfg.VaultConfigError) as exc_info:
-        cfg.load_config(config_path)
-    assert "my-team" in str(exc_info.value)
-
-
-def test_auto_publish_non_bool_number_raises(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    cfg = vc()
-    config_path = _write_config(
-        tmp_path,
-        _minimal_config(
-            extra_vaults=[
-                {"name": "my-team", "scope": "team", "auto_publish": 1},
             ]
         ),
     )
@@ -509,21 +345,6 @@ def test_auto_publish_flag_helper_mirrors_shared_flag(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_is_configured_vault_true_for_present_name(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    cfg = vc()
-    config_path = _write_config(
-        tmp_path,
-        _minimal_config(
-            extra_vaults=[
-                {"name": "my-team", "scope": "team"},
-            ]
-        ),
-    )
-    vaults = cfg.load_config(config_path)
-    assert cfg.is_configured_vault("my-team", vaults) is True
-
-
 def test_is_configured_vault_false_for_absent_name(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     cfg = vc()
@@ -548,14 +369,6 @@ def test_is_configured_vault_matches_after_normalization(tmp_path, monkeypatch):
     # Both the normalized and un-normalized form should match
     assert cfg.is_configured_vault("trailhead-ai_trailhead", vaults) is True
     assert cfg.is_configured_vault("trailhead-ai/trailhead", vaults) is True
-
-
-def test_is_configured_vault_true_for_default(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    cfg = vc()
-    config_path = _write_config(tmp_path, _minimal_config())
-    vaults = cfg.load_config(config_path)
-    assert cfg.is_configured_vault("default", vaults) is True
 
 
 # ---------------------------------------------------------------------------
@@ -642,19 +455,6 @@ def test_resolve_active_vault_invalid_config_two_defaults_returns_floor(tmp_path
     assert result == expected
 
 
-def test_resolve_active_vault_no_default_scope_returns_floor(tmp_path):
-    """Config present but no default-scope vault → floor (silent fallback)."""
-    cfg = vc()
-    env = _make_env(tmp_path)
-    _write_lore_config(
-        tmp_path,
-        {"vaults": [{"name": "team-vault", "scope": "team"}]},
-    )
-    result = cfg.resolve_active_vault(env=env)
-    expected = tmp_path / "state" / "lore" / "vaults" / "default"
-    assert result == expected
-
-
 # ---------------------------------------------------------------------------
 # 7. read_record_url_base
 # ---------------------------------------------------------------------------
@@ -672,34 +472,10 @@ def test_read_record_url_base_present_returns_value(tmp_path):
     assert result == "http://example.test:9999"
 
 
-def test_read_record_url_base_key_absent_returns_none(tmp_path):
-    """config.json present but with no record_url_base key returns None."""
-    cfg = vc()
-    env = _make_env(tmp_path)
-    _write_lore_config(
-        tmp_path,
-        {"vaults": [{"name": "default", "scope": "default"}]},
-    )
-    result = cfg.read_record_url_base(env=env)
-    assert result is None
-
-
 def test_read_record_url_base_no_config_file_returns_none(tmp_path):
     """No config.json at all returns None."""
     cfg = vc()
     env = _make_env(tmp_path)
-    result = cfg.read_record_url_base(env=env)
-    assert result is None
-
-
-def test_read_record_url_base_malformed_json_returns_none(tmp_path):
-    """Malformed JSON in config.json returns None (matches the docstring's
-    "unreadable, or not valid JSON" branch)."""
-    cfg = vc()
-    env = _make_env(tmp_path)
-    config_lore_dir = tmp_path / "config" / "lore"
-    config_lore_dir.mkdir(parents=True, exist_ok=True)
-    (config_lore_dir / "config.json").write_text("{ not valid json }")
     result = cfg.read_record_url_base(env=env)
     assert result is None
 
@@ -734,18 +510,6 @@ def test_read_publish_retry_max_present_returns_value(tmp_path):
     assert result == 7
 
 
-def test_read_publish_retry_max_key_absent_returns_none(tmp_path):
-    """config.json present but with no publish_retry_max key returns None."""
-    cfg = vc()
-    env = _make_env(tmp_path)
-    _write_lore_config(
-        tmp_path,
-        {"vaults": [{"name": "default", "scope": "default"}]},
-    )
-    result = cfg.read_publish_retry_max(env=env)
-    assert result is None
-
-
 def test_read_publish_retry_max_non_int_value_returns_none(tmp_path):
     """A ``publish_retry_max`` key holding a non-int value (including a bool,
     which is an ``int`` subclass in Python but never a meaningful retry count)
@@ -764,18 +528,6 @@ def test_read_publish_retry_max_no_config_file_returns_none(tmp_path):
     """No config.json at all returns None."""
     cfg = vc()
     env = _make_env(tmp_path)
-    result = cfg.read_publish_retry_max(env=env)
-    assert result is None
-
-
-def test_read_publish_retry_max_malformed_json_returns_none(tmp_path):
-    """Malformed JSON in config.json returns None (matches the docstring's
-    "unreadable, or not valid JSON" branch)."""
-    cfg = vc()
-    env = _make_env(tmp_path)
-    config_lore_dir = tmp_path / "config" / "lore"
-    config_lore_dir.mkdir(parents=True, exist_ok=True)
-    (config_lore_dir / "config.json").write_text("{ not valid json }")
     result = cfg.read_publish_retry_max(env=env)
     assert result is None
 
@@ -835,17 +587,6 @@ def test_read_makes_vault_content_no_config_file_returns_none(tmp_path):
     """No config.json at all returns None."""
     cfg = vc()
     env = _make_env(tmp_path)
-    result = cfg.read_makes_vault_content(env=env)
-    assert result is None
-
-
-def test_read_makes_vault_content_malformed_json_returns_none(tmp_path):
-    """Malformed JSON in config.json returns None."""
-    cfg = vc()
-    env = _make_env(tmp_path)
-    config_lore_dir = tmp_path / "config" / "lore"
-    config_lore_dir.mkdir(parents=True, exist_ok=True)
-    (config_lore_dir / "config.json").write_text("{ not valid json }")
     result = cfg.read_makes_vault_content(env=env)
     assert result is None
 

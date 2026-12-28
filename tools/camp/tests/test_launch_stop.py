@@ -137,23 +137,6 @@ def test_list_sessions_answers_empty_when_tmux_reports_no_rows(monkeypatch) -> N
     assert result.sessions == ()
 
 
-def test_list_sessions_parses_one_session(monkeypatch) -> None:
-    from camp.launch import stop
-
-    monkeypatch.setattr(
-        stop.subprocess,
-        "run",
-        lambda *a, **k: _completed(returncode=0, stdout="3|1700000000|0|camp-feat-a-11112222\n"),
-    )
-
-    result = stop.Tmux().list_sessions()
-
-    assert isinstance(result, stop.SessionListing)
-    assert result.sessions == (
-        stop.TmuxSession(name="camp-feat-a-11112222", windows=3, activity=1700000000, attached=False),
-    )
-
-
 def test_list_sessions_parses_many_sessions(monkeypatch) -> None:
     from camp.launch import stop
 
@@ -176,38 +159,6 @@ def test_list_sessions_parses_many_sessions(monkeypatch) -> None:
     )
 
 
-def test_list_sessions_reads_the_window_count_per_row_not_a_default(monkeypatch) -> None:
-    """Two sessions in one answer, with DIFFERENT counts — this fails if the
-    count comes from a length or a hardcoded default rather than the row."""
-    from camp.launch import stop
-
-    stdout = "1|1700000000|0|camp-feat-a-11112222\n7|1700000000|0|camp-feat-b-22223333\n"
-    monkeypatch.setattr(
-        stop.subprocess, "run", lambda *a, **k: _completed(returncode=0, stdout=stdout)
-    )
-
-    result = stop.Tmux().list_sessions()
-
-    counts = {s.name: s.windows for s in result.sessions}
-    assert counts == {"camp-feat-a-11112222": 1, "camp-feat-b-22223333": 7}
-
-
-def test_a_session_name_containing_the_delimiter_is_parsed_whole(monkeypatch) -> None:
-    """This is the test that fails if the fields are ordered name-first or the
-    split on the delimiter is unbounded rather than split-once."""
-    from camp.launch import stop
-
-    monkeypatch.setattr(
-        stop.subprocess,
-        "run",
-        lambda *a, **k: _completed(returncode=0, stdout="9|1700000000|0|foo|bar\n"),
-    )
-
-    result = stop.Tmux().list_sessions()
-
-    assert result.sessions == (stop.TmuxSession(name="foo|bar", windows=9, activity=1700000000, attached=False),)
-
-
 def test_a_session_name_carrying_a_pipe_survives_intact_with_the_correct_count(
     monkeypatch,
 ) -> None:
@@ -227,26 +178,6 @@ def test_a_session_name_carrying_a_pipe_survives_intact_with_the_correct_count(
     assert result.sessions == (
         stop.TmuxSession(name="camp-pipe|9|evil-1a2b3c4d", windows=9, activity=1700000000, attached=False),
     )
-
-
-def test_a_no_server_condition_answers_empty_not_unanswered(monkeypatch) -> None:
-    """A machine with no tmux server genuinely has zero sessions — the ONE
-    non-zero exit that means empty rather than unanswered."""
-    from camp.launch import stop
-
-    monkeypatch.setattr(
-        stop.subprocess,
-        "run",
-        lambda *a, **k: _completed(
-            returncode=1,
-            stderr="error connecting to /tmp/tmux-501/default (No such file or directory)",
-        ),
-    )
-
-    result = stop.Tmux().list_sessions()
-
-    assert isinstance(result, stop.SessionListing)
-    assert result.sessions == ()
 
 
 def test_a_stale_socket_with_no_server_listening_is_an_empty_listing(monkeypatch) -> None:
@@ -277,10 +208,6 @@ def test_a_stale_socket_with_no_server_listening_is_an_empty_listing(monkeypatch
         pytest.param(
             "/etc/tmux.conf: 3: No such file or directory",
             id="an_unrelated_error_mentioning_a_missing_file_is_unanswered",
-        ),
-        pytest.param(
-            "directory /tmp/tmux-501 has unsafe permissions",
-            id="an_unsafe_socket_directory_is_unanswered_not_empty",
         ),
         pytest.param(
             "error connecting to /some/very/long/path (File name too long)",

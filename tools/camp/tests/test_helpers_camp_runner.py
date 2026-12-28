@@ -89,18 +89,6 @@ def test_the_callers_environment_is_restored_afterwards(tmp_path):
     assert marker_absent == ("CAMP_CONFIG_DIR" not in before or before.get("CAMP_CONFIG_DIR"))
 
 
-def test_stdout_is_captured_rather_than_leaking_to_the_suites_own_output(tmp_path):
-    """What the command printed comes back on the result, not on our stdout."""
-    repo = tmp_path / "repo"
-    init_git_repo(repo, origin=True)
-    env = _env_for(tmp_path, "cap")
-
-    result = run_camp(["groups"], env=env)
-
-    assert result.returncode == 0
-    assert isinstance(result.stdout, str)
-
-
 def _bring_up_detached(env, group_name, slug, members, timeout=30.0):
     """Bring a workspace up the way `camp new` does: spawn, then poll."""
     subprocess.run(

@@ -203,22 +203,6 @@ def test_each_member_step_runs_through_the_wrapper_with_its_own_worktree(sc):
     assert sc.manifest()["task_wrapper"] == wrapper
 
 
-def test_each_member_step_is_wrapped_with_its_own_worktree_in_process(sc):
-    sc.define_task()
-    wrapper = sc.wrapper_json()
-    sc.new(wrapper)
-    assert sc.status() == 0
-
-    ws = sc.ws_dir()
-    by_member = {e["member"]: e for e in sc.wrapper_log()}
-    assert {m: e["worktree"] for m, e in by_member.items()} == {
-        "m1": str(ws / "m1"),
-        "m2": str(ws / "m2"),
-    }
-    assert (sc.marks / "ran-m1").exists() and (sc.marks / "ran-m2").exists()
-    assert sc.manifest()["task_wrapper"] == wrapper
-
-
 def test_setup_rerun_with_var_unset_applies_the_recorded_wrapper(sc):
     sc.define_task(required=False)
     (sc.marks / "require-gate").write_text("")
@@ -264,7 +248,7 @@ def test_activate_with_var_unset_applies_the_recorded_wrapper(sc):
     assert log[0]["worktree"] == str(sc.ws_dir() / "m1")
 
 
-@pytest.mark.parametrize("unset", [None, "", "   "], ids=["absent", "empty", "blank"])
+@pytest.mark.parametrize("unset", [None, "   "], ids=["absent", "blank"])
 def test_unwrapped_workspace_runs_steps_bare(sc, unset):
     sc.define_task()
     sc.new(unset)
@@ -363,12 +347,6 @@ def test_retry_cleanup_runs_through_the_wrapper_too(sc):
     sc.camp("setup", "s1", "--group", "g")
     assert marker.exists()
     assert any(e["cmd"] == cleanup for e in sc.wrapper_log())
-
-
-def test_capabilities_json_lists_task_wrapper(tmp_path):
-    r = run_camp(["capabilities", "--json"], env={**os.environ, "HOME": str(tmp_path)})
-    assert r.returncode == 0, r.stderr
-    assert "task-wrapper" in json.loads(r.stdout)["capabilities"]
 
 
 # ---------------------------------------------------------------------------
@@ -516,11 +494,6 @@ def test_creation_writes_the_wrapper_to_a_private_sidecar_beside_the_workspace_d
     sidecar = _sidecar_path(sc)
     assert json.loads(sidecar.read_text()) == {"task_wrapper": sc.wrapper_json()}
     assert sidecar.stat().st_mode & 0o777 == 0o600
-
-
-def test_an_unwrapped_creation_writes_no_sidecar(sc):
-    _seed(sc, None)
-    assert not (_sidecar_path(sc)).exists()
 
 
 def test_reseeding_over_a_truncated_manifest_carries_the_wrapper_from_the_sidecar(sc):

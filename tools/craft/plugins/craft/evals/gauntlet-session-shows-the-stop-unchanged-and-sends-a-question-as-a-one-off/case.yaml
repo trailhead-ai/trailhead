@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: gauntlet-session-shows-the-stop-unchanged-and-sends-a-question-as-a-one-off
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh

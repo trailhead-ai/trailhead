@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: resume-carries-on-the-run-it-is-given
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh

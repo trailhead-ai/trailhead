@@ -1,9 +1,8 @@
 """Run one eval case through a harness's eval runner and decide it.
 
-The request-driven part of ``portage eval-gate run``: a runner call in its own process group,
-batched deciding over ``runs`` and ``pass_at``, the cost and wall-clock budget between batches, the
-sandbox-write canary, and a private temp directory per call. The eval gate's gate-only checks live
-in ``portage.eval_gate.run``, which calls this.
+A runner call in its own process group, batched deciding over ``runs`` and ``pass_at``, the cost and
+wall-clock budget between batches, the sandbox-write canary, and a private temp directory per call. The
+``portage eval`` worker (``portage.eval_command.local``) runs every case through this.
 
 ``decide_case`` returns, for one case::
 
@@ -30,6 +29,10 @@ The process executor and the runner resolution are injected, so a caller keeps i
   ``False`` when it is unusable (the case is then not-run ``runner-missing`` and nothing starts).
 - ``pin(runner, override)`` returns the runner pointed at the override.
 
+``runner_override`` and ``pin`` here are the ones the worker passes. ``runner_override`` reads
+``PORTAGE_EVAL_RUNNER``: an absolute path to an executable file that only the caller or root owns and that
+is not writable by group or world, else ``False``.
+
 Each runner call gets a private temp directory under ``$XDG_CACHE_HOME/pegt`` (``$HOME/.cache/pegt``),
 removed when the call ends. A per-call path over 51 characters raises ``TmpPathTooLong``; with
 ``strict_tmp`` a base under ``/tmp`` raises ``TmpBaseRefused``. Both are raised before any runner
@@ -40,8 +43,10 @@ Deciding reads the runner's JSON, never its exit code: the run list is ``cases[0
 is errored when ``error`` is set or ``skippedPaidGraders`` is true; runs requested but absent count as
 errored. A scored run passes at score 1.0. Over ``n`` runs and ``pass_at`` k: pass when passing >= k;
 fail when scored failing > n - k; otherwise nothing is decidable and the reason is ``timeout`` (the
-runner was killed), ``cost-cap`` (partial, ``cost_ceiling``), ``runner-error`` (``auth_failed``
-partial, or a non-zero exit with no usable JSON), else ``runs-errored``.
+runner was killed), ``cost-cap`` (partial, ``cost_ceiling``), ``could-not-sign-in`` (partial,
+``auth_failed``: the runner could not authenticate, as when it runs where the operator's sign-in is
+hidden), ``runner-error`` (a non-zero exit with no usable JSON), else ``runs-errored``. A runner
+that cannot sign in errors every run it reports, so it is never decided ``fail``.
 
 A case is decided in batches: the first call asks for ``min(k, n - k + 1)`` runs, the fewest that
 could decide it; while neither verdict is reached the next asks for the smallest batch that could
@@ -52,6 +57,8 @@ the whole cap spent; the remainder is that call's ``--max-cost-usd``), and the w
 (the timeout minus the time since the start, canary included) is at least the first call's elapsed
 time. The first call's result is at ``<output_dir>/<case>.json`` and its artifacts in
 ``<output_dir>/<case>/``; later calls write ``<output_dir>/<case>/batch-<runs asked before it>.json``.
+The trace of each run that did not pass is copied to ``<output_dir>/<case>/traces/run-<n>.jsonl``
+before the temp directory goes.
 """
 
 from __future__ import annotations
@@ -61,6 +68,7 @@ import math
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -68,8 +76,8 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from portage.eval_gate import canary
-from portage.eval_gate.cache import ensure_private_dir
+from . import canary
+from .files import ensure_private_dir
 
 NO_RUNNER = "harness-has-no-eval-runner"
 RUNNER_MISSING = "runner-missing"
@@ -77,12 +85,37 @@ TIMEOUT = "timeout"
 COST_CAP = "cost-cap"
 RUNNER_ERROR = "runner-error"
 RUNS_ERRORED = "runs-errored"
+NOT_SIGNED_IN = "could-not-sign-in"
 SANDBOX_UNWRITABLE = "runner-sandbox-unwritable"
 RUNNER_OVERRIDE_ENV = "PORTAGE_EVAL_RUNNER"
 
 MAX_TMPDIR_CHARS = 51
 _CALL_DIR_CHARS = 8
 _TMP_ROOTS = ("/tmp", "/private/tmp")
+
+
+def _trusted_uids() -> set[int]:
+    return {0, os.geteuid()}
+
+
+def runner_override(env: dict[str, str]) -> str | None | bool:
+    """The validated ``PORTAGE_EVAL_RUNNER`` path, ``None`` when unset, ``False`` when unusable."""
+    value = env.get(RUNNER_OVERRIDE_ENV)
+    if value is None:
+        return None
+    if not (os.path.isabs(value) and os.path.isfile(value) and os.access(value, os.X_OK)):
+        return False
+    st = os.stat(value)
+    if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH) or st.st_uid not in _trusted_uids():
+        return False
+    return value
+
+
+def pin(runner, override: str | None):
+    """``runner`` pointed at the validated override binary; unchanged when there is none."""
+    if runner is None or override is None:
+        return runner
+    return type(runner)(argv=[override, *runner.argv[1:]], env=runner.env)
 
 
 class TmpBaseRefused(Exception):
@@ -131,6 +164,29 @@ def _call_tmpdir(env: dict[str, str], strict_tmp: bool = False):
         yield path
     finally:
         shutil.rmtree(path, ignore_errors=True)
+
+
+def _keep_traces(segment: list[dict], call_tmp: Path, dest: Path, first: int) -> None:
+    """Copy the trace of each run in ``segment`` that did not pass to ``dest/run-<n>.jsonl``.
+
+    The runner writes a run's trace inside its temp directory, which is removed when the call
+    ends, so without this copy a failed run cannot be read afterwards. ``first`` is the number
+    of runs before this segment. Only a regular file inside ``call_tmp`` is copied: the path comes
+    from the runner's JSON, so a path outside it, or a symlink, is skipped. A copy that fails is
+    skipped too; keeping a trace never changes a verdict."""
+    root = os.path.realpath(call_tmp)
+    for i, run in enumerate(segment):
+        path = run.get("tracePath")
+        if _passes(run) or not isinstance(path, str):
+            continue
+        real = os.path.realpath(path)
+        if not real.startswith(root + os.sep) or os.path.islink(path) or not os.path.isfile(real):
+            continue
+        try:
+            dest.mkdir(mode=0o700, parents=True, exist_ok=True)
+            shutil.copyfile(real, dest / f"run-{first + i + 1}.jsonl")
+        except OSError:
+            continue
 
 
 def runs_of(doc: object) -> list[dict] | None:
@@ -214,7 +270,7 @@ def _decide(doc: object, n: int, pass_at: int, exit_code: int | None, killed: bo
     elif isinstance(doc, dict) and doc.get("partial") and doc.get("partialReason") == "cost_ceiling":
         reason = COST_CAP
     elif isinstance(doc, dict) and doc.get("partial") and doc.get("partialReason") == "auth_failed":
-        reason = RUNNER_ERROR
+        reason = NOT_SIGNED_IN
     else:
         reason = RUNS_ERRORED
     return {**base, "verdict": "not-run", "reason": reason}
@@ -406,6 +462,7 @@ def _run_planned(plugin_dir, case, n, pass_at, runner_cfg, runs_dir, json_path, 
         runs = runs_of(doc)
         segment = (runs or [])[:batch]
         segment += [{"error": "missing"}] * (batch - len(segment))
+        _keep_traces(segment, case_tmp, runs_dir / case / "traces", asked)
         merged += segment
         view = {**(doc if isinstance(doc, dict) else {}), "cases": [{"arms": {"with": merged}}]}
         decided = _decide(view, n, pass_at, code, killed, asked=asked + batch, killed_from=asked)

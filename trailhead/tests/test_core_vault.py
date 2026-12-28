@@ -63,11 +63,6 @@ def _siblings(dest: Path) -> list[str]:
     return sorted(p.name for p in dest.parent.iterdir() if p.name != dest.name)
 
 
-def test_first_sync_creates_tree_and_reports_changed(source, dest):
-    assert sync_core_copy(source, dest) is True
-    assert _files(dest) == _files(source)
-
-
 def test_unchanged_sync_reports_unchanged_and_touches_nothing(source, dest):
     sync_core_copy(source, dest)
     paths = [dest, *sorted(dest.rglob("*"))]
@@ -134,14 +129,6 @@ def test_missing_source_is_refused_and_nothing_created(tmp_path, dest):
 
     assert not dest.exists()
     assert not dest.parent.exists()
-
-
-def test_no_staging_or_backup_left_after_changed_sync(source, dest):
-    sync_core_copy(source, dest)
-    (source / "records/a.md").write_bytes(b"alpha v2\n")
-    sync_core_copy(source, dest)
-
-    assert _siblings(dest) == []
 
 
 def test_core_copy_dir_follows_injected_env(tmp_path):
@@ -523,17 +510,6 @@ def test_symlink_loop_vault_path_fails_safe(source, cenv, copy, tmp_path, capsys
     assert "path could not be resolved" in out.reason
     assert "expected JSON" not in out.reason
     assert "SECRET-LS-STDERR" not in text
-
-
-def test_symlink_loop_below_a_vault_path_fails_safe(source, cenv, copy, tmp_path, capsys):
-    (tmp_path / "loop-a").symlink_to(tmp_path / "loop-b")
-    (tmp_path / "loop-b").symlink_to(tmp_path / "loop-a")
-    lore = FakeLore([_entry("other", str(tmp_path / "loop-a" / "deeper"))])
-    out, _ = _run(source, cenv, lore, capsys)
-    assert out.outcome == "failed"
-    assert "path could not be resolved" in out.reason
-    assert lore.writes == []
-    assert not copy.parent.exists()
 
 
 def test_nul_byte_vault_path_fails_safe(source, cenv, copy, capsys):

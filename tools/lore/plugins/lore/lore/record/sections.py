@@ -6,9 +6,7 @@ neutralize them first (``store.neutralize_fences``) and hand the same text to
 names, so it never moves a heading, a fence, or a comment.
 
 Lore carries its own copy of the heading and masking rules: plugins stand
-alone, so this module must not import craft. A parity test in craft's suite
-holds the two copies in agreement about where ``## Slices``,
-``## Follow-ups`` and ``## Waiting`` start.
+alone, so this module must not import craft.
 """
 from __future__ import annotations
 
@@ -19,11 +17,11 @@ _LINE_RE = re.compile(r"\r\n|\r|\n")
 _FENCE_START_RE = re.compile(r"^(`{3,}|~{3,})")
 _HTML_COMMENT_START_RE = re.compile(r"^<!--")
 _ATX_HEADING_RE = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|\Z)")
+_TOP_HEADING_RE = re.compile(r"^ {0,3}#{1,2}(?:[ \t]|\Z)")
 
 
 class Section(NamedTuple):
     heading: str
-    repeatable: bool
 
     @property
     def heading_re(self) -> re.Pattern[str]:
@@ -32,30 +30,13 @@ class Section(NamedTuple):
 
 
 # A section is a block the craft pipeline writes onto a record after its author
-# is done: the body outside it is the author's. ``repeatable=False`` means a
-# second unmasked heading is ambiguous, so the section is not exempted at all.
+# is done: the body outside it is the author's. A second unmasked heading is
+# ambiguous, so a section whose heading repeats is not exempted at all.
 #
-# Craft consumers of this table:
-#   - ``## Slices`` (spec): the slice ledger, written by ``craft:slice`` /
-#     slice close and read by ``candidate_set.py`` and ``covers_gate.py``.
-#   - ``## Follow-ups`` (spec): the follow-up ledger, parsed by craft's
-#     ``followups.py``; every write is certified by ``followups_gate.py``.
-#   - ``## Waiting`` (spec): the operator-check ledger, parsed by craft's
-#     ``waiting.py``; every write is certified by ``waiting_gate.py``.
-#   - ``## Driver run`` (task): the drive checkpoint, one block appended at
-#     each phase boundary by ``craft:drive``.
-#   - ``## Unattended run`` (task): the unattended-run record, one block per
-#     session, written by craft's execute and portage's pull_request.
+# ``## Follow-ups`` (spec) is the follow-up list craft's map-stage reads and marks
+# on a ready spec.
 PIPELINE_SECTIONS: dict[str, tuple[Section, ...]] = {
-    "spec": (
-        Section("## Slices", repeatable=False),
-        Section("## Follow-ups", repeatable=False),
-        Section("## Waiting", repeatable=False),
-    ),
-    "task": (
-        Section("## Driver run", repeatable=True),
-        Section("## Unattended run", repeatable=True),
-    ),
+    "spec": (Section("## Follow-ups"),),
 }
 
 
@@ -125,7 +106,7 @@ def _removed_lines(kind: str, lines: list[str], masked: list[bool]) -> set[int]:
     removed: set[int] = set()
     for section in PIPELINE_SECTIONS.get(kind, ()):
         starts = _heading_lines(lines, masked, section.heading_re)
-        if len(starts) > 1 and not section.repeatable:
+        if len(starts) > 1:
             continue
         for start in starts:
             removed.update(range(start, _section_end(lines, masked, start)))
@@ -143,12 +124,30 @@ def _section_text(body: str, heading: str) -> str | None | bool:
     """The text of *heading*'s section in *body*; ``None`` when absent, ``False`` when ambiguous."""
     lines = _split_lines(body)
     masked = _mask(lines)
-    starts = _heading_lines(lines, masked, Section(heading, False).heading_re)
+    starts = _heading_lines(lines, masked, Section(heading).heading_re)
     if not starts:
         return None
     if len(starts) > 1:
         return False
     return "".join(lines[starts[0]:_section_end(lines, masked, starts[0])])
+
+
+def text_under_heading(body: str, heading: str) -> str | None:
+    """The text under the ``## `` *heading* in *body*, without the heading line.
+
+    Runs to the next unmasked heading of level one or two, so the section keeps its
+    ``###`` sub-headings; surrounding blank lines are dropped. A repeated heading
+    reads as its first occurrence. ``None`` when the heading is absent.
+    """
+    lines = _split_lines(body)
+    masked = _mask(lines)
+    starts = _heading_lines(lines, masked, Section(heading).heading_re)
+    if not starts:
+        return None
+    end = starts[0] + 1
+    while end < len(lines) and (masked[end] or not _TOP_HEADING_RE.match(_content(lines[end]))):
+        end += 1
+    return "".join(lines[starts[0] + 1:end]).strip("\r\n")
 
 
 def section_changed(before: str, after: str, heading: str) -> bool:

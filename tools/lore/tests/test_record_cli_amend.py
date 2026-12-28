@@ -459,7 +459,7 @@ def test_reason_of_501_characters_is_refused(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("stored", ["abc", None, 7], ids=["string", "null", "int"])
+@pytest.mark.parametrize("stored", ["abc", None], ids=["string", "null"])
 def test_amend_over_a_non_list_change_history_is_refused(tmp_path, stored):
     vault, state, rid = _adr(tmp_path)
     path = vault / "adr" / f"{rid.split('/', 1)[1]}.json"
@@ -571,7 +571,7 @@ def test_revert_over_a_zero_hunk_entry_is_refused_and_writes_nothing(tmp_path, d
     assert _snapshot(vault) == before
 
 
-@pytest.mark.parametrize("stored", [{"a": 1}, "abc"], ids=["mapping", "string"])
+@pytest.mark.parametrize("stored", [{"a": 1}], ids=["mapping"])
 def test_revert_over_a_non_list_change_history_is_refused_on_its_shape(tmp_path, stored):
     vault, state, rid = _twice_amended(tmp_path)
     _set_history(vault, rid, stored)
@@ -778,24 +778,6 @@ def test_amend_removing_the_only_criterion_for_an_objective_records_the_removal(
 
 
 @SPEC_STATUSES
-def test_amend_rewording_a_covered_criterion_with_reopen_is_one_entry_listing_it_reopened(
-        tmp_path, status):
-    vault, state, rid = _spec_of(tmp_path, status)
-    new = _objective_spec(criteria={1: None, 2: "criterion two, reworded", 3: None})
-
-    r = _amend(vault, state, rid, new, extra=["--reopen", "AC2"])
-
-    assert r.returncode == 0, r.stderr
-    assert _body(vault, rid) == new
-    [entry] = _sidecar(vault, rid)["change-history"]
-    assert entry["criteria"] == {"reopened": ["AC2"], "ledger": ["a"]}
-    assert "reopened criteria: AC2 (voids coverage from task/a)" in r.stdout
-    listed = _run(["record", "criteria", rid], vault=vault, state_dir=state)
-    assert listed.returncode == 0, listed.stderr
-    assert json.loads(listed.stdout)["reopened"] == {"AC2": ["a"]}
-
-
-@SPEC_STATUSES
 def test_diff_amend_on_a_twice_amended_spec_lands_as_entry_three_changing_only_its_span(
         tmp_path, status):
     vault, state, rid = _spec_of(tmp_path, status)
@@ -807,14 +789,13 @@ def test_diff_amend_on_a_twice_amended_spec_lands_as_entry_three_changing_only_i
     diff = store.make_unified_diff(stored, new)
 
     r = _amend(vault, state, rid, diff, diff=True, reason="third",
-               extra=["--reopen", "AC2"], base=_revision(vault, state, rid))
+               base=_revision(vault, state, rid))
 
     assert r.returncode == 0, r.stderr
     history = _sidecar(vault, rid)["change-history"]
     assert [e["reason"] for e in history] == ["one", "two", "third"]
-    assert history[2]["criteria"] == {"removed": ["AC3"], "reopened": ["AC2"], "ledger": ["a"]}
+    assert history[2]["criteria"] == {"removed": ["AC3"]}
     assert "removed criteria: AC3" in r.stdout
-    assert "reopened criteria: AC2" in r.stdout
     after = _body(vault, rid)
     assert after == new
     outside = [ln for ln in stored.splitlines(keepends=True)

@@ -119,7 +119,8 @@ The state vocabulary is:
 - `unknown` — tmux could not be asked.
 - `-` — no group in play, so no session name is derivable (the legacy registry fallback).
 
-In `--json`, every row gains `state`, `window_count`, and `tmux_session`. Rows keep the
+In `--json`, every row gains `state`, `window_count`, `tmux_session`, and `backend` —
+`tmux` or `cmux`, the backend the session lives in (see *A host switched to cmux*). Rows keep the
 `ok` discriminator they already carry, because an unmanaged session is a successful
 observation rather than a failure to observe something.
 
@@ -325,3 +326,44 @@ reads every other state from — it does not need a second signal.
 Distinguishing these two cases is the whole point. Collapsing them would make a broken
 tmux indistinguishable from an idle one, and an operator who reads `none` for a workspace
 they know is open will stop trusting the column entirely.
+
+## State — A host switched to cmux
+
+A host whose `hosts.toml` names `session_backend = "cmux"` opens a workspace's session as
+one row in its own cmux server, named `<group>/<slug>@<host>`. The listing asks that
+server once, beside the one tmux enumeration, and reports each workspace's session from
+the backend it lives in:
+
+- A session still running in tmux — one started before the switch — is listed from tmux,
+  exactly as on a tmux host, with `backend: "tmux"`.
+- Otherwise the session is the cmux row with exactly the session's name: `running` when
+  the server has that row, `none` when it has not, and `unknown` when the server did not
+  answer, with `camp list: cmux did not answer — cmux session state is unknown` on stderr.
+
+```
+$ camp list --json
+[{"ok": true, "slug": "camp-cli", ..., "state": "running", "window_count": 2,
+  "tmux_session": "trailhead/camp-cli@macbook-pro", "attached": null, "backend": "cmux"}]
+```
+
+The row's tab count is its window count. `attached` is `null`: cmux has no count of
+attached clients. `tmux_session` carries the cmux row name, so a caller already reading
+that field gets the name the session is found by, and `backend` says which of the two
+the name belongs to. A row the operator closed in the app is gone from the server, so the
+session reads `none`, and opening it again creates a fresh row.
+
+A cmux row that is no workspace's own row — anything the operator opened in the app, or a
+camp row they renamed — is never listed. Only tmux has unmanaged sessions.
+
+When tmux does not answer on a switched host, a workspace is still read from cmux: a
+session with no cmux row reads `none`, beside the tmux notice. A switched host may have no
+tmux at all, and its sessions are cmux rows, so the cmux answer is the one the row gives;
+the notice is what says a session left running in tmux could not be seen.
+
+cmux is asked once per listing, however many groups it spans. A `hosts.toml` camp cannot
+read — a `session_backend` it does not know, a `self_name` it cannot use — lists tmux alone,
+with `camp list: cannot tell this host's session backend — <why>` on stderr, rather than
+failing the listing that `camp attach` and `camp stop` also read.
+
+A remote camp too old to send `backend` could only have run tmux sessions, so its rows
+are relayed with `backend: "tmux"`.

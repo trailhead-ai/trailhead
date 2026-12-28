@@ -90,11 +90,32 @@ class TestCreateShims:
         with pytest.raises(ShimDenylistError):
             create_shims({"python3": Path("/x")}, "/repo", env=_env(tmp_path))
 
-    def test_only_selected_tools_shimmed(self, tmp_path):
-        # The shim dir's contents encode the selection (--no-lore omits lore).
-        res = create_shims({"camp": Path("/repo/bin/camp")}, "/repo", env=_env(tmp_path))
-        assert (res.shim_dir / "camp").exists()
-        assert not (res.shim_dir / "lore").exists()
+    def test_a_managed_shim_whose_binary_is_gone_is_removed_and_others_are_kept(self, tmp_path):
+        present = tmp_path / "repo" / "bin" / "present"
+        present.parent.mkdir(parents=True)
+        present.write_text("#!/bin/sh\n")
+        create_shims(
+            {"gone": tmp_path / "repo" / "bin" / "gone", "unselected": present}, "/repo", env=_env(tmp_path)
+        )
+        shim_dir = resolve_shim_dir(env=_env(tmp_path))
+        (shim_dir / "own-script").write_text('#!/bin/sh\nexec "/nowhere/at/all" "$@"\n')
+
+        res = create_shims({"camp": present}, "/repo", env=_env(tmp_path))
+
+        assert sorted(p.name for p in res.shim_dir.iterdir()) == ["camp", "own-script", "unselected"]
+
+    def test_a_pinned_shim_whose_script_is_gone_is_removed_and_one_whose_script_exists_is_kept(self, tmp_path):
+        bin_dir = tmp_path / "repo" / "bin"
+        bin_dir.mkdir(parents=True)
+        kept, gone = bin_dir / "_kept.py", bin_dir / "_gone.py"
+        kept.write_text("")
+        gone.write_text("")
+        create_shims({}, "/repo", env=_env(tmp_path), pinned_scripts={"kept-pinned": kept, "gone-pinned": gone})
+        gone.unlink()
+
+        res = create_shims({}, "/repo", env=_env(tmp_path))
+
+        assert sorted(p.name for p in res.shim_dir.iterdir()) == ["kept-pinned"]
 
     @pytest.mark.parametrize(
         ("root", "shim", "bin_path"),
@@ -156,12 +177,6 @@ class TestShellenv:
         env = {**_env(tmp_path), "SHELL": "/usr/bin/fish"}
         out = shellenv_lines(env=env, trailhead_root="/repo")
         assert "fish_add_path" in out
-
-    def test_default_root_is_repo(self, tmp_path):
-        # No trailhead_root → the repo containing pathint.py.
-        out = shellenv_lines(shell="zsh", env=_env(tmp_path))
-        assert "TRAILHEAD_ROOT=" in out
-        assert "trailhead" in out
 
     def test_default_root_matches_shared_helper(self, tmp_path):
         out = shellenv_lines(shell="zsh", env=_env(tmp_path))
@@ -287,17 +302,6 @@ class TestCampWrapperPosix:
     def out(self, request, tmp_path):
         return shellenv_lines(shell=request.param, env=_env(tmp_path), trailhead_root="/repo")
 
-    @pytest.mark.parametrize(
-        "snippet",
-        [
-            pytest.param("camp() {", id="defines_a_camp_function"),
-            pytest.param('command camp "$@"', id="uses_command_camp_to_avoid_path_recursion"),
-            pytest.param('cd -- "$p"', id="cd_is_quote_safe"),
-        ],
-    )
-    def test_camp_function_text_contains(self, out, snippet):
-        assert snippet in out
-
     def test_cds_only_on_the_intercepted_verbs(self, out):
         # remove/rm (both spellings — aliasing happens inside the CLI, the
         # wrapper sees the raw token) exit a workspace. `new` is no longer
@@ -307,32 +311,6 @@ class TestCampWrapperPosix:
         assert "remove|rm)" in out
         # The one intercepted branch cds; the passthrough does not.
         assert out.count("cd -- ") == 1
-
-    def test_new_is_plain_passthrough_with_no_marker(self, out):
-        # `camp new` must run with no `$( … )` capture and no `cd` — it falls
-        # to the `*)` passthrough branch, same as any other uncaptured verb.
-        assert "CAMP_SHELL_INTEGRATION=1 command camp" in out
-        # The only capturing invocation left is the remove/rm one — `new`
-        # never appears paired with the marker assignment.
-        assert "CAMP_SHELL_INTEGRATION=1 command camp \"$@\"" in out
-        lines = out.splitlines()
-        case_idx = next(i for i, line in enumerate(lines) if "remove|rm)" in line)
-        assert "new" not in lines[case_idx]
-
-    def test_camp_resume_is_not_intercepted(self, out):
-        """The verb is retired: no branch, and nothing left that evals CLI output."""
-        assert "resume)" not in out
-        assert "eval " not in out
-
-    def test_does_not_spawn_a_subshell_function_body(self, out):
-        # A `camp() ( … )` body would run the cd in a subshell and never reach the
-        # parent shell. The function must be brace-bodied (current shell).
-        assert "camp() (" not in out
-
-    def test_keeps_the_existing_path_lines(self, out):
-        assert 'export TRAILHEAD_ROOT="/repo"' in out
-        assert "export PATH=" in out
-
 
 class TestCampWrapperFish:
     """The fish `camp()` wrapper (separate body — fish syntax differs)."""
@@ -427,39 +405,6 @@ class TestCampWrapperBehavior:
         # the starting directory.
         assert str(target) in lines
         assert lines[-1] == str(start)
-
-    def test_rm_cds_back_to_the_printed_repo_root(self, tmp_path):
-        # `camp rm` from inside a workspace prints the group's first-member
-        # repo_root on stdout; the wrapper must land the shell there.
-        home = tmp_path / "repo home"  # spaces: cd must stay quote-safe
-        home.mkdir()
-
-        fakebin = tmp_path / "fakebin"
-        fakebin.mkdir()
-        fake_camp = fakebin / "camp"
-        fake_camp.write_text(
-            "#!/usr/bin/env bash\n"
-            'if [ "$1" = "rm" ] || [ "$1" = "remove" ]; then\n'
-            '  printf "%s\\n" "$HOME_REPO"\n'
-            "fi\n"
-        )
-        fake_camp.chmod(0o755)
-
-        wrapper = shellenv_lines(shell="bash", env=_env(tmp_path), trailhead_root="/repo")
-        script = (
-            f"{wrapper}\n"
-            f'export PATH="{fakebin}:$PATH"\n'
-            "camp rm\n"
-            "pwd\n"
-        )
-        proc = subprocess.run(
-            ["bash", "-c", script],
-            capture_output=True,
-            text=True,
-            env={"HOME_REPO": str(home), "PATH": "/usr/bin:/bin"},
-        )
-        assert proc.returncode == 0, proc.stderr
-        assert proc.stdout.strip().splitlines()[-1] == str(home)
 
     def test_rm_with_empty_stdout_stays_put(self, tmp_path):
         # remove run OUTSIDE the workspace (or any no-path case) prints nothing

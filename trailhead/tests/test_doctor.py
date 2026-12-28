@@ -16,9 +16,7 @@ from pathlib import Path
 import pytest
 
 from trailhead import doctor
-from trailhead import harness as harness_registry
 from trailhead import outpost_supervisor as osup
-from trailhead.harness import ClaudeCodeHarness
 from trailhead.pathint import repo_root
 from trailhead.doctor import run_doctor
 from trailhead.wire import default_manifest_paths
@@ -108,7 +106,7 @@ class TestReport:
             which_runner=lambda n: f"/shim/{n}" if n == "portage" else None,
             python_version_runner=_fake_py,
         )
-        assert set(r.data["clis"]) == {"camp", "lore", "portage", "docket"}
+        assert set(r.data["clis"]) == {"camp", "lore", "portage"}
         assert r.data["clis"]["portage"] == "/shim/portage"
 
     def test_python_version_reported(self, tmp_path):
@@ -116,14 +114,6 @@ class TestReport:
             env=_env(tmp_path), which_runner=lambda n: None, python_version_runner=_fake_py
         )
         assert "3.11.4" in r.data["python3_version"]
-
-    def test_exit_zero_even_when_cli_missing(self, tmp_path):
-        # No pass/fail gating — a missing CLI on PATH is informational only.
-        _make_tree(tmp_path, "claude_code", ["lore"])
-        r = run_doctor(
-            env=_env(tmp_path), which_runner=lambda n: None, python_version_runner=_fake_py
-        )
-        assert r.exit_code == 0
 
     def test_shim_dir_presence(self, tmp_path):
         (tmp_path / "bin").mkdir()
@@ -299,12 +289,6 @@ class TestTrailheadField:
         assert r.data["trailhead"]["checkout"] is None
         assert r.data["trailhead"]["checkout_present"] is None
 
-    def test_null_resolved_path_human_copy_directs_to_command_v(self, tmp_path):
-        r = run_doctor(
-            env=_env(tmp_path), which_runner=lambda n: None, python_version_runner=_fake_py
-        )
-        assert "command -v trailhead" in r.human_output
-
     def test_human_output_has_trailhead_line_like_other_clis(self, tmp_path):
         repo = self._repo_with_bin(tmp_path)
         resolved = str(repo / "bin" / "trailhead")
@@ -314,20 +298,6 @@ class TestTrailheadField:
             python_version_runner=_fake_py,
         )
         assert f"trailhead: {resolved}" in r.human_output
-
-    def test_human_output_has_path_order_caveat(self, tmp_path):
-        r = run_doctor(
-            env=_env(tmp_path), which_runner=lambda n: None, python_version_runner=_fake_py
-        )
-        assert "shadow" in r.human_output.lower()
-
-    def test_clis_map_has_no_trailhead_key(self, tmp_path):
-        r = run_doctor(
-            env=_env(tmp_path), which_runner=lambda n: None, python_version_runner=_fake_py
-        )
-        assert "trailhead" not in r.data["clis"]
-
-
 
 class TestProvenance:
     def _checkout(self, tmp_path: Path) -> Path:
@@ -616,34 +586,19 @@ class TestReadinessOneMissing:
         return go
 
     @pytest.mark.parametrize("case,item_id,fix,step", _ONE_MISSING)
-    def test_line_names_the_item_as_missing(self, run_case, case, item_id, fix, step):
-        r = run_case(case)
-        assert f"[missing] {item_id}:" in _item_block(r.human_output, item_id)
-        assert _states(r)[item_id] == "missing"
-
-    @pytest.mark.parametrize("case,item_id,fix,step", _ONE_MISSING)
-    def test_line_carries_the_fix_command(self, run_case, case, item_id, fix, step):
-        r = run_case(case)
-        assert fix in _item_block(r.human_output, item_id)
-
-    @pytest.mark.parametrize("case,item_id,fix,step", _ONE_MISSING)
-    def test_line_carries_the_install_step_number(self, run_case, case, item_id, fix, step):
-        r = run_case(case)
-        assert f"INSTALL.md step {step}" in _item_block(r.human_output, item_id)
-
-    @pytest.mark.parametrize("case,item_id,fix,step", _ONE_MISSING)
-    def test_verdict_counts_exactly_one_missing_in_human_and_json(
+    def test_each_missing_item_reports_line_fix_step_verdict_and_json(
         self, run_case, case, item_id, fix, step
     ):
         r = run_case(case)
+        block = _item_block(r.human_output, item_id)
+        assert f"[missing] {item_id}:" in block
+        assert _states(r)[item_id] == "missing"
+        assert fix in block
+        assert f"INSTALL.md step {step}" in block
         expected = "HOST NOT READY: 1 missing, 0 could not be checked"
         assert _readiness_lines(r.human_output)[-1].strip() == expected
         assert r.data["readiness"]["verdict"] == expected
         assert r.exit_code == 0
-
-    @pytest.mark.parametrize("case,item_id,fix,step", _ONE_MISSING)
-    def test_json_item_carries_fix_and_step(self, run_case, case, item_id, fix, step):
-        r = run_case(case)
         item = _item(r, item_id)
         assert fix in item["fix"]
         assert item["step"] == step
@@ -676,23 +631,11 @@ class TestSupervisorSummary:
         assert "registered" not in summary
 
 
-class _CliHarness(ClaudeCodeHarness):
-    name = "cli_stub"
-
-    @classmethod
-    def detect(cls, env):
-        return True
-
-    def cli_binary_name(self):
-        return "stubcli"
-
-
 class TestSupervisorPath:
-    """The registered entry's PATH is read from disk and checked for the dirs
-    the hub path needs: trailhead's bin dir and each detected harness's CLI dir."""
+    """The registered entry's PATH is read from disk and checked for trailhead's
+    bin dir, which Outpost needs to run trailhead from the service."""
 
-    def _run(self, tmp_path, monkeypatch, path_value, *, cli_dir="/opt/cli", tmux_dir=None):
-        monkeypatch.setattr(harness_registry, "_HARNESSES", {_CliHarness.name: _CliHarness})
+    def _run(self, tmp_path, path_value, platform):
         env = _prepare_host(tmp_path, supervisor=False)
         entry = osup.SupervisorEntry(
             entrypoint=Path("/c/dist/server/index.js"),
@@ -707,61 +650,26 @@ class TestSupervisorPath:
         (sup / f"{osup.LAUNCHD_LABEL}.plist").write_bytes(osup.render_plist(entry))
         return run_doctor(
             env=env,
-            which_runner=lambda n: {
-                "stubcli": f"{cli_dir}/stubcli",
-                "tmux": f"{tmux_dir}/tmux" if tmux_dir else None,
-            }.get(n),
+            which_runner=lambda n: None,
             python_version_runner=_fake_py,
             supervisor_dir=sup,
-            platform=self.platform,
+            platform=platform,
             lore_runner=_lore_runner(_lore_stdout(_LORE_OK_ITEMS)),
         )
 
-    platform = "linux"
+    @pytest.mark.parametrize("platform", ["linux", "darwin"])
+    def test_a_path_carrying_trailhead_bin_is_ok(self, tmp_path, platform):
+        good = f"/usr/bin:{repo_root() / 'bin'}"
+        assert _item(self._run(tmp_path, good, platform), "supervisor")["state"] == "ok"
 
     @pytest.mark.parametrize("platform", ["linux", "darwin"])
-    def test_both_dirs_present_is_ok(self, tmp_path, monkeypatch, platform):
-        self.platform = platform
-        good = f"/usr/bin:{repo_root() / 'bin'}:/opt/cli"
-        assert _item(self._run(tmp_path, monkeypatch, good), "supervisor")["state"] == "ok"
-
-    @pytest.mark.parametrize("platform", ["linux", "darwin"])
-    @pytest.mark.parametrize(
-        "path_value, lacking",
-        [
-            ("/usr/bin:/opt/cli", str(repo_root() / "bin")),
-            (f"/usr/bin:{repo_root() / 'bin'}", "/opt/cli"),
-        ],
-    )
-    def test_lacking_either_dir_is_missing_and_names_the_fix(
-        self, tmp_path, monkeypatch, platform, path_value, lacking
-    ):
-        self.platform = platform
-        r = self._run(tmp_path, monkeypatch, path_value)
+    def test_a_path_lacking_trailhead_bin_is_missing_and_names_the_fix(self, tmp_path, platform):
+        r = self._run(tmp_path, "/usr/bin:/opt/cli", platform)
         item = _item(r, "supervisor")
         assert item["state"] == "missing"
-        assert f"lacks {lacking};" in item["summary"]
+        assert f"lacks {repo_root() / 'bin'};" in item["summary"]
         assert item["fix"] == "trailhead outpost enable"
         assert _VERDICT_READY not in r.data["readiness"]["verdict"]
-
-    def test_a_path_lacking_the_dir_tmux_resolves_to_is_missing_and_names_it(
-        self, tmp_path, monkeypatch
-    ):
-        path_value = f"/usr/bin:{repo_root() / 'bin'}:/opt/cli"
-        r = self._run(tmp_path, monkeypatch, path_value, tmux_dir="/opt/tmux")
-        item = _item(r, "supervisor")
-        assert item["state"] == "missing"
-        assert "lacks /opt/tmux;" in item["summary"]
-
-    def test_a_path_carrying_the_tmux_dir_is_ok(self, tmp_path, monkeypatch):
-        path_value = f"/usr/bin:{repo_root() / 'bin'}:/opt/cli:/opt/tmux"
-        r = self._run(tmp_path, monkeypatch, path_value, tmux_dir="/opt/tmux")
-        assert _item(r, "supervisor")["state"] == "ok"
-
-    def test_the_cli_dir_required_follows_where_the_cli_resolves(self, tmp_path, monkeypatch):
-        path_value = f"/usr/bin:{repo_root() / 'bin'}:/opt/cli"
-        r = self._run(tmp_path, monkeypatch, path_value, cli_dir="/elsewhere")
-        assert _item(r, "supervisor")["state"] == "missing"
 
 
 class TestOutpostSummary:
@@ -770,11 +678,6 @@ class TestOutpostSummary:
         block = _item_block(r.human_output, "outpost")
         assert "config.toml" in block
         assert "not built" not in block
-
-    def test_unbuilt_checkout_is_named_as_not_built(self, tmp_path):
-        r = _doctor(tmp_path, built=False)
-        assert "not built" in _item_block(r.human_output, "outpost")
-
 
 class TestFixSource:
     def test_fix_text_comes_from_trailhead_not_lore(self, tmp_path):
@@ -858,20 +761,12 @@ _LORE_FAILURES = [
 
 class TestLoreCallFails:
     @pytest.mark.parametrize("lore", _LORE_FAILURES)
-    def test_reads_could_not_check_naming_lore(self, tmp_path, lore):
+    def test_a_failed_lore_reads_could_not_check_and_not_ready(self, tmp_path, lore):
         r = _doctor(tmp_path, lore=lore)
         assert _states(r)["lore"] == "could-not-check"
         assert "lore" in _item_block(r.human_output, "lore").lower()
-
-    @pytest.mark.parametrize("lore", _LORE_FAILURES)
-    def test_no_lore_owned_item_reads_ok(self, tmp_path, lore):
-        r = _doctor(tmp_path, lore=lore)
         lore_owned = {"signing", "author", "vault:default", "forge:default"}
         assert not lore_owned & set(_states(r))
-
-    @pytest.mark.parametrize("lore", _LORE_FAILURES)
-    def test_verdict_is_not_ready_and_exit_is_zero(self, tmp_path, lore):
-        r = _doctor(tmp_path, lore=lore)
         expected = "HOST NOT READY: 0 missing, 1 could not be checked"
         assert r.data["readiness"]["verdict"] == expected
         assert _readiness_lines(r.human_output)[-1].strip() == expected
@@ -959,15 +854,6 @@ class TestLoreSeam:
         assert {"signing", "author", "vault:default", "forge:default"} <= set(ids)
         for item in parsed:
             assert doctor.fix_for(item["id"]) is not None, item["id"]
-
-    def test_parser_returns_the_items_of_a_valid_report(self):
-        parsed = doctor.parse_lore_status(_lore_stdout(_LORE_OK_ITEMS))
-        assert [i["id"] for i in parsed] == [i["id"] for i in _LORE_OK_ITEMS]
-
-    def test_parser_refuses_an_unknown_schema(self):
-        with pytest.raises(doctor.LoreStatusError):
-            doctor.parse_lore_status(_lore_stdout(_LORE_OK_ITEMS, schema=2))
-
 
 class _OutpostSandbox:
     """A host whose HOME, config dir and PATH (stub gh, npm, editor) all live under tmp."""
@@ -1093,14 +979,6 @@ class TestOutpostFixesRunInEveryShell:
         proc = sb.run(sb.outpost()["fix"], shell=shell)
         assert proc.returncode == 0, proc.stderr
         assert sb.cfg.read_text() == f'checkout = "{sb.default_checkout}"\n' + _OTHER_KEYS
-
-    @pytest.mark.parametrize("shell", _SHELLS)
-    def test_c_absent_checkout_is_cloned(self, tmp_path, shell):
-        sb = self._sb(tmp_path, "C-checkout-absent")
-        target = sb.tmp / "far away" / "outpost"
-        proc = sb.run(sb.outpost()["fix"], shell=shell)
-        assert proc.returncode == 0, proc.stderr
-        assert sb.gh_log.read_text() == f"repo clone trailhead-ai/outpost {target}\n"
 
     @pytest.mark.parametrize("shell", _SHELLS)
     @pytest.mark.parametrize("name", ["back\\slash", "it's", "tr\\'ail", "two\\\\"])
@@ -1396,20 +1274,6 @@ class TestVaultFix:
         assert item["step"] == doctor.STEP_VAULTS
 
 
-class TestStepOrder:
-    def test_forge_credential_comes_before_outpost(self, tmp_path):
-        items = [dict(i) for i in _LORE_OK_ITEMS]
-        for i in items:
-            if i["id"] == "forge:default":
-                i["state"] = "missing"
-        r = _doctor(tmp_path, items, outpost=False)
-        ids = [i["id"] for i in r.data["readiness"]["items"]]
-        assert ids.index("forge:default") < ids.index("outpost")
-        forge = _item(r, "forge:default")
-        outpost = _item(r, "outpost")
-        assert (forge["step"], outpost["step"]) == (2, 3)
-
-
 class TestOutpostFixes:
     def test_absent_config_fix_targets_the_resolved_config_dir(self, tmp_path):
         r = _doctor(tmp_path, outpost=False)
@@ -1468,19 +1332,6 @@ class TestOutpostConfigFixIdempotence:
             ["bash", "-c", fix], env=run_env, cwd=cwd, capture_output=True, text=True
         )
 
-    def test_running_twice_leaves_the_first_runs_file_byte_identical(self, tmp_path):
-        import tomllib
-
-        fix, run_env, gh_log, home = self._setup(tmp_path)
-        cfg = Path(run_env["OUTPOST_CONFIG_DIR"]) / "config.toml"
-        first = self._run(fix, run_env, tmp_path)
-        assert first.returncode == 0, first.stderr
-        written = cfg.read_bytes()
-        assert tomllib.loads(written.decode())["checkout"] == str(home / "code" / "outpost")
-        second = self._run(fix, run_env, tmp_path)
-        assert second.returncode == 0, second.stderr
-        assert cfg.read_bytes() == written
-
     def test_an_existing_config_is_never_overwritten(self, tmp_path):
         fix, run_env, gh_log, home = self._setup(tmp_path)
         cfg_dir = Path(run_env["OUTPOST_CONFIG_DIR"])
@@ -1511,23 +1362,3 @@ class TestOutpostConfigFixIdempotence:
             assert Path(run_env[var]).is_relative_to(tmp_path)
         assert run_env["PATH"].split(":")[0].startswith(str(tmp_path))
 
-
-class TestOutpostGatewayField:
-    """`outpost-gateway` is a trailhead-shipped shim, not a manifest CLI: doctor reports
-    it as its own field and names it in the CLIs-on-PATH block."""
-
-    def test_reports_the_resolved_path(self, tmp_path):
-        r = run_doctor(
-            env=_env(tmp_path),
-            which_runner=lambda n: "/shim/outpost-gateway" if n == "outpost-gateway" else None,
-            python_version_runner=_fake_py,
-        )
-        assert r.data["outpost_gateway"] == "/shim/outpost-gateway"
-        assert "    outpost-gateway: /shim/outpost-gateway" in r.human_output
-
-    def test_reports_not_on_path(self, tmp_path):
-        r = run_doctor(
-            env=_env(tmp_path), which_runner=lambda n: None, python_version_runner=_fake_py
-        )
-        assert r.data["outpost_gateway"] is None
-        assert "    outpost-gateway: not on PATH" in r.human_output

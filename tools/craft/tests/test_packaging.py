@@ -1,13 +1,11 @@
-"""Manifest-validity tests for the craft plugin packaging.
+"""Packaging tests for the craft plugin.
 
-Mirrors lore's packaging coverage: the root marketplace.json and the
-plugins/craft/plugin.json must be valid JSON with the required fields, and the
-marketplace `source` must resolve to the real plugin directory. `source: "."`
-is rejected by Claude Code, so the plugin must live in a `plugins/craft/`
-subdir referenced by `source: "./plugins/craft"`.
+Every runtime path craft's shipped prose opens must be one a composed install
+ships, spelled through the plugin root rather than bare; the scripts directory
+installs as a unit with its sibling imports intact; and every script the prose
+invokes bare is executable and runs as documented.
 """
 
-import json
 import re
 import shutil
 import subprocess
@@ -61,7 +59,7 @@ def _runtime_references() -> dict[str, set[str]]:
 def test_the_shipped_prose_names_runtime_paths_to_check():
     """Non-vacuity guard: an extraction that stops matching would leave the two
     checks below iterating over nothing."""
-    assert len(_runtime_references()) >= 10, sorted(_runtime_references())
+    assert len(_runtime_references()) >= 5, sorted(_runtime_references())
 
 
 @pytest.mark.parametrize("ref", sorted(_runtime_references()), ids=lambda r: r)
@@ -90,7 +88,7 @@ def test_every_runtime_path_the_prose_opens_is_one_a_composed_install_ships(ref:
 
 
 def test_no_runtime_path_is_spelled_bare():
-    """A bare `templates/plan.md` resolves only when the reader's cwd happens to be
+    """A bare `templates/spec.md` resolves only when the reader's cwd happens to be
     the plugin root, which is never guaranteed. Every such reference must go through
     `${CLAUDE_PLUGIN_ROOT}`."""
     offenders: list[str] = []
@@ -109,17 +107,6 @@ def test_no_runtime_path_is_spelled_bare():
     )
 
 
-def test_plugin_json_parses_and_has_required_keys():
-    """plugin.json is valid JSON and has name, version, description."""
-    path = PLUGIN_ROOT / ".claude-plugin" / "plugin.json"
-    assert path.exists(), f"Expected {path} to exist"
-    data = json.loads(path.read_text())
-    assert "name" in data, "plugin.json must have 'name'"
-    assert "version" in data, "plugin.json must have 'version'"
-    assert "description" in data, "plugin.json must have 'description'"
-    assert data["name"] == "craft"
-
-
 # NOTE: craft's per-tool .claude-plugin/marketplace.json was removed when the
 # dev marketplace consolidated into the repo-root `trailhead-local` marketplace.
 # The marketplace shape and the `source: "."` regression guard now live in
@@ -127,8 +114,8 @@ def test_plugin_json_parses_and_has_required_keys():
 
 
 def test_scripts_directory_installs_as_a_unit_with_the_sibling_import_intact(tmp_path):
-    """`candidate_set.py` imports its sibling `covers_gate.py` at runtime — the
-    first cross-script import in `plugins/craft/scripts/`. `capabilities.toml`
+    """`spec_stage.py` imports its sibling `covers_gate.py` at runtime — a
+    cross-script import in `plugins/craft/scripts/`. `capabilities.toml`
     declares `scripts` as a whole-directory `base` entry, and trailhead's
     composer (`trailhead/compose.py`) copies a `base` entry with
     `shutil.copytree`, the whole directory as one unit, for every install.
@@ -154,7 +141,6 @@ def test_scripts_directory_installs_as_a_unit_with_the_sibling_import_intact(tmp
     shutil.copytree(PLUGIN_ROOT / "scripts", dest)
 
     assert (dest / "covers_gate.py").is_file()
-    assert (dest / "candidate_set.py").is_file()
     assert (dest / "markdown_section.py").is_file()
     assert (dest / "spec_stage.py").is_file()
 

@@ -1,18 +1,27 @@
-"""Pure task-graph model: edge maps, cycle/loop detection, containment queries.
+"""Pure graph model: edge maps, cycle/loop detection, containment queries.
 
-The unified ``task`` kind carries two graph edges in its sidecar: ``depends-on``
-(a ``list[str]`` of task names it is blocked by) and ``parent`` (a ``str`` task
-name it hangs under). This module is the single, **pure** interpreter of those
-edges — every function takes a ``{name: sidecar}`` dict (the vault's task
-sidecars, source of truth) and returns plain data. It never reads files, never
+Three graphs live here, each keyed its own way:
+
+- **Containment (the scope graph)**: specs and tasks parent each other. A child
+  names its parent in its ``parent`` sidecar string (``spec/<name>``,
+  ``task/<name>``, or a bare ``<name>`` meaning ``task/<name>``); a parent may hold a ``child-order`` list
+  of qualified ids, which only orders — membership is always the children's
+  ``parent`` field. Functions in that section take a ``{"kind/name": sidecar}``
+  dict.
+- **Task dependencies**: a task's ``depends-on`` is a ``list[str]`` of bare task
+  names. Functions in that section take a ``{name: sidecar}`` dict of tasks.
+- **Design dependencies**: see the design-dependency section below.
+
+This module is the single, **pure** interpreter of those edges — every function
+takes a dict of sidecars (source of truth) and returns plain data. It never reads files, never
 touches the index, and never raises on malformed input: a missing edge target is
 simply an absent node (referential integrity is *not* enforced here, matching the
 record model's shape-only contract).
 
-The CLI's create/update/delete guards load the task sidecars off disk, overlay
-the in-flight record, and call into this module to decide whether a write would
+The CLI's create/update/delete guards load the sidecars off disk, overlay the
+in-flight record, and call into this module to decide whether a write would
 introduce a ``depends-on`` cycle or a ``parent`` ancestor loop, and to list a
-task's children/dependents for the completion and dependent-warning guards.
+record's children/dependents for the completion and dependent-warning guards.
 
 Guard-error shape: every graph guard — blocking error, non-blocking warning, and
 the flow-out ritual reminder — is formatted through :func:`format_guard_message`
@@ -128,7 +137,218 @@ def _parent(sidecar: dict) -> str | None:
 
 
 # ---------------------------------------------------------------------------
-# edge maps + queries
+# containment (the scope graph): spec and task parents, ordered children
+# ---------------------------------------------------------------------------
+
+#: Kinds that take part in containment: either may be a parent, either a child.
+SCOPE_KINDS: frozenset[str] = frozenset({"spec", "task"})
+
+#: Statuses that count a child as finished, per kind — the parent-completion
+#: guard's predicate. A task finishes at done/dropped/superseded, a spec at
+#: complete/dropped/superseded.
+FINISHED_STATUSES: dict[str, frozenset[str]] = {
+    "task": TERMINAL_STATUSES,
+    "spec": frozenset({"complete", "dropped", "superseded"}),
+}
+
+
+def parse_parent(value: object) -> str | None:
+    """Return the qualified id (``kind/name``) a ``parent`` value names, or ``None``.
+
+    A parent is named ``spec/<name>`` or ``task/<name>``; a bare name (no
+    ``/``) means ``task/<name>``. Anything else — another
+    kind, a stage tail, an empty half, a nested path, a non-string — names no
+    scope and reads as ``None``, never raising.
+    """
+    if not isinstance(value, str) or not value or "@" in value:
+        return None
+    if "/" not in value:
+        return f"task/{value}"
+    kind, _, name = value.partition("/")
+    if kind not in SCOPE_KINDS or not name or "/" in name:
+        return None
+    return value
+
+
+def _name_key(qualified_id: str) -> tuple[str, str]:
+    """Sort key for listing children "by name": the name, then the kind."""
+    kind, _, name = qualified_id.partition("/")
+    return name, kind
+
+
+def parent_edges(graph: dict[str, dict]) -> dict[str, str]:
+    """Return ``{qualified_id: parent_qualified_id}`` over a scope graph.
+
+    *graph* is keyed by qualified id (``task/x``, ``spec/y``). Nodes with no
+    parent, or one :func:`parse_parent` cannot read, are omitted.
+    """
+    edges: dict[str, str] = {}
+    for qid, sidecar in graph.items():
+        parent = parse_parent(_parent(sidecar))
+        if parent is not None:
+            edges[qid] = parent
+    return edges
+
+
+def children(graph: dict[str, dict], qualified_id: str) -> list[str]:
+    """Return the qualified ids whose parent is *qualified_id*, sorted by name."""
+    return sorted(
+        (qid for qid, parent in parent_edges(graph).items() if parent == qualified_id),
+        key=_name_key,
+    )
+
+
+def order_children(order: object, kids: Sequence[str]) -> list[str]:
+    """Return *kids* in the order *order* gives them.
+
+    *order* is a parent's ``child-order`` list. It only orders: membership is
+    *kids* (the records whose ``parent`` names this one). Entries naming a
+    record that is not a child — one that moved to another parent, or was
+    deleted — are skipped, as is a repeat. Children the order does not name
+    follow the ordered ones, by name.
+    """
+    kid_set = set(kids)
+    ordered: list[str] = []
+    if isinstance(order, list):
+        for entry in order:
+            if isinstance(entry, str) and entry in kid_set and entry not in ordered:
+                ordered.append(entry)
+    rest = sorted(kid_set.difference(ordered), key=_name_key)
+    return ordered + rest
+
+
+def ordered_children(graph: dict[str, dict], qualified_id: str) -> list[str]:
+    """Return *qualified_id*'s children in its ``child-order`` (see :func:`order_children`)."""
+    order = graph.get(qualified_id, {}).get("child-order")
+    return order_children(order, children(graph, qualified_id))
+
+
+def ordered_children_map(graph: dict[str, dict]) -> dict[str, list[str]]:
+    """Return ``{parent: children}`` for every parent, each list in its ``child-order``.
+
+    The whole-graph form of :func:`ordered_children`, for a caller that walks a
+    subtree: one pass over the graph instead of one per node visited.
+    """
+    kids: dict[str, list[str]] = {}
+    for child, parent in parent_edges(graph).items():
+        kids.setdefault(parent, []).append(child)
+    return {
+        parent: order_children(graph.get(parent, {}).get("child-order"), names)
+        for parent, names in kids.items()
+    }
+
+
+def dependency_ids(qualified_id: str, sidecar: dict) -> list[str]:
+    """Return the qualified ids *sidecar*'s ``depends-on`` names, in the order written.
+
+    A task's entries are bare task names; a spec's are ``kind/name[@stage]``, whose
+    stage is dropped.
+    """
+    if qualified_id.partition("/")[0] == "task":
+        return [f"task/{name}" for name in _deps(sidecar)]
+    return _design_deps(sidecar)
+
+
+def next_in_scope(graph: dict[str, dict], root: str) -> str | None:
+    """Return the qualified id of the one record to do next beneath *root*, or ``None``.
+
+    Walks the tree in each parent's order (:func:`ordered_children_map`). Next is
+    the first record with no children of its own that is not finished, not in
+    progress, and has every dependency finished (:data:`FINISHED_STATUSES`).
+
+    - A dropped or superseded child is passed over with everything beneath it, and
+      does not count as a child. Work still in progress beneath one does keep the
+      records above it in progress, so none of them is next.
+    - A dependency on a record the graph does not hold is unfinished. A spec's
+      dependency on a stage of another spec waits for that spec to finish. One on
+      a kind outside :data:`SCOPE_KINDS`, such as a decision record, is ignored.
+    - *root* itself is never the answer, and a finished root has none: nothing is
+      left to do in it, whatever its children's statuses say.
+
+    Outpost's In flight tab applies the same rule in the browser
+    (``web/src/lib/inFlight.ts`` in the Outpost repository): change both together.
+    """
+    # A record has one parent, so any loop reachable from root runs through root;
+    # leaving root out of the children is what makes the walk end.
+    kids = {
+        parent: [child for child in names if child != root]
+        for parent, names in ordered_children_map(graph).items()
+    }
+
+    def _status(qid: str) -> str | None:
+        value = graph.get(qid, {}).get("status")
+        return value if isinstance(value, str) else None
+
+    def _finished(qid: str) -> bool:
+        return _status(qid) in FINISHED_STATUSES[qid.partition("/")[0]]
+
+    def _moving(qid: str) -> bool:
+        return _status(qid) == "in-progress" or any(_moving(kid) for kid in kids.get(qid, []))
+
+    def _waits(qid: str) -> bool:
+        targets = (parse_parent(dep.partition("@")[0]) for dep in _deps(graph[qid]))
+        return any(target is not None and not _finished(target) for target in targets)
+
+    def _shown(qid: str) -> list[str]:
+        return [kid for kid in kids.get(qid, []) if _status(kid) not in FAILURE_STATUSES]
+
+    def _first(qid: str) -> str | None:
+        for kid in _shown(qid):
+            if _shown(kid):
+                found = _first(kid)
+                if found is not None:
+                    return found
+            elif not (_finished(kid) or _moving(kid) or _waits(kid)):
+                return kid
+        return None
+
+    return None if _finished(root) else _first(root)
+
+
+def leaves(graph: dict[str, dict]) -> list[str]:
+    """Return the qualified ids with no children (containment leaves), sorted."""
+    parented = set(parent_edges(graph).values())
+    return sorted(qid for qid in graph if qid not in parented)
+
+
+def non_terminal_children(graph: dict[str, dict], qualified_id: str) -> list[str]:
+    """Return *qualified_id*'s children that are not finished, sorted by name.
+
+    The parent-completion guard's predicate: a parent may only complete when this
+    list is empty. "Finished" is per the child's kind (:data:`FINISHED_STATUSES`).
+    """
+    return [
+        child for child in children(graph, qualified_id)
+        if graph[child].get("status")
+        not in FINISHED_STATUSES.get(child.partition("/")[0], TERMINAL_STATUSES)
+    ]
+
+
+def find_ancestor_loop(graph: dict[str, dict], start: str) -> list[str] | None:
+    """Return a ``parent`` ancestor loop over a scope graph as a closed path, or ``None``.
+
+    Walks the parent chain up from the qualified id *start*. A revisited node
+    closes a loop — ``["task/a", "task/a"]`` for a self-parent,
+    ``["task/a", "spec/b", "task/a"]`` for a two-level loop. A chain that
+    terminates (no parent, an unreadable one, or a target absent from the graph)
+    is loop-free.
+    """
+    path = [start]
+    seen = {start}
+    current = start
+    while True:
+        parent = parse_parent(_parent(graph.get(current, {})))
+        if parent is None:
+            return None
+        if parent in seen:
+            return path[path.index(parent):] + [parent]
+        path.append(parent)
+        seen.add(parent)
+        current = parent
+
+
+# ---------------------------------------------------------------------------
+# the task dependency graph: bare task names, ``depends-on`` edges
 # ---------------------------------------------------------------------------
 
 
@@ -137,42 +357,9 @@ def depends_on_edges(graph: dict[str, dict]) -> dict[str, list[str]]:
     return {name: _deps(sidecar) for name, sidecar in graph.items()}
 
 
-def parent_edges(graph: dict[str, dict]) -> dict[str, str]:
-    """Return ``{name: parent}`` for nodes that declare a ``parent`` (others omitted)."""
-    edges: dict[str, str] = {}
-    for name, sidecar in graph.items():
-        parent = _parent(sidecar)
-        if parent is not None:
-            edges[name] = parent
-    return edges
-
-
-def children(graph: dict[str, dict], name: str) -> list[str]:
-    """Return the names whose ``parent`` is *name*, sorted."""
-    return sorted(n for n, sc in graph.items() if _parent(sc) == name)
-
-
 def dependents(graph: dict[str, dict], name: str) -> list[str]:
     """Return the names whose ``depends-on`` contains *name*, sorted."""
     return sorted(n for n, sc in graph.items() if name in _deps(sc))
-
-
-def leaves(graph: dict[str, dict]) -> list[str]:
-    """Return the names with no children (containment leaves), sorted."""
-    parented = {p for p in parent_edges(graph).values()}
-    return sorted(n for n in graph if n not in parented)
-
-
-def non_terminal_children(graph: dict[str, dict], name: str) -> list[str]:
-    """Return *name*'s children whose status is not terminal, sorted.
-
-    The parent-completion guard's predicate: a parent may only complete when this
-    list is empty (every direct child is ``done``/``dropped``/``superseded``).
-    """
-    return sorted(
-        c for c in children(graph, name)
-        if graph[c].get("status") not in TERMINAL_STATUSES
-    )
 
 
 def runnable(graph: dict[str, dict]) -> list[str]:
@@ -191,7 +378,7 @@ def runnable(graph: dict[str, dict]) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# cycle / ancestor-loop detection
+# cycle detection
 # ---------------------------------------------------------------------------
 
 
@@ -246,28 +433,6 @@ def _dfs_cycle(
     path.pop()
     visited.add(node)
     return None
-
-
-def find_ancestor_loop(graph: dict[str, dict], start: str) -> list[str] | None:
-    """Return a ``parent`` ancestor loop as a closed path, or ``None``.
-
-    Walks the ``parent`` chain up from *start*. A revisited node closes a loop —
-    ``["a", "a"]`` for a self-parent, ``["a", "b", "a"]`` for a two-level loop.
-    A chain that terminates (a node with no ``parent``, including a dangling
-    target absent from the graph) is loop-free.
-    """
-    path = [start]
-    seen = {start}
-    current = start
-    while True:
-        parent = _parent(graph.get(current, {}))
-        if parent is None:
-            return None
-        if parent in seen:
-            return path[path.index(parent):] + [parent]
-        path.append(parent)
-        seen.add(parent)
-        current = parent
 
 
 # ---------------------------------------------------------------------------

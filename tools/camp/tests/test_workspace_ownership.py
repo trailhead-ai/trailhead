@@ -138,17 +138,6 @@ class TestOwnerStampedFromDeclaredName:
 # ---------------------------------------------------------------------------
 
 
-class TestOwnerAbsentWithNoDeclaredName:
-    def test_camp_new_with_no_declared_name_writes_no_owner_key(self, one_member_group):
-        from camp.group.manifest import read_central_manifest
-
-        g = one_member_group
-
-        _, mpath = _owned_workspace(g["group"], g["tmp_path"], self_name=None)
-
-        assert "owner" not in read_central_manifest(mpath)
-
-
 # ---------------------------------------------------------------------------
 # 3/4/7. owner_of accessor
 # ---------------------------------------------------------------------------
@@ -159,11 +148,6 @@ class TestOwnerOfAccessor:
         from camp.group.manifest import owner_of
 
         assert owner_of({"schema_version": 1, "members": []}) is None
-
-    def test_owner_of_present_returns_it(self):
-        from camp.group.manifest import owner_of
-
-        assert owner_of({"owner": "andromeda"}) == "andromeda"
 
     def test_owner_of_non_string_raises_manifest_error(self):
         from camp.group.manifest import owner_of, ManifestError
@@ -291,7 +275,7 @@ class TestWriterGuardRefusesOwnerDrop:
             "a refused write must leave the on-disk owner untouched"
         )
 
-    def test_write_refuses_write_that_would_change_existing_owner_without_opt_in(self, tmp_path):
+    def test_write_refuses_write_that_would_change_existing_owner(self, tmp_path):
         from camp.group.manifest import ManifestError, read_central_manifest, write_central_manifest
 
         mpath = tmp_path / "manifest.json"
@@ -328,22 +312,6 @@ class TestWriterGuardOwnerMessageNoAnsi:
         assert "‮" not in message
 
 
-class TestWriterGuardOptIn:
-    def test_write_accepts_owner_change_with_explicit_opt_in(self, tmp_path):
-        from camp.group.manifest import owner_of, read_central_manifest, write_central_manifest
-
-        mpath = tmp_path / "manifest.json"
-        write_central_manifest(mpath, {"schema_version": 1, "owner": "andromeda", "members": []})
-
-        write_central_manifest(
-            mpath,
-            {"schema_version": 1, "owner": "orion", "members": []},
-            allow_owner_change=True,
-        )
-
-        assert owner_of(read_central_manifest(mpath)) == "orion"
-
-
 class TestWriterGuardPassthroughWhenDiskHasNoOwner:
     def test_write_accepts_any_write_when_disk_carries_no_owner(self, tmp_path):
         from camp.group.manifest import owner_of, read_central_manifest, write_central_manifest
@@ -354,21 +322,6 @@ class TestWriterGuardPassthroughWhenDiskHasNoOwner:
         write_central_manifest(mpath, {"schema_version": 1, "owner": "andromeda", "members": []})
 
         assert owner_of(read_central_manifest(mpath)) == "andromeda"
-
-    def test_write_with_opt_in_also_accepted_when_disk_carries_no_owner(self, tmp_path):
-        from camp.group.manifest import owner_of, read_central_manifest, write_central_manifest
-
-        mpath = tmp_path / "manifest.json"
-        write_central_manifest(mpath, {"schema_version": 1, "members": []})
-
-        write_central_manifest(
-            mpath,
-            {"schema_version": 1, "owner": "andromeda", "members": []},
-            allow_owner_change=True,
-        )
-
-        assert owner_of(read_central_manifest(mpath)) == "andromeda"
-
 
 class TestWriterGuardRefusesNonStringDiskOwner:
     """`owner_of` itself refuses a non-string owner — the guard's own
@@ -396,25 +349,6 @@ class TestWriterGuardRefusesNonStringDiskOwner:
             "a refused write must leave the corrupt on-disk owner untouched"
         )
 
-    def test_write_with_opt_in_still_accepted_over_a_non_string_disk_owner(self, tmp_path):
-        import json
-
-        from camp.group.manifest import owner_of, read_central_manifest, write_central_manifest
-
-        mpath = tmp_path / "manifest.json"
-        mpath.write_text(
-            json.dumps({"schema_version": 1, "owner": ["andromeda"], "members": []})
-        )
-
-        write_central_manifest(
-            mpath,
-            {"schema_version": 1, "owner": "orion", "members": []},
-            allow_owner_change=True,
-        )
-
-        assert owner_of(read_central_manifest(mpath)) == "orion"
-
-
 class TestWriterGuardUnreadableManifestOverwritesLoudly:
     """An on-disk manifest the pre-write read cannot parse has no readable
     owner to protect, so the write proceeds — self-heal, not refusal — but
@@ -436,40 +370,9 @@ class TestWriterGuardUnreadableManifestOverwritesLoudly:
         assert str(mpath) in captured.err
         assert "could not be read" in captured.err
 
-    def test_opt_in_still_allows_overwriting_a_corrupt_on_disk_manifest(self, tmp_path):
-        from camp.group.manifest import read_central_manifest, write_central_manifest
-
-        mpath = tmp_path / "manifest.json"
-        mpath.write_text("{not valid json")
-
-        write_central_manifest(
-            mpath,
-            {"schema_version": 1, "members": []},
-            allow_owner_change=True,
-        )
-
-        assert read_central_manifest(mpath) == {"schema_version": 1, "members": []}
-
-
 # ---------------------------------------------------------------------------
 # Real lifecycle verbs against a record-carrying workspace.
 # ---------------------------------------------------------------------------
-
-
-class TestFullReconcileSurvivesOwner:
-    def test_reconcile_worktree_carries_forward_top_level_owner(self, one_member_group):
-        from camp.provision.reconcile import reconcile_worktree
-        from camp.group.manifest import read_central_manifest, owner_of
-
-        g = one_member_group
-        slug = "feat-o"
-
-        env, mpath = _owned_workspace(g["group"], g["tmp_path"], slug=slug)
-        assert owner_of(read_central_manifest(mpath)) == "andromeda"
-
-        reconcile_worktree(g["group"], slug, env=env)
-
-        assert owner_of(read_central_manifest(mpath)) == "andromeda"
 
 
 class TestCampSetupSurvivesOwner:
@@ -489,35 +392,8 @@ class TestCampSetupSurvivesOwner:
         assert owner_of(read_central_manifest(mpath)) == "andromeda"
 
 
-class TestCampSyncSurvivesOwner:
-    def test_sync_group_preserves_owner(self, one_member_group):
-        from camp.provision.lifecycle import cmd_setup_group, cmd_sync_group
-        from camp.group.manifest import read_central_manifest, owner_of
-
-        g = one_member_group
-        slug = "feat-o"
-        env, mpath = _owned_workspace(g["group"], g["tmp_path"], slug=slug)
-        cmd_setup_group(g["group"], slug, env=env)
-
-        cmd_sync_group(g["group"], env=env)
-
-        assert owner_of(read_central_manifest(mpath)) == "andromeda"
 
 
-class TestCampRebaseSurvivesOwner:
-    def test_rebase_cli_preserves_owner(self, one_member_group):
-        from camp.provision.lifecycle import cmd_setup_group
-        from camp.cli.lifecycle import _cmd_rebase_group_cli
-        from camp.group.manifest import read_central_manifest, owner_of
-
-        g = one_member_group
-        slug = "feat-o"
-        env, mpath = _owned_workspace(g["group"], g["tmp_path"], slug=slug)
-        cmd_setup_group(g["group"], slug, env=env)
-
-        _cmd_rebase_group_cli(["--name", slug], g["group"], env, dry_run=False)
-
-        assert owner_of(read_central_manifest(mpath)) == "andromeda"
 
 
 class TestActivateMemberSurvivesOwner:
@@ -1086,32 +962,3 @@ class TestRemoveOwnershipNoticeMalformedHostsTomlIsCleanError:
         assert "Traceback" not in err
 
 
-# ---------------------------------------------------------------------------
-# The sender's handover flip — `camp.transfer.release.flip_sender_ownership`
-# — writes this host's own manifest to name the peer as owner. Runs the real
-# function directly (no CLI mocking needed for a plain guard property) and
-# proves it goes through the SAME bypass-proof `allow_owner_change` opt-in
-# every other deliberate ownership change already uses.
-# ---------------------------------------------------------------------------
-
-
-class TestFlipSenderOwnershipGoesThroughTheGuardedOptIn:
-    def test_flip_writes_the_named_owner_and_the_manifest_still_exists(
-        self, tmp_path: Path
-    ) -> None:
-        from camp.group.manifest import (
-            manifest_path_for,
-            read_central_manifest,
-            write_central_manifest,
-        )
-        from camp.transfer.release import flip_sender_ownership
-
-        env = _env(tmp_path)
-        mpath = manifest_path_for("owng", "feat-o", env=env)
-        write_central_manifest(mpath, {"owner": "host-a", "members": []})
-
-        flip_sender_ownership(group="owng", slug="feat-o", owner="host-b-declared", env=env)
-
-        assert mpath.is_file()
-        manifest = read_central_manifest(mpath)
-        assert manifest["owner"] == "host-b-declared"

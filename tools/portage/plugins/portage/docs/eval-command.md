@@ -1,11 +1,11 @@
 # `portage eval` — run named eval cases and read their verdicts
 
-`portage eval start` begins a run of named cases of one plugin and returns at once; `portage eval wait`
+`portage eval start` begins a run of named cases of one plugin and returns once its worker has signed in; `portage eval wait`
 reports it. The only backend is the **local backend**: a detached worker process on this machine.
 
 ## Where to run it: the sandbox and the pinned shim
 
-A sandboxed call cannot start a worker that outlives it. `trailhead install` and `trailhead update` therefore
+A sandboxed call can reach neither the operator's sign-in nor start a worker that outlives it. `trailhead install` and `trailhead update` therefore
 build a pinned shim, `<home>/.local/state/trailhead/bin/portage-eval`, that the harness runs outside its
 sandbox. It accepts only `start` and `wait` (anything else is refused with exit 2) and runs them as
 `portage eval <verb> ...`. Call it bare, by its absolute path.
@@ -20,27 +20,41 @@ runs the command from a clean environment, passing through only `HOME`, the stat
 `USER`, `TERM`, and the locale variables; it fixes `PORTAGE_EVAL_RUNNER`
 and `PORTAGE_EVAL_SHIM` (its own path), and never passes `XDG_CACHE_HOME`.
 
-### Backend choice
+### The sign-in check
 
-Eval runs from a host terminal. With no `--backend`, `start` asks the sandbox detector
-(`portage.eval_gate.sandbox.is_sandboxed`), which reads what the sandbox does to Outpost's credential folders and
-never an environment variable or argument. When it sees a sandbox, nothing starts: the case is not run `could-not-leave-sandbox`, `start` exits 3, and after the not-run
+`start` waits for its worker's sign-in check before it returns. The check is the sandbox-write canary the
+worker runs before any case: a runner that cannot authenticate (a session's sandbox hides the operator's sign-in
+from it) fails it within seconds. `start` returns once the check passed, or the worker finished without passing
+it, or a minute passed with the check still undecided (the worker runs on, and `wait` reports it). When the
+runner could not sign in, the cases are not run `could-not-sign-in`, `start` exits 3, and after the not-run
 block it prints one of:
 
 - the paste-ready command to run from a host terminal, with the shim by absolute path and the plugin, cases and
   `--repo` (made absolute) you passed:
   `run from a host terminal: <home>/.local/state/trailhead/bin/portage-eval start --plugin <root> --case <name> ...`
 - when the shim is not installed (absent or not executable): `the pinned portage-eval shim is not installed on
-  this host ...; run trailhead update with claude on PATH, then chezmoi apply and start a new session`.
-- when this call already went through the shim (`PORTAGE_EVAL_SHIM` is set) and still ran sandboxed, a
-  `cause:` line saying the sandbox exclusion for it is probably not installed on this host (run
-  `chezmoi apply` and start a new session), then the paste-ready command.
+  this host ...; run trailhead update with claude on PATH, then chezmoi apply and run eval from a host terminal`.
 
-A session does not pass `--backend local`: from inside the sandbox it would start a worker the sandbox kills when
-the call returns, and `wait` then reports the unfinished cases not run `could-not-leave-sandbox` (stop and
-report, exit 3) because `request.json` records that the detector saw a sandbox when the request started. `--backend local`
-is for a caller that is not sandboxed (the shim, a terminal), where it is also the default. The worker never
-inherits `SANDBOX_RUNTIME` or `XDG_CACHE_HOME`.
+A request that cannot be created or its worker started (inside a session's sandbox the eval state directory is
+read-only) is not run `runner-broken`, with a `cause:` line naming the error, and `start` prints the same
+host-terminal command (or the not-installed line). A worker that exits with neither a passed check nor a result is
+not run `runner-broken` too, with the cause that it exited before its sign-in check.
+
+Waiting there is what lets a sandboxed call report the reason itself: the sandbox kills a detached worker when
+the call that started it returns, and `wait` would then see only a worker that was `interrupted`. Any other
+failed check prints the worker's own not-run block (`runner-broken`, with a `cause:` line when the pinned
+runner is gone) and exits 3. `--backend local` names the only backend, which is also the default. The worker
+never inherits `SANDBOX_RUNTIME` or `XDG_CACHE_HOME`.
+
+## Trust model
+
+A request runs the named cases of the working tree with the runner's `--scaffold` and `--trust-plugin` flags,
+using the runner block of that working tree's `eval-gate.json`. Scaffold scripts, and repo scripts they call such
+as `tools/lore/scripts/seed-eval-vault`, therefore run as the operator with their real home directory. It is a
+tool for measuring the operator's own branches, not a control against a hostile one: run cases only on a branch you
+wrote or reviewed. The shim's clean environment keeps environment-borne keys and tokens out of the runner; that is
+billing hygiene, not isolation. `HOME` is passed on, so settings in the user's Claude configuration (an `env` block
+or an `apiKeyHelper`) can still change which credential a run uses and could move it onto API billing.
 
 ## start
 
@@ -53,7 +67,7 @@ portage eval start --plugin <repo-relative plugin root> --case <name> [--case <n
 
 It reads `<plugin root>/evals/eval-gate.json` from the working tree (runs, `pass_at`, runner block),
 creates the request directory `<state>/portage/eval/local-<12 lowercase letters or digits>` (mode 0700),
-spawns the worker detached and prints:
+spawns the worker detached, waits for its sign-in check (above) and prints:
 
 ```
 request: local-k3j9x0a1b2c4
@@ -67,7 +81,7 @@ When `start` ran through the shim, the `wait:` line is the paste-ready command n
 | Exit | Meaning |
 |------|---------|
 | 0 | started |
-| 3 | not run: `could-not-leave-sandbox` (above), or the request could not be created or started (`runner-broken`); prints the not-run block |
+| 3 | not run: `could-not-sign-in` (above), the worker's sign-in check failed otherwise, the worker exited before it, or the request could not be created or started (`runner-broken`; this last prints the host-terminal command too); prints the not-run block |
 | 2 | refused: an undeclared case (named), a plugin root that leaves the repo, a mapping that does not load |
 
 ## wait
@@ -110,8 +124,7 @@ below.
 
 | Reason | Cause | Next step |
 |--------|-------|-----------|
-| `could-not-leave-sandbox` | `start` ran sandboxed with no `--backend` (no request exists; printed by `start`), then the command to run from a host terminal (above) | stop and report |
-| `could-not-leave-sandbox` | `wait` found the worker gone with no result for a request started with the sandbox marker set (`--backend local` from inside the sandbox) | stop and report |
+| `could-not-sign-in` | the eval runner could not authenticate, at the worker's sign-in check (every case; printed by `start` too, then the command to run from a host terminal) or in a case's own run | stop and report |
 | `runner-broken` | the sandbox-write canary did not pass or could not run, the runner temp base is under `/tmp` or the temp path is over 51 characters, the request could not be created or started, or the worker crashed | stop and report |
 | `runner-broken`, canary reason `runner-missing` | the pinned runner binary is gone, so the canary could not run; a `cause:` line adds that `claude` must be on PATH and `trailhead update` run | stop and report |
 | `interrupted` | the worker died (or was terminated) before deciding the case | **resubmit** |
@@ -127,7 +140,9 @@ case runner starts.
 
 The worker runs the canary once per request (never cached or reused), then each case through the eval
 core. It writes `results/<case>.json` as each case is decided and always writes `result.json` last; every
-file is written to a temporary name and renamed into place. Its output is in `worker.log` and its pid in
+file is written to a temporary name and renamed into place. The trace of each run that did not pass is kept
+as `runs/<case>/traces/run-<n>.jsonl` in the request's directory, so a failure can be read after the runner's
+temp directory is gone. Its output is in `worker.log` and its pid in
 `worker.pid`, which is informational only. The worker holds an exclusive lock on `worker.lock` in the
 request directory from before it starts until it exits; the kernel releases it however the worker ends.
 On SIGTERM it stops its runner's process group before exiting. Liveness is that lock, never the pid:
@@ -135,11 +150,10 @@ On SIGTERM it stops its runner's process group before exiting. Liveness is that 
 `result.json` the unfinished cases are `interrupted` (exit 3, never 4); if it is refused the worker is running. A dead worker is therefore never reported as still
 running, including when its pid has since been reused by another process.
 
-The runner binary is pinned with `PORTAGE_EVAL_RUNNER` (fixed by the shim to the `claude` that resolved at install time), under the same validation as the eval gate. The
+The runner binary is pinned with `PORTAGE_EVAL_RUNNER` (fixed by the shim to the `claude` that resolved at install time), and validated before it runs (`portage/eval_core/run.py`). The
 runner's temp directories are placed under `$HOME/.cache/pegt` (never `XDG_CACHE_HOME`).
 
-**The eval gate's rule that nothing may be left running does not apply to this command's worker.** The
-worker is detached by design so a request outlives the call that started it; it is bounded by its per-case
-timeout. The command never reads or writes the gate's pass cache or state directories.
+The worker is detached by design so a request outlives the call that started it; it is bounded by its
+per-case timeout.
 
 The request and result file shapes are documented in `portage/eval_command/request.py`.

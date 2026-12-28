@@ -55,64 +55,12 @@ ref = "skills/flush"
 source = "lore"
 
 # ---------------------------------------------------------------------------
-# lore agents (kind=agent)
-# ---------------------------------------------------------------------------
-
-[[claim]]
-kind = "agent"
-tool = "lore"
-ref = "agents/librarian.md"
-source = "lore"
-
-# ---------------------------------------------------------------------------
 # craft skills (kind=skill)
 # ---------------------------------------------------------------------------
-
-[[claim]]
-kind = "skill"
-tool = "craft"
-ref = "skills/consult"
-source = "craft"
-
-[[claim]]
-kind = "skill"
-tool = "craft"
-ref = "skills/execute"
-source = "craft"
-
-[[claim]]
-kind = "skill"
-tool = "craft"
-ref = "skills/plan"
-source = "craft"
 
 # ---------------------------------------------------------------------------
 # craft agents (kind=agent)
 # ---------------------------------------------------------------------------
-
-[[claim]]
-kind = "agent"
-tool = "craft"
-ref = "agents/assumption-prover.md"
-source = "craft"
-
-[[claim]]
-kind = "agent"
-tool = "craft"
-ref = "agents/executor.md"
-source = "craft"
-
-[[claim]]
-kind = "agent"
-tool = "craft"
-ref = "agents/advocate.md"
-source = "craft"
-
-[[claim]]
-kind = "agent"
-tool = "craft"
-ref = "agents/builder.md"
-source = "craft"
 
 [[claim]]
 kind = "agent"
@@ -204,65 +152,13 @@ ref = "skills/search"
 source = "lore"
 
 # ---------------------------------------------------------------------------
-# craft tool README anchors — skills (kind=skill)
-# ---------------------------------------------------------------------------
-
-[[claim]]
-kind = "skill"
-tool = "craft"
-ref = "skills/review"
-source = "craft"
-
-# ---------------------------------------------------------------------------
 # craft tool README anchors — agents (kind=agent)
 # ---------------------------------------------------------------------------
 
 [[claim]]
 kind = "agent"
 tool = "craft"
-ref = "agents/planner.md"
-source = "craft"
-
-[[claim]]
-kind = "agent"
-tool = "craft"
-ref = "agents/architect.md"
-source = "craft"
-
-[[claim]]
-kind = "agent"
-tool = "craft"
 ref = "agents/code-reviewer.md"
-source = "craft"
-
-[[claim]]
-kind = "agent"
-tool = "craft"
-ref = "agents/researcher.md"
-source = "craft"
-
-[[claim]]
-kind = "agent"
-tool = "craft"
-ref = "agents/troubleshooter.md"
-source = "craft"
-
-[[claim]]
-kind = "agent"
-tool = "craft"
-ref = "agents/doc-finder.md"
-source = "craft"
-
-[[claim]]
-kind = "agent"
-tool = "craft"
-ref = "agents/test-runner.md"
-source = "craft"
-
-[[claim]]
-kind = "agent"
-tool = "craft"
-ref = "agents/log-sifter.md"
 source = "craft"
 
 [[claim]]
@@ -278,27 +174,7 @@ source = "craft"
 [[claim]]
 kind = "skill"
 tool = "portage"
-ref = "skills/pull_request"
+ref = "skills/merge"
 source = "portage"
 
 # ---------------------------------------------------------------------------
-# portage tool README anchors — agents (kind=agent)
-# ---------------------------------------------------------------------------
-
-[[claim]]
-kind = "agent"
-tool = "portage"
-ref = "agents/updater.md"
-source = "portage"
-
-[[claim]]
-kind = "agent"
-tool = "portage"
-ref = "agents/monitor.md"
-source = "portage"
-
-[[claim]]
-kind = "agent"
-tool = "portage"
-ref = "agents/summarizer.md"
-source = "portage"

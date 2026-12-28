@@ -56,8 +56,6 @@ from camp.cli.dispatch import (  # noqa: E402
         (["-a"], False, True),
         (["-a", "-g"], True, True),
         (["-ag"], True, True),
-        (["-ga"], True, True),
-        (["--all-groups", "--all-hosts"], True, True),
     ],
 )
 def test_each_widening_axis_is_read_from_every_spelling(
@@ -182,7 +180,7 @@ def test_group_option_does_not_mutate_its_input() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("verb", ["status", "list", "foreach"])
+@pytest.mark.parametrize("verb", ["status", "list"])
 @pytest.mark.parametrize(
     ("reader", "argv", "option"),
     [

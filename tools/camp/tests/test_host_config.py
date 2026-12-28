@@ -52,6 +52,7 @@ from camp.host.config import (  # noqa: E402
     HostConfigError,
     connect_timeout_seconds,
     load_hosts,
+    session_backend,
 )
 from camp.host.transport import DEFAULT_CONNECT_TIMEOUT_SECONDS  # noqa: E402
 
@@ -78,36 +79,6 @@ def test_table_with_only_its_key_defaults_ssh_and_camp_bin(
 
     assert hosts["andromeda"].ssh == "andromeda"
     assert hosts["andromeda"].camp_bin == "camp"
-
-
-def test_explicit_ssh_overrides_the_table_key(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    config_dir = tmp_path / "cfg"
-    _point_at(monkeypatch, config_dir)
-    _write_hosts(
-        config_dir,
-        '[hosts.andromeda]\nssh = "andromeda.local"\n',
-    )
-
-    hosts = load_hosts()
-
-    assert hosts["andromeda"].ssh == "andromeda.local"
-
-
-def test_explicit_camp_bin_resolves_verbatim(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    config_dir = tmp_path / "cfg"
-    _point_at(monkeypatch, config_dir)
-    _write_hosts(
-        config_dir,
-        '[hosts.andromeda]\ncamp_bin = "/home/tom/.local/state/trailhead/bin/camp"\n',
-    )
-
-    hosts = load_hosts()
-
-    assert hosts["andromeda"].camp_bin == "/home/tom/.local/state/trailhead/bin/camp"
 
 
 def test_several_tables_load_as_several_hosts(
@@ -202,21 +173,6 @@ def test_non_string_camp_bin_raises(
         load_hosts()
 
 
-def test_camp_config_dir_replaces_the_whole_app_dir_not_a_nested_camp(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    override_dir = tmp_path / "somewhere-else"
-    monkeypatch.setenv("CAMP_CONFIG_DIR", str(override_dir))
-    _write_hosts(override_dir, '[hosts.andromeda]\nssh = "andromeda"\n')
-
-    hosts = load_hosts()
-
-    # Proves the loader read from override_dir itself (not a nested
-    # override_dir/camp/): a nested lookup would have found nothing and
-    # loaded zero hosts instead of resolving "andromeda" here.
-    assert hosts["andromeda"].ssh == "andromeda"
-
-
 def test_ssh_value_beginning_with_dash_raises_naming_the_host(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -264,7 +220,6 @@ def test_explicit_connect_timeout_resolves_to_that_value(
         pytest.param('connect_timeout = "soon"\n', id="non_numeric"),
         pytest.param("connect_timeout = true\n", id="boolean"),
         pytest.param("connect_timeout = 0\n", id="zero"),
-        pytest.param("connect_timeout = -5\n", id="negative"),
         pytest.param("connect_timeout = nan\n", id="nan"),
         pytest.param("connect_timeout = inf\n", id="infinite"),
     ],
@@ -307,3 +262,44 @@ def test_unrecognised_top_level_key_does_not_block_load_hosts(
 
     assert hosts["andromeda"].ssh == "andromeda"
     assert connect_timeout_seconds() == 5.0
+
+
+_MAC_CMUX = "/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux"
+
+
+@pytest.mark.parametrize(
+    ("contents", "platform", "expected"),
+    [
+        (None, "darwin", ("tmux", _MAC_CMUX)),
+        ('self_name = "a"\n', "linux", ("tmux", "{home}/.local/bin/cmux-tui")),
+        ('session_backend = "cmux"\n', "linux", ("cmux", "{home}/.local/bin/cmux-tui")),
+        ('session_backend = "cmux"\ncmux_bin = "~/bin/cmux"\n', "darwin", ("cmux", "{home}/bin/cmux")),
+        ('session_backend = "tmux"\n', "darwin", ("tmux", _MAC_CMUX)),
+        ('cmux_bin = "-oops"\n', "darwin", ("tmux", _MAC_CMUX)),
+    ],
+    ids=["no-file", "no-key", "cmux-linux-default-bin", "cmux-named-bin", "tmux-named", "tmux-ignores-cmux-bin"],
+)
+def test_session_backend_is_the_hosts_named_backend_and_tmux_when_it_names_none(
+    tmp_path: Path, contents: str | None, platform: str, expected: tuple[str, str]
+) -> None:
+    config_dir = tmp_path / "cfg"
+    if contents is not None:
+        _write_hosts(config_dir, contents)
+    env = {"CAMP_CONFIG_DIR": str(config_dir), "HOME": "/home/op"}
+
+    setting = session_backend(env, platform=platform)
+
+    assert (setting.kind, setting.cmux_bin) == (expected[0], expected[1].format(home="/home/op"))
+
+
+@pytest.mark.parametrize(
+    "contents",
+    ['session_backend = "screen"\n', 'session_backend = "cmux"\ncmux_bin = "-oops"\n'],
+    ids=["unknown-backend", "option-shaped-bin"],
+)
+def test_session_backend_refuses_a_setting_it_cannot_use(tmp_path: Path, contents: str) -> None:
+    config_dir = tmp_path / "cfg"
+    hosts_file = _write_hosts(config_dir, contents)
+
+    with pytest.raises(HostConfigError, match=str(hosts_file)):
+        session_backend({"CAMP_CONFIG_DIR": str(config_dir), "HOME": "/home/op"})

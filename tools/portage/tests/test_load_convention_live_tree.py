@@ -9,12 +9,12 @@ from pathlib import Path
 import pytest
 
 import _portage_cli  # noqa: F401  (prepends the plugin root onto sys.path)
-from portage.eval_gate.convention import check_plugin
+from portage.eval_core.convention import check_plugin
 
 TOOLS = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.parametrize("plugin", ["craft", "lore", "portage", "outpost"])
+@pytest.mark.parametrize("plugin", ["craft", "lore", "portage", "outpost", "cairn"])
 def test_the_shipped_plugin_tree_has_no_load_convention_faults(plugin):  # inert-gate: allow seam smoke, one per root
     root = TOOLS / plugin / "plugins" / plugin
     assert root.is_dir()

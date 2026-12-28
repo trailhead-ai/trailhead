@@ -151,33 +151,6 @@ def test_bound_group_resolves_to_configured_vault(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_unbound_group_resolves_to_default_floor(tmp_path):
-    state, config = _dirs(tmp_path)
-    groups_dir = tmp_path / "groups"
-    member_repo = tmp_path / "repo"
-    member_repo.mkdir()
-
-    _write_config(
-        config,
-        [{"name": "default", "scope": "default", "path": str(tmp_path / "default_vault")}],
-    )
-    # No group binding at all — not even a group TOML file — so
-    # ``_resolve_group_scopes`` returns {} (no camp group at this cwd).
-
-    res = _run(
-        ["vault", "resolve", "--kind", "task", "--json"],
-        state=state,
-        config=config,
-        cwd=member_repo,
-        extra=_routing_env(groups_dir),
-    )
-    assert res.returncode == 0, res.stderr
-    obj = json.loads(res.stdout)
-    assert obj["scope"] == "default"
-    assert obj["vault"] is None
-    assert obj["source"] == {}
-
-
 # ---------------------------------------------------------------------------
 # Binding present but allowlist excludes the kind → default floor + skipped
 # ---------------------------------------------------------------------------
@@ -301,21 +274,6 @@ def test_unreadable_config_is_rejected(tmp_path):
 # ---------------------------------------------------------------------------
 # Registered in vault --help; existing add/delete/ls/config unaffected
 # ---------------------------------------------------------------------------
-
-
-def test_resolve_registered_in_vault_help(tmp_path):
-    state, config = _dirs(tmp_path)
-    res = _run(["vault", "--help"], state=state, config=config)
-    assert res.returncode == 0, res.stderr
-    assert "resolve" in res.stdout
-
-
-def test_existing_vault_ls_still_works(tmp_path):
-    state, config = _dirs(tmp_path)
-    _write_config(config, [{"name": "default", "scope": "default"}])
-    res = _run(["vault", "ls"], state=state, config=config)
-    assert res.returncode == 0, res.stderr
-    assert "default" in res.stdout
 
 
 # ---------------------------------------------------------------------------

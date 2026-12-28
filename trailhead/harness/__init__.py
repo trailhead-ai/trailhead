@@ -15,27 +15,16 @@ import os
 from trailhead.harness.base import (
     Harness,
     HarnessError,
-    SessionStart,
     SessionTranscript,
-    UsageUnreadable,
-    WorkerDispatch,
 )
 from trailhead.harness.claude_code import ClaudeCodeHarness, claude_config_file
-from trailhead.harness.process import format_session_key, harness_cwd, harness_process, session_key
 
 __all__ = [
     "Harness",
     "HarnessError",
-    "SessionStart",
     "SessionTranscript",
-    "UsageUnreadable",
-    "WorkerDispatch",
     "ClaudeCodeHarness",
     "claude_config_file",
-    "format_session_key",
-    "harness_cwd",
-    "harness_process",
-    "session_key",
     "canonical_name",
     "get_harness",
     "detect_harnesses",

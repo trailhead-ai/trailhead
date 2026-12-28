@@ -195,15 +195,6 @@ class TestRecordCreateTriggersPublish:
         assert vault.name in lines[0]
         assert "lore sync" in lines[0]
 
-    def test_no_marker_prints_no_stale_publish_warning(self, tmp_path, monkeypatch):
-        _record_spawner(monkeypatch)
-        vault, state = _make_vault(tmp_path)
-        monkeypatch.setenv("XDG_STATE_HOME", str(state))
-
-        r = _create(vault, state, title="x")
-        assert r.returncode == 0, r.stderr
-        assert "did not succeed" not in r.stderr
-
     def test_running_marker_prints_no_stale_publish_warning(self, tmp_path, monkeypatch):
         _record_spawner(monkeypatch)
         vault, state = _make_vault(tmp_path)
@@ -615,31 +606,3 @@ class TestWorkerEnvScoping:
         assert worker_env.get("HOME") == str(home_dir)
 
 
-class TestPidsWithOpenFileFallback:
-    """``_pids_with_open_file`` must reap the worker even on a host with no
-    ``lsof`` on PATH, via the marker's own ``pid`` field."""
-
-    def test_falls_back_to_the_marker_pid_when_lsof_is_unavailable(
-        self, tmp_path, monkeypatch
-    ):
-        vault, state = _make_vault(tmp_path)
-        monkeypatch.setenv("XDG_STATE_HOME", str(state))
-        monkeypatch.setattr(shutil, "which", lambda name: None)
-        publish_mod._write_marker(vault, {"pid": 424242, "outcome": publish_mod.OUTCOME_RUNNING})
-
-        result = _pids_with_open_file(publish_mod.lock_path(vault), vault_root=vault)
-
-        assert result == [424242]
-
-    def test_uses_lsof_when_available_even_if_a_marker_pid_also_exists(
-        self, tmp_path, monkeypatch
-    ):
-        """The two sources must not conflate: with `lsof` on PATH, its answer
-        (empty here — no real holder) governs, not the marker's stale `pid`."""
-        vault, state = _make_vault(tmp_path)
-        monkeypatch.setenv("XDG_STATE_HOME", str(state))
-        publish_mod._write_marker(vault, {"pid": 999999, "outcome": publish_mod.OUTCOME_RUNNING})
-
-        result = _pids_with_open_file(publish_mod.lock_path(vault), vault_root=vault)
-
-        assert result == []

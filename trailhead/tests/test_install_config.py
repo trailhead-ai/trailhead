@@ -16,7 +16,6 @@ from trailhead.install_config import (
 )
 from trailhead.wire import default_manifest_paths
 
-_REPO_ROOT = Path(__file__).parent.parent.parent
 _MANIFESTS = default_manifest_paths()
 
 
@@ -55,8 +54,8 @@ class TestFlagsAndDefaults:
     def test_defaults_true_with_no_config(self):
         cfg = resolve_config(detected_harnesses=["claude_code"])
         assert isinstance(cfg, ResolvedConfig)
-        assert cfg.cli_flags["camp"] is True
-        assert cfg.cli_flags["lore"] is True
+        for cli in ("camp", "lore", "portage"):
+            assert cfg.cli_flags[cli] is True, cli
 
     def test_no_camp_flag(self):
         cfg = resolve_config(detected_harnesses=["claude_code"], no_camp=True)
@@ -90,24 +89,6 @@ class TestFlagsAndDefaults:
         )
         assert cfg.cli_flags["portage"] is False
 
-    def test_no_docket_flag(self):
-        cfg = resolve_config(detected_harnesses=["claude_code"], no_docket=True)
-        assert cfg.cli_flags["docket"] is False
-        assert cfg.cli_flags["camp"] is True
-
-    def test_docket_cli_flag_defaults_true(self):
-        cfg = resolve_config(detected_harnesses=["claude_code"])
-        assert cfg.cli_flags["docket"] is True
-
-    def test_config_can_set_install_docket_cli(self, tmp_path):
-        path = _write(tmp_path, "install_docket_cli = false\nplugins=[]\n")
-        cfg = resolve_config(config_path=path, detected_harnesses=["claude_code"])
-        assert cfg.cli_flags["docket"] is False
-
-    def test_portage_cli_flag_defaults_true(self):
-        cfg = resolve_config(detected_harnesses=["claude_code"])
-        assert cfg.cli_flags["portage"] is True
-
     def test_config_can_set_install_portage_cli(self, tmp_path):
         path = _write(tmp_path, "install_portage_cli = false\nplugins=[]\n")
         cfg = resolve_config(config_path=path, detected_harnesses=["claude_code"])
@@ -119,7 +100,6 @@ class TestFlagsAndDefaults:
             "install_camp_cli = false\n"
             "install_lore_cli = true\n"
             "install_portage_cli = false\n"
-            "install_docket_cli = true\n"
             "plugins=[]\n",
         )
         cfg = resolve_config(config_path=path, detected_harnesses=["claude_code"])
@@ -127,7 +107,6 @@ class TestFlagsAndDefaults:
             "camp": False,
             "lore": True,
             "portage": False,
-            "docket": True,
         }
 
 
@@ -143,10 +122,6 @@ class TestHarnessResolution:
 
     def test_cli_alias_canonicalized(self):
         cfg = resolve_config(cli_harnesses=["claude"], detected_harnesses=[])
-        assert [h.name for h in cfg.harnesses] == ["claude_code"]
-
-    def test_cli_overrides_detection(self):
-        cfg = resolve_config(cli_harnesses=["claude_code"], detected_harnesses=[])
         assert [h.name for h in cfg.harnesses] == ["claude_code"]
 
     def test_config_blocks_used_when_no_cli(self, tmp_path):
@@ -187,7 +162,19 @@ class TestPluginExpansion:
         path = _write(tmp_path, "install_camp_cli = true\n")  # no plugins key
         cfg = resolve_config(config_path=path, detected_harnesses=["claude_code"])
         names = [p.name for p in cfg.harnesses[0].plugins]
-        assert names == ["camp", "lore", "craft", "portage", "outpost", "trailhead", "docket"]
+        assert names == ["camp", "lore", "craft", "portage", "outpost", "trailhead"]
+
+    # inert-gate: allow seam smoke: an updater from before docket's removal still loads its manifest
+    def test_the_default_config_resolves_for_an_updater_that_still_lists_docket(self):
+        root = default_manifest_paths()["lore"].parents[2]
+        listed = {**default_manifest_paths(), "docket": root / "tools" / "docket" / "capabilities.toml"}
+        cfg = resolve_config(
+            config_path=root / "config" / "default.toml",
+            detected_harnesses=["claude_code"],
+            manifest_paths=listed,
+        )
+        assert "docket" not in cfg.cli_flags
+        assert "docket" not in [p.name for p in cfg.harnesses[0].plugins]
 
     def test_selecting_trailhead_includes_its_hook(self):
         cfg = resolve_config(cli_harnesses=["claude_code"], cli_plugins=["camp", "trailhead"])
@@ -219,12 +206,12 @@ class TestPluginExpansion:
             tmp_path,
             '[[harness]]\nname="claude_code"\n'
             '  [[harness.plugins]]\n  name="craft"\n'
-            '  subagents=["advocate","breaker"]\n  skills=["execute"]\n',
+            '  subagents=["attacker","breaker"]\n  skills=["build"]\n',
         )
         cfg = resolve_config(config_path=path, detected_harnesses=[])
         craft = cfg.harnesses[0].plugins[0]
-        assert set(craft.subagents) == {"advocate", "breaker"}
-        assert set(craft.skills) == {"execute"}
+        assert set(craft.subagents) == {"attacker", "breaker"}
+        assert set(craft.skills) == {"build"}
 
     def test_map_form_missing_keys_means_all(self, tmp_path):
         path = _write(
@@ -241,16 +228,16 @@ class TestPluginExpansion:
         path = _write(
             tmp_path,
             '[[harness]]\nname="claude_code"\n'
-            '  [[harness.plugins]]\n  name="portage"\n'
-            '    [[harness.plugins.subagents]]\n    name="updater"\n'
-            '    file_path="/custom/updater.md"\n'
-            '    [[harness.plugins.skills]]\n    name="pull_request"\n'
+            '  [[harness.plugins]]\n  name="lore"\n'
+            '    [[harness.plugins.subagents]]\n    name="researcher"\n'
+            '    file_path="/custom/researcher.md"\n'
+            '    [[harness.plugins.skills]]\n    name="search"\n'
             '    file_path="/custom/SKILL.md"\n',
         )
         cfg = resolve_config(config_path=path, detected_harnesses=[])
-        portage = cfg.harnesses[0].plugins[0]
-        assert portage.subagents["updater"] == "/custom/updater.md"
-        assert portage.skills["pull_request"] == "/custom/SKILL.md"
+        lore = cfg.harnesses[0].plugins[0]
+        assert lore.subagents["researcher"] == "/custom/researcher.md"
+        assert lore.skills["search"] == "/custom/SKILL.md"
 
 
 # ---------------------------------------------------------------------------
@@ -313,20 +300,6 @@ class TestSelectionBridge:
 # ---------------------------------------------------------------------------
 
 
-class TestShippedDefault:
-    def test_default_toml_resolves_all_plugins(self):
-        cfg = resolve_config(
-            config_path=_REPO_ROOT / "config" / "default.toml",
-            detected_harnesses=["claude_code"],
-        )
-        assert cfg.cli_flags["camp"] is True
-        assert cfg.cli_flags["lore"] is True
-        assert cfg.cli_flags["portage"] is True
-        assert cfg.cli_flags["docket"] is True
-        names = [p.name for p in cfg.harnesses[0].plugins]
-        assert names == ["camp", "lore", "craft", "portage", "outpost", "trailhead", "docket"]
-
-
 # ---------------------------------------------------------------------------
 # Module docstring example
 # ---------------------------------------------------------------------------
@@ -334,7 +307,7 @@ class TestShippedDefault:
 
 class TestDocstringExample:
     def test_documented_craft_subagents_example_resolves_to_real_subagents(self):
-        """The module docstring's map-form example (`subagents=["advocate", "breaker"]`)
+        """The module docstring's map-form example (`subagents=["attacker", "breaker"]`)
         must name subagents craft actually ships, so the doc can't drift ahead of
         (or behind) the real, convention-discovered inventory."""
         match = re.search(r'subagents\s*=\s*\[([^\]]*)\]', install_config.__doc__)

@@ -31,13 +31,6 @@ import pytest
 import trailhead
 from trailhead import cli, outpost_lifecycle
 from trailhead import outpost_supervisor as osup
-from trailhead.gateway import outpost_http
-from trailhead.tests._gateway_support import (
-    denied_socket_folder,
-    gateway_socket_path,
-    short_state_dir,
-    unix_http_server,
-)
 from trailhead.outpost_lifecycle import (
     EXIT_FAILED,
     EXIT_RESTARTING,
@@ -63,7 +56,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/health":
             body = json.dumps(
-                {"ok": True, "contract_version": 1, "uptime_ms": 0}
+                {"ok": True, "contract_version": 1}
             ).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -155,7 +148,7 @@ def _spawn_unrelated_process() -> subprocess.Popen:
 # rather than passing shutil.which straight through to the real machine PATH —
 # CI (and any dev machine) may not have `lore` installed/on PATH, and the
 # fixture must not depend on that (Axiom 6 plus this run's CI-red finding).
-_STUBBED_BINARIES = ("node", "git", "lore", "tmux")
+_STUBBED_BINARIES = ("node", "git", "lore")
 
 
 def _make_stub_which(bin_dir: Path):
@@ -422,19 +415,12 @@ def test_status_stale_cleans_pidfile(outpost):
 # ---------------------------------------------------------------------------
 
 
-def test_missing_config_raises_named_error(tmp_path):
-    env = {
-        "OUTPOST_CONFIG_DIR": str(tmp_path / "empty-cfg"),
-        "OUTPOST_STATE_DIR": str(tmp_path / "state"),
-    }
-    with pytest.raises(OutpostLifecycleError):
-        outpost_lifecycle.start(env=env, node_bin=sys.executable, port=_free_port())
-
-
-def test_missing_checkout_key_raises_named_error(tmp_path):
+@pytest.mark.parametrize("config_text", [None, "port = 7313\n"], ids=["no-config", "no-checkout-key"])
+def test_start_without_a_usable_config_raises_named_error(tmp_path, config_text):
     cfg = tmp_path / "cfg"
-    cfg.mkdir()
-    (cfg / "config.toml").write_text("port = 7313\n")
+    if config_text is not None:
+        cfg.mkdir()
+        (cfg / "config.toml").write_text(config_text)
     env = {
         "OUTPOST_CONFIG_DIR": str(cfg),
         "OUTPOST_STATE_DIR": str(tmp_path / "state"),
@@ -631,6 +617,19 @@ def test_restart_raises_when_new_daemon_never_answers_health(outpost, tmp_path):
     assert "health" in result.stderr.lower()
 
 
+def test_restart_succeeds_when_the_new_daemon_answers_health_slowly(outpost, tmp_path):
+    outpost.entry.write_text(
+        FAKE_DAEMON.replace(
+            '        if self.path == "/health":\n',
+            '        if self.path == "/health":\n            __import__("time").sleep(0.4)\n',
+        )
+    )
+
+    result = _restart(outpost, _build_script(tmp_path))
+
+    assert result.returncode == 0, result.stderr
+
+
 def test_restart_raises_when_new_process_dies_but_stale_process_still_answers_health(
     outpost, tmp_path
 ):
@@ -698,7 +697,7 @@ def test_restart_build_failure_includes_stdout_diagnostics(outpost, tmp_path):
 
 def test_outpost_verbs_parse():
     parser = cli._build_parser()
-    for verb in ("start", "stop", "status", "restart", "open", "enable", "disable"):
+    for verb in ("start", "stop", "status", "restart", "enable", "disable"):
         args = parser.parse_args(["outpost", verb])
         assert args.command == "outpost"
         assert args.outpost_command == verb
@@ -736,27 +735,22 @@ def test_a_lifecycle_error_reaches_the_operator_as_one_clean_line(monkeypatch, c
 # ---------------------------------------------------------------------------
 
 
-def test_settle_window_defaults_to_a_fraction_of_the_health_timeout():
-    """A caller declaring a generous health tolerance is declaring a slow machine."""
+@pytest.mark.parametrize(
+    ("explicit", "health", "expected"),
+    [
+        # A caller declaring a generous health tolerance is declaring a slow machine.
+        (None, 30.0, 30.0 * outpost_lifecycle._PID_SETTLE_FRACTION),
+        # A short health timeout must not shrink the window below the fixed floor.
+        (None, 1.0, outpost_lifecycle._PID_SETTLE_SECONDS),
+        (7.5, 30.0, 7.5),
+    ],
+    ids=["derived", "floor", "explicit"],
+)
+def test_the_settle_window_resolves_from_the_health_timeout(explicit, health, expected):
     resolved = outpost_lifecycle._resolve_pid_settle_timeout(
-        pid_settle_timeout=None, restart_health_timeout=30.0
+        pid_settle_timeout=explicit, restart_health_timeout=health
     )
-    assert resolved == pytest.approx(30.0 * outpost_lifecycle._PID_SETTLE_FRACTION)
-
-
-def test_settle_window_never_shrinks_below_the_floor():
-    """A short health timeout must not shrink the window below the fixed floor."""
-    resolved = outpost_lifecycle._resolve_pid_settle_timeout(
-        pid_settle_timeout=None, restart_health_timeout=1.0
-    )
-    assert resolved == outpost_lifecycle._PID_SETTLE_SECONDS
-
-
-def test_an_explicit_settle_window_wins_over_the_derivation():
-    resolved = outpost_lifecycle._resolve_pid_settle_timeout(
-        pid_settle_timeout=7.5, restart_health_timeout=30.0
-    )
-    assert resolved == 7.5
+    assert resolved == pytest.approx(expected)
 
 
 def _stub_restart_up_to_the_pid_check(monkeypatch, tmp_path, recorder):
@@ -783,434 +777,25 @@ def _stub_restart_up_to_the_pid_check(monkeypatch, tmp_path, recorder):
     monkeypatch.setattr(outpost_lifecycle, "_settled_pid_alive", _record)
 
 
-def test_restart_hands_the_derived_window_to_the_liveness_check(monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("explicit", "expected"),
+    [(None, 30.0 * outpost_lifecycle._PID_SETTLE_FRACTION), (7.5, 7.5)],
+    ids=["derived", "explicit"],
+)
+def test_restart_hands_the_settle_window_to_the_liveness_check(monkeypatch, tmp_path, explicit, expected):
     """The wiring pin: restart must not keep using the bare module constant."""
     seen: list[float] = []
     _stub_restart_up_to_the_pid_check(monkeypatch, tmp_path, seen)
 
+    kwargs = {} if explicit is None else {"pid_settle_timeout": explicit}
     outpost_lifecycle.restart(
         build_cmd=["true"],
         restart_health_timeout=30.0,
         supervisor_dir=tmp_path / "supervisor",
+        **kwargs,
     )
 
-    assert seen == [pytest.approx(30.0 * outpost_lifecycle._PID_SETTLE_FRACTION)]
-
-
-def test_restart_hands_an_explicit_window_to_the_liveness_check(monkeypatch, tmp_path):
-    seen: list[float] = []
-    _stub_restart_up_to_the_pid_check(monkeypatch, tmp_path, seen)
-
-    outpost_lifecycle.restart(
-        build_cmd=["true"],
-        restart_health_timeout=30.0,
-        pid_settle_timeout=7.5,
-        supervisor_dir=tmp_path / "supervisor",
-    )
-
-    assert seen == [7.5]
-
-
-# ---------------------------------------------------------------------------
-# open — hand the running daemon's UI URL to the browser
-# ---------------------------------------------------------------------------
-
-
-class _RecordingOpener:
-    """Stands in for the platform opener: records every argument it was handed,
-    and what the file it was pointed at looked like at that moment."""
-
-    def __init__(self, result: bool = True):
-        self.result = result
-        self.args: list[tuple] = []
-        self.snapshots: list[dict] = []
-
-    def __call__(self, *args) -> bool:
-        self.args.append(args)
-        path = Path(args[0])
-        if path.exists():
-            self.snapshots.append(
-                {"mode": path.stat().st_mode & 0o777, "text": path.read_text()}
-            )
-        return self.result
-
-
-class _TestOutpost:
-    """A TCP stand-in for Outpost's /health, POST /operator/ui-code and
-    POST /auth/open: a code swaps for a cookie once, and only the bearer mints."""
-
-    CREDENTIAL = "operator-credential-for-open-tests"
-
-    def __init__(self):
-        self.codes: set[str] = set()
-        self.minted = 0
-        self.ui_code_status: int | None = None
-        self.ui_code_body: bytes = b""
-        self.tcp_credential_posts: list[str | None] = []
-        outer = self
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def _send(self, status, body=b"", headers=()):
-                self.send_response(status)
-                for k, v in headers:
-                    self.send_header(k, v)
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def do_GET(self):
-                if self.path == "/health":
-                    self._send(200, b'{"ok": true, "contract_version": 8}')
-                else:
-                    self._send(404)
-
-            def do_POST(self):
-                n = int(self.headers.get("Content-Length") or 0)
-                body = self.rfile.read(n).decode()
-                if self.path == "/operator/ui-code":
-                    outer.tcp_credential_posts.append(self.headers.get("Authorization"))
-                    return self._send(404)
-                if self.path == "/auth/open":
-                    code = urllib.parse.parse_qs(body).get("code", [""])[0]
-                    if code in outer.codes:
-                        outer.codes.discard(code)
-                        return self._send(200, b"ok", [("Set-Cookie", "outpost_session=abc; HttpOnly")])
-                    return self._send(400)
-                self._send(404)
-
-            def log_message(self, *args):
-                pass
-
-        self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
-        self.port = self.server.server_address[1]
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-
-    def ui_code(self, headers: dict) -> outpost_http.Reply:
-        """What Outpost answers on its gateway socket to POST /operator/ui-code."""
-        if self.ui_code_status is not None:
-            try:
-                body = json.loads(self.ui_code_body)
-            except ValueError:
-                body = None
-            return outpost_http.Reply(self.ui_code_status, body if isinstance(body, dict) else {})
-        if headers.get("Authorization") != f"Bearer {self.CREDENTIAL}":
-            return outpost_http.Reply(401, {})
-        self.minted += 1
-        code = f"code-{self.minted}-{os.urandom(8).hex()}"
-        self.codes.add(code)
-        return outpost_http.Reply(200, {"code": code})
-
-    def swap(self, code: str) -> str | None:
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{self.port}/auth/open",
-            data=urllib.parse.urlencode({"code": code}).encode(),
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=2) as resp:
-                return resp.headers.get("Set-Cookie")
-        except urllib.error.HTTPError:
-            return None
-
-    def close(self):
-        self.server.shutdown()
-        self.server.server_close()
-
-
-@pytest.fixture()
-def tcp_outpost(outpost):
-    """Outpost's TCP side only (health, the browser sign-in page), with the operator credential on disk, no socket."""
-    t = _TestOutpost()
-    cred = outpost.state_dir / "operator" / "credential"
-    cred.parent.mkdir(parents=True)
-    cred.write_text(t.CREDENTIAL)
-    cred.chmod(0o600)
-    t.credential_path = cred
-    yield t
-    t.close()
-
-
-@pytest.fixture()
-def test_outpost(tcp_outpost, monkeypatch):
-    """``tcp_outpost`` plus Outpost's answers on the gateway socket, served in-process."""
-
-    def fake_request(method, path, *, headers=None, **kw):
-        assert (method, path) == ("POST", "/operator/ui-code")
-        return tcp_outpost.ui_code(headers or {})
-
-    monkeypatch.setattr(outpost_http, "request", fake_request)
-    return tcp_outpost
-
-
-def _form_code(html: str) -> str:
-    import re
-
-    m = re.search(r'name="code" value="([^"]+)"', html)
-    assert m, html
-    return m.group(1)
-
-
-def test_open_hands_the_browser_a_file_never_the_code(outpost, test_outpost):
-    opener = _RecordingOpener()
-
-    rc = outpost_lifecycle.open_ui(
-        env=outpost.env, port=test_outpost.port, opener=opener, settle=0
-    )
-
-    assert rc == 0
-    (args,) = opener.args
-    html_file = Path(args[0])
-    assert html_file.parent == outpost.state_dir / "operator"
-    snap = opener.snapshots[0]
-    code = _form_code(snap["text"])
-    assert all(code not in str(a) for a in args)
-    assert snap["mode"] == 0o600
-    assert f"http://127.0.0.1:{test_outpost.port}/auth/open" in snap["text"]
-    assert "outpost_session=" in (test_outpost.swap(code) or "")
-    assert test_outpost.swap(code) is None
-
-
-def test_open_with_no_socket_sends_the_credential_to_no_tcp_listener(outpost, tcp_outpost):
-    opener = _RecordingOpener()
-
-    with pytest.raises(OutpostLifecycleError) as exc:
-        outpost_lifecycle.open_ui(env=outpost.env, port=tcp_outpost.port, opener=opener, settle=0)
-
-    socket_path = gateway_socket_path(outpost.state_dir)
-    assert f"Outpost is unreachable at {socket_path}; is it running?" in str(exc.value)
-    assert tcp_outpost.tcp_credential_posts == []
-    assert opener.args == []
-
-
-@pytest.mark.skipif(os.geteuid() == 0, reason="root passes a folder's mode check, so no folder can deny it")
-def test_open_with_a_socket_the_operating_system_denies_us_sends_the_credential_to_no_tcp_listener(
-    outpost, tcp_outpost
-):
-    with denied_socket_folder(outpost.state_dir) as socket_path:
-        with pytest.raises(OutpostLifecycleError) as exc:
-            outpost_lifecycle.open_ui(
-                env=outpost.env, port=tcp_outpost.port, opener=_RecordingOpener(), settle=0
-            )
-
-    assert f"Outpost's socket at {socket_path} is not reachable from here (permission denied)" in str(exc.value)
-    assert tcp_outpost.tcp_credential_posts == []
-
-
-def _socket_outpost_handler(seen: list, credential: str):
-    import http.server as hs
-
-    class Handler(hs.BaseHTTPRequestHandler):
-        def log_message(self, *a):
-            pass
-
-        def do_POST(self):
-            # Read the body before answering: the client sends it in a second write, and answering first races it.
-            self.rfile.read(int(self.headers.get("Content-Length") or 0))
-            seen.append((self.path, self.headers.get("Authorization")))
-            ok = self.headers.get("Authorization") == f"Bearer {credential}"
-            body = json.dumps({"code": "socket-minted-code"} if ok else {}).encode()
-            self.send_response(200 if ok else 401)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-    return Handler
-
-
-@pytest.mark.needs_unix_socket
-def test_open_mints_its_code_over_outposts_socket_and_sends_nothing_to_tcp(outpost, tcp_outpost):
-    # Host-only: binding a unix socket is refused inside the sandbox.
-    state = short_state_dir()
-    env = {**outpost.env, "OUTPOST_STATE_DIR": str(state)}
-    (state / "operator").mkdir(parents=True)
-    (state / "operator" / "credential").write_text(tcp_outpost.CREDENTIAL)
-    (state / "operator" / "credential").chmod(0o600)
-    seen: list = []
-    opener = _RecordingOpener()
-
-    with unix_http_server(state, _socket_outpost_handler(seen, tcp_outpost.CREDENTIAL)):
-        rc = outpost_lifecycle.open_ui(env=env, port=tcp_outpost.port, opener=opener, settle=0)
-
-    assert rc == 0
-    assert seen == [("/operator/ui-code", f"Bearer {tcp_outpost.CREDENTIAL}")]
-    assert _form_code(opener.snapshots[0]["text"]) == "socket-minted-code"
-    assert tcp_outpost.tcp_credential_posts == []
-
-
-@pytest.mark.needs_unix_socket
-def test_open_reports_a_credential_outpost_refuses_over_its_socket(outpost, tcp_outpost):
-    # Host-only: binding a unix socket is refused inside the sandbox.
-    state = short_state_dir()
-    env = {**outpost.env, "OUTPOST_STATE_DIR": str(state)}
-    (state / "operator").mkdir(parents=True)
-    (state / "operator" / "credential").write_text("a-credential-from-an-older-boot")
-    (state / "operator" / "credential").chmod(0o600)
-
-    with unix_http_server(state, _socket_outpost_handler([], tcp_outpost.CREDENTIAL)):
-        with pytest.raises(OutpostLifecycleError) as exc:
-            outpost_lifecycle.open_ui(
-                env=env, port=tcp_outpost.port, opener=_RecordingOpener(), settle=0
-            )
-
-    assert "trailhead outpost restart" in str(exc.value)
-
-
-def test_open_deletes_the_file_after_use(outpost, test_outpost):
-    opener = _RecordingOpener()
-
-    outpost_lifecycle.open_ui(env=outpost.env, port=test_outpost.port, opener=opener, settle=0)
-
-    assert not Path(opener.args[0][0]).exists()
-
-
-def test_open_prints_the_path_and_keeps_the_file_when_no_browser_opens(outpost, test_outpost, capsys):
-    opener = _RecordingOpener(result=False)
-
-    rc = outpost_lifecycle.open_ui(env=outpost.env, port=test_outpost.port, opener=opener, settle=0)
-
-    path = Path(opener.args[0][0])
-    assert rc == 0
-    assert str(path) in capsys.readouterr().out
-    assert path.exists()
-    assert "outpost_session=" in (test_outpost.swap(_form_code(path.read_text())) or "")
-
-
-def test_open_from_the_sandbox_exits_nonzero_and_opens_nothing(outpost, test_outpost, monkeypatch, capsys):
-    test_outpost.credential_path.chmod(0)
-    opener = _RecordingOpener()
-
-    with pytest.raises(OutpostLifecycleError) as exc:
-        outpost_lifecycle.open_ui(env=outpost.env, port=test_outpost.port, opener=opener, settle=0)
-
-    assert "your own terminal" in str(exc.value)
-    assert opener.args == []
-    assert test_outpost.minted == 0
-
-
-def test_cli_open_exits_nonzero_naming_your_own_terminal_when_the_credential_is_unreadable(
-    outpost, test_outpost, monkeypatch, capsys
-):
-    test_outpost.credential_path.chmod(0)
-    opener = _RecordingOpener()
-    monkeypatch.setattr(
-        cli,
-        "open_ui",
-        lambda: outpost_lifecycle.open_ui(env=outpost.env, port=test_outpost.port, opener=opener, settle=0),
-    )
-    monkeypatch.setattr(sys, "argv", ["trailhead", "outpost", "open"])
-
-    assert cli.main() != 0
-    assert "your own terminal" in capsys.readouterr().err
-    assert opener.args == []
-
-
-def test_open_reports_a_credential_outpost_refuses(outpost, test_outpost):
-    test_outpost.credential_path.write_text("a-credential-from-an-older-boot")
-    opener = _RecordingOpener()
-
-    with pytest.raises(OutpostLifecycleError) as exc:
-        outpost_lifecycle.open_ui(env=outpost.env, port=test_outpost.port, opener=opener, settle=0)
-
-    assert "trailhead outpost restart" in str(exc.value)
-    assert opener.args == []
-
-
-def test_open_against_an_outpost_without_the_code_route_opens_the_bare_ui_url_and_says_so(
-    outpost, test_outpost, capsys
-):
-    test_outpost.ui_code_status = 404
-    opener = _RecordingOpener()
-
-    rc = outpost_lifecycle.open_ui(env=outpost.env, port=test_outpost.port, opener=opener, settle=0)
-
-    out = capsys.readouterr().out.strip().splitlines()
-    assert rc == 0
-    assert opener.args == [(f"http://127.0.0.1:{test_outpost.port}/",)]
-    assert len(out) == 1 and "older" in out[0]
-    assert not list((outpost.state_dir / "operator").glob("open-*.html"))
-
-
-def test_open_against_an_outpost_that_wants_the_cookie_for_the_code_route_opens_the_bare_ui_url_and_says_so(
-    outpost, test_outpost, capsys
-):
-    test_outpost.ui_code_status = 403
-    test_outpost.ui_code_body = b'{"error":"human_action_requires_cookie"}'
-    opener = _RecordingOpener()
-
-    rc = outpost_lifecycle.open_ui(env=outpost.env, port=test_outpost.port, opener=opener, settle=0)
-
-    out = capsys.readouterr().out.strip().splitlines()
-    assert rc == 0
-    assert opener.args == [(f"http://127.0.0.1:{test_outpost.port}/",)]
-    assert len(out) == 1 and "older" in out[0]
-
-
-@pytest.mark.parametrize(
-    ("status", "body"),
-    [
-        (403, b'{"error":"forbidden"}'),
-        (403, b""),
-        (403, b"not json"),
-        (403, b'{"error":["human_action_requires_cookie"]}'),
-        (500, b'{"error":"human_action_requires_cookie"}'),
-        (500, b""),
-    ],
-)
-def test_open_still_fails_on_any_other_refusal_of_the_code_route(outpost, test_outpost, status, body):
-    test_outpost.ui_code_status = status
-    test_outpost.ui_code_body = body
-    opener = _RecordingOpener()
-
-    with pytest.raises(OutpostLifecycleError, match=f"HTTP {status}"):
-        outpost_lifecycle.open_ui(env=outpost.env, port=test_outpost.port, opener=opener, settle=0)
-
-    assert opener.args == []
-
-
-def test_open_sweeps_a_stale_file_a_failed_open_left_behind(outpost, test_outpost):
-    first = _RecordingOpener(result=False)
-    outpost_lifecycle.open_ui(env=outpost.env, port=test_outpost.port, opener=first, settle=0)
-    stale = Path(first.args[0][0])
-    old = time.time() - 120
-    os.utime(stale, (old, old))
-
-    outpost_lifecycle.open_ui(env=outpost.env, port=test_outpost.port, opener=_RecordingOpener(), settle=0)
-
-    assert not stale.exists()
-
-
-def test_the_default_opener_passes_only_the_file_path(monkeypatch):
-    calls: list[list[str]] = []
-    monkeypatch.setattr(
-        outpost_lifecycle.subprocess,
-        "run",
-        lambda argv, **kw: calls.append(argv) or SimpleNamespace(returncode=0),
-    )
-    for platform, program in (("darwin", "open"), ("linux", "xdg-open")):
-        monkeypatch.setattr(outpost_lifecycle.sys, "platform", platform)
-        assert outpost_lifecycle._open_file("/state/operator/open-x.html") is True
-    assert calls == [["open", "/state/operator/open-x.html"], ["xdg-open", "/state/operator/open-x.html"]]
-
-
-def test_open_refuses_and_opens_nothing_when_the_daemon_is_not_answering(outpost):
-    opener = _RecordingOpener()
-
-    with pytest.raises(OutpostLifecycleError) as exc:
-        outpost_lifecycle.open_ui(env=outpost.env, port=outpost.port, opener=opener)
-
-    assert "trailhead outpost start" in str(exc.value)
-    assert opener.args == []
-
-
-def test_cli_open_verb_dispatches_to_open_ui(monkeypatch):
-    """`trailhead outpost open` routes to the open verb, not to another one."""
-    called: list[str] = []
-    monkeypatch.setattr(cli, "open_ui", lambda: called.append("open") or 0)
-    monkeypatch.setattr(cli, "status", lambda: called.append("status") or 0)
-    monkeypatch.setattr(sys, "argv", ["trailhead", "outpost", "open"])
-
-    assert cli.main() == 0
-    assert called == ["open"]
+    assert seen == [pytest.approx(expected)]
 
 
 # ---------------------------------------------------------------------------
@@ -1260,7 +845,6 @@ class _FakeHealthServer:
         self._thread = None
 
     def start(self) -> None:
-        import http.server
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
@@ -1580,7 +1164,7 @@ def test_supervised_status_running_reports_exit_running(outpost, health_server):
     assert rc == EXIT_RUNNING
 
 
-def test_supervised_status_restarting_reports_exit_restarting_with_count(outpost):
+def test_supervised_status_restarting_reports_exit_restarting_with_count(outpost, capsys):
     _write_supervisor_entry(outpost, "linux")
     runner = _RecordingRunner(
         stdout_by_prefix={
@@ -1601,68 +1185,23 @@ def test_supervised_status_restarting_reports_exit_restarting_with_count(outpost
     )
 
     assert rc == EXIT_RESTARTING
-
-
-def test_supervised_status_restarting_message_names_the_restart_count(outpost, capsys):
-    _write_supervisor_entry(outpost, "linux")
-    runner = _RecordingRunner(
-        stdout_by_prefix={
-            ("systemctl", "--user", "show"): _systemd_show(
-                active_state="activating", sub_state="auto-restart", n_restarts="3"
-            ),
-            ("loginctl",): "yes\n",
-        }
-    )
-
-    outpost_lifecycle.status(
-        env=outpost.env,
-        port=outpost.port,
-        platform="linux",
-        supervisor_dir=outpost.supervisor_dir,
-        runner=runner,
-        user="alice",
-    )
-
     assert "3" in capsys.readouterr().out
 
 
-def test_supervised_status_failed_linux_reports_exit_failed_with_recovery_command(outpost, capsys):
-    _write_supervisor_entry(outpost, "linux")
-    runner = _RecordingRunner(
-        stdout_by_prefix={
-            ("systemctl", "--user", "show"): _systemd_show(
-                active_state="failed", sub_state="dead", result="start-limit-hit", n_restarts="5"
-            ),
-            ("loginctl",): "yes\n",
-        }
-    )
-
-    rc = outpost_lifecycle.status(
-        env=outpost.env,
-        port=outpost.port,
-        platform="linux",
-        supervisor_dir=outpost.supervisor_dir,
-        runner=runner,
-        user="alice",
-    )
-
-    assert rc == EXIT_FAILED
-    out = capsys.readouterr().out
-    assert "reset-failed" in out
-
-
-def test_supervised_status_failed_linux_active_state_failed_without_start_limit_hit_reports_exit_failed(
-    outpost, capsys
+# A unit can land in ActiveState=failed (e.g. its RestartSec exhausted a non-start-limit
+# failure path) without systemd ever setting Result=start-limit-hit. That must still surface
+# as EXIT_FAILED, not the stopped default.
+@pytest.mark.parametrize(
+    ("result", "n_restarts"), [("start-limit-hit", "5"), ("", "1")], ids=["start-limit-hit", "plain-failed"]
+)
+def test_supervised_status_failed_linux_reports_exit_failed_with_recovery_command(
+    outpost, capsys, result, n_restarts
 ):
-    # A unit can land in ActiveState=failed (e.g. its RestartSec exhausted a
-    # non-start-limit failure path) without systemd ever setting
-    # Result=start-limit-hit. That must still surface as EXIT_FAILED, not the
-    # stopped default.
     _write_supervisor_entry(outpost, "linux")
     runner = _RecordingRunner(
         stdout_by_prefix={
             ("systemctl", "--user", "show"): _systemd_show(
-                active_state="failed", sub_state="dead", result="", n_restarts="1"
+                active_state="failed", sub_state="dead", result=result, n_restarts=n_restarts
             ),
             ("loginctl",): "yes\n",
         }
@@ -2071,21 +1610,20 @@ class TestConfiguredCheckout:
         env = _cfg_env(tmp_path, f'checkout = "{checkout}"\n')
         assert outpost_lifecycle.configured_checkout(env=env) == checkout.resolve()
 
-    def test_relative_checkout_is_a_named_error(self, tmp_path):
-        env = _cfg_env(tmp_path, 'checkout = "outpost"\n')
-        with pytest.raises(OutpostLifecycleError, match="absolute"):
+    @pytest.mark.parametrize(
+        ("body", "match"),
+        [
+            ('checkout = "outpost"\n', "absolute"),
+            ("checkout = {gone}\n", "does not exist"),
+            ("checkout = \n", "unreadable"),
+            ("checkout = 1\n", "absolute path"),
+        ],
+        ids=["relative", "missing-directory", "malformed", "non-string"],
+    )
+    def test_a_bad_checkout_value_is_a_named_error(self, tmp_path, body, match):
+        env = _cfg_env(tmp_path, body.replace("{gone}", f'"{tmp_path / "gone"}"'))
+        with pytest.raises(OutpostLifecycleError, match=match):
             outpost_lifecycle.configured_checkout(env=env)
-
-    def test_missing_checkout_directory_is_a_named_error(self, tmp_path):
-        env = _cfg_env(tmp_path, f'checkout = "{tmp_path / "gone"}"\n')
-        with pytest.raises(OutpostLifecycleError, match="does not exist"):
-            outpost_lifecycle.configured_checkout(env=env)
-
-    def test_malformed_config_is_a_named_error(self, tmp_path):
-        env = _cfg_env(tmp_path, "checkout = \n")
-        with pytest.raises(OutpostLifecycleError, match="unreadable"):
-            outpost_lifecycle.configured_checkout(env=env)
-
 
 def _marker_cmd(tmp_path: Path, name: str, exit_code: int = 0) -> list[str]:
     """A command that records its cwd into <cwd>/<name>.ran, then exits."""
@@ -2134,6 +1672,29 @@ class TestInstallDependenciesAndBuild:
         with pytest.raises(OutpostLifecycleError, match="build failed"):
             outpost_lifecycle.build(env=env, build_cmd=_marker_cmd(tmp_path, "build", exit_code=1))
 
+    def test_a_build_that_asks_for_input_fails_instead_of_waiting(self, tmp_path):
+        _checkout, env = self._env(tmp_path)
+        code = (
+            "import sys\n"
+            "from trailhead import outpost_lifecycle as ol\n"
+            "ol.build(build_cmd=[sys.executable, '-c', 'input()'])\n"
+        )
+        # An open pipe nobody writes to stands in for the operator's terminal.
+        read_end, write_end = os.pipe()
+        try:
+            result = subprocess.run(
+                [sys.executable, "-c", code],
+                env={**env, "PYTHONPATH": str(_REPO_ROOT)},
+                stdin=read_end,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        finally:
+            os.close(write_end)
+            os.close(read_end)
+        assert "outpost build failed" in result.stderr
+
 
 class TestIsAnswering:
     def test_a_port_serving_health_is_answering(self, outpost):
@@ -2146,11 +1707,6 @@ class TestIsAnswering:
 
 
 class TestConfiguredCheckoutNeverRaisesAnUnnamedError:
-    def test_a_non_string_checkout_is_a_named_error(self, tmp_path):
-        env = _cfg_env(tmp_path, "checkout = 1\n")
-        with pytest.raises(OutpostLifecycleError, match="absolute path"):
-            outpost_lifecycle.configured_checkout(env=env)
-
     def test_an_unresolvable_config_dir_is_a_named_error(self, tmp_path):
         env = {"OUTPOST_CONFIG_DIR": "relative/dir"}
         with pytest.raises(OutpostLifecycleError):

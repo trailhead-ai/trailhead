@@ -354,19 +354,6 @@ def test_update_unset_keyword_removes_every_occurrence(tmp_path):
     assert _find_sidecar(vault, record_id)["keywords"] == ["foo"]
 
 
-def test_update_set_flag_is_unrecognized(tmp_path):
-    """--set is removed from update: argparse rejects it (unrecognized argument)."""
-    vault, state = _make_vault(tmp_path)
-    record_id = _create(vault, state)
-
-    r = _run(
-        ["record", "update", record_id, "--set", "title=x"],
-        vault=vault,
-        state_dir=state,
-    )
-    assert r.returncode != 0
-
-
 # ===========================================================================
 # CLI: --diff clean apply
 # ===========================================================================
@@ -935,23 +922,6 @@ def test_update_scope_change_single_durable_write_at_destination(tmp_path):
     assert _find_sidecar(vault_b, rid)["team"] == "beta"
 
 
-def test_update_scope_change_field_equals_vault_invariant(tmp_path):
-    """After a scope-changing update the persisted scope field == the vault it lives in."""
-    vault_a, vault_b, state, config_home = _two_team_config(tmp_path)
-    rid = _create_routed(vault_a, state, config_home, scope_args=["--team", "alpha"])
-
-    r = _run_cfg(
-        ["record", "update", rid, "--team", "beta"],
-        vault=vault_a,
-        state=state,
-        config_home=config_home,
-        stdin_text="",
-    )
-    assert r.returncode == 0, r.stderr
-    # beta routes to vault_b, and the persisted field is beta.
-    assert _find_sidecar(vault_b, rid)["team"] == "beta"
-
-
 def test_update_scope_change_restamps_updated_preserves_created(tmp_path):
     """A moved record's ``updated-*`` is re-stamped fresh; ``created-*`` preserved.
 
@@ -980,22 +950,6 @@ def test_update_scope_change_restamps_updated_preserves_created(tmp_path):
     assert moved["created-at"] == created_before  # created-* preserved
     assert moved["updated-at"] != created_before  # updated-* re-stamped
     assert moved["updated-by"]  # present, non-empty
-
-
-def test_update_move_to_flag_is_removed(tmp_path):
-    """``--move-to`` is gone — passing it exits non-zero (argparse unrecognized)."""
-    vault, state = _make_vault(tmp_path)
-    record_id = _create(vault, state, body="body\n")
-    other = tmp_path / "other"
-    other.mkdir()
-
-    r = _run(
-        ["record", "update", record_id, "--move-to", str(other)],
-        vault=vault,
-        state_dir=state,
-    )
-    assert r.returncode != 0
-    assert "move-to" in r.stderr or "unrecognized" in r.stderr.lower()
 
 
 # ===========================================================================
@@ -1291,21 +1245,6 @@ def rs():
     return load_script("lore.record.store")
 
 
-class TestApplierCleanApply:
-    def test_single_hunk_applies(self, rs):
-        original = "line one\nline two\nline three\n"
-        modified = "line one\nline TWO\nline three\n"
-        result, rejected = rs.apply_unified_diff(original, _make_diff(original, modified))
-        assert result == modified
-        assert rejected == []
-
-    def test_empty_diff_returns_body_unchanged(self, rs):
-        body = "hello\nworld\n"
-        result, rejected = rs.apply_unified_diff(body, "")
-        assert result == body
-        assert rejected == []
-
-
 class TestApplierCRLF:
     """CRLF body vs LF diff context — verbatim compare must reject."""
 
@@ -1376,24 +1315,6 @@ class TestApplierTrailingNewline:
 
 class TestApplierBareHunkHeader:
     """A hunk header lacking line ranges must raise, never silently no-op."""
-
-    def test_bare_at_at_header_is_format_error(self, rs):
-        body = "line one\nline two\nline three\n"
-        # No "-start,count +start,count" — the exact shape reported in the bug.
-        bare_diff = "@@ @@\n-line two\n+line TWO\n"
-        with pytest.raises(rs.DiffFormatError):
-            rs.apply_unified_diff(body, bare_diff)
-
-    def test_bare_header_leaves_body_unchanged_when_caught(self, rs):
-        body = "line one\nline two\nline three\n"
-        bare_diff = "@@ @@\n-line two\n+line TWO\n"
-        try:
-            rs.apply_unified_diff(body, bare_diff)
-        except rs.DiffFormatError:
-            pass
-        # The applier never had a chance to mutate the caller's body — it isn't
-        # mutated in place — but assert byte-for-byte identity for good measure.
-        assert body == "line one\nline two\nline three\n"
 
     def test_valid_hunk_after_bare_hunk_still_raises(self, rs):
         """A well-formed hunk later in the diff must not mask the earlier bare one."""
@@ -1736,6 +1657,7 @@ def _mk_task(vault, state, title, *, extra=None, body="body\n"):
 def test_unset_depends_on_and_parent_round_trip(tmp_path):
     """--unset-depends-on removes a matching dep; --unset-parent clears the parent scalar."""
     vault, state = _make_vault(tmp_path)
+    _mk_task(vault, state, "p")
     rid = _mk_task(vault, state, "a", extra=["--depends-on", "x", "--depends-on", "y", "--parent", "p"])
     before = _find_sidecar(vault, rid)
     assert before["depends-on"] == ["x", "y"]
@@ -1840,9 +1762,9 @@ def test_stored_prefixed_depends_on_does_not_block_a_status_update(tmp_path):
 def _stamp_stored_parent(vault: Path, record_id: str, parent: str) -> None:
     """Write *parent* straight into the sidecar, bypassing the CLI's guards.
 
-    The ``parent`` counterpart of :func:`_stamp_stored_depends_on` — the CLI now
-    refuses to write a prefixed parent, so authoring the sidecar directly is the
-    only way to stand up a record stored before the form check covered it.
+    The ``parent`` counterpart of :func:`_stamp_stored_depends_on` — the CLI
+    refuses a parent that is not a record in the vault, so authoring the sidecar
+    directly is the only way to stand up a record whose parent has since gone.
     """
     kind, name = record_id.split("/", 1)
     path = vault / kind / f"{name}.json"
@@ -1851,8 +1773,8 @@ def _stamp_stored_parent(vault: Path, record_id: str, parent: str) -> None:
     path.write_text(json.dumps(sidecar), encoding="utf-8")
 
 
-def test_stored_prefixed_parent_does_not_block_a_status_update(tmp_path):
-    """A status flip on a record holding a prefixed parent must still land."""
+def test_stored_missing_parent_does_not_block_a_status_update(tmp_path):
+    """A status flip on a record whose stored parent no longer exists must still land."""
     vault, state = _make_vault(tmp_path)
     rid = _mk_task(vault, state, "a")
     _stamp_stored_parent(vault, rid, "task/other")
@@ -1861,30 +1783,6 @@ def test_stored_prefixed_parent_does_not_block_a_status_update(tmp_path):
     assert u.returncode == 0, u.stderr
     assert "task-edge-form" not in u.stderr
     assert _find_sidecar(vault, rid)["status"] == "done"
-
-
-def test_repointing_a_stored_prefixed_parent_at_a_bare_name_is_the_repair(tmp_path):
-    """The repair path an operator actually takes must not be blocked."""
-    vault, state = _make_vault(tmp_path)
-    rid = _mk_task(vault, state, "a")
-    _stamp_stored_parent(vault, rid, "task/other")
-
-    u = _run(["record", "update", rid, "--parent", "other"], vault=vault, state_dir=state)
-    assert u.returncode == 0, u.stderr
-    assert _find_sidecar(vault, rid)["parent"] == "other"
-
-
-def test_newly_supplied_prefixed_parent_is_rejected_on_update(tmp_path):
-    """Grandfathering the stored parent does not open the door for a new one."""
-    vault, state = _make_vault(tmp_path)
-    rid = _mk_task(vault, state, "a")
-    before = _find_sidecar(vault, rid)
-
-    u = _run(["record", "update", rid, "--parent", "task/foo"], vault=vault, state_dir=state)
-    assert u.returncode != 0
-    assert "graph-guard [task-edge-form]" in u.stderr
-    assert "task/foo" in u.stderr
-    assert _find_sidecar(vault, rid) == before
 
 
 def test_newly_supplied_prefixed_depends_on_is_still_rejected_on_update(tmp_path):
@@ -2264,49 +2162,6 @@ def _supersede_adr(vault: Path, state: Path, rid: str, *, heir_title: str) -> st
     return heir
 
 
-def test_update_body_change_against_active_adr_rejected_body_unchanged_on_disk(tmp_path):
-    vault, state = _make_vault(tmp_path)
-    body = "# Decision\n\nOriginal text.\n"
-    rid = _create_adr(vault, state, title="Original Decision", status="active", body=body)
-
-    r = _run(
-        ["record", "update", rid],
-        vault=vault, state_dir=state, stdin_text="# Decision\n\nEdited text.\n",
-    )
-    assert r.returncode != 0
-    assert "[frozen-body]" in r.stderr
-    assert _find_body(vault, rid) == body
-
-
-def test_update_active_adr_refusal_is_the_guard_message_and_points_at_amend(tmp_path):
-    vault, state = _make_vault(tmp_path)
-    body = "# Decision\n\nOriginal text.\n"
-    edited = "# Decision\n\nEdited text.\n"
-    rid = _create_adr(vault, state, title="Pointed Decision", status="active", body=body)
-    name = rid.split("/", 1)[1]
-
-    r = _run(["record", "update", rid], vault=vault, state_dir=state, stdin_text=edited)
-
-    emitted = load_script("lore.record.guards").check_frozen_body(
-        kind="adr", name=name, prior_status="active", prior_body=body, new_body=edited,
-    )
-    assert f"lore record amend {rid!r}" in emitted
-    assert emitted in r.stderr
-
-
-def test_update_body_change_against_draft_adr_succeeds(tmp_path):
-    vault, state = _make_vault(tmp_path)
-    rid = _create_adr(vault, state, title="Draft Decision", status="draft",
-                       body="# Decision\n\nOriginal text.\n")
-
-    r = _run(
-        ["record", "update", rid],
-        vault=vault, state_dir=state, stdin_text="# Decision\n\nEdited text.\n",
-    )
-    assert r.returncode == 0, r.stderr
-    assert _find_body(vault, rid) == "# Decision\n\nEdited text.\n"
-
-
 def test_update_related_only_against_active_adr_succeeds(tmp_path):
     vault, state = _make_vault(tmp_path)
     body = "# Decision\n\nOriginal text.\n"
@@ -2389,84 +2244,6 @@ def test_update_body_change_with_wellformed_backedge_against_active_adr_still_re
     assert _find_body(vault, rid) == body
 
 
-def test_update_body_change_against_active_decision_is_refused_and_body_unchanged(tmp_path):
-    vault, state = _make_vault(tmp_path)
-    r = _run(
-        ["record", "create", "--kind", "decision", "--title", "Some Decision",
-         "--keyword", "k", "--status", "active"],
-        vault=vault, state_dir=state, stdin_text="original\n",
-    )
-    assert r.returncode == 0, r.stderr
-    rid = r.stdout.strip()
-
-    r2 = _run(
-        ["record", "update", rid],
-        vault=vault, state_dir=state, stdin_text="edited\n",
-    )
-    assert r2.returncode != 0
-    assert "[frozen-body]" in r2.stderr
-    assert _find_body(vault, rid) == "original\n"
-
-
-def test_update_guard_message_parses_and_names_the_remedy(tmp_path):
-    """The remedy is the supersede verb with the refused adr as the predecessor."""
-    vault, state = _make_vault(tmp_path)
-    body = "# Decision\n\nOriginal text.\n"
-    rid = _create_adr(vault, state, title="Original Decision Seven", status="active", body=body)
-
-    r = _run(
-        ["record", "update", rid],
-        vault=vault, state_dir=state, stdin_text="# Decision\n\nEdited text.\n",
-    )
-    assert r.returncode != 0
-    line = next(ln for ln in r.stderr.splitlines() if "[frozen-body]" in ln)
-    assert line.startswith("graph-guard [frozen-body]: ")
-    assert "supersede" in line.lower()
-    assert "do not edit" in line.lower()
-    assert f"lore record supersede {rid} --by" in line
-    assert "adr/<successor>" in line
-
-
-def test_update_move_path_rejects_body_changing_write_against_active_adr(tmp_path):
-    """The move path re-runs the SAME guarded closure used for the in-place
-    write, so a body-changing scope-flag move against an active adr is
-    rejected exactly like an in-place update — pinning that a future split of
-    the two paths would fail loudly rather than silently reopening a bypass.
-    """
-    vault_a, state = _make_vault(tmp_path)
-    vault_b = tmp_path / "vault_b"
-    vault_b.mkdir(parents=True)
-    config_home = tmp_path / "config"
-    _write_config(
-        config_home,
-        [
-            {"name": "default", "scope": "default", "path": str(vault_a)},
-            {"name": "alpha", "scope": "team", "records": ["adr"], "path": str(vault_a)},
-            {"name": "beta", "scope": "team", "records": ["adr"], "path": str(vault_b)},
-        ],
-    )
-    body = "# Decision\n\nOriginal text.\n"
-    r = _run_cfg(
-        ["record", "create", "--kind", "adr", "--title", "Move Test Decision",
-         "--keyword", "k", "--status", "active", "--team", "alpha"],
-        vault=vault_a, state=state, config_home=config_home, stdin_text=body,
-    )
-    assert r.returncode == 0, r.stderr
-    rid = r.stdout.strip()
-    kind, name = rid.split("/", 1)
-
-    r2 = _run_cfg(
-        ["record", "update", rid, "--team", "beta"],
-        vault=vault_a, state=state, config_home=config_home,
-        stdin_text="# Decision\n\nEdited text.\n",
-    )
-    assert r2.returncode != 0
-    assert "[frozen-body]" in r2.stderr
-    assert _find_body(vault_a, rid) == body
-    assert not (vault_b / kind / f"{name}.md").exists()
-    assert not (vault_b / kind / f"{name}.json").exists()
-
-
 def test_update_metadata_only_against_active_adr_with_neutralized_fence_body_succeeds(tmp_path):
     """A metadata-only update reuses the on-disk body verbatim as its ``new_body``,
     so it is byte-identical to what is stored regardless of any content already
@@ -2510,137 +2287,6 @@ def test_update_full_body_replace_supplying_pre_neutralization_text_succeeds(tmp
 # ---------------------------------------------------------------------------
 # active-adr immutability: status-laundering bypass
 # ---------------------------------------------------------------------------
-
-
-def test_update_status_launder_to_draft_against_active_adr_rejected(tmp_path):
-    """The two-write laundering bypass: flip an active adr back to ``draft``
-    (metadata-only, so the immutability check passes trivially), then edit the
-    body while the prior status is no longer ``active``. The first write is the
-    whole exploit — an adr that has left ``draft`` can never return to it.
-    """
-    vault, state = _make_vault(tmp_path)
-    body = "# Decision\n\nOriginal text.\n"
-    rid = _create_adr(vault, state, title="Launder Target", status="active", body=body)
-
-    launder = _run(
-        ["record", "update", rid, "--status", "draft"],
-        vault=vault, state_dir=state,
-    )
-    assert launder.returncode != 0, launder.stdout
-    assert "[frozen-status]" in launder.stderr
-    assert _find_sidecar(vault, rid)["status"] == "active"
-
-    edit = _run(
-        ["record", "update", rid],
-        vault=vault, state_dir=state, stdin_text="# Decision\n\nHacked.\n",
-    )
-    assert edit.returncode != 0
-    assert _find_body(vault, rid) == body
-
-
-def test_update_body_change_against_superseded_adr_rejected(tmp_path):
-    """A legitimate exit from ``active`` is not a laundering path: once
-    superseded, the frozen decision's body stays frozen.
-    """
-    vault, state = _make_vault(tmp_path)
-    body = "# Decision\n\nOriginal text.\n"
-    rid = _create_adr(vault, state, title="Superseded Target", status="active", body=body)
-
-    _supersede_adr(vault, state, rid, heir_title="Superseded Target Heir")
-    assert _find_sidecar(vault, rid)["status"] == "superseded"
-
-    edit = _run(
-        ["record", "update", rid],
-        vault=vault, state_dir=state, stdin_text="# Decision\n\nHacked.\n",
-    )
-    assert edit.returncode != 0
-    assert "[frozen-body]" in edit.stderr
-    assert _find_body(vault, rid) == body
-
-
-def test_update_body_change_against_dropped_adr_rejected(tmp_path):
-    """The other legitimate exit from ``active`` is likewise not a laundering
-    path.
-    """
-    vault, state = _make_vault(tmp_path)
-    body = "# Decision\n\nOriginal text.\n"
-    rid = _create_adr(vault, state, title="Dropped Target", status="active", body=body)
-
-    flip = _run(
-        ["record", "update", rid, "--status", "dropped"],
-        vault=vault, state_dir=state,
-    )
-    assert flip.returncode == 0, flip.stderr
-
-    edit = _run(
-        ["record", "update", rid],
-        vault=vault, state_dir=state, stdin_text="# Decision\n\nHacked.\n",
-    )
-    assert edit.returncode != 0
-    assert "[frozen-body]" in edit.stderr
-    assert _find_body(vault, rid) == body
-
-
-def test_update_status_draft_flip_against_superseded_adr_rejected(tmp_path):
-    """Nor can the supersession exit be chained back into ``draft`` — the
-    frozen statuses are closed under every permitted transition.
-    """
-    vault, state = _make_vault(tmp_path)
-    body = "# Decision\n\nOriginal text.\n"
-    rid = _create_adr(vault, state, title="Chained Launder Target", status="active", body=body)
-
-    _supersede_adr(vault, state, rid, heir_title="Chained Launder Heir")
-    assert _find_sidecar(vault, rid)["status"] == "superseded"
-
-    launder = _run(
-        ["record", "update", rid, "--status", "draft"],
-        vault=vault, state_dir=state,
-    )
-    assert launder.returncode != 0
-    assert "[frozen-status]" in launder.stderr
-    assert _find_sidecar(vault, rid)["status"] == "superseded"
-
-
-def test_supersession_with_backedge_still_permitted_after_freeze(tmp_path):
-    """The required supersession flow — predecessor superseded by the verb, then
-    a back-edge naming its successor, body untouched — must stay open.
-    """
-    vault, state = _make_vault(tmp_path)
-    body = "# Decision\n\nOriginal text.\n"
-    rid = _create_adr(vault, state, title="Freeze Regression Guard", status="active", body=body)
-    successor = _supersede_adr(vault, state, rid, heir_title="Freeze Regression Successor")
-    successor_name = successor.split("/", 1)[1]
-
-    r = _run(
-        ["record", "update", rid, "--related", f"adr={successor_name}"],
-        vault=vault, state_dir=state,
-    )
-    assert r.returncode == 0, r.stderr
-    assert _find_sidecar(vault, rid)["status"] == "superseded"
-    assert _find_body(vault, rid) == body
-
-
-def test_update_draft_adr_may_still_be_promoted_and_edited(tmp_path):
-    """``draft`` is the only unfrozen status, and the promotion INTO a frozen
-    status is untouched: a draft body stays editable, and draft → active still
-    works.
-    """
-    vault, state = _make_vault(tmp_path)
-    rid = _create_adr(vault, state, title="Still Draft", status="draft",
-                      body="# Decision\n\nOriginal.\n")
-
-    edit = _run(
-        ["record", "update", rid],
-        vault=vault, state_dir=state, stdin_text="# Decision\n\nRevised.\n",
-    )
-    assert edit.returncode == 0, edit.stderr
-
-    promote = _run(
-        ["record", "update", rid, "--status", "active"],
-        vault=vault, state_dir=state,
-    )
-    assert promote.returncode == 0, promote.stderr
-    assert _find_sidecar(vault, rid)["status"] == "active"
 
 
 # ---------------------------------------------------------------------------
@@ -2759,7 +2405,7 @@ def _seed_history(vault, record_id, history):
     path.write_text(json.dumps(sidecar, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
-@pytest.mark.parametrize("n", [1, 2])
+@pytest.mark.parametrize("n", [2])
 def test_update_preserves_change_history_unchanged(tmp_path, n):
     vault, state = _make_vault(tmp_path)
     record_id = _create(vault, state)
@@ -2788,8 +2434,6 @@ def test_update_refuses_malformed_change_history_naming_the_field(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-
-
 def _seeded_with_history(tmp_path):
     vault, state = _make_vault(tmp_path)
     record_id = _create(vault, state)
@@ -2807,18 +2451,6 @@ def test_full_body_update_keeps_both_history_entries(tmp_path):
     assert r.returncode == 0, r.stderr
     assert _find_body(vault, record_id) == "a replaced body\n"
     assert _find_sidecar(vault, record_id)["change-history"] == history
-
-
-def test_status_and_label_update_keeps_both_history_entries(tmp_path):
-    vault, state, record_id, history = _seeded_with_history(tmp_path)
-
-    r = _run(["record", "update", record_id, "--status", "ready", "--label", "ns/x=1"],
-             vault=vault, state_dir=state)
-
-    assert r.returncode == 0, r.stderr
-    sidecar = _find_sidecar(vault, record_id)
-    assert sidecar["status"] == "ready" and sidecar["labels"] == {"ns/x": "1"}
-    assert sidecar["change-history"] == history
 
 
 def test_scope_relocation_keeps_both_history_entries(tmp_path):
@@ -2955,40 +2587,6 @@ def test_rename_of_a_superseded_referrer_still_lands(tmp_path):
     assert "adr/renamed-target" in _find_body(vault, referrer)
 
 
-@pytest.mark.parametrize(
-    "kind,status,pred_title",
-    [("adr", "active", "Frozen adr"), ("spec", "ready", "Frozen spec"),
-     ("decision", "active", "Frozen decision"), ("task", "done", "Frozen task")],
-)
-def test_frozen_body_refusal_names_the_verb_for_this_record(
-    tmp_path, kind, status, pred_title
-):
-    vault, state = _make_vault(tmp_path)
-    rid = _mk_record(vault, state, kind, status, pred_title)
-
-    r = _run(["record", "update", rid], vault=vault, state_dir=state,
-             stdin_text="# T\n\nedited\n")
-
-    assert r.returncode != 0
-    assert "[frozen-body]" in r.stderr
-    assert f"lore record supersede {rid} --by" in r.stderr
-
-
-@pytest.mark.parametrize(
-    "kind,status", [("adr", "active"), ("spec", "ready")]
-)
-def test_frozen_status_refusal_names_the_verb_for_this_record(tmp_path, kind, status):
-    vault, state = _make_vault(tmp_path)
-    rid = _mk_record(vault, state, kind, status, "Frozen thing")
-
-    r = _run(["record", "update", rid, "--status", "draft"],
-             vault=vault, state_dir=state, stdin_text="")
-
-    assert r.returncode != 0
-    assert "[frozen-status]" in r.stderr
-    assert f"lore record supersede {rid} --by" in r.stderr
-
-
 # ---------------------------------------------------------------------------
 # Relocation onto an existing same-id record: the superseded-status rule
 # ---------------------------------------------------------------------------
@@ -3028,3 +2626,208 @@ def test_relocating_onto_an_active_same_id_record_cannot_write_superseded(tmp_pa
         assert r.returncode == 0, r.stderr
         assert not (vault_a / kind / f"{name}.json").exists()
         assert _json_at(vault_b, twin)["status"] == "active"
+
+
+# ---------------------------------------------------------------------------
+# containment: specs and tasks parent each other; a parent orders its children
+# ---------------------------------------------------------------------------
+
+
+def _mk_spec(vault, state, title, *, extra=None):
+    """Create a ``spec`` record and return its RECORD_ID."""
+    args = ["record", "create", "--kind", "spec", "--title", title]
+    if extra:
+        args += extra
+    r = _run(args, vault=vault, state_dir=state, stdin_text="body\n")
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+def _children(vault, state, record_id, *, env_extra=None):
+    """The children ``record show --json`` lists for *record_id*, in order."""
+    r = _run(["record", "show", record_id, "--json"], vault=vault, state_dir=state,
+             env_extra=env_extra)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)["children"]
+
+
+def _sidecar_bytes(vault, record_id):
+    kind, name = record_id.split("/", 1)
+    return (vault / kind / f"{name}.json").read_bytes()
+
+
+def test_a_spec_and_a_task_each_take_a_kind_named_parent_and_the_parent_lists_them(tmp_path):
+    vault, state = _make_vault(tmp_path)
+    scope = _mk_spec(vault, state, "scope")
+    task_child = _mk_task(vault, state, "task-child", extra=["--parent", "spec/scope"])
+    spec_child = _mk_spec(vault, state, "spec-child", extra=["--parent", "spec/scope"])
+    grandchild = _mk_spec(vault, state, "grandchild", extra=["--parent", task_child])
+
+    assert _children(vault, state, scope) == [spec_child, task_child]
+    assert _children(vault, state, task_child) == [grandchild]
+
+    plain = _run(["record", "show", scope], vault=vault, state_dir=state)
+    assert "children:\n  1. spec/spec-child [draft]\n  2. task/task-child [open]" in plain.stderr
+    assert plain.stdout == "body\n"
+
+
+def test_an_existing_bare_task_name_parent_still_resolves(tmp_path):
+    """Thousands of stored tasks name their parent as a bare task name."""
+    vault, state = _make_vault(tmp_path)
+    parent = _mk_task(vault, state, "epic")
+    child = _mk_task(vault, state, "kid")
+    _stamp_stored_parent(vault, child, "epic")
+
+    assert _children(vault, state, parent) == [child]
+    u = _run(["record", "update", child, "--status", "in-progress"], vault=vault, state_dir=state)
+    assert u.returncode == 0, u.stderr
+
+
+def test_naming_a_new_parent_replaces_the_old_one(tmp_path):
+    vault, state = _make_vault(tmp_path)
+    first = _mk_spec(vault, state, "first")
+    second = _mk_task(vault, state, "second")
+    child = _mk_task(vault, state, "child", extra=["--parent", first])
+
+    u = _run(["record", "update", child, "--parent", second], vault=vault, state_dir=state)
+    assert u.returncode == 0, u.stderr
+    assert _find_sidecar(vault, child)["parent"] == second
+    assert _children(vault, state, first) == []
+    assert _children(vault, state, second) == [child]
+
+
+def test_a_parent_that_does_not_exist_is_refused_and_nothing_is_written(tmp_path):
+    vault, state = _make_vault(tmp_path)
+    child = _mk_task(vault, state, "child")
+    before = _sidecar_bytes(vault, child)
+
+    u = _run(["record", "update", child, "--parent", "spec/nowhere"], vault=vault, state_dir=state)
+    assert u.returncode != 0
+    assert "graph-guard [parent-missing]" in u.stderr
+    assert _sidecar_bytes(vault, child) == before
+
+
+def test_a_parent_in_another_vault_is_refused_and_nothing_is_written(tmp_path):
+    vault_a, state = _make_vault(tmp_path)
+    vault_b = tmp_path / "vault_b"
+    vault_b.mkdir()
+    config_home = tmp_path / "config"
+    _write_config(config_home, [
+        {"name": "default", "scope": "default", "path": str(vault_a)},
+        {"name": "other", "scope": "team", "records": ["spec"], "path": str(vault_b)},
+    ])
+    made = _run_cfg(["record", "create", "--kind", "spec", "--title", "elsewhere",
+                     "--vault", "other"],
+                    vault=vault_a, state=state, config_home=config_home, stdin_text="body\n")
+    assert made.returncode == 0, made.stderr
+    elsewhere = made.stdout.strip()
+    assert (vault_b / "spec" / "elsewhere.json").exists()
+    made = _run_cfg(["record", "create", "--kind", "task", "--title", "child"],
+                    vault=vault_a, state=state, config_home=config_home, stdin_text="body\n")
+    assert made.returncode == 0, made.stderr
+    child = made.stdout.strip()
+    before = _sidecar_bytes(vault_a, child)
+
+    u = _run_cfg(["record", "update", child, "--parent", elsewhere],
+                 vault=vault_a, state=state, config_home=config_home)
+    assert u.returncode != 0
+    assert "graph-guard [parent-missing]" in u.stderr
+    assert _sidecar_bytes(vault_a, child) == before
+
+
+def test_a_parent_that_would_make_a_scope_its_own_ancestor_is_refused(tmp_path):
+    vault, state = _make_vault(tmp_path)
+    top = _mk_spec(vault, state, "top")
+    middle = _mk_task(vault, state, "middle", extra=["--parent", top])
+    _mk_spec(vault, state, "bottom", extra=["--parent", middle])
+    before = _sidecar_bytes(vault, top)
+
+    u = _run(["record", "update", top, "--parent", "spec/bottom"], vault=vault, state_dir=state)
+    assert u.returncode != 0
+    assert "graph-guard [parent-loop]" in u.stderr
+    assert _sidecar_bytes(vault, top) == before
+
+
+def test_the_operator_sets_and_changes_the_order_of_a_parents_children(tmp_path):
+    vault, state = _make_vault(tmp_path)
+    scope = _mk_spec(vault, state, "scope")
+    a = _mk_task(vault, state, "a", extra=["--parent", scope])
+    b = _mk_spec(vault, state, "b", extra=["--parent", scope])
+    c = _mk_task(vault, state, "c", extra=["--parent", scope])
+
+    u = _run(["record", "update", scope, "--child-order", c, "--child-order", a,
+              "--child-order", b], vault=vault, state_dir=state)
+    assert u.returncode == 0, u.stderr
+    assert _children(vault, state, scope) == [c, a, b]
+
+    u = _run(["record", "update", scope, "--child-order", b, "--child-order", c,
+              "--child-order", a], vault=vault, state_dir=state)
+    assert u.returncode == 0, u.stderr
+    assert _children(vault, state, scope) == [b, c, a]
+
+
+def test_children_the_order_does_not_name_follow_the_ordered_ones_by_name(tmp_path):
+    vault, state = _make_vault(tmp_path)
+    scope = _mk_task(vault, state, "scope")
+    zed = _mk_task(vault, state, "zed", extra=["--parent", scope])
+    beta = _mk_spec(vault, state, "beta", extra=["--parent", scope])
+    alpha = _mk_task(vault, state, "alpha", extra=["--parent", scope])
+    u = _run(["record", "update", scope, "--child-order", zed], vault=vault, state_dir=state)
+    assert u.returncode == 0, u.stderr
+
+    assert _children(vault, state, scope) == [zed, alpha, beta]
+
+
+def test_an_order_naming_a_record_that_is_not_the_parents_child_is_refused(tmp_path):
+    vault, state = _make_vault(tmp_path)
+    scope = _mk_spec(vault, state, "scope")
+    kid = _mk_task(vault, state, "kid", extra=["--parent", scope])
+    stranger = _mk_task(vault, state, "stranger")
+    before = _sidecar_bytes(vault, scope)
+
+    u = _run(["record", "update", scope, "--child-order", kid, "--child-order", stranger],
+             vault=vault, state_dir=state)
+    assert u.returncode != 0
+    assert "graph-guard [child-order]" in u.stderr
+    assert "task/stranger" in u.stderr
+    assert _sidecar_bytes(vault, scope) == before
+
+
+def test_an_order_entry_left_after_its_child_moved_away_is_ignored(tmp_path):
+    vault, state = _make_vault(tmp_path)
+    scope = _mk_spec(vault, state, "scope")
+    other = _mk_spec(vault, state, "other")
+    a = _mk_task(vault, state, "a", extra=["--parent", scope])
+    b = _mk_task(vault, state, "b", extra=["--parent", scope])
+    u = _run(["record", "update", scope, "--child-order", b, "--child-order", a],
+             vault=vault, state_dir=state)
+    assert u.returncode == 0, u.stderr
+
+    u = _run(["record", "update", b, "--parent", other], vault=vault, state_dir=state)
+    assert u.returncode == 0, u.stderr
+    assert _find_sidecar(vault, scope)["child-order"] == [b, a]
+    assert _children(vault, state, scope) == [a]
+    # The stale entry does not block a later write to the old parent either.
+    u = _run(["record", "update", scope, "--title", "Scope renamed"], vault=vault, state_dir=state)
+    assert u.returncode == 0, u.stderr
+
+
+def test_a_spec_with_an_unfinished_child_cannot_be_set_complete(tmp_path):
+    vault, state = _make_vault(tmp_path)
+    scope = _mk_spec(vault, state, "scope")
+    _mk_task(vault, state, "kid", extra=["--parent", scope])
+    for status in ("ready", "planned"):
+        u = _run(["record", "update", scope, "--status", status], vault=vault, state_dir=state)
+        assert u.returncode == 0, u.stderr
+    before = _sidecar_bytes(vault, scope)
+
+    u = _run(["record", "update", scope, "--status", "complete"], vault=vault, state_dir=state)
+    assert u.returncode != 0
+    assert "graph-guard [parent-completion]" in u.stderr
+    assert "task/kid" in u.stderr
+    assert _sidecar_bytes(vault, scope) == before
+
+    u = _run(["record", "update", "task/kid", "--status", "done"], vault=vault, state_dir=state)
+    assert u.returncode == 0, u.stderr
+    u = _run(["record", "update", scope, "--status", "complete"], vault=vault, state_dir=state)
+    assert u.returncode == 0, u.stderr

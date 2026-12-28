@@ -49,51 +49,24 @@ def _read_claude_json(home: Path) -> dict:
 
 class TestAbsentFile:
     def test_creates_file_with_trust_flag(self, tmp_path):
+        """It also returns True, writes mode 0o600, and writes only the trust flag."""
         from camp.launch.claude_trust import pretrust_workspace
 
         launch_dir = tmp_path / "ws"
         launch_dir.mkdir()
-        pretrust_workspace(launch_dir, workspace_root=launch_dir, env={"HOME": str(tmp_path)})
+        result = pretrust_workspace(
+            launch_dir, workspace_root=launch_dir, env={"HOME": str(tmp_path)}
+        )
 
         data = _read_claude_json(tmp_path)
         key = str(launch_dir.resolve())
         assert data["projects"][key]["hasTrustDialogAccepted"] is True
-
-    def test_created_file_mode_is_0o600(self, tmp_path):
-        from camp.launch.claude_trust import pretrust_workspace
-
-        launch_dir = tmp_path / "ws"
-        launch_dir.mkdir()
-        pretrust_workspace(launch_dir, workspace_root=launch_dir, env={"HOME": str(tmp_path)})
-
         mode = (tmp_path / ".claude.json").stat().st_mode & 0o777
         assert mode == 0o600
-
-    def test_key_is_realpath(self, tmp_path):
-        """The project key must be the realpath — important on macOS where /tmp → /private/tmp."""
-        from camp.launch.claude_trust import pretrust_workspace
-
-        launch_dir = tmp_path / "ws"
-        launch_dir.mkdir()
-        pretrust_workspace(launch_dir, workspace_root=launch_dir, env={"HOME": str(tmp_path)})
-
-        data = _read_claude_json(tmp_path)
-        real = str(launch_dir.resolve())
-        assert real in data["projects"]
-
-    def test_only_trust_flag_written_no_extra_keys(self, tmp_path):
-        """Verified: only hasTrustDialogAccepted is written; no companion keys."""
-        from camp.launch.claude_trust import pretrust_workspace
-
-        launch_dir = tmp_path / "ws"
-        launch_dir.mkdir()
-        pretrust_workspace(launch_dir, workspace_root=launch_dir, env={"HOME": str(tmp_path)})
-
-        data = _read_claude_json(tmp_path)
-        key = str(launch_dir.resolve())
         assert list(data.keys()) == ["projects"]
         assert list(data["projects"].keys()) == [key]
         assert list(data["projects"][key].keys()) == ["hasTrustDialogAccepted"]
+        assert result is True
 
 
 # ---------------------------------------------------------------------------
@@ -162,6 +135,7 @@ class TestIdempotent:
         assert first == second
 
     def test_already_trusted_dir_is_noop(self, tmp_path):
+        """It also returns True."""
         from camp.launch.claude_trust import pretrust_workspace
 
         launch_dir = tmp_path / "ws"
@@ -172,11 +146,14 @@ class TestIdempotent:
         claude_json.write_text(json.dumps(existing))
         mtime_before = claude_json.stat().st_mtime_ns
 
-        pretrust_workspace(launch_dir, workspace_root=launch_dir, env={"HOME": str(tmp_path)})
+        result = pretrust_workspace(
+            launch_dir, workspace_root=launch_dir, env={"HOME": str(tmp_path)}
+        )
 
         # File unchanged (mtime unchanged because no write occurred)
         mtime_after = claude_json.stat().st_mtime_ns
         assert mtime_before == mtime_after
+        assert result is True
 
 
 # ---------------------------------------------------------------------------
@@ -185,7 +162,8 @@ class TestIdempotent:
 
 
 class TestMalformedJson:
-    def test_malformed_json_does_not_overwrite(self, tmp_path):
+    def test_malformed_json_does_not_overwrite(self, tmp_path, capsys):
+        """It also returns False and emits a `camp:` stderr naming the parse failure."""
         from camp.launch.claude_trust import pretrust_workspace
 
         claude_json = tmp_path / ".claude.json"
@@ -194,34 +172,15 @@ class TestMalformedJson:
 
         launch_dir = tmp_path / "ws"
         launch_dir.mkdir()
-        pretrust_workspace(launch_dir, workspace_root=launch_dir, env={"HOME": str(tmp_path)})
+        result = pretrust_workspace(
+            launch_dir, workspace_root=launch_dir, env={"HOME": str(tmp_path)}
+        )
 
         assert claude_json.read_text() == original_content
-
-    def test_malformed_json_does_not_raise(self, tmp_path):
-        from camp.launch.claude_trust import pretrust_workspace
-
-        claude_json = tmp_path / ".claude.json"
-        claude_json.write_text("{bad json}")
-
-        launch_dir = tmp_path / "ws"
-        launch_dir.mkdir()
-        # Must not raise
-        pretrust_workspace(launch_dir, workspace_root=launch_dir, env={"HOME": str(tmp_path)})
-
-    def test_malformed_json_emits_camp_stderr(self, tmp_path, capsys):
-        from camp.launch.claude_trust import pretrust_workspace
-
-        claude_json = tmp_path / ".claude.json"
-        claude_json.write_text("{bad json}")
-
-        launch_dir = tmp_path / "ws"
-        launch_dir.mkdir()
-        pretrust_workspace(launch_dir, workspace_root=launch_dir, env={"HOME": str(tmp_path)})
-
         err = capsys.readouterr().err
         assert err.startswith("camp:")
         assert "malformed" in err.lower() or "parse" in err.lower() or "json" in err.lower()
+        assert result is False
 
 
 # ---------------------------------------------------------------------------
@@ -253,8 +212,19 @@ class TestUnexpectedStructure:
         assert claude_json.read_text() == original
 
     def test_projects_not_object_aborts_without_overwrite(self, tmp_path):
-        claude_json, original = self._run(tmp_path, '{"projects": "nope"}')
+        """It also returns False."""
+        from camp.launch.claude_trust import pretrust_workspace
+
+        claude_json = tmp_path / ".claude.json"
+        claude_json.write_text('{"projects": "nope"}')
+        original = claude_json.read_text()
+        launch_dir = tmp_path / "ws"
+        launch_dir.mkdir()
+        result = pretrust_workspace(
+            launch_dir, workspace_root=launch_dir, env={"HOME": str(tmp_path)}
+        )
         assert claude_json.read_text() == original
+        assert result is False
 
     def test_project_entry_not_object_aborts_without_overwrite(self, tmp_path):
         from camp.launch.claude_trust import pretrust_workspace
@@ -281,8 +251,9 @@ class TestUnexpectedStructure:
 
 
 class TestUnreadableFile:
-    def test_unreadable_file_does_not_overwrite(self, tmp_path):
-        """OSError on read (e.g. EACCES) → abort without overwriting."""
+    def test_unreadable_file_does_not_overwrite(self, tmp_path, capsys):
+        """OSError on read (e.g. EACCES) → abort without overwriting, return False,
+        and emit a `camp:` stderr distinguishable from a parse failure."""
         from camp.launch.claude_trust import pretrust_workspace
 
         # Create the file first — then simulate it being unreadable on open().
@@ -298,31 +269,17 @@ class TestUnreadableFile:
 
         with patch("camp.launch.claude_trust.open", side_effect=_raise_oserror):
             # Should not raise
-            pretrust_workspace(launch_dir, workspace_root=launch_dir, env={"HOME": str(tmp_path)})
+            result = pretrust_workspace(
+                launch_dir, workspace_root=launch_dir, env={"HOME": str(tmp_path)}
+            )
 
         # File should be unchanged — the unreadable abort must not overwrite.
         assert claude_json.read_text() == original_content
-
-    def test_unreadable_file_emits_camp_stderr_distinguishable(self, tmp_path, capsys):
-        from camp.launch.claude_trust import pretrust_workspace
-
-        # Create the file first.
-        claude_json = tmp_path / ".claude.json"
-        claude_json.write_text(json.dumps({"projects": {}}))
-
-        launch_dir = tmp_path / "ws"
-        launch_dir.mkdir()
-
-        def _raise_oserror(*_a, **_kw):
-            raise OSError("Permission denied")
-
-        with patch("camp.launch.claude_trust.open", side_effect=_raise_oserror):
-            pretrust_workspace(launch_dir, workspace_root=launch_dir, env={"HOME": str(tmp_path)})
-
         err = capsys.readouterr().err
         assert err.startswith("camp:")
         # Should mention permission/read/unreadable — distinguishable from malformed
         assert "permission" in err.lower() or "unreadable" in err.lower() or "read" in err.lower()
+        assert result is False
 
 
 # ---------------------------------------------------------------------------
@@ -331,17 +288,6 @@ class TestUnreadableFile:
 
 
 class TestConfinement:
-    def test_launch_dir_equals_workspace_root_is_written(self, tmp_path):
-        from camp.launch.claude_trust import pretrust_workspace
-
-        ws = tmp_path / "workspace"
-        ws.mkdir()
-        pretrust_workspace(ws, workspace_root=ws, env={"HOME": str(tmp_path)})
-
-        data = _read_claude_json(tmp_path)
-        key = str(ws.resolve())
-        assert data["projects"][key]["hasTrustDialogAccepted"] is True
-
     def test_launch_dir_is_descendant_of_workspace_root_is_written(self, tmp_path):
         from camp.launch.claude_trust import pretrust_workspace
 
@@ -355,6 +301,7 @@ class TestConfinement:
         assert data["projects"][key]["hasTrustDialogAccepted"] is True
 
     def test_launch_dir_outside_workspace_root_is_refused(self, tmp_path, capsys):
+        """It also returns False, with stderr distinguishable from a read error."""
         from camp.launch.claude_trust import pretrust_workspace
 
         ws = tmp_path / "workspace"
@@ -362,13 +309,17 @@ class TestConfinement:
         outside = tmp_path / "other"
         outside.mkdir()
 
-        pretrust_workspace(outside, workspace_root=ws, env={"HOME": str(tmp_path)})
+        result = pretrust_workspace(outside, workspace_root=ws, env={"HOME": str(tmp_path)})
 
         # No file written
         assert not (tmp_path / ".claude.json").exists()
         err = capsys.readouterr().err
         assert err.startswith("camp:")
         assert "confin" in err.lower() or "outside" in err.lower() or "not under" in err.lower()
+        # "confinement" or "outside" or "not under" — distinct from "malformed"/"unreadable"
+        assert "malform" not in err.lower()
+        assert "unreadable" not in err.lower()
+        assert result is False
 
     def test_dotdot_escape_is_refused(self, tmp_path, capsys):
         from camp.launch.claude_trust import pretrust_workspace
@@ -397,21 +348,6 @@ class TestConfinement:
         err = capsys.readouterr().err
         assert err.startswith("camp:")
 
-    def test_stderr_confinement_message_distinguishable_from_read_error(self, tmp_path, capsys):
-        """Stderr for out-of-confinement must be distinguishable from read errors."""
-        from camp.launch.claude_trust import pretrust_workspace
-
-        ws = tmp_path / "workspace"
-        ws.mkdir()
-        outside = tmp_path / "other"
-        outside.mkdir()
-
-        pretrust_workspace(outside, workspace_root=ws, env={"HOME": str(tmp_path)})
-        err = capsys.readouterr().err
-        # "confinement" or "outside" or "not under" — distinct from "malformed"/"unreadable"
-        assert "malform" not in err.lower()
-        assert "unreadable" not in err.lower()
-
 
 # ---------------------------------------------------------------------------
 # pretrust_workspace — return value
@@ -419,85 +355,6 @@ class TestConfinement:
 
 
 class TestReturnValue:
-    def test_successful_fresh_pretrust_returns_true(self, tmp_path):
-        from camp.launch.claude_trust import pretrust_workspace
-
-        launch_dir = tmp_path / "ws"
-        launch_dir.mkdir()
-        result = pretrust_workspace(
-            launch_dir, workspace_root=launch_dir, env={"HOME": str(tmp_path)}
-        )
-        assert result is True
-
-    def test_already_trusted_idempotent_returns_true(self, tmp_path):
-        from camp.launch.claude_trust import pretrust_workspace
-
-        launch_dir = tmp_path / "ws"
-        launch_dir.mkdir()
-        key = str(launch_dir.resolve())
-        existing = {"projects": {key: {"hasTrustDialogAccepted": True}}}
-        (tmp_path / ".claude.json").write_text(json.dumps(existing))
-
-        result = pretrust_workspace(
-            launch_dir, workspace_root=launch_dir, env={"HOME": str(tmp_path)}
-        )
-        assert result is True
-
-    def test_out_of_confinement_returns_false(self, tmp_path):
-        from camp.launch.claude_trust import pretrust_workspace
-
-        ws = tmp_path / "workspace"
-        ws.mkdir()
-        outside = tmp_path / "other"
-        outside.mkdir()
-
-        result = pretrust_workspace(outside, workspace_root=ws, env={"HOME": str(tmp_path)})
-        assert result is False
-
-    def test_unreadable_file_returns_false(self, tmp_path):
-        from camp.launch.claude_trust import pretrust_workspace
-
-        claude_json = tmp_path / ".claude.json"
-        claude_json.write_text(json.dumps({"projects": {}}))
-
-        launch_dir = tmp_path / "ws"
-        launch_dir.mkdir()
-
-        def _raise_oserror(*_a, **_kw):
-            raise OSError("Permission denied")
-
-        with patch("camp.launch.claude_trust.open", side_effect=_raise_oserror):
-            result = pretrust_workspace(
-                launch_dir, workspace_root=launch_dir, env={"HOME": str(tmp_path)}
-            )
-        assert result is False
-
-    def test_malformed_json_returns_false(self, tmp_path):
-        from camp.launch.claude_trust import pretrust_workspace
-
-        claude_json = tmp_path / ".claude.json"
-        claude_json.write_text("{bad json}")
-
-        launch_dir = tmp_path / "ws"
-        launch_dir.mkdir()
-        result = pretrust_workspace(
-            launch_dir, workspace_root=launch_dir, env={"HOME": str(tmp_path)}
-        )
-        assert result is False
-
-    def test_structurally_wrong_config_returns_false(self, tmp_path):
-        from camp.launch.claude_trust import pretrust_workspace
-
-        claude_json = tmp_path / ".claude.json"
-        claude_json.write_text('{"projects": "nope"}')
-
-        launch_dir = tmp_path / "ws"
-        launch_dir.mkdir()
-        result = pretrust_workspace(
-            launch_dir, workspace_root=launch_dir, env={"HOME": str(tmp_path)}
-        )
-        assert result is False
-
     def test_atomic_write_failure_still_raises(self, tmp_path):
         from camp.launch.claude_trust import pretrust_workspace
 
@@ -539,14 +396,6 @@ class TestResolvedCwd:
         cwd = p.resolved_cwd(slug="feat-x", workspace=ws)
         assert cwd == Path("/work/space/app")
 
-    def test_resolved_cwd_accepts_path_workspace(self):
-        from camp.launch.profile import resolve_harness_profile
-
-        p = resolve_harness_profile(self._group())
-        ws = Path("/tmp/myws")
-        cwd = p.resolved_cwd(slug="s", workspace=ws)
-        assert cwd == ws
-
 
 # ---------------------------------------------------------------------------
 # HarnessProfile.is_claude_launch
@@ -571,7 +420,6 @@ class TestIsClaudeLaunch:
         [
             pytest.param(True, "claude", id="explicit_claude_binary_is"),
             pytest.param(False, "codex", id="codex_is_not"),
-            pytest.param(False, "cursor", id="other_binary_is_not"),
             pytest.param(True, "/usr/local/bin/claude", id="path_to_claude_binary_is"),
         ],
     )
@@ -839,17 +687,6 @@ class TestRelativeOverrideIsRefused:
         assert "override paths must be absolute" in err
         assert "relative-claude/.claude.json" in err
         assert not (tmp_path / "relative-claude").exists()
-
-    def test_an_absolute_override_is_still_honoured(self, tmp_path):
-        from camp.launch.claude_trust import pretrust_workspace
-
-        cfg = tmp_path / "abs-claude"
-        launch_dir = tmp_path / "ws"
-        launch_dir.mkdir()
-        env = {"HOME": str(tmp_path / "home"), "CLAUDE_CONFIG_DIR": str(cfg)}
-
-        assert pretrust_workspace(launch_dir, workspace_root=launch_dir, env=env) is True
-        assert (cfg / ".claude.json").exists()
 
 
 class TestTrustStatus:

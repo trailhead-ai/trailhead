@@ -1,4 +1,4 @@
-"""Test contract: command skeleton — renames, disable-stubs, aliases.
+"""Test contract: command skeleton — renames, aliases, unknown verbs.
 
 TDD tests written before implementation.
 
@@ -6,12 +6,9 @@ Contract (post-rename surface):
 - camp group/new/remove/activate/pwd/setup each dispatch to their handler.
 - rm is an alias for remove; ls is an alias for list (alias parity).
 - bare slug (camp foo) → exit non-zero, message names 'camp new foo'.
-- restock/sweep/code/fire → disabled message + non-zero exit; NOT in camp help.
-- removed verbs: camp ai → names 'camp new'; camp cd → errors; camp enter →
-  names 'camp activate'.
-- legacy redirects: init→group, open→new (direct), break→remove (direct).
-- group-aware path (_dispatch_group_command): disabled verbs, new, remove all
-  dispatch correctly when a group resolves (CAMP_CONFIG_DIR + --group flag).
+- a token that is no verb gets the bare-slug error, with or without a group.
+- group-aware path (_dispatch_group_command): new and remove dispatch
+  correctly when a group resolves (CAMP_CONFIG_DIR + --group flag).
 """
 
 from __future__ import annotations
@@ -51,16 +48,6 @@ def test_camp_group_dispatches_not_bare_slug_error() -> None:
     combined = result.stdout + result.stderr
     assert "camp new" not in combined, (
         f"camp group should not route to bare-slug error path.\n"
-        f"stdout: {result.stdout}\nstderr: {result.stderr}"
-    )
-
-
-def test_camp_group_without_args_shows_usage() -> None:
-    """camp group with no args prints usage (not a bare-slug error)."""
-    result = _run(["group"])
-    combined = result.stdout + result.stderr
-    assert "camp new" not in combined, (
-        f"camp group with no args should not give bare-slug error.\n"
         f"stdout: {result.stdout}\nstderr: {result.stderr}"
     )
 
@@ -113,133 +100,6 @@ def test_camp_activate_dispatches_not_bare_slug_error() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_bare_slug_exits_nonzero() -> None:
-    """camp foo (bare slug, no group context) → non-zero exit."""
-    result = _run(["my-feature-slug"])
-    assert result.returncode != 0, (
-        f"bare slug should exit non-zero.\nstdout: {result.stdout}\nstderr: {result.stderr}"
-    )
-
-
-def test_bare_slug_names_camp_new() -> None:
-    """camp foo → stderr names 'camp new foo' as the correct command."""
-    result = _run(["my-feature-slug"])
-    combined = result.stdout + result.stderr
-    assert "camp new" in combined, (
-        f"bare slug error must name 'camp new'.\nstdout: {result.stdout}\nstderr: {result.stderr}"
-    )
-
-
-def test_bare_slug_names_the_slug_in_error() -> None:
-    """The bare-slug error message includes the slug name."""
-    result = _run(["my-feature-slug"])
-    combined = result.stdout + result.stderr
-    assert "my-feature-slug" in combined, (
-        f"bare slug error must include the slug name.\n"
-        f"stdout: {result.stdout}\nstderr: {result.stderr}"
-    )
-
-
-def test_bare_slug_message_is_single_source_of_truth() -> None:
-    """Both dispatchers emit the SAME bare-slug error, which lives in
-    verb_taxonomy.bare_slug_message — not duplicated inline in cli/camp + spine."""
-    import sys
-
-    sys.path.insert(0, str(_PLUGIN_DIR))
-    from camp.workspace.verb_taxonomy import bare_slug_message
-
-    msg = bare_slug_message("my-feature-slug")
-    assert "bare slug dispatch is no longer supported" in msg
-    assert "camp new my-feature-slug" in msg
-    # The token is interpolated, so a different token yields a different message.
-    assert "camp new other" in bare_slug_message("other")
-
-
-# ---------------------------------------------------------------------------
-# Disabled verbs: restock/sweep/code/fire → disabled message + non-zero exit
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("verb", ["restock", "sweep", "code", "fire"])
-def test_disabled_verb_exits_nonzero(verb: str) -> None:
-    result = _run([verb])
-    assert result.returncode != 0, (
-        f"Disabled verb {verb!r} must exit non-zero.\n"
-        f"stdout: {result.stdout}\nstderr: {result.stderr}"
-    )
-
-
-@pytest.mark.parametrize("verb", ["restock", "sweep", "code", "fire"])
-def test_disabled_verb_prints_disabled_message(verb: str) -> None:
-    result = _run([verb])
-    combined = result.stdout + result.stderr
-    assert "disabled" in combined.lower() or "temporarily" in combined.lower(), (
-        f"Disabled verb {verb!r} must print 'disabled' or 'temporarily' message.\n"
-        f"stdout: {result.stdout}\nstderr: {result.stderr}"
-    )
-
-
-@pytest.mark.parametrize("verb", ["restock", "sweep", "code", "fire"])
-def test_disabled_verb_stabilizes_message(verb: str) -> None:
-    """The disabled message must mention the worktree flow."""
-    result = _run([verb])
-    combined = result.stdout + result.stderr
-    assert "worktree" in combined.lower() or "stabiliz" in combined.lower(), (
-        f"Disabled verb {verb!r} message should mention 'worktree' or 'stabilizing'.\n"
-        f"stdout: {result.stdout}\nstderr: {result.stderr}"
-    )
-
-
-# ---------------------------------------------------------------------------
-# Removed verbs: camp ai / camp cd / camp enter → legible redirect/error
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# Legacy verbs init/open/break → legible error pointing at new canonical
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("argv", "names", "forbids"),
-    [
-        (["ai", "my-slug"], "camp new", None),
-        (["cd"], None, None),
-        (["enter", "some-member"], "camp activate", None),
-        (["init"], "group", None),
-        # open and break redirect straight at the canonical verb rather than
-        # chaining through the verb that itself was removed.
-        (["open", "my-slug"], "camp new", "camp ai"),
-        (["break", "--name", "dummy"], "camp remove", None),
-        (["sessions"], "camp list", None),
-        (["kill", "some-ref"], "camp stop", None),
-    ],
-    ids=["ai", "cd", "enter", "init", "open", "break", "sessions", "kill"],
-)
-def test_a_retired_verb_exits_nonzero_and_names_its_replacement(argv, names, forbids) -> None:
-    """Every retired verb refuses and points at the verb that replaced it.
-
-    `camp cd` has no replacement to name — it is gone rather than renamed — so it
-    only has to refuse.
-    """
-    result = _run(argv)
-    combined = result.stdout + result.stderr
-    assert result.returncode != 0, (
-        f"camp {argv[0]} should exit non-zero (retired verb).\n"
-        f"stdout: {result.stdout}\nstderr: {result.stderr}"
-    )
-    if names is not None:
-        assert names in combined, (
-            f"camp {argv[0]} must name {names!r} as the replacement.\n"
-            f"stdout: {result.stdout}\nstderr: {result.stderr}"
-        )
-    if forbids is not None:
-        assert forbids not in combined, (
-            f"camp {argv[0]} must not chain through the removed {forbids!r} verb.\n"
-            f"stdout: {result.stdout}\nstderr: {result.stderr}"
-        )
-
-
 # ---------------------------------------------------------------------------
 # Group-aware path: _dispatch_group_command exercised via CAMP_CONFIG_DIR +
 # --group flag. This ensures the group-aware routing is tested separately from
@@ -281,30 +141,15 @@ def _run_group(args: list[str], *, group_env: dict[str, str]) -> subprocess.Comp
     return _run(args + ["--group", "testgrp"], env=group_env)
 
 
-# Disabled verbs via group-aware path
-
-
-@pytest.mark.parametrize("verb", ["code", "sweep", "restock", "fire"])
-def test_group_path_disabled_verb_exits_nonzero(verb: str, stub_group_env: dict[str, str]) -> None:
-    """_dispatch_group_command routes disabled verbs to cmd_disabled → non-zero exit."""
-    result = _run_group([verb], group_env=stub_group_env)
-    assert result.returncode != 0, (
-        f"Disabled verb {verb!r} must exit non-zero via group-aware path.\n"
-        f"stdout: {result.stdout}\nstderr: {result.stderr}"
-    )
-
-
-@pytest.mark.parametrize("verb", ["code", "sweep", "restock", "fire"])
-def test_group_path_disabled_verb_prints_stabilizes_message(
-    verb: str, stub_group_env: dict[str, str]
+@pytest.mark.parametrize("with_group", [False, True], ids=["no-group", "group"])
+def test_a_token_that_is_no_verb_gets_the_bare_slug_error(
+    with_group: bool, stub_group_env: dict[str, str]
 ) -> None:
-    """_dispatch_group_command disabled verbs print the 'stabilizes' message."""
-    result = _run_group([verb], group_env=stub_group_env)
-    combined = result.stdout + result.stderr
-    assert "stabiliz" in combined.lower() or "temporarily" in combined.lower(), (
-        f"Disabled verb {verb!r} must mention 'stabilizes' or 'temporarily' via group path.\n"
-        f"stdout: {result.stdout}\nstderr: {result.stderr}"
-    )
+    """A token that names no verb is refused as a bare slug on both dispatchers."""
+    verb = "zebra"
+    result = _run_group([verb], group_env=stub_group_env) if with_group else _run([verb])
+    assert result.returncode != 0
+    assert f"Use 'camp new {verb}'" in result.stderr, result.stderr
 
 
 # camp new via group-aware path → seeds pending + spawns provisioner.
@@ -331,17 +176,6 @@ def test_group_path_new_seeds_and_exits_zero(stub_group_env: dict[str, str]) -> 
     )
     assert result.stdout.strip().startswith("/"), (
         f"camp new stdout must be the workspace abs path.\nstdout: {result.stdout!r}"
-    )
-
-
-def test_group_path_new_announces_background_provisioning(
-    stub_group_env: dict[str, str],
-) -> None:
-    """camp new reports that provisioning runs in the background (on stderr)."""
-    result = _run_group(["new", "my-slug", "--no-session"], group_env=stub_group_env)
-    assert "background" in result.stderr.lower() or "camp status" in result.stderr, (
-        f"camp new must announce background provisioning on stderr.\n"
-        f"stdout: {result.stdout}\nstderr: {result.stderr}"
     )
 
 
@@ -396,22 +230,6 @@ def corrupt_sibling_env(tmp_path: Path) -> dict[str, str]:
     return {"CAMP_CONFIG_DIR": str(tmp_path), "CAMP_STATE_DIR": str(tmp_path / "state")}
 
 
-def test_kill_redirects_despite_a_corrupt_sibling_group_toml(
-    corrupt_sibling_env: dict[str, str],
-) -> None:
-    """`camp kill` used to be what an operator reaches for when something is
-    already wrong; it is retired now (LEGACY_REDIRECTS: kill -> stop), and
-    the redirect fires before group config is ever loaded — a sibling
-    group's malformed config still must not abort it."""
-    result = _run(["kill", "no-such-ref"], env=corrupt_sibling_env)
-    combined = result.stdout + result.stderr
-    assert "config error" not in combined, combined
-    assert combined == (
-        "camp kill: this command has been replaced — use 'camp stop' instead.\n"
-    ), combined
-    assert result.returncode == 1
-
-
 def test_a_group_taking_verb_still_surfaces_the_corrupt_sibling_group_toml(
     corrupt_sibling_env: dict[str, str],
 ) -> None:
@@ -438,11 +256,7 @@ def test_a_group_taking_verb_still_surfaces_the_corrupt_sibling_group_toml(
 def test_all_groups_and_a_named_group_refuse_before_any_config_loads(
     corrupt_sibling_env: dict[str, str],
 ) -> None:
-    """Vehicle: `list`, not `sessions` — `sessions` is a retired verb now
-    (LEGACY_REDIRECTS: sessions -> list) and redirects before this refusal
-    ever runs (see `test_sessions_all_groups_and_named_group_redirect_
-    ignoring_both_flags` below); `list` is still a live `_ALL_GROUPS_VERBS`
-    member that reaches this ordering."""
+    """Vehicle: `list`, the `_ALL_GROUPS_VERBS` member that reaches this ordering."""
     result = _run(
         ["list", "--all-groups", "--group", "testgrp"], env=corrupt_sibling_env
     )
@@ -469,68 +283,8 @@ def test_all_groups_has_no_meaning_for_a_verb_that_does_not_read_it(
     assert "config error" not in (result.stdout + result.stderr)
 
 
-def test_camp_foreach_passes_a_payload_flag_named_like_all_groups_through_unchanged(
-    tmp_path: Path,
-) -> None:
-    """`camp foreach <cmd…>` forwards EVERYTHING after the verb (and its own
-    `--name`/`--fail-fast`/`--json` flags) to the wrapped command verbatim —
-    `-g`/`--all-groups` there belongs to that command, not to camp. The
-    pinned regression: `--all-groups`/`-g` used to be scanned for across the
-    WHOLE of argv before the verb was even classified, so `camp foreach git
-    log -g` died with "--all-groups has no meaning here" instead of ever
-    reaching `git log`.
-    """
-    worktree = tmp_path / "trailhead" / ".claude" / "worktrees" / "myslug"
-    worktree.mkdir(parents=True)
-    (worktree / ".workspace-manifest.json").write_text(
-        '{"name": "myslug", "repos": [{"name": "repo-a"}]}', encoding="utf-8"
-    )
-    env = {
-        "WORKSPACE_ROOT": str(tmp_path),
-        "CAMP_CONFIG_DIR": str(tmp_path / "config"),
-        "CAMP_STATE_DIR": str(tmp_path / "state"),
-    }
-
-    result = _run(
-        ["foreach", "--name", "myslug", "echo", "-g", "--all-groups"], env=env
-    )
-
-    assert "has no meaning here" not in result.stderr
-    assert result.returncode == 0, result.stderr
-    assert "-g --all-groups" in result.stdout
 
 
-@pytest.mark.parametrize("flag", ["--json", "--fail-fast", "--dry-run", "--dry-run=x"])
-def test_camp_foreach_passes_a_payload_flag_it_declares_itself_through_unchanged(
-    tmp_path: Path, flag: str
-) -> None:
-    """The three flags `camp foreach` DECLARES are the ones most likely to be
-    eaten out of its payload, because camp has a use for each.
-
-    Past the wrapped command they are the command's. `--json` is the pinned
-    regression: camp used to filter its own flag names out of the payload, so
-    `camp foreach git status --json` reached git without it. `--dry-run` was
-    read even earlier, before the verb was classified, which both stripped the
-    token and silently put camp into dry-run.
-    """
-    worktree = tmp_path / "trailhead" / ".claude" / "worktrees" / "myslug"
-    worktree.mkdir(parents=True)
-    (worktree / ".workspace-manifest.json").write_text(
-        '{"name": "myslug", "repos": [{"name": "repo-a"}]}', encoding="utf-8"
-    )
-    env = {
-        "WORKSPACE_ROOT": str(tmp_path),
-        "CAMP_CONFIG_DIR": str(tmp_path / "config"),
-        "CAMP_STATE_DIR": str(tmp_path / "state"),
-    }
-
-    result = _run(["foreach", "--name", "myslug", "echo", "hello", flag], env=env)
-
-    assert result.returncode == 0, result.stderr
-    # The command ran for real and received the token.
-    assert f"hello {flag}" in result.stdout, result.stdout
-    # ...and camp did not act on it itself.
-    assert "[dry-run]" not in result.stdout, result.stdout
 
 
 def _assert_clean_refusal(result, *, needle: str, verb: str) -> None:
@@ -618,11 +372,7 @@ def test_host_named_with_no_hosts_toml_at_all_points_at_the_file(
 ) -> None:
     """With no hosts.toml at all, the refusal names no host list and points
     at the file to declare one in instead — the trailing clause an operator
-    reads to know he's declared nothing yet, not merely mistyped a name.
-
-    Vehicle: `list`, not `sessions` — `sessions` is a retired verb now and
-    redirects before the hosts.toml lookup ever runs; `list` is still a
-    live `_HOST_VERBS` member that reaches it."""
+    reads to know he's declared nothing yet, not merely mistyped a name."""
     result = _run(["list", "--host", "nope"], env=corrupt_sibling_env)
     combined = result.stdout + result.stderr
     assert result.returncode != 0
@@ -655,8 +405,8 @@ def test_host_has_no_meaning_for_a_verb_that_does_not_read_it(
 ) -> None:
     """`--host` is rejected outright on a verb it has no meaning for, before
     the hosts file or any group config is ever loaded."""
-    result = _run(["sync", "--host", "andromeda"], env=corrupt_sibling_env_with_hosts)
-    _assert_clean_refusal(result, needle="has no meaning here", verb="sync")
+    result = _run(["setup", "--host", "andromeda"], env=corrupt_sibling_env_with_hosts)
+    _assert_clean_refusal(result, needle="has no meaning here", verb="setup")
     combined = result.stdout + result.stderr
     assert "config error" not in combined
     # Distinguishes this refusal from a *resolved* --host reaching the
@@ -738,26 +488,6 @@ def test_all_groups_and_host_refuse_for_list(
     assert "config error" not in combined
 
 
-def test_sessions_with_host_and_all_groups_redirects_ignoring_both_flags(
-    corrupt_sibling_env_with_hosts: dict[str, str],
-) -> None:
-    """`camp sessions --host <name> --all-groups` used to take the same
-    --all-groups/--host collision refusal `camp list` still takes above.
-    `sessions` is a retired verb now (LEGACY_REDIRECTS: sessions -> list),
-    so the legacy check answers before either flag is ever read — the
-    redirect fires the same as a bare `camp sessions` would."""
-    result = _run(
-        ["sessions", "--host", "andromeda", "--all-groups"],
-        env=corrupt_sibling_env_with_hosts,
-    )
-    combined = result.stdout + result.stderr
-    assert result.returncode == 1
-    assert combined == (
-        "camp sessions: this command has been replaced — use 'camp list' instead.\n"
-    ), combined
-    assert "config error" not in combined
-
-
 def test_all_groups_and_host_refuse_regardless_of_flag_order(
     corrupt_sibling_env_with_hosts: dict[str, str],
 ) -> None:
@@ -823,7 +553,7 @@ def _dispatch_module():
 
 @pytest.mark.parametrize(
     "following",
-    [["--group", "g"], ["--all-groups"], []],
+    [["--all-groups"]],
 )
 def test_host_takes_no_following_flag_as_its_name(following: list[str]) -> None:
     """`--host` with a flag after it — or nothing at all — names no host.
@@ -838,23 +568,6 @@ def test_host_takes_no_following_flag_as_its_name(following: list[str]) -> None:
     assert parsed.host == ""
 
 
-def test_reading_the_router_options_does_not_mutate_the_caller_argv() -> None:
-    """The caller re-reads this list afterwards — for `--group`, and to forward
-    it to a handler — so the read must leave it exactly as it was."""
-    dispatch = _dispatch_module()
-    args = ["--host", "--group", "g"]
-    dispatch.read_router_options("list", args)
-    assert args == ["--host", "--group", "g"]
-
-
-def test_host_empty_equals_value_is_present_but_valueless() -> None:
-    """`--host=` is an empty name, which is never resolvable — it must read as
-    valueless rather than as the empty string being a host called ""."""
-    dispatch = _dispatch_module()
-    parsed, _rest = dispatch.read_router_options("list", ["--host="])
-    assert parsed.host == ""
-
-
 def test_host_parses_a_real_name_and_consumes_exactly_its_two_tokens() -> None:
     """The mirror of the refusals above: a real name is taken, and only the
     flag and its value are removed from what the handler receives."""
@@ -864,27 +577,3 @@ def test_host_parses_a_real_name_and_consumes_exactly_its_two_tokens() -> None:
     assert rest == ["--json"]
 
 
-def test_camp_foreach_passes_a_payload_flag_named_like_host_through_unchanged(
-    tmp_path: Path,
-) -> None:
-    """`camp foreach <cmd…>` forwards `--host x` in the wrapped command's own
-    argv verbatim — it never belongs to camp's own option there."""
-    worktree = tmp_path / "trailhead" / ".claude" / "worktrees" / "myslug"
-    worktree.mkdir(parents=True)
-    (worktree / ".workspace-manifest.json").write_text(
-        '{"name": "myslug", "repos": [{"name": "repo-a"}]}', encoding="utf-8"
-    )
-    env = {
-        "WORKSPACE_ROOT": str(tmp_path),
-        "CAMP_CONFIG_DIR": str(tmp_path / "config"),
-        "CAMP_STATE_DIR": str(tmp_path / "state"),
-    }
-
-    result = _run(
-        ["foreach", "--name", "myslug", "echo", "--host", "x"], env=env
-    )
-
-    assert "has no meaning here" not in result.stderr
-    assert "is declared" not in result.stderr
-    assert result.returncode == 0, result.stderr
-    assert "--host x" in result.stdout

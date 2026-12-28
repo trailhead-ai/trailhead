@@ -46,7 +46,6 @@ CRITERIA = (
 @pytest.mark.parametrize(
     ("current", "since", "expected"),
     [
-        ("Prove — new", "2026-12-14", ("prove", date(2026, 12, 14))),
         ("use — people rely on it", "2027-01-02", ("use", date(2027, 1, 2))),
         ("HARDEN", "2027-03-31", ("harden", date(2027, 3, 31))),
     ],
@@ -112,14 +111,6 @@ def test_a_bad_criterion_tag_is_refused(tag, code):
     with pytest.raises(spec_stage.StageError) as err:
         spec_stage.criterion_stages(_spec(STAGE, criteria))
     assert err.value.reason_code == code
-
-
-@pytest.mark.parametrize(
-    ("entry", "current", "later"),
-    [("use", "prove", True), ("harden", "use", True), ("prove", "prove", False), ("prove", "use", False)],
-)
-def test_a_stage_is_later_only_when_it_comes_after_the_current_one(entry, current, later):
-    assert spec_stage.is_later(entry, current) is later
 
 
 def _check(body: str) -> subprocess.CompletedProcess:

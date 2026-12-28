@@ -34,10 +34,11 @@ from pathlib import Path
 import pytest
 
 from trailhead.capabilities import load_manifest
+from trailhead.wire import default_manifest_paths
 from trailhead.compose import apply_plan, compose_plan
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_TOOLS = ["lore", "camp", "craft", "portage", "outpost", "trailhead", "docket"]
+_TOOLS = list(default_manifest_paths())
 
 
 def _declared_name(md: Path) -> str | None:
@@ -107,10 +108,13 @@ def test_the_inventory_is_not_empty():
     """Anti-vacuity: a manifest-loading change that silently discovered nothing
     would leave the parametrization below empty and green.
     """
-    agents = [c for c in _CASES if c[1] == "agent"]
-    skills = [c for c in _CASES if c[1] == "skill"]
-    assert len(agents) >= 20, f"expected the full agent inventory, found {len(agents)}"
-    assert len(skills) >= 20, f"expected the full skill inventory, found {len(skills)}"
+    on_disk = sorted(
+        (tool, kind, path.stem if kind == "agent" else path.parent.name)
+        for tool in _TOOLS
+        for kind, pattern in (("agent", "agents/*.md"), ("skill", "skills/*/SKILL.md"))
+        for path in (_REPO_ROOT / "tools" / tool / "plugins" / tool).glob(pattern)
+    )
+    assert on_disk and sorted(_CASES) == on_disk, "the manifests must discover every shipped agent and skill"
 
 
 @pytest.mark.parametrize(

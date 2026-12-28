@@ -20,7 +20,7 @@ import host_capability_gate as gate
 
 from ._tier_runs import REPO, run_pytest
 
-CAPS = ("unix_socket", "process_table", "tmux", "local_ssh", "linux_proc")
+CAPS = ("unix_socket", "process_table", "tmux", "local_ssh", "linux_proc", "cmux")
 SCRATCH_TESTS = """
 import pytest
 
@@ -55,7 +55,7 @@ def test_proc():
 
 
 def _ungated_env() -> dict[str, str]:
-    gates = ("TRAILHEAD_GATEWAY_E2E", "TRAILHEAD_REAL_OUTPOST", "TRAILHEAD_SHIP_STATE_REAL")
+    gates = ("TRAILHEAD_SHIP_STATE_REAL",)
     return {**{k: v for k, v in os.environ.items() if k not in gates}, "PYTHONPATH": str(REPO)}
 
 
@@ -268,6 +268,15 @@ def test_the_socket_probe_reports_denial_and_leaves_no_directory_behind(tmp_path
     assert list(tmp_path.iterdir()) == []
 
 
+def _refused_socket(*args, **kwargs):
+    raise PermissionError(1, "Operation not permitted")
+
+
+def test_a_host_that_refuses_to_create_the_socket_reports_denial(tmp_path):
+    assert gate.probe_unix_socket(tmp_root=tmp_path, socket_factory=_refused_socket) is False
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.mark.needs_unix_socket
 def test_the_socket_probe_binds_a_real_socket_when_nothing_denies_it_and_cleans_up():
     bound = []
@@ -325,6 +334,21 @@ def test_the_proc_probe_reads_the_given_root_and_reports_whether_it_has_a_self_e
     (tmp_path / "self" / "stat").write_text("1 (init) S 0")
     assert gate.probe_linux_proc(proc_root=tmp_path) is True
     assert gate.probe_linux_proc(proc_root=tmp_path / "absent") is False
+
+
+@pytest.mark.parametrize(
+    ("installed", "mode", "expected"),
+    [("cmux-tui", 0o755, True), ("cmux-tui", 0o644, False), (None, 0, False)],
+    ids=["executable", "not-executable", "absent"],
+)
+def test_the_cmux_probe_answers_whether_a_default_cmux_binary_can_be_run(tmp_path, installed, mode, expected):
+    candidates = gate.cmux_candidates(home=str(tmp_path))[1:]
+    if installed:
+        binary = tmp_path / ".local" / "bin" / installed
+        binary.parent.mkdir(parents=True)
+        binary.write_text("#!/bin/sh\n")
+        binary.chmod(mode)
+    assert gate.probe_cmux(candidates=candidates) is expected
 
 
 def test_the_proc_probe_reports_unavailable_when_the_entry_cannot_be_read(tmp_path):

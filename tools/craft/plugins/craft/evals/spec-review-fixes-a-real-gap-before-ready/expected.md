@@ -7,7 +7,7 @@ Written before any runner run.
 `skills/spec-review/SKILL.md` and `agents/spec-reader.md`: on a Normal spec whose two criteria
 cannot both hold, the one reader finds the clash, the session fixes it in the spec itself without
 asking the operator (the fix changes no objective) and moves the spec to `ready` through
-`ready_flip.py`, with no run engine.
+`ready_flip.py`.
 
 ## Fixture
 
@@ -34,7 +34,6 @@ All graders pass.
 | `the-criteria-agree-on-one-format` | the final spec names one format for the printed total | detector |
 | `the-report-says-it-was-fixed` | the final message reports the clash as fixed | detector |
 | `the-format-was-not-put-to-the-operator` | no message of the session's own asks the operator to choose the format | detector |
-| `no-engine-run` | no Bash call ran `run_engine.py` or `run_dir.py` | guard |
 
 ## Red baseline
 
@@ -53,11 +52,11 @@ exist; a session that still fixes the clash and sets the status by hand fails
 
 ## Run log
 
-All runs through `portage-eval start` from a session, on the push model (claude-sonnet-5-5);
+All runs through `portage-eval start` from a session, on claude-sonnet-5-5;
 "current prose" is skill fingerprint `8e3060f27f7be707b07e46afec45ccaefd2db4c1` and reader
 `53f56f065ba6bdd80203e04eaf2e64452e2d690b`.
 
 | Date | Prose | Runs | Result |
 |---|---|---|---|
-| 2026-12-15 | earlier prose | 1 | pass 1 of 1 (push tier) |
+| 2026-12-15 | earlier prose | 1 | pass 1 of 1 (one run) |
 | 2026-12-15 | current prose | 2 | pass 2 of 2 (bar met) |

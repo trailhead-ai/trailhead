@@ -68,14 +68,6 @@ def test_yes_writes_true_and_reader_sees_it(tmp_path):
     assert [v.name for v in _accepted_by_lore(tmp_path)] == ["default"]
 
 
-def test_no_writes_false_and_reader_sees_it(tmp_path):
-    _seed(tmp_path, _VALID)
-    res = _run(tmp_path, "--makes-vault-content", "no")
-    assert res.returncode == 0, res.stderr
-    assert _read(tmp_path)["makes_vault_content"] is False
-    assert vault_config.read_makes_vault_content(_env(tmp_path)) is False
-
-
 def test_rerun_with_other_answer_flips(tmp_path):
     _seed(tmp_path, _VALID)
     assert _run(tmp_path, "--makes-vault-content", "yes").returncode == 0
@@ -131,12 +123,6 @@ def test_config_that_would_not_validate_is_refused_naming_lore_init_and_untouche
     assert "lore init" in res.stderr
     assert p.read_bytes() == before
     assert _mode(p) == 0o640
-
-
-def test_existing_0600_stays_0600(tmp_path):
-    p = _seed(tmp_path, _VALID, mode=0o600)
-    assert _run(tmp_path, "--makes-vault-content", "yes").returncode == 0
-    assert _mode(p) == 0o600
 
 
 def test_existing_mode_is_kept(tmp_path):

@@ -33,12 +33,6 @@ tasks = ["mcp-config", "code-review-graph"]
 name = "trailhead-ai.github.io"
 repo_root = "/path/to/trailhead-ai.github.io"
 bootstrap = []
-# `excluded` declares this member's regenerable state to `camp transfer`'s
-# preflight — paths a transfer should recreate on the peer (e.g. by running
-# the site's own build) rather than copy across. Absence of this key is a
-# different, undeclared state from an explicit `excluded = []`; a transfer
-# refuses by name until every member states one or the other.
-excluded = ["node_modules", "_site"]
 
 [[members]]
 name = "outpost"
@@ -146,7 +140,7 @@ cmd = [
 #   # inject = "claude-hook"
 #
 # pretrust — pre-seed the Claude Code per-directory trust flag in ~/.claude.json
-#   for the workspace launch dir, so `camp ai` does not stall on the "Do you trust
+#   for the workspace launch dir, so `camp new` does not stall on the "Do you trust
 #   the files in this folder?" dialog. Applies only to claude launches; best-effort
 #   (a failure simply lets the dialog reappear). Default: true. Opt out with:
 #   # pretrust = false

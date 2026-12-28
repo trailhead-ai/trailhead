@@ -20,42 +20,23 @@ Invariants:
   contiguously from the next unused number. It may not skip a number, reuse a
   removed identifier, renumber (text now under a different identifier), repeat
   an identifier, or add or remove a non-canonical identifier.
-- A history entry's ``criteria`` object carries any non-empty subset of
-  ``removed``, ``reopened`` and ``closed`` (each a non-empty list of unique
-  canonical ids; no id in both ``reopened`` and ``closed``), plus ``ledger`` (a
-  list of unique task ids, each matching :data:`TASK_ID_RE`) exactly when
-  ``reopened`` is present. :func:`criteria_problem` is the one definition of that
-  shape; the write-side validator in :mod:`lore.record.model` calls it too.
-  A reopen's ``ledger`` is the stored body's ledger entry task ids at that moment,
-  so coverage recorded before it can be told from coverage recorded after.
+- A history entry's ``criteria`` object carries ``removed`` (a non-empty list of
+  unique canonical ids). Stored entries may also carry ``reopened`` and ``closed``
+  marks with a ``ledger`` of task ids; lore writes none of them, reads them as
+  valid so such a spec stays amendable, and gives them no meaning.
+  :func:`criteria_problem` is the one definition of that shape; the write-side
+  validator in :mod:`lore.record.model` calls it too.
 - Stored history is validated, never repaired: a history that is not a list, an
   entry that is not an object, or a ``criteria`` value that breaks the shape
   above raises :class:`CriteriaError`. Silently dropping a malformed entry would
   let a removed identifier be reused. An entry with no ``criteria`` key is skipped;
   this module never judges ``diff``.
-- ``criteria_state`` folds the marks in history order: per id the latest reopen
-  or close wins, a removal clears any mark, and only ids the body declares now
-  are kept.
-- ``ledger_entries`` is lore's copy of craft's ``parse_ledger_entries``: for each
-  canonical bullet in the sole unmasked ``## Slices`` section whose whole span
-  (the bullet plus its indented continuations) ends in a parenthetical opening
-  with `` `task/<id>` `` it returns ``(task_id, covers, partial)``. A second
-  unmasked ``## Slices`` heading or a malformed coverage token raises
-  :class:`CriteriaError`, as craft's raises ``ValueError``.
-- ``unclaimed_ledger_lines`` is lore's copy of craft's ``find_unclaimed_ledger_lines``:
-  the 1-indexed non-blank ``## Slices`` lines a canonical bullet's block holds outside
-  its structured span. ``check_criteria_marks`` refuses any reopen or close while the
-  stored ledger has one, because craft's wider join reads such a line as part of the
-  entry above it and ``ledger_entries`` does not.
 - Error and refusal strings echo only canonical identifiers (``AC`` followed by
   a positive integer of at most nine digits without leading zeros), never body
   text. Anything longer is non-canonical, so no integer conversion ever sees an
   unbounded string.
 
-Lore carries its own copy of the criterion walk: plugins stand alone, so this
-module must not import craft. A parity test in craft's suite holds the walk in
-agreement with craft's ``parse_criteria_with_text``, and another holds
-``ledger_entries`` in agreement with ``parse_ledger_entries``. Masking and line
+Plugins stand alone, so this module must not import craft. Masking and line
 splitting are shared with :mod:`lore.record.sections`.
 """
 from __future__ import annotations
@@ -68,16 +49,9 @@ from lore.record.sections import _content, _mask, _split_lines
 _HEADING_RE = re.compile(r"## Acceptance Criteria", re.IGNORECASE)
 _CRITERION_RE = re.compile(r"^-\s+\*\*(AC\d+)\.\*\*")
 _CANONICAL_RE = re.compile(r"AC[1-9][0-9]{0,8}")
-TASK_ID_RE = re.compile(r"[a-z0-9][a-z0-9._-]*")
+_TASK_ID_RE = re.compile(r"[a-z0-9][a-z0-9._-]*")
 _MARK_KEYS = ("removed", "reopened", "closed")
 _CRITERIA_KEYS = frozenset((*_MARK_KEYS, "ledger"))
-_SLICES_RE = re.compile(r"## Slices", re.IGNORECASE)
-_LEDGER_NONCANONICAL_MARKER_RE = re.compile(r"^\s*(?:[-*]|\d+[.)])\s")
-_LEDGER_TRAILING_PAREN_RE = re.compile(r"\(([^()]*)\)\s*$")
-_LEDGER_FIELDS_RE = re.compile(r"^`task/[^`]+`, closed [^,]+(?:, covers (?P<covers>.+))?$")
-_LEDGER_PARTIAL_SPLIT_RE = re.compile(r", partially covers (?P<partial>.+)$")
-_LEDGER_TASK_ID_RE = re.compile(r"^`task/([^`]+)`")
-_COVERS_RE = re.compile(r"\AAC\d+(,\ ?AC\d+)*\Z")
 
 
 class CriteriaError(ValueError):
@@ -153,9 +127,8 @@ def declared_criteria(body: str) -> list[tuple[str, str]]:
     return [(ident, text) for ident, text in _entries(body) if ident is not None]
 
 
-def valid_task_id(value: object) -> bool:
-    """True when *value* is a string of the shape :data:`TASK_ID_RE`."""
-    return isinstance(value, str) and TASK_ID_RE.fullmatch(value) is not None
+def _valid_task_id(value: object) -> bool:
+    return isinstance(value, str) and _TASK_ID_RE.fullmatch(value) is not None
 
 
 def _ids_problem(name: str, ids: object) -> str | None:
@@ -190,7 +163,7 @@ def criteria_problem(crit: object) -> str | None:
         ledger = crit["ledger"]
         if not isinstance(ledger, list):
             return "'ledger' must be a list of task ids"
-        if not all(valid_task_id(t) for t in ledger):
+        if not all(_valid_task_id(t) for t in ledger):
             return "'ledger' must hold task ids matching [a-z0-9][a-z0-9._-]*"
         if len(set(ledger)) != len(ledger):
             return "'ledger' must not repeat a task id"
@@ -202,20 +175,14 @@ def has_mark(crit: object) -> bool:
     return criteria_problem(crit) is None and bool({"reopened", "closed"} & set(crit))
 
 
-def _fold(history: Any) -> tuple[dict[str, int], dict[str, list[str] | None]]:
-    """``(removed, marks)`` after folding *history* in order.
-
-    ``removed`` maps each identifier any entry records as removed to the 1-based
-    number of the most recent entry that recorded it. ``marks`` maps each
-    identifier whose latest mark is live to its reopen snapshot, or ``None`` for
-    a close; a removal clears the identifier's mark.
-    """
+def _removals(history: Any) -> dict[str, int]:
+    """Each identifier *history* records as removed, mapped to the 1-based number
+    of the most recent entry that recorded it."""
     if history is None:
-        return {}, {}
+        return {}
     if not isinstance(history, list):
         raise CriteriaError("change-history is not a list")
     removed: dict[str, int] = {}
-    marks: dict[str, list[str] | None] = {}
     for number, entry in enumerate(history, start=1):
         if not isinstance(entry, dict):
             raise CriteriaError("a change-history entry is not an object")
@@ -224,37 +191,9 @@ def _fold(history: Any) -> tuple[dict[str, int], dict[str, list[str] | None]]:
         crit = entry["criteria"]
         if (problem := criteria_problem(crit)) is not None:
             raise CriteriaError(f"a change-history entry's criteria {problem}")
-        for ident in crit.get("reopened", ()):
-            marks[ident] = list(crit["ledger"])
-        for ident in crit.get("closed", ()):
-            marks[ident] = None
         for ident in crit.get("removed", ()):
             removed[ident] = number
-            marks.pop(ident, None)
-    return removed, marks
-
-
-def criteria_state(body: str, history: list | None) -> dict:
-    """``{"declared", "removed", "reopened", "closed"}`` for *body* under *history*.
-
-    ``declared`` is the identifiers the body declares, in document order.
-    ``removed`` is every identifier any history entry records as removed that the
-    body does not declare now, in numeric order. ``reopened`` maps each declared
-    identifier whose latest mark is a reopen to the ledger task ids recorded
-    with it; ``closed`` lists the declared identifiers whose latest mark is a
-    close, in numeric order.
-    """
-    recorded, marks = _fold(history)
-    declared = [ident for ident, _ in declared_criteria(body)]
-    live = set(declared)
-    gone = recorded.keys() - live
-    ordered = sorted((i for i in marks if i in live), key=_number)
-    return {
-        "declared": declared,
-        "removed": sorted(gone, key=_number),
-        "reopened": {i: marks[i] for i in ordered if marks[i] is not None},
-        "closed": [i for i in ordered if marks[i] is None],
-    }
+    return removed
 
 
 def _safe_entries(body: str) -> tuple[str, list[tuple[str | None, str]]]:
@@ -283,7 +222,7 @@ def check_criteria_amend(
     ``refusals`` are messages naming only canonical identifiers. Raises
     :class:`CriteriaError` only for a malformed *history*.
     """
-    recorded, _ = _fold(history)
+    recorded = _removals(history)
     old_status, old_entries = _safe_entries(old_body)
     new_status, new_entries = _safe_entries(new_body)
 
@@ -361,216 +300,3 @@ def check_criteria_amend(
             )
 
     return removed_now, refusals
-
-
-def _select_structured_span(block: list[str]) -> list[str]:
-    n = len(block)
-    selected = [block[0]]
-    k = 1
-    while k < n:
-        line = block[k]
-        if not line.strip():
-            j = k + 1
-            while j < n and not block[j].strip():
-                j += 1
-            if j < n and block[j][:1] in (" ", "\t"):
-                selected.extend(block[k:j])
-                k = j
-                continue
-            break
-        if line[:1] in (" ", "\t"):
-            selected.append(line)
-            k += 1
-            continue
-        break
-    return selected
-
-
-def _parse_covers(value: str) -> list[str]:
-    if not _COVERS_RE.match(value):
-        raise CriteriaError("a ledger coverage token is not a valid identifier list")
-    identifiers = [t.lstrip(" ") for t in value.split(",")]
-    if len(set(identifiers)) != len(identifiers):
-        raise CriteriaError("a ledger coverage token repeats an identifier")
-    return identifiers
-
-
-def _entry_fields(text: str) -> tuple[str, list[str], list[str]] | None:
-    paren = _LEDGER_TRAILING_PAREN_RE.search(text)
-    if paren is None:
-        return None
-    paren_text = paren.group(1)
-    task = _LEDGER_TASK_ID_RE.match(paren_text)
-    if task is None:
-        return None
-    partial_match = _LEDGER_PARTIAL_SPLIT_RE.search(paren_text)
-    if partial_match is not None:
-        partial_value = partial_match.group("partial")
-        head = paren_text[: partial_match.start()]
-    else:
-        partial_value = None
-        head = paren_text
-    fields = _LEDGER_FIELDS_RE.match(head)
-    covers_value = fields.group("covers") if fields else None
-    covers = _parse_covers(covers_value) if covers_value else []
-    partial = _parse_covers(partial_value) if partial_value else []
-    return task.group(1), covers, partial
-
-
-def _ledger_blocks(body: str) -> list[tuple[bool, list[tuple[int, str]]]]:
-    raw = _split_lines(body)
-    lines = [_content(r) for r in raw]
-    masked = _mask(raw)
-    starts = [i for i, line in enumerate(lines) if not masked[i] and _SLICES_RE.fullmatch(line)]
-    if not starts:
-        return []
-    if len(starts) > 1:
-        raise CriteriaError("spec body has more than one '## Slices' heading")
-
-    blocks: list[tuple[bool, list[tuple[int, str]]]] = []
-    for i in range(starts[0] + 1, len(lines)):
-        if masked[i]:
-            continue
-        line = lines[i]
-        if line.startswith("## "):
-            break
-        if line.startswith("- "):
-            blocks.append((True, [(i, line)]))
-        elif _LEDGER_NONCANONICAL_MARKER_RE.match(line):
-            blocks.append((False, [(i, line)]))
-        elif blocks:
-            blocks[-1][1].append((i, line))
-    return blocks
-
-
-def ledger_entries(body: str) -> list[tuple[str, list[str], list[str]]]:
-    """``(task_id, covers, partial)`` for each canonical entry of the ``## Slices`` ledger.
-
-    Entries come back in document order. A body with no unmasked ``## Slices``
-    heading gives ``[]``. Raises :class:`CriteriaError` for a second unmasked
-    heading or a malformed ``covers`` / ``partially covers`` token.
-    """
-    entries: list[tuple[str, list[str], list[str]]] = []
-    for canonical, block in _ledger_blocks(body):
-        if not canonical:
-            continue
-        selected = _select_structured_span([line for _, line in block])
-        text = " ".join(line.strip() for line in selected if line.strip())
-        parsed = _entry_fields(text)
-        if parsed is not None:
-            entries.append(parsed)
-    return entries
-
-
-def unclaimed_ledger_lines(body: str) -> list[int]:
-    """1-indexed numbers of the non-blank ``## Slices`` lines a canonical bullet's block holds
-    outside its structured span.
-
-    This is lore's copy of craft's ``find_unclaimed_ledger_lines``: the lines craft's
-    wider ledger join folds into the entry above them and ``ledger_entries`` never sees.
-    Raises :class:`CriteriaError` for a second unmasked heading.
-    """
-    unclaimed: list[int] = []
-    for canonical, block in _ledger_blocks(body):
-        if not canonical:
-            continue
-        kept = len(_select_structured_span([line for _, line in block]))
-        unclaimed.extend(i + 1 for i, line in block[kept:] if line.strip())
-    return unclaimed
-
-
-def _id_refusal(ident: object) -> str:
-    if isinstance(ident, str):
-        m = re.fullmatch(r"[Aa][Cc]0*([1-9][0-9]{0,8})", ident)
-        if m:
-            return f"{ident} is not a criterion identifier; use AC{m.group(1)}"
-    return "a value is not a criterion identifier; identifiers are AC1, AC2, ..."
-
-
-def check_criteria_marks(
-    stored_body: str,
-    new_body: str,
-    history: list | None,
-    reopen: list[str],
-    close: list[str],
-) -> tuple[dict[str, list[str]], list[str]]:
-    """``(voided, refusals)`` for reopening *reopen* and closing *close*.
-
-    ``voided`` maps each reopened identifier to the task ids of the entries in
-    *stored_body*'s ledger that name it, covering or partially, in ledger order;
-    an identifier no entry names is left out. ``refusals`` are messages that name
-    only canonical identifiers, each with its fix. Raises :class:`CriteriaError`
-    only for a malformed *history*.
-    """
-    _, marks = _fold(history)
-    refusals: list[str] = []
-    if not reopen and not close:
-        return {}, refusals
-
-    named_ids = [*reopen, *close]
-    both = set(reopen) & set(close)
-    seen: set[str] = set()
-    for ident in named_ids:
-        if not _canonical(ident):
-            refusals.append(_id_refusal(ident))
-    for ident in sorted(filter(_canonical, both), key=_number):
-        refusals.append(f"{ident} is named to reopen and to close; choose one")
-    for ident in named_ids:
-        if _canonical(ident) and ident not in both:
-            if ident in seen:
-                refusals.append(f"{ident} is named more than once; name it once")
-            seen.add(ident)
-    canonical = [i for i in dict.fromkeys(named_ids) if _canonical(i)]
-
-    try:
-        declared = {i for i, _ in declared_criteria(new_body)}
-    except CriteriaError as exc:
-        refusals.append(f"the amended body's criteria cannot be read: {exc}")
-        declared = None
-    if declared is not None:
-        for ident in canonical:
-            if ident not in declared:
-                refusals.append(
-                    f"{ident} is not declared in the amended body; name a criterion the spec declares"
-                )
-
-    try:
-        ledger = ledger_entries(stored_body)
-        unclaimed = unclaimed_ledger_lines(stored_body)
-    except CriteriaError as exc:
-        refusals.append(f"the stored ledger cannot be read: {exc}")
-        return {}, refusals
-    if unclaimed:
-        numbers = ", ".join(str(n) for n in unclaimed)
-        refusals.append(
-            f"the spec's ## Slices ledger has a line no entry claims (line{'s' if len(unclaimed) > 1 else ''} "
-            f"{numbers}), so a reopen or close cannot tell which slice it belongs to. "
-            "Repair the ledger so every line belongs to an entry, then retry"
-        )
-        return {}, refusals
-
-    if reopen and any(not valid_task_id(task) for task, _, _ in ledger):
-        refusals.append(
-            "cannot reopen: a ledger entry in the stored body has a task id outside "
-            "[a-z0-9][a-z0-9._-]*; correct that entry first"
-        )
-
-    named: dict[str, list[str]] = {}
-    for task, covers, partial in ledger:
-        for ident in dict.fromkeys([*covers, *partial]):
-            if task not in named.setdefault(ident, []):
-                named[ident].append(task)
-
-    for ident in close:
-        if not _canonical(ident) or ident in reopen:
-            continue
-        if ident in marks and marks[ident] is None:
-            refusals.append(f"{ident} is already closed; nothing to do")
-        elif ident not in named:
-            refusals.append(
-                f"{ident} cannot be closed: no slice has covered it, so the close would not count. "
-                "Cover it in a slice, or remove the criterion by amend"
-            )
-
-    voided = {i: named[i] for i in dict.fromkeys(reopen) if _canonical(i) and i in named}
-    return voided, refusals

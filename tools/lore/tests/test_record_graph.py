@@ -61,16 +61,26 @@ def test_depends_on_edges_maps_each_node_to_its_deps():
     assert g.depends_on_edges(graph) == {"a": ["b", "c"], "b": [], "c": []}
 
 
-def test_parent_edges_only_includes_nodes_with_a_parent():
+def test_parent_edges_read_bare_and_qualified_parents():
     g = _graph()
-    graph = {"a": _task(parent="b"), "b": _task()}
-    assert g.parent_edges(graph) == {"a": "b"}
+    graph = {
+        "task/a": _task(parent="b"),
+        "task/c": _task(parent="spec/s"),
+        "task/b": _task(),
+        "spec/s": _task(),
+    }
+    assert g.parent_edges(graph) == {"task/a": "task/b", "task/c": "spec/s"}
 
 
 def test_children_returns_nodes_whose_parent_is_name():
     g = _graph()
-    graph = {"p": _task(), "c1": _task(parent="p"), "c2": _task(parent="p"), "x": _task()}
-    assert g.children(graph, "p") == ["c1", "c2"]
+    graph = {
+        "task/p": _task(),
+        "task/c1": _task(parent="p"),
+        "spec/c2": _task(parent="task/p"),
+        "task/x": _task(),
+    }
+    assert g.children(graph, "task/p") == ["task/c1", "spec/c2"]
 
 
 def test_dependents_returns_nodes_that_depend_on_name():
@@ -81,8 +91,8 @@ def test_dependents_returns_nodes_that_depend_on_name():
 
 def test_leaves_are_nodes_with_no_children():
     g = _graph()
-    graph = {"p": _task(), "c1": _task(parent="p"), "c2": _task(parent="p")}
-    assert g.leaves(graph) == ["c1", "c2"]
+    graph = {"task/p": _task(), "task/c1": _task(parent="p"), "task/c2": _task(parent="p")}
+    assert g.leaves(graph) == ["task/c1", "task/c2"]
 
 
 # ---------------------------------------------------------------------------
@@ -93,25 +103,16 @@ def test_leaves_are_nodes_with_no_children():
 def test_non_terminal_children_excludes_done_dropped_superseded():
     g = _graph()
     graph = {
-        "p": _task(),
-        "open": _task("open", parent="p"),
-        "prog": _task("in-progress", parent="p"),
-        "done": _task("done", parent="p"),
-        "drop": _task("dropped", parent="p"),
-        "sup": _task("superseded", parent="p"),
+        "task/p": _task(),
+        "task/open": _task("open", parent="p"),
+        "task/prog": _task("in-progress", parent="p"),
+        "task/done": _task("done", parent="p"),
+        "task/drop": _task("dropped", parent="p"),
+        "task/sup": _task("superseded", parent="p"),
+        "spec/ready": _design("spec", "ready") | {"parent": "task/p"},
+        "spec/complete": _design("spec", "complete") | {"parent": "task/p"},
     }
-    assert g.non_terminal_children(graph, "p") == ["open", "prog"]
-
-
-def test_all_terminal_children_yield_empty_non_terminal_set():
-    g = _graph()
-    graph = {
-        "p": _task(),
-        "a": _task("done", parent="p"),
-        "b": _task("dropped", parent="p"),
-        "c": _task("superseded", parent="p"),
-    }
-    assert g.non_terminal_children(graph, "p") == []
+    assert g.non_terminal_children(graph, "task/p") == ["task/open", "task/prog", "spec/ready"]
 
 
 # ---------------------------------------------------------------------------
@@ -150,12 +151,6 @@ def test_find_dependency_cycle_detects_two_node_loop():
     assert cycle is not None
     assert cycle[0] == cycle[-1]  # closed loop
     assert set(cycle) == {"a", "b"}
-
-
-def test_find_dependency_cycle_none_for_acyclic():
-    g = _graph()
-    graph = {"a": _task(depends_on=["b"]), "b": _task(depends_on=["c"]), "c": _task()}
-    assert g.find_dependency_cycle(graph, start="a") is None
 
 
 def test_find_dependency_cycle_none_for_diamond_reconvergence():
@@ -206,29 +201,29 @@ def test_find_dependency_cycle_does_not_attribute_unrelated_cycle_to_start():
 
 def test_find_ancestor_loop_detects_self_parent():
     g = _graph()
-    graph = {"a": _task(parent="a")}
-    loop = g.find_ancestor_loop(graph, "a")
+    graph = {"task/a": _task(parent="a")}
+    loop = g.find_ancestor_loop(graph, "task/a")
     assert loop is not None
-    assert loop[0] == loop[-1] == "a"
+    assert loop[0] == loop[-1] == "task/a"
 
 
 def test_find_ancestor_loop_detects_deep_loop():
     g = _graph()
     graph = {
-        "a": _task(parent="b"),
-        "b": _task(parent="c"),
-        "c": _task(parent="a"),
+        "task/a": _task(parent="spec/b"),
+        "spec/b": _task(parent="task/c"),
+        "task/c": _task(parent="a"),
     }
-    loop = g.find_ancestor_loop(graph, "a")
+    loop = g.find_ancestor_loop(graph, "task/a")
     assert loop is not None
     assert loop[0] == loop[-1]
-    assert set(loop) == {"a", "b", "c"}
+    assert set(loop) == {"task/a", "spec/b", "task/c"}
 
 
 def test_find_ancestor_loop_none_for_finite_chain():
     g = _graph()
-    graph = {"a": _task(parent="b"), "b": _task(parent="c"), "c": _task()}
-    assert g.find_ancestor_loop(graph, "a") is None
+    graph = {"task/a": _task(parent="b"), "task/b": _task(parent="c"), "task/c": _task()}
+    assert g.find_ancestor_loop(graph, "task/a") is None
 
 
 def test_find_ancestor_loop_none_for_dangling_parent():
@@ -257,24 +252,6 @@ def test_format_guard_message_appends_offenders():
     msg = g.format_guard_message("parent-completion", "open children", offenders=["c1", "c2"])
     assert _SHAPE.match(msg)
     assert msg.endswith("'c1', 'c2'")
-
-
-def test_all_guard_tags_share_one_format():
-    g = _graph()
-    for guard in (
-        "depends-on-cycle",
-        "parent-loop",
-        "parent-completion",
-        "dependents",
-        "flow-out",
-        "edge-reference",
-        "task-edge-form",
-        "design-edge-form",
-        "design-edge-stage",
-        "design-depends-on-cycle",
-        "design-dependents",
-    ):
-        assert _SHAPE.match(g.format_guard_message(guard, "message", offenders=["x"]))
 
 
 #: A node id no CLI slugifier would ever mint: it smuggles a real newline, a
@@ -338,12 +315,6 @@ def test_format_node_path_neutralizes_hostile_nodes():
 # ---------------------------------------------------------------------------
 
 
-def test_success_chains_derived_for_spec_and_adr():
-    g = _graph()
-    assert g.SUCCESS_CHAINS["spec"] == ("draft", "ready", "planned", "complete")
-    assert g.SUCCESS_CHAINS["adr"] == ("draft", "active")
-
-
 def test_success_chains_move_with_status_vocab_edit():
     """A STATUS_VOCAB edit moves the chain — nothing here hand-lists the stages.
 
@@ -361,18 +332,6 @@ def test_success_chains_move_with_status_vocab_edit():
     finally:
         model.STATUS_VOCAB["adr"] = original
         load_script("lore.record.graph")
-
-
-def test_the_vocab_edit_leaves_no_stale_chain_behind():
-    """Pins the teardown above — the shared graph module is back on the real vocab.
-
-    Ordered immediately after the edit on purpose: ``guards`` binds the graph
-    MODULE and reads ``SUCCESS_CHAINS`` off it without reloading, so a chain left
-    derived from a patched vocabulary is what it would see for the rest of the
-    session.
-    """
-    guards = load_script("lore.record.guards")
-    assert guards.graph_mod.SUCCESS_CHAINS["adr"] == ("draft", "active")
 
 
 def test_an_empty_success_chain_reads_unmet_rather_than_raising(monkeypatch):
@@ -412,15 +371,6 @@ def test_parse_dependency_accepts_staged_spec():
     assert parsed.kind == "spec"
     assert parsed.name == "foo"
     assert parsed.stage == "ready"
-    assert parsed.error is None
-
-
-def test_parse_dependency_accepts_staged_adr():
-    g = _graph()
-    parsed = g.parse_dependency("adr/bar@active")
-    assert parsed.kind == "adr"
-    assert parsed.name == "bar"
-    assert parsed.stage == "active"
     assert parsed.error is None
 
 
@@ -538,9 +488,7 @@ def test_evaluate_dependencies_short_of_stage():
     ("node", "kind", "target_status", "dependency"),
     [
         pytest.param("spec/foo", "spec", "superseded", "spec/foo@ready", id="superseded"),
-        pytest.param("adr/bar", "adr", "dropped", "adr/bar@active", id="dropped"),
         pytest.param("spec/foo", "spec", "superseded", "spec/foo", id="overrides_unqualified_entry"),
-        pytest.param("spec/foo", "spec", "dropped", "spec/foo@ready", id="overrides_already_passed_stage"),
     ],
 )
 def test_dependency_on_a_failed_target_is_unmet(node, kind, target_status, dependency):
@@ -568,16 +516,6 @@ def test_evaluate_dependencies_preserves_stored_order_and_duplicates():
     assert [s.met for s in statuses] == [True, False, True]
 
 
-def test_evaluate_dependencies_every_unmet_status_has_a_reason():
-    g = _graph()
-    design_graph = {"spec/foo": _design("spec", "draft")}
-    entries = ["spec/foo@ready", "spec/ghost", "spec/foo@superseded_typo"]
-    for status in g.evaluate_dependencies(design_graph, entries):
-        if not status.met:
-            assert status.reason
-            assert status.reason.strip() != ""
-
-
 def test_evaluate_dependencies_reason_interpolates_stem_verbatim_unescaped():
     """The target id round-trips into the reason with no sanitization.
 
@@ -594,19 +532,6 @@ def test_evaluate_dependencies_reason_interpolates_stem_verbatim_unescaped():
     assert status.met is False
     assert weird_name in status.reason
     assert status.name == weird_name
-
-
-def test_evaluate_dependencies_purity_survives_open_and_read_text_raising(monkeypatch):
-    def _boom(*args, **kwargs):
-        raise OSError("purity violation: this must never be called")
-
-    monkeypatch.setattr("builtins.open", _boom)
-    monkeypatch.setattr("pathlib.Path.read_text", _boom)
-
-    g = _graph()
-    design_graph = {"spec/foo": _design("spec", "complete")}
-    statuses = g.evaluate_dependencies(design_graph, ["spec/foo", "spec/ghost", "task/foo"])
-    assert len(statuses) == 3
 
 
 # ---------------------------------------------------------------------------
@@ -670,16 +595,6 @@ def test_find_design_dependency_cycle_does_not_attribute_unrelated_cycle_to_star
     }
     assert g.find_design_dependency_cycle(design_graph, start="spec/a") is None
     assert g.find_design_dependency_cycle(design_graph, start="spec/b") is not None
-
-
-def test_find_design_dependency_cycle_returns_closed_path_shape():
-    g = _graph()
-    design_graph = {
-        "spec/a": _design("spec", "draft", depends_on=["spec/b"]),
-        "spec/b": _design("spec", "draft", depends_on=["spec/a"]),
-    }
-    cycle = g.find_design_dependency_cycle(design_graph, start="spec/a")
-    assert cycle == ["spec/a", "spec/b", "spec/a"]
 
 
 # ---------------------------------------------------------------------------

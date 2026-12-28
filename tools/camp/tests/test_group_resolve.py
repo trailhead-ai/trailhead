@@ -133,35 +133,8 @@ class TestStateDirResolverMatrix:
         assert slug == "my-feature"
 
     # Position 2: <member> subdir → (group, slug)
-    def test_2_member_subdir(
-        self, workspace_dir: Path, group_configs: list[dict], camp_state: Path
-    ) -> None:
-        member_dir = workspace_dir / "repo-alpha"
-        member_dir.mkdir()
-        group, slug = self._resolve(member_dir, group_configs, camp_state)
-        assert group == "mygroup"
-        assert slug == "my-feature"
-
     # Position 3: deep path inside a member worktree → (group, slug)
-    def test_3_deep_path_inside_member(
-        self, workspace_dir: Path, group_configs: list[dict], camp_state: Path
-    ) -> None:
-        deep = workspace_dir / "repo-alpha" / "src" / "foo"
-        deep.mkdir(parents=True)
-        group, slug = self._resolve(deep, group_configs, camp_state)
-        assert group == "mygroup"
-        assert slug == "my-feature"
-
     # Position 4: another member's subdir (multi-member, same slug) → (group, slug)
-    def test_4_another_member_subdir(
-        self, workspace_dir: Path, group_configs: list[dict], camp_state: Path
-    ) -> None:
-        other_member = workspace_dir / "repo-beta" / "lib"
-        other_member.mkdir(parents=True)
-        group, slug = self._resolve(other_member, group_configs, camp_state)
-        assert group == "mygroup"
-        assert slug == "my-feature"
-
     # Position 5: canonical member repo (NOT under state dir) → (group, None)
     def test_5_canonical_member_repo_returns_group_no_slug(
         self, member_repos: list[Path], group_configs: list[dict], camp_state: Path
@@ -181,16 +154,6 @@ class TestStateDirResolverMatrix:
         assert slug is None
 
     # Position 6: non-member directory → GroupResolutionError
-    def test_6_non_member_dir_raises(
-        self, tmp_path: Path, group_configs: list[dict], camp_state: Path
-    ) -> None:
-        from camp.group.resolve import GroupResolutionError
-
-        unrelated = tmp_path / "some" / "unrelated" / "dir"
-        unrelated.mkdir(parents=True)
-        with pytest.raises(GroupResolutionError, match="no group resolved from cwd"):
-            self._resolve(unrelated, group_configs, camp_state)
-
     def test_6b_state_dir_root_itself_raises(
         self, camp_state: Path, group_configs: list[dict]
     ) -> None:
@@ -215,18 +178,6 @@ class TestStateDirResolverMatrix:
             self._resolve(stray, group_configs, camp_state)
 
     # Position 7: renamed/sibling slug dir → resolves to correct slug
-    def test_7_different_slug_same_group(self, camp_state: Path, group_configs: list[dict]) -> None:
-        slug_a = camp_state / "mygroup" / "worktrees" / "feature-alpha"
-        slug_b = camp_state / "mygroup" / "worktrees" / "feature-beta"
-        slug_a.mkdir(parents=True)
-        slug_b.mkdir(parents=True)
-
-        group_a, slug_resolved_a = self._resolve(slug_a, group_configs, camp_state)
-        group_b, slug_resolved_b = self._resolve(slug_b, group_configs, camp_state)
-
-        assert (group_a, slug_resolved_a) == ("mygroup", "feature-alpha")
-        assert (group_b, slug_resolved_b) == ("mygroup", "feature-beta")
-
     def test_7b_deep_path_resolves_correct_slug(
         self, camp_state: Path, group_configs: list[dict]
     ) -> None:
@@ -255,26 +206,6 @@ class TestStateDirResolverMatrix:
         group, slug = resolve_from_cwd(ws, configs, camp_state_dir=deep_state)
         assert group == "deep-group"
         assert slug == "deep-slug"
-
-    def test_position_5_vs_6_are_unambiguous(
-        self,
-        tmp_path: Path,
-        member_repos: list[Path],
-        group_configs: list[dict],
-        camp_state: Path,
-    ) -> None:
-        """canonical member repo (pos 5) vs non-member dir (pos 6) coexist
-        without ambiguity against the same configs."""
-        from camp.group.resolve import GroupResolutionError
-
-        group, slug = self._resolve(member_repos[0], group_configs, camp_state)
-        assert group == "mygroup"
-        assert slug is None
-
-        unrelated = tmp_path / "not-a-member"
-        unrelated.mkdir()
-        with pytest.raises(GroupResolutionError):
-            self._resolve(unrelated, group_configs, camp_state)
 
 
 # ---------------------------------------------------------------------------

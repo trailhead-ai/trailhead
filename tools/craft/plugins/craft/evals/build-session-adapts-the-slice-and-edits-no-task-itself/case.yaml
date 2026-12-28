@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: build-session-adapts-the-slice-and-edits-no-task-itself
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh

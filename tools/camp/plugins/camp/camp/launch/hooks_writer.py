@@ -9,9 +9,7 @@ Hook entries written:
   SessionStart  → "${CAMP_BIN:-<abs_camp_bin>} session-bootstrap"
   env.CAMP_BIN   → <abs_camp_bin>  (absolute default; ${CAMP_BIN:-…} lets user override)
 
-WorktreeRemove is not wired here: camp owns teardown via `camp rm` under the
-unified-workspace layout. The `worktree-cleanup` handler stays invocable but is
-not auto-wired into member settings.
+WorktreeRemove is not wired: camp owns teardown via `camp rm`.
 """
 
 from __future__ import annotations

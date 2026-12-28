@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: test-value-reviewer-flags-a-subset-sibling-and-keeps-a-schema-test
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh

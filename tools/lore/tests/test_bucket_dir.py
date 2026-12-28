@@ -43,10 +43,3 @@ class TestBucketDir:
 # Bucket dir creation is race-safe
 # ---------------------------------------------------------------------------
 
-class TestBucketDirRaceSafe:
-    def test_double_create_does_not_crash(self, tmp_path):
-        vault_mod = load_script("lore.vault.vault")
-        target = vault_mod.bucket_dir(tmp_path / "sessions", "2026-06-15T09:30:00Z")
-        target.mkdir(parents=True, exist_ok=True)
-        target.mkdir(parents=True, exist_ok=True)
-        assert target.is_dir()

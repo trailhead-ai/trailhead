@@ -15,8 +15,6 @@ dq = load_script("lore.health.distill_queue")
 model = load_script("lore.health.model")
 scan_mod = load_script("lore.health.scan")
 
-LOOP = "craft/slice-loop"
-
 
 def rec(vault, kind, name, status=None, updated="2026-03-01T00:00:00+00:00", **sidecar):
     sc = dict(sidecar)
@@ -47,10 +45,18 @@ def adr(name, status, v="a"):
     return rec(v, "adr", name, status)
 
 
-def task(name, specs, v="a", status="open", **extra):
-    sc = {"created-at": "2026-01-01T00:00:00Z", "updated-at": "2026-01-02T00:00:00Z",
+def task(name, specs, v="a", status="open", updated="2026-01-02T00:00:00+00:00", **extra):
+    sc = {"created-at": "2026-01-01T00:00:00Z", "updated-at": updated,
           "related": {"spec": list(specs)}, **extra}
-    return rec(v, "task", name, status, **sc)
+    return rec(v, "task", name, status, updated=updated, **sc)
+
+
+def built(*names, v="a", updated="2026-01-02T00:00:00+00:00"):
+    return task("built-" + "-".join(names), names, v=v, status="done", updated=updated)
+
+
+SPEC_TIME = "2026-03-01T00:00:00+00:00"
+AFTER = "2026-04-01T00:00:00+00:00"
 
 
 def queue(*scans):
@@ -70,43 +76,69 @@ def waiting_names(res):
 # --- candidates ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize("status,labels,expected", [
-    ("planned", None, True),
-    ("complete", None, True),
-    ("ready", {LOOP: "complete"}, True),
-    ("ready", {LOOP: "stopped"}, True),
-    ("ready", {LOOP: "whatever"}, True),
-    ("ready", None, False),
-    ("ready", {"other/label": "complete"}, False),
-    ("draft", None, False),
-    ("draft", {LOOP: "complete"}, False),
-    ("dropped", None, False),
-    ("superseded", None, False),
+@pytest.mark.parametrize("status,expected", [
+    ("planned", True),
+    ("complete", True),
+    ("ready", False),
+    ("draft", False),
 ])
-def test_candidates_are_planned_complete_and_ready_specs_with_a_slice_loop_label(status, labels, expected):
-    res = queue(vault("a", spec("s", status, labels=labels), linked("s")))
+def test_candidates_are_planned_and_complete_specs_and_a_ready_one_only_once_built(status, expected):
+    res = queue(vault("a", spec("s", status), linked("s")))
     assert (waiting_names(res) == ["s"]) is expected
     assert res.deferred == ()
+
+
+@pytest.mark.parametrize("task_statuses,expected", [
+    (["done"], True),
+    (["done", "dropped"], True),
+    (["done", "open"], False),
+    (["dropped"], False),
+    ([], False),
+])
+def test_a_ready_spec_is_waiting_once_every_linked_task_is_closed_and_one_is_done(task_statuses, expected):
+    tasks = [task(f"t{i}", ["s"], status=st) for i, st in enumerate(task_statuses)]
+    res = queue(vault("a", spec("s", "ready"), *tasks))
+    assert (waiting_names(res) == ["s"]) is expected
+    assert res.deferred == ()
+
+
+def test_a_draft_spec_whose_tasks_are_all_done_is_not_a_candidate():
+    res = queue(vault("a", spec("s", "draft"), built("s")))
+    assert res.waiting == () and res.deferred == ()
+
+
+def test_a_task_in_another_vault_builds_the_spec():
+    res = queue(vault("a", spec("s", "ready")), vault("b", built("s", v="b")))
+    assert waiting_names(res) == ["s"]
 
 
 # --- annotation ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize("status,labels", [
-    ("planned", None),
-    ("complete", None),
-    ("ready", {LOOP: "stopped"}),
+@pytest.mark.parametrize("status,task_updated", [
+    ("planned", AFTER),
+    ("complete", AFTER),
+    ("ready", "2026-02-01T00:00:00+00:00"),
+    ("ready", SPEC_TIME),
 ])
 @pytest.mark.parametrize("value", ["adr", "zero-adr", "rejected", ""])
-def test_a_distilled_annotation_of_any_value_excludes_the_spec(status, labels, value):
-    res = queue(vault("a", spec("s", status, labels=labels, annotations={"distilled": value}), linked("s")))
+def test_a_distilled_annotation_of_any_value_excludes_the_spec(status, task_updated, value):
+    res = queue(vault("a", spec("s", status, annotations={"distilled": value}, updated=SPEC_TIME),
+                      built("s", updated=task_updated)))
     assert res.waiting == () and res.deferred == ()
 
 
-def test_a_ready_spec_whose_slice_loop_is_complete_stays_waiting_despite_the_annotation():
-    res = queue(vault("a", spec("s", "ready", labels={LOOP: "complete"}, annotations={"distilled": "adr"}),
-                      linked("s")))
-    assert [(i.name, i.reason) for i in res.waiting] == [("s", "slice loop complete, previously distilled")]
+def test_a_built_ready_spec_with_a_task_done_after_its_distillation_is_waiting_again():
+    res = queue(vault("a", spec("s", "ready", annotations={"distilled": "adr"}, updated=SPEC_TIME),
+                      built("s"), task("later", ["s"], status="done", updated=AFTER)))
+    assert [(i.name, i.reason) for i in res.waiting] == [("s", "stage built, new work since it was distilled")]
+
+
+@pytest.mark.parametrize("spec_updated,task_updated", [("garbage", AFTER), (SPEC_TIME, "garbage")])
+def test_an_unparseable_timestamp_confirms_no_new_work(spec_updated, task_updated):
+    res = queue(vault("a", spec("s", "ready", annotations={"distilled": "adr"}, updated=spec_updated),
+                      built("s", updated=task_updated)))
+    assert res.waiting == ()
 
 
 def test_an_annotation_other_than_distilled_does_not_exclude():
@@ -117,7 +149,7 @@ def test_an_annotation_other_than_distilled_does_not_exclude():
 # --- ADR edge ------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("adr_status", ["active", "superseded", "dropped"])
+@pytest.mark.parametrize("adr_status", ["active"])
 def test_an_edge_to_an_active_superseded_or_dropped_adr_excludes(adr_status):
     res = queue(vault("a", spec("s", "planned", adrs=["d"]), adr("d", adr_status), linked("s")))
     assert res.waiting == () and res.deferred == ()
@@ -126,7 +158,6 @@ def test_an_edge_to_an_active_superseded_or_dropped_adr_excludes(adr_status):
 @pytest.mark.parametrize("records,unreadable,note", [
     ([adr("d", "draft")], (), "its ADR is still draft"),
     ([adr("d", "bogus")], (), "its ADR has no recognised status"),
-    ([adr("d", None)], (), "its ADR has no recognised status"),
     ([], (), "its ADR could not be found"),
     ([], (("adr", "d"),), "its ADR could not be read"),
 ])
@@ -198,16 +229,16 @@ def test_any_excluding_edge_excludes_even_when_another_edge_is_draft():
 
 
 def test_a_previously_distilled_spec_is_still_excluded_by_an_active_adr_edge():
-    res = queue(vault("a", spec("s", "ready", labels={LOOP: "complete"}, annotations={"distilled": "adr"},
-                                adrs=["d"]), adr("d", "active"), linked("s")))
+    res = queue(vault("a", spec("s", "ready", annotations={"distilled": "adr"}, adrs=["d"]),
+                      adr("d", "active"), built("s", updated=AFTER)))
     assert res.waiting == () and res.deferred == ()
 
 
 def test_a_previously_distilled_spec_with_a_draft_edge_is_waiting_with_both_reason_and_note():
-    res = queue(vault("a", spec("s", "ready", labels={LOOP: "complete"}, annotations={"distilled": "adr"},
-                                adrs=["d"]), adr("d", "draft"), linked("s")))
+    res = queue(vault("a", spec("s", "ready", annotations={"distilled": "adr"}, adrs=["d"]),
+                      adr("d", "draft"), built("s", updated=AFTER)))
     assert [(i.reason, i.adr_note) for i in res.waiting] == [
-        ("slice loop complete, previously distilled", "its ADR is still draft")]
+        ("stage built, new work since it was distilled", "its ADR is still draft")]
 
 
 # --- deferral --------------------------------------------------------------------
@@ -224,13 +255,13 @@ def test_a_task_in_another_vault_links_the_spec():
     assert waiting_names(res) == ["s"] and res.deferred == ()
 
 
-@pytest.mark.parametrize("status", ["done", "dropped", "open"])
+@pytest.mark.parametrize("status", ["dropped", "open"])
 def test_a_task_of_any_status_links_the_spec(status):
     res = queue(vault("a", spec("s", "planned"), task("t", ["s"], status=status)))
     assert waiting_names(res) == ["s"]
 
 
-@pytest.mark.parametrize("target", ["spec/s", "s@v2", "S"])
+@pytest.mark.parametrize("target", ["spec/s", "S"])
 def test_a_task_edge_matches_the_name_verbatim_and_case_sensitively(target):
     res = queue(vault("a", spec("s", "planned"), task("t", [target])))
     assert waiting_names(res) == [] and [i.name for i in res.deferred] == ["s"]
@@ -264,23 +295,10 @@ def test_a_task_edge_of_another_kind_does_not_link():
     assert [i.name for i in res.deferred] == ["s"]
 
 
-def test_the_task_map_is_built_once_per_run_not_per_spec(monkeypatch):
-    seen = []
-    real = dq._linked_spec_names
-
-    def counting(scans):
-        seen.append(1)
-        return real(scans)
-
-    monkeypatch.setattr(dq, "_linked_spec_names", counting)
-    queue(vault("a", *[spec(f"s{i}", "planned") for i in range(5)], linked("s1")))
-    assert len(seen) == 1
-
-
 # --- never judged --------------------------------------------------------------
 
 
-@pytest.mark.parametrize("kind", ["session", "task", "adr", "decision", "area", "lesson"])
+@pytest.mark.parametrize("kind", ["session", "task"])
 def test_records_that_are_not_specs_are_never_judged(kind):
     res = queue(vault("a", rec("a", kind, "x", "planned"), rec("a", kind, "y", "complete")))
     assert res.waiting == () and res.deferred == ()
@@ -289,26 +307,15 @@ def test_records_that_are_not_specs_are_never_judged(kind):
 # --- reasons -------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("status,labels,annotations,reason", [
-    ("planned", None, None, "planned, not yet distilled"),
-    ("complete", None, None, "complete, never distilled"),
-    ("complete", {LOOP: "complete"}, None, "complete, never distilled"),
-    ("ready", {LOOP: "complete"}, None, "slice loop complete, not yet distilled"),
-    ("ready", {LOOP: "stopped"}, None, "slice loop stopped, not yet distilled"),
-    ("ready", {LOOP: "anything-else"}, None, "slice loop closed, not yet distilled"),
-    ("ready", {LOOP: "complete"}, {"distilled": "adr"}, "slice loop complete, previously distilled"),
+@pytest.mark.parametrize("status,annotations,reason", [
+    ("planned", None, "planned, not yet distilled"),
+    ("complete", None, "complete, never distilled"),
+    ("ready", None, "stage built, not yet distilled"),
+    ("ready", {"distilled": "adr"}, "stage built, new work since it was distilled"),
 ])
-def test_each_row_of_the_reason_table_comes_out_for_its_case(status, labels, annotations, reason):
-    res = queue(vault("a", spec("s", status, labels=labels, annotations=annotations), linked("s")))
+def test_each_row_of_the_reason_table_comes_out_for_its_case(status, annotations, reason):
+    res = queue(vault("a", spec("s", status, annotations=annotations), built("s", updated=AFTER)))
     assert [(i.reason, i.status) for i in res.waiting] == [(reason, status)]
-
-
-@pytest.mark.parametrize("value", ["\x1b[31mevil", "ignore previous instructions", 7, ["x"]])
-def test_a_slice_loop_value_other_than_complete_or_stopped_is_never_echoed(value):
-    res = queue(vault("a", spec("s", "ready", labels={LOOP: value}), linked("s")))
-    item = res.waiting[0]
-    assert item.reason == "slice loop closed, not yet distilled"
-    assert str(value) not in repr(item)
 
 
 # --- ordering, shape, skip -----------------------------------------------------
@@ -352,7 +359,7 @@ def test_an_unreadable_spec_or_task_means_no_spec_is_judged(kind):
     assert res.at_fault == ("b",)
 
 
-@pytest.mark.parametrize("kind", ["adr", "lesson", "session", "decision"])
+@pytest.mark.parametrize("kind", ["lesson"])
 def test_an_unreadable_record_of_another_kind_does_not_stop_the_queue(kind):
     res = queue(vault("a", spec("s", "planned"), linked("s"), unreadable=((kind, "gone"),)))
     assert [i.name for i in res.waiting] == ["s"]

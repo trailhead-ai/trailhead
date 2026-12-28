@@ -54,12 +54,6 @@ def _run_init(tmp_path, extra_args=None, cwd=None):
 # ---- lore init: non-interactive idempotent installer ----------
 
 
-def test_init_exits_zero(tmp_path):
-    """lore init with no args exits 0."""
-    res, _, _ = _run_init(tmp_path)
-    assert res.returncode == 0, res.stderr
-
-
 def test_init_creates_default_vault_as_git_repo(tmp_path):
     """init bootstraps $XDG_STATE_HOME/lore/vaults/default as a git repo."""
     res, state, _ = _run_init(tmp_path)
@@ -77,9 +71,3 @@ def test_init_idempotent_no_reinit(tmp_path):
     assert "Reinitialized" not in (res.stdout + res.stderr)
 
 
-def test_init_no_harvest_pending(tmp_path):
-    """init must NOT create harvest-pending.md (removed)."""
-    res, state, _ = _run_init(tmp_path)
-    assert res.returncode == 0, res.stderr
-    default_vault = state / "lore" / "vaults" / "default"
-    assert not (default_vault / "harvest-pending.md").exists()

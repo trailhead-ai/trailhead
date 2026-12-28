@@ -1,4 +1,4 @@
-# Tests are written red first for behaviour worth a test: a failing test first, a blast-radius run, the full suite once at the end
+# Tests are written red first for behaviour worth a test: a failing test first, a blast-radius run, the full suite at the end only where CI does not run it
 
 Tests are written red first for behaviour worth a test. Once a test is worth writing, write it before the implementation, watch it fail for its stated reason, then make it pass. Test-first decides how a test is written, never whether one is written; that is [[adr/tests-are-weighed-by-the-cost-of-the-bug-they-catch]].
 
@@ -21,7 +21,9 @@ Run it. It fails with `AssertionError: '--hello-world-' != 'hello-world'`. That 
 
 For each test worth writing, write it first and see it fail for its stated reason before implementing. Then write the minimum implementation that makes it pass. Report the red state.
 
-After each cycle run the tests covering the change's blast radius: the new test, the existing tests of the file or module, and the suites of the callers of what changed. Run the full suite once, at the end, before handing work back, opening a pull request or calling the change done.
+After each cycle run the tests the change touches: the repository's own selection command where it has one, else the blast radius (the new test, the existing tests of the file or module, and the suites of the callers of what changed). Run them once more before handing work back, opening a pull request or calling the change done.
+
+Run the full suite locally only where CI does not run it on every pull request, once at the end. Where CI does run it, a local full run repeats CI's work and is the slowest step a change takes; a break the selection misses still reaches CI, which runs everything before a merge.
 
 Anyone given a slice to build that needs a test is told to make it fail first and to report that failure.
 

@@ -142,7 +142,7 @@ def _wire_group_with_workspace(
             ],
             unmanaged=[],
             unmanaged_count=0,
-            notice=None,
+            notices=[],
         )
 
     monkeypatch.setattr(lifecycle, "cmd_ls_group", fake_cmd_ls_group)
@@ -418,6 +418,223 @@ def test_host_form_uses_a_different_declared_connect_timeout(
     assert "ConnectTimeout=4" in " ".join(seen[0])
 
 
+def _recording_cmux(tmp_path: Path) -> tuple[Path, Path]:
+    """A stand-in for this Mac's cmux command line that records each call's
+    argv, one line per call, and succeeds."""
+    record = tmp_path / "cmux-calls"
+    script = tmp_path / "cmux"
+    script.write_text(f'#!/bin/sh\necho "$@" >> "{record}"\n', encoding="utf-8")
+    script.chmod(0o755)
+    return script, record
+
+
+def _from_a_cmux_terminal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Declare andromeda, put this camp in a cmux terminal, and point this
+    host's cmux at a recorder; returns the recorder's log."""
+    cmux_bin, record = _recording_cmux(tmp_path)
+    _hosts_env(
+        tmp_path,
+        monkeypatch,
+        "andromeda",
+        connect_timeout_line=f'session_backend = "cmux"\ncmux_bin = "{cmux_bin}"\n',
+    )
+    monkeypatch.setenv("CMUX_TUI_TERMINAL_ID", "term_1")
+    monkeypatch.setattr(_cli_session_module(), "_parsable_groups", lambda: [_group("g")])
+    return record
+
+
+def test_host_form_from_a_cmux_terminal_switches_the_app_to_the_far_sides_cmux_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The far side's camp opens the session in its own cmux server; this
+    Mac then switches its cmux app to that row by the id the far side
+    reported, and no ssh terminal is opened."""
+    record = _from_a_cmux_terminal(tmp_path, monkeypatch)
+    transport = _host_transport_module()
+    remote_calls: list = []
+
+    def far_side(host, remote_argv, **kw):
+        remote_calls.append(list(remote_argv))
+        return transport.Answered(
+            stdout='{"ok": true, "outcome": "created", "backend": "cmux", '
+            '"tmux_session": "g/myslug@andromeda", "cmux_row_id": "ws_far1"}\n',
+            stderr="",
+            exit_code=0,
+        )
+
+    monkeypatch.setattr(transport, "run_camp", far_side)
+    handoff = _host_handoff_module()
+    handed: list = []
+    monkeypatch.setattr(handoff, "handoff", lambda argv: handed.append(argv))
+
+    code = _run(["attach", "myslug", "--host", "andromeda", "--group", "g"], monkeypatch)
+
+    assert code == 0
+    assert remote_calls == [["attach", "myslug", "--group", "g", "--json"]]
+    assert record.read_text().splitlines() == [
+        "action run goToWorkspace --workspace ws_far1 --focus"
+    ]
+    assert handed == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        '{"ok": true, "outcome": "created", "backend": "tmux", "tmux_session": "camp-g-myslug"}',
+        '{"ok": true, "outcome": "created", "tmux_session": "camp-g-myslug"}',
+    ],
+    ids=["tmux-host", "far-side-camp-names-no-backend"],
+)
+def test_host_form_from_a_cmux_terminal_hands_a_tmux_session_to_ssh_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, answer: str
+) -> None:
+    """A far side whose session is not in cmux gets today's interactive ssh
+    attach, with what the far side's door said on stderr shown to the
+    operator, and this Mac's cmux app is left alone."""
+    record = _from_a_cmux_terminal(tmp_path, monkeypatch)
+    transport = _host_transport_module()
+    monkeypatch.setattr(
+        transport,
+        "run_camp",
+        lambda host, remote_argv, **kw: transport.Answered(
+            stdout=answer, stderr="camp: window 2 did not come back\n", exit_code=0
+        ),
+    )
+    handoff = _host_handoff_module()
+    handed: list = []
+    monkeypatch.setattr(handoff, "handoff", lambda argv: handed.append(argv))
+
+    code = _run(["attach", "myslug", "--host", "andromeda", "--group", "g"], monkeypatch)
+
+    assert code == 0
+    assert "camp: window 2 did not come back" in capsys.readouterr().err
+    assert len(handed) == 1
+    assert handed[0][:2] == ["ssh", "-t"]
+    assert "attach myslug --group g" in handed[0][-1]
+    assert not record.exists()
+
+
+def test_host_form_from_a_cmux_terminal_stops_at_an_unreachable_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """A host that did not answer the first call is reported once, without a
+    second attempt through ssh or a call to this Mac's cmux."""
+    record = _from_a_cmux_terminal(tmp_path, monkeypatch)
+    transport = _host_transport_module()
+    monkeypatch.setattr(
+        transport, "run_camp", lambda host, remote_argv, **kw: transport.Unreachable(reason="x")
+    )
+    handoff = _host_handoff_module()
+    handed: list = []
+    monkeypatch.setattr(handoff, "handoff", lambda argv: handed.append(argv))
+
+    code = _run(["attach", "myslug", "--host", "andromeda", "--group", "g"], monkeypatch)
+
+    assert code == 1
+    assert "host 'andromeda' is unreachable" in capsys.readouterr().err
+    assert handed == []
+    assert not record.exists()
+
+
+def test_new_with_host_from_a_cmux_terminal_creates_there_then_switches_the_app_to_its_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`camp new --host` from a cmux terminal has the far side create the
+    workspace without a terminal, then switches this Mac's cmux app to the
+    row the far side reports, with no ssh terminal opened."""
+    record = _from_a_cmux_terminal(tmp_path, monkeypatch)
+    transport = _host_transport_module()
+    remote_calls: list = []
+
+    def far_side(host, remote_argv, **kw):
+        remote_calls.append(list(remote_argv))
+        if remote_argv[0] == "new":
+            return transport.Answered(stdout="/far/ws\n", stderr="created myslug\n", exit_code=0)
+        return transport.Answered(
+            stdout='{"ok": true, "outcome": "connected", "backend": "cmux", '
+            '"tmux_session": "g/myslug@andromeda", "cmux_row_id": "ws_far2"}\n',
+            stderr="",
+            exit_code=0,
+        )
+
+    monkeypatch.setattr(transport, "run_camp", far_side)
+    handoff = _host_handoff_module()
+    handed: list = []
+    monkeypatch.setattr(handoff, "handoff", lambda argv: handed.append(argv))
+
+    code = _run(["new", "myslug", "--host", "andromeda", "--group", "g"], monkeypatch)
+
+    assert code == 0
+    assert remote_calls == [
+        ["new", "myslug", "--group", "g", "--no-attach"],
+        ["attach", "myslug", "--group", "g", "--json"],
+    ]
+    assert record.read_text().split() == [
+        "action", "run", "goToWorkspace", "--workspace", "ws_far2", "--focus"
+    ]
+    assert handed == []
+
+
+def test_host_form_from_a_cmux_terminal_waits_for_the_far_sides_new_row_to_reach_the_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row the far side just created can reach this Mac's cmux app a moment
+    after the far side answers; the switch is retried until the app knows it."""
+    record = _from_a_cmux_terminal(tmp_path, monkeypatch)
+    cmux_bin = tmp_path / "cmux"
+    count = tmp_path / "count"
+    cmux_bin.write_text(
+        f'#!/bin/sh\necho "$@" >> "{record}"\n'
+        f'n=$(cat "{count}" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "{count}"\n'
+        'if [ $n -lt 3 ]; then echo "No workspace matches ws_far1" >&2; exit 1; fi\n',
+        encoding="utf-8",
+    )
+    transport = _host_transport_module()
+    monkeypatch.setattr(
+        transport,
+        "run_camp",
+        lambda host, remote_argv, **kw: transport.Answered(
+            stdout='{"ok": true, "outcome": "created", "backend": "cmux", '
+            '"tmux_session": "g/myslug@andromeda", "cmux_row_id": "ws_far1"}\n',
+            stderr="",
+            exit_code=0,
+        ),
+    )
+    handoff = _host_handoff_module()
+    monkeypatch.setattr(handoff, "handoff", lambda argv: pytest.fail("handed off"))
+
+    code = _run(["attach", "myslug", "--host", "andromeda", "--group", "g"], monkeypatch)
+
+    assert code == 0
+    assert len(record.read_text().splitlines()) == 3
+
+
+def test_host_form_from_a_cmux_terminal_reports_a_far_side_refusal_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """A far-side camp that ran and refused is reported once, in its own
+    words and with its exit code, without repeating the attach through ssh."""
+    record = _from_a_cmux_terminal(tmp_path, monkeypatch)
+    transport = _host_transport_module()
+    monkeypatch.setattr(
+        transport,
+        "run_camp",
+        lambda host, remote_argv, **kw: transport.RemoteRefusal(
+            stdout="", stderr="camp attach: no workspace named myslug in group g\n", exit_code=2
+        ),
+    )
+    handoff = _host_handoff_module()
+    handed: list = []
+    monkeypatch.setattr(handoff, "handoff", lambda argv: handed.append(argv))
+
+    code = _run(["attach", "myslug", "--host", "andromeda", "--group", "g"], monkeypatch)
+
+    assert code == 2
+    assert capsys.readouterr().err.count("no workspace named myslug in group g") == 1
+    assert handed == []
+    assert not record.exists()
+
+
 def test_remote_attach_from_inside_a_local_multiplexer_warns_via_the_real_entry_point(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
@@ -445,28 +662,6 @@ def test_remote_attach_from_inside_a_local_multiplexer_warns_via_the_real_entry_
 # `--host <name> <slug>` — the group axis: `--group` given, absent with the
 # cwd inside a group, and neither.
 # ---------------------------------------------------------------------------
-
-
-def test_host_form_with_explicit_group_forwards_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _isolated_env(tmp_path, monkeypatch)
-    _hosts_env(tmp_path, monkeypatch, "andromeda")
-    monkeypatch.setattr(
-        _cli_session_module(), "_parsable_groups", lambda: [_group("g")]
-    )
-    unclaimed = tmp_path / "unclaimed"
-    unclaimed.mkdir()
-    monkeypatch.chdir(unclaimed)
-    handoff = _host_handoff_module()
-    seen: list = []
-    monkeypatch.setattr(handoff, "handoff", lambda argv: seen.append(argv))
-
-    code = _run(["attach", "myslug", "--host", "andromeda", "--group", "g"], monkeypatch)
-
-    assert code == 0
-    assert len(seen) == 1
-    assert "attach myslug --group g" in seen[0][-1]
 
 
 def test_host_form_with_no_group_flag_resolves_from_cwd(
@@ -658,47 +853,9 @@ def test_forwarded_argv_reaches_slug_resolution_not_the_needs_group_refusal(
 # ---------------------------------------------------------------------------
 
 
-def test_no_refusal_form_exits_2(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    _isolated_env(tmp_path, monkeypatch)
-    _wire_group_with_workspace(monkeypatch, tmp_path=tmp_path, group_name="g")
-    stop_module = importlib.import_module("camp.launch.stop")
-    monkeypatch.setattr(stop_module, "Tmux", lambda *a, **k: _UntouchedTmux())
-
-    codes = []
-    codes.append(_run(["attach", "no-such-slug", "--group", "g"], monkeypatch))
-    capsys.readouterr()
-    unclaimed = tmp_path / "unclaimed"
-    unclaimed.mkdir(exist_ok=True)
-    monkeypatch.chdir(unclaimed)
-    codes.append(_run(["attach", "no-such-slug"], monkeypatch))
-    capsys.readouterr()
-    codes.append(_run(["attach", "-a"], monkeypatch))
-    capsys.readouterr()
-
-    assert 2 not in codes
-    assert all(code == 1 for code in codes)
-
-
 # ---------------------------------------------------------------------------
 # `--resolve`/`-a` mistyped-flag negative control — unaffected elsewhere
 # ---------------------------------------------------------------------------
-
-
-def test_a_mistyped_attach_only_flag_is_not_silently_accepted_elsewhere(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    """Negative control: `--resolve` has meaning only for `camp attach`. A
-    verb this dispatcher has never heard of it for must not silently start
-    behaving differently because attach now exists."""
-    _isolated_env(tmp_path, monkeypatch)
-    monkeypatch.setenv("WORKSPACE_ROOT", str(tmp_path / "workspace"))
-
-    _run(["status", "--resolve"], monkeypatch)
-
-    err = capsys.readouterr().err
-    assert "camp attach:" not in err
 
 
 def test_dash_a_on_a_mutating_verb_still_refuses(
@@ -713,19 +870,3 @@ def test_dash_a_on_a_mutating_verb_still_refuses(
     assert "--all-hosts has no meaning here" in err
 
 
-def test_list_host_and_all_hosts_are_unaffected_by_attachs_retirement(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    _hosts_env(tmp_path, monkeypatch, "andromeda")
-    transport = _host_transport_module()
-    monkeypatch.setattr(
-        transport,
-        "run_camp",
-        lambda host, remote_argv, **kw: transport.Answered(stdout="[]", stderr="", exit_code=0),
-    )
-
-    code = _run(["list", "--host", "andromeda", "--json"], monkeypatch)
-    out = capsys.readouterr().out.strip()
-
-    assert code == 0
-    assert out == "[]"

@@ -38,19 +38,6 @@ if str(_PLUGIN_DIR) not in sys.path:
 # ---------------------------------------------------------------------------
 
 
-def test_spine_imports_without_dev_env() -> None:
-    """spine.py (worktree handlers) must be importable with dev_env.* absent."""
-    import camp.spine  # noqa: F401 — this is the import under test
-
-
-def test_no_dev_env_in_sys_modules_after_import() -> None:
-    """After importing spine, no dev_env.* module must appear in sys.modules."""
-    import camp.spine  # noqa: F401
-
-    for mod in sys.modules:
-        assert not mod.startswith("dev_env"), f"dev_env module leaked into sys.modules: {mod!r}"
-
-
 # ---------------------------------------------------------------------------
 # Slug normalize / validate
 # ---------------------------------------------------------------------------
@@ -137,15 +124,6 @@ def test_resolve_slug_allows_internal_and_trailing_dashes() -> None:
     assert _resolve_slug("feat-a-") == "feat-a"
 
 
-def test_resolve_slug_flag_refusal_names_the_offending_input() -> None:
-    """The refusal has to identify what was passed, or a caller forwarding an
-    unconsumed flag cannot tell which argument it was."""
-    from camp.spine import _resolve_slug
-
-    with pytest.raises(SystemExit):
-        _resolve_slug("--group", context="argument")
-
-
 # ---------------------------------------------------------------------------
 # git-wrapper shapes
 # ---------------------------------------------------------------------------
@@ -198,7 +176,6 @@ def _isolate_roots(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     workspace_root.mkdir()
     canonical_root.mkdir()
     monkeypatch.setenv("WORKSPACE_ROOT", str(workspace_root))
-    monkeypatch.setenv("CAMP_CANONICAL_ROOT", str(canonical_root))
     monkeypatch.chdir(tmp_path)
     return workspace_root
 
@@ -252,26 +229,6 @@ def _isolated_config_env(tmp_path: Path) -> dict[str, str]:
         "HOME": str(tmp_path / "home"),
         "CAMP_CONFIG_DIR": str(tmp_path / "config"),
     }
-
-
-def test_doctor_json_no_registry_consistency_passes(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """`camp doctor --json` consistency check passes with no drift and empty ids."""
-    import json as _json
-
-    from camp.spine import cmd_doctor
-
-    _isolate_roots(monkeypatch, tmp_path)
-    try:
-        cmd_doctor(["--json"], env=_isolated_config_env(tmp_path))
-    except SystemExit:
-        pass  # asdf check may fail in CI; we only assert on the consistency check
-    report = _json.loads(capsys.readouterr().out)
-    consistency = next(c for c in report["checks"] if c["check"] == "consistency")
-    assert consistency["pass"] is True
-    assert consistency["details"] == "no drift detected"
-    assert consistency["stale_registry_instances"] == []
 
 
 def test_doctor_json_host_name_reads_through_injected_env_not_real_install(
@@ -535,7 +492,8 @@ def test_doctor_probe_reachable_through_real_cli_entry_path(
 ) -> None:
     """`--probe` is reachable through the real `camp` CLI entry point, not
     only by importing `cmd_doctor` directly — the way an operator's shell
-    (and the far side of an ssh relay) actually invokes it."""
+    (and the far side of an ssh relay) actually invokes it. Its accounts field
+    comes through that entry point too."""
     import json as _json
     import subprocess
 
@@ -546,13 +504,26 @@ def test_doctor_probe_reachable_through_real_cli_entry_path(
             "HOME": str(tmp_path / "home"),
             "CAMP_CONFIG_DIR": str(tmp_path / "config"),
             "WORKSPACE_ROOT": str(tmp_path / "workspace"),
-            "CAMP_CANONICAL_ROOT": str(tmp_path / "canonical"),
             "CAMP_TEST_ASDF_PRESENT": "1",
             "CAMP_TEST_TMUX_PRESENT": "1",
         }
     )
     (tmp_path / "workspace").mkdir()
     (tmp_path / "canonical").mkdir()
+    # A live-looking credential, so the verdict is the one reading that is
+    # conclusive on every platform. An ABSENT credentials file is not: where
+    # the Keychain is the real store (macOS) its absence proves nothing and
+    # reads as cannot-tell, which would make this test's answer depend on who
+    # ran it. Which platform reads an absent file which way is
+    # `TestAccountAuthenticationPlatformAuthority`'s subject, in trailhead/tests.
+    claude_dir = tmp_path / "home" / ".claude"
+    claude_dir.mkdir(parents=True)
+    (claude_dir / ".credentials.json").write_text(
+        _json.dumps(
+            {"claudeAiOauth": {"accessToken": "sk-ant-oat01-fake", "expiresAt": 1}}
+        ),
+        encoding="utf-8",
+    )
 
     result = subprocess.run(
         [sys.executable, str(cli), "doctor", "--json", "--probe"],
@@ -564,6 +535,10 @@ def test_doctor_probe_reachable_through_real_cli_entry_path(
     report = _json.loads(result.stdout)
     assert report["probe"] is True
     assert report["multiplexer_present"] is True
+    accounts = report["accounts"]
+    assert len(accounts) == 1
+    assert accounts[0]["account"] is None
+    assert accounts[0]["verdict"] == "authenticated"
 
 
 # ---------------------------------------------------------------------------
@@ -737,26 +712,6 @@ def test_doctor_probe_accounts_unresolvable_group_does_not_discard_the_rest(
     assert resolved[0]["verdict"] == "authenticated"
     failures = [a for a in accounts if a.get("reason")]
     assert any("broken" in f["reason"] for f in failures)
-
-
-def test_doctor_probe_accounts_absent_without_probe(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The probe answer carries the new field only when probing was asked
-    for; a plain `--json` invocation carries neither it nor the existing
-    probe keys."""
-    import json as _json
-
-    from camp.spine import DOCTOR_PROBE_ACCOUNTS_KEY, cmd_doctor
-
-    _isolate_roots(monkeypatch, tmp_path)
-    monkeypatch.setenv("CAMP_TEST_ASDF_PRESENT", "1")
-    try:
-        cmd_doctor(["--json"], env=_isolated_config_env(tmp_path))
-    except SystemExit:
-        pass
-    report = _json.loads(capsys.readouterr().out)
-    assert DOCTOR_PROBE_ACCOUNTS_KEY not in report
 
 
 def test_doctor_probe_accounts_field_outside_checks_never_changes_exit_status(
@@ -1170,58 +1125,6 @@ def test_doctor_probe_accounts_stripping_does_not_alter_an_ordinary_string(
     assert declared["account"] == ordinary
 
 
-def test_doctor_probe_accounts_reachable_through_real_cli_entry_path(
-    tmp_path: Path,
-) -> None:
-    """The accounts field is reachable through the real `camp` CLI entry
-    point, not only by importing `cmd_doctor` directly."""
-    import json as _json
-    import subprocess
-
-    cli = _PLUGIN_DIR / "cli" / "camp"
-    env = dict(os.environ)
-    env.update(
-        {
-            "HOME": str(tmp_path / "home"),
-            "CAMP_CONFIG_DIR": str(tmp_path / "config"),
-            "WORKSPACE_ROOT": str(tmp_path / "workspace"),
-            "CAMP_CANONICAL_ROOT": str(tmp_path / "canonical"),
-            "CAMP_TEST_ASDF_PRESENT": "1",
-            "CAMP_TEST_TMUX_PRESENT": "1",
-        }
-    )
-    (tmp_path / "workspace").mkdir()
-    (tmp_path / "canonical").mkdir()
-    # A live-looking credential, so the verdict is the one reading that is
-    # conclusive on every platform. An ABSENT credentials file is not: where
-    # the Keychain is the real store (macOS) its absence proves nothing and
-    # reads as cannot-tell, which would make this test's answer depend on who
-    # ran it. The subject here is that the probe is reachable through the real
-    # entry point at all; which platform reads an absent file which way is
-    # `TestAccountAuthenticationPlatformAuthority`'s subject, in trailhead/tests.
-    claude_dir = tmp_path / "home" / ".claude"
-    claude_dir.mkdir(parents=True)
-    (claude_dir / ".credentials.json").write_text(
-        _json.dumps(
-            {"claudeAiOauth": {"accessToken": "sk-ant-oat01-fake", "expiresAt": 1}}
-        ),
-        encoding="utf-8",
-    )
-
-    result = subprocess.run(
-        [sys.executable, str(cli), "doctor", "--json", "--probe"],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    report = _json.loads(result.stdout)
-    accounts = report["accounts"]
-    assert len(accounts) == 1
-    assert accounts[0]["account"] is None
-    assert accounts[0]["verdict"] == "authenticated"
-
-
 # ---------------------------------------------------------------------------
 # Import guard: legible ImportError, not raw traceback
 # ---------------------------------------------------------------------------
@@ -1253,18 +1156,6 @@ def test_trailhead_paths_guard_succeeds_when_importable() -> None:
 # ---------------------------------------------------------------------------
 # camp stop / camp attach — canonical, operator-typed verbs
 # ---------------------------------------------------------------------------
-
-
-def test_help_lists_camp_stop_beside_attach(capsys) -> None:
-    """`camp stop <slug>` is a canonical, operator-typed verb — it belongs
-    in the same menu `camp attach` is documented in, discoverable the way
-    every other verb here is."""
-    from camp.spine import cmd_help
-
-    cmd_help([])
-    text = capsys.readouterr().out
-
-    assert "camp stop <slug>" in text
 
 
 # ---------------------------------------------------------------------------
@@ -1389,104 +1280,6 @@ def test_wrapped_new_block_stays_within_the_menu_width(capsys, monkeypatch) -> N
 
 
 # ---------------------------------------------------------------------------
-# foreach's opaque payload survives spine's own --dry-run handling.
-# ---------------------------------------------------------------------------
-
-
-def _spine():
-    import importlib
-
-    return importlib.import_module("camp.spine")
-
-
-def _run_spine(monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> dict:
-    """Drive `spine.main()` with `cmd_foreach` intercepted, returning what it
-    was handed."""
-    spine = _spine()
-    seen: dict = {}
-
-    def _capture(rest, dry_run=False):
-        seen["rest"] = rest
-        seen["dry_run"] = dry_run
-
-    monkeypatch.setattr(spine, "cmd_foreach", _capture)
-    monkeypatch.setattr(sys, "argv", ["camp", *argv])
-    spine.main()
-    return seen
-
-
-def test_a_dry_run_inside_foreachs_payload_belongs_to_the_wrapped_command(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """`camp foreach echo hello --dry-run` runs `echo hello --dry-run` for real.
-
-    The token sits after the wrapped command, so it is the command's. Reading it
-    as camp's does two wrong things at once: camp silently enters dry-run and
-    executes nothing, and the command it claims it would have run is not the one
-    that was typed.
-    """
-    seen = _run_spine(monkeypatch, ["foreach", "--name", "w1", "echo", "hello", "--dry-run"])
-    assert seen["rest"] == ["--name", "w1", "echo", "hello", "--dry-run"]
-    assert seen["dry_run"] is False
-
-
-def test_camps_own_dry_run_still_reaches_foreach_before_the_payload(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The pair: before the wrapped command, ``--dry-run`` is still camp's.
-
-    Position is the whole distinction, so both sides have to be pinned — a fix
-    that simply stopped reading the flag for `foreach` would pass the test above
-    and break this one.
-    """
-    seen = _run_spine(monkeypatch, ["foreach", "--dry-run", "echo", "hello"])
-    assert seen["rest"] == ["--dry-run", "echo", "hello"]
-
-
-def test_a_non_opaque_verb_still_has_its_dry_run_consumed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """`sync` has no opaque payload, so camp reads and removes the flag as it
-    always has — the exclusion is scoped to the verbs that forward a payload,
-    not applied to every verb."""
-    spine = _spine()
-    seen: dict = {}
-    monkeypatch.setattr(
-        spine, "cmd_sync", lambda rest, dry_run=False: seen.update(rest=rest, dry_run=dry_run)
-    )
-    monkeypatch.setattr(sys, "argv", ["camp", "sync", "--dry-run"])
-    spine.main()
-    assert seen == {"rest": [], "dry_run": True}
-
-
-@pytest.mark.parametrize(
-    ("env_value", "expected"),
-    [("1", True), (None, False)],
-    ids=["env-set", "env-unset"],
-)
-def test_the_env_dry_run_switch_still_reaches_an_opaque_verb(
-    monkeypatch: pytest.MonkeyPatch, env_value: str | None, expected: bool
-) -> None:
-    """`CAMP_DRY_RUN=1` is documented as equivalent to `--dry-run`, and it has to
-    keep reaching `foreach` above all.
-
-    Excluding foreach's payload from the ARGV read must not also discard the
-    ENVIRONMENT read: foreach is the one verb that shells out an arbitrary
-    command into every member worktree, so this is the switch with the most to
-    lose. The failure direction that matters is the safety switch silently
-    ceasing to switch.
-    """
-    if env_value is None:
-        monkeypatch.delenv("CAMP_DRY_RUN", raising=False)
-    else:
-        monkeypatch.setenv("CAMP_DRY_RUN", env_value)
-
-    seen = _run_spine(monkeypatch, ["foreach", "echo", "hello"])
-    assert seen["dry_run"] is expected
-    assert seen["rest"] == ["echo", "hello"]
-
-
-# ---------------------------------------------------------------------------
 # AC32: `camp path` (spine's groupless verb, cmd_path) resolves a worktree via
 # _resolve_target's manifest walk-up / WORKSPACE_ROOT lookup — it never reads
 # the group's window record. A missing, valid, corrupt, or truncated
@@ -1543,15 +1336,12 @@ class TestCampPathWindowRecordDegradation:
 
 
 # ---------------------------------------------------------------------------
-# camp help — every LIVE verb it documents must be a reserved token the
-# dispatch tables still treat as live, never a retired one — checked
-# against spine.RESERVED and LEGACY_REDIRECTS, not a hardcoded verb list.
+# camp help — every verb it documents must be a reserved token, checked
+# against spine.RESERVED, not a hardcoded verb list.
 # ---------------------------------------------------------------------------
 
-#: A `camp <verb> ...` usage line, excluding a retired-verb table row (which
-#: carries a `→` somewhere on the same line) — so a table entry naming a
-#: retired verb's replacement is never mistaken for a live command.
-_LIVE_VERB_LINE = re.compile(r"^ {2}camp ([a-z][a-z-]*)\b(?!.*→)", re.MULTILINE)
+#: A `camp <verb> ...` usage line.
+_LIVE_VERB_LINE = re.compile(r"^ {2}camp ([a-z][a-z-]*)\b", re.MULTILINE)
 
 
 def _help_text() -> str:
@@ -1567,18 +1357,11 @@ def _live_verbs(text: str) -> set[str]:
     return set(_LIVE_VERB_LINE.findall(text))
 
 
-def test_every_live_verb_in_help_is_reserved_and_not_retired() -> None:
-    """Every verb `camp help` documents as a live command must be in
-    `spine.RESERVED` and absent from `LEGACY_REDIRECTS` — a retired verb
-    (`sessions`, `kill`, ...) is only ever named in the retired-verb
-    listing, never as a live command line."""
+def test_every_verb_in_help_is_reserved() -> None:
+    """Every verb `camp help` documents must be in `spine.RESERVED`."""
     import camp.spine as spine
-    from camp.workspace.verb_taxonomy import LEGACY_REDIRECTS
 
     live = _live_verbs(_help_text())
     assert live, "camp help documents no live verbs — the extractor drifted"
     for verb in sorted(live):
         assert verb in spine.RESERVED, f"{verb!r} is documented but not RESERVED"
-        assert verb not in LEGACY_REDIRECTS, (
-            f"{verb!r} is documented as a live command but is a retired verb"
-        )

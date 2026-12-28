@@ -416,8 +416,8 @@ def test_no_session_creates_workspace_only_no_tmux_call_at_all(
 
 @pytest.mark.parametrize(
     "extra_args",
-    [[], ["--no-attach"], ["--json"]],
-    ids=["bare", "no-attach", "json"],
+    [[], ["--json"]],
+    ids=["bare", "json"],
 )
 def test_non_interactive_forms_create_report_and_never_exec(
     camp_cli, group_env, monkeypatch, capsys, extra_args
@@ -438,21 +438,6 @@ def test_non_interactive_forms_create_report_and_never_exec(
 
     assert len(tmux.new_session_calls) == 1
     assert tmux.switch_client_calls == []
-
-
-def test_no_session_form_creates_workspace_and_no_exec_with_no_terminal(
-    camp_cli, group_env, monkeypatch, capsys
-):
-    g = group_env
-    tmux = _RaisingTmux()
-    _wire_tmux(monkeypatch, tmux)
-    _raising_handoff(monkeypatch)
-
-    camp_cli._cmd_new_group_cli(
-        ["feat-ns", "--no-session"], g["group"], g["env"], dry_run=False
-    )
-    out = capsys.readouterr().out
-    assert out.strip().endswith("/feat-ns")
 
 
 # ---------------------------------------------------------------------------
@@ -870,8 +855,6 @@ def test_credential_store_and_transient_failure_emit_different_json_outcomes(
     assert transient_payload["outcome"] == "workspace-only"
     assert refused_payload["tmux_session"] is None
     assert refused_payload["attached"] is False
-
-
 
 
 # ---------------------------------------------------------------------------

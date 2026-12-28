@@ -117,20 +117,6 @@ def _start(path: str, session: str, cwd: Path, env: dict[str, str]) -> None:
 
 
 @pytest.mark.parametrize("path", _PATHS)
-def test_server_cwd_is_the_injected_home_not_the_workspace(
-    private_server, tmp_path: Path, path: str
-) -> None:
-    ws = tmp_path / "ws"
-    ws.mkdir()
-    home = tmp_path / "home"
-    home.mkdir()
-
-    _start(path, "camp-t", ws, _env(HOME=str(home)))
-
-    assert _server_cwd(private_server) == str(home)
-
-
-@pytest.mark.parametrize("path", _PATHS)
 def test_server_cwd_follows_the_injected_home(private_server, tmp_path: Path, path: str) -> None:
     ws = tmp_path / "ws"
     ws.mkdir()

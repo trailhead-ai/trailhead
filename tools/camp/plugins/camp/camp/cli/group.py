@@ -338,10 +338,22 @@ def _cmd_new_host_cli(
 
     *dry_run* is the router's single dry-run answer; the handler ignores its
     own parsed `--dry-run` and never reads the environment for it.
+
+    From a cmux terminal, unless `--dry-run`, `--json`, `--no-attach` or
+    `--no-session` asks for something else, the far side creates the
+    workspace with no terminal and the session is then shown the way
+    `camp attach --host` shows it: a row in the far side's cmux server is
+    switched to in this machine's cmux app, and anything else is attached
+    to over ssh.
     """
-    from ..attach.prefix_warning import warn_if_nested
-    from ..host.handoff import handoff, remote_camp_argv
-    from .session import require_one_raw_slug, resolve_cross_host_group
+    from ..attach.prefix_warning import inside_cmux_terminal, warn_if_nested
+    from ..host.handoff import handoff, remote_argv, remote_camp_argv
+    from .session import (
+        _show_remote_cmux_row,
+        ask_far_side,
+        require_one_raw_slug,
+        resolve_cross_host_group,
+    )
 
     parser = group_verb_parser("new", dry_run=True)
     switches = _declare_creation_switches(parser)
@@ -366,6 +378,15 @@ def _cmd_new_host_cli(
     ]
     if dry_run:
         camp_args.append("--dry-run")
+    elif inside_cmux_terminal(env) and not (parsed.json or parsed.no_attach or parsed.no_session):
+        ask_far_side(
+            "new", host, host_name, [*camp_args, "--no-attach"], connect_timeout=connect_timeout
+        )
+        _show_remote_cmux_row(
+            host, host_name, slug, group_name, env=env, connect_timeout=connect_timeout
+        )
+        handoff(remote_argv(host, slug, group=group_name, connect_timeout=connect_timeout))
+        return
     handoff(remote_camp_argv(host, camp_args, connect_timeout=connect_timeout))
 
 
@@ -605,12 +626,15 @@ def _door_dispatch_for_new(
     """Create, connect, or resurrect the workspace's tmux session and, when
     *interactive*, hand the terminal over — `camp new`'s own door dispatch.
 
-    The tmux boundary is
+    The session boundary is `launch.backend.open_workspace_session`, which
+    picks this host's backend (cmux sessions are created by
+    `launch.workspace_session.create_or_connect_cmux_session`); on tmux it is
     `launch.workspace_session.create_or_connect_workspace_session` (the
     probe, the create, the race re-probe, and — once the workspace has a
     window record with entries — the resurrection dispatch, shared with
     `camp attach`'s door at `cli/session.py:_open_workspace_door`); the
-    handover is `host.handoff.hand_over_to_session` (the exec and
+    handover is `launch.backend.hand_over` — for cmux, switching the app to
+    the row; for tmux, `host.handoff.hand_over_to_session` (the exec and
     `switch-client` arms). The `Tmux` seam is constructed from
     `launch.stop`'s re-export — the same factory attribute attach's own
     tests monkeypatch. `harness` is forwarded to the resurrection planner
@@ -635,16 +659,17 @@ def _door_dispatch_for_new(
     door's own outcome line whether or not `--json` was asked for: `--json`
     only changes stdout.
     """
-    from ..host.handoff import hand_over_to_session
+    from ..launch.backend import hand_over, open_workspace_session
     from ..launch.door import render_human, render_json
     from ..launch.stop import Tmux
-    from ..launch.workspace_session import DoorState, create_or_connect_workspace_session
+    from ..launch.workspace_session import DoorState
 
     resolved_env = dict(env) if env is not None else dict(os.environ)
     tmux = Tmux()
-    probe = create_or_connect_workspace_session(
+    opened = open_workspace_session(
         group_name, slug, ws_dir, env=resolved_env, tmux=tmux, harness=harness, group=group
     )
+    probe = opened.probe
 
     if probe.state in (
         DoorState.TMUX_UNANSWERED,
@@ -682,7 +707,7 @@ def _door_dispatch_for_new(
     if not interactive:
         return
 
-    hand_over_to_session(tmux, probe.session_name, env=resolved_env)
+    hand_over(opened, tmux=tmux, env=resolved_env)
 
 
 def _author_group(

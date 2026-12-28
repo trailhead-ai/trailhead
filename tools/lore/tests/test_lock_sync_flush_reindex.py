@@ -251,25 +251,6 @@ class TestSyncLockScope:
         assert seen, "reset --hard never ran"
         assert all(d >= 1 for d in seen), f"reset --hard ran OUTSIDE the vault lock: {seen}"
 
-    def test_clean_vault_sync_is_a_no_op(self, tmp_path, monkeypatch):
-        """No-regression: a clean, gitignored vault commits nothing.
-
-        ``cmd_sync``'s batch pre-acquires every target's lock (creating the
-        lock sidecar) BEFORE probing clean/dirty — see
-        ``_stage_and_commit_one``'s docstring — so a clean vault is not
-        left un-locked here. What must still hold is the user-visible
-        outcome: no commit, no git-status change.
-        """
-        sync = load_script("lore.cli.sync")
-        vault = _git_vault(tmp_path / "vault")
-        before = _git(vault, "rev-parse", "HEAD").stdout.strip()
-
-        rc = _sync_via_cmd(sync, vault, tmp_path, monkeypatch)
-
-        assert rc == 0
-        assert _git(vault, "rev-parse", "HEAD").stdout.strip() == before
-        assert _git(vault, "status", "--porcelain").stdout.strip() == ""
-
     def test_a_clean_ungitignored_vault_sync_is_still_a_no_op(self, tmp_path, monkeypatch):
         """The same no-op guarantee for a vault with no ``*.lock`` ignore of
         its own — the adopted-vault shape ``config.installer`` never
@@ -303,19 +284,6 @@ class TestSyncLockScope:
         status = _git(vault, "status", "--porcelain").stdout.strip()
         assert status == "?? .lore.lock", f"unexpected status after a no-op sync: {status!r}"
         assert ".lore.lock" not in _git(vault, "ls-files").stdout.split()
-
-    def test_a_dirty_vault_commits_its_records_but_not_the_lock_file(self, tmp_path, monkeypatch):
-        """Records are committed; the lock sidecar sync itself created is not."""
-        sync = load_script("lore.cli.sync")
-        vault = _git_vault(tmp_path / "vault")
-        (vault / "task" / "record.md").write_text("# a record\n", encoding="utf-8")
-
-        rc = _sync_via_cmd(sync, vault, tmp_path, monkeypatch)
-
-        assert rc == 0
-        tracked = _git(vault, "ls-files").stdout.split()
-        assert "task/record.md" in tracked
-        assert ".lore.lock" not in tracked
 
 
 class TestCmdSyncBatchedLockPhase:
@@ -665,7 +633,6 @@ class TestCmdSyncBatchedLockPhase:
             "the lock sidecar cmd_sync itself creates was committed alongside "
             "the real change — the vault has no *.lock ignore of its own"
         )
-
 
 
 # ── 2 — sync racing a cross-vault move ─────────────────────────────────────

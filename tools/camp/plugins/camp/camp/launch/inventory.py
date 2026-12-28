@@ -44,9 +44,19 @@ scope argument changes ONLY the leftover half of the answer: workspace rows
 are identical under both scopes, because a workspace's own state was never a
 disclosure question.
 
+On a host switched to cmux a workspace's session may live in either backend.
+A workspace that states its cmux row name (:attr:`Workspace.cmux_row`) is
+looked up in tmux first — a session still running there is listed from tmux —
+and otherwise in the cmux enumeration, by exactly that row name: running when
+the host's cmux server has the row (its tab count is the window count, and
+``attached`` stays unknown, because cmux has no attached-client count),
+``none`` when it has not, and ``unknown`` when that server did not answer.
+A cmux row that is no workspace's own row is never reported: only tmux has
+leftovers.
+
 The tmux enumeration's own tri-state carries through: when it is
-``UNANSWERED`` (tmux never answered), every workspace row classifies
-``unknown`` and no unmanaged rows are produced — camp cannot claim knowledge
+``UNANSWERED`` (tmux never answered), every workspace row that is not
+read from cmux classifies ``unknown`` and no unmanaged rows are produced — camp cannot claim knowledge
 of a leftover it never saw. ``SessionListing.dropped`` (a row tmux printed
 that could not be parsed) is carried into :class:`Classification.dropped`
 rather than swallowed, so a caller can tell "a row was unparseable" apart
@@ -57,7 +67,7 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Mapping, Sequence
 
 from .naming import is_retired_session_name, workspace_session_name
 from .stop import SessionListing, _Unanswered
@@ -70,6 +80,10 @@ STATE_RUNNING = "running"
 STATE_UNMANAGED = "unmanaged"
 #: The tmux enumeration never answered; nothing is known.
 STATE_UNKNOWN = "unknown"
+
+#: The backend a row's session lives in (or, with no session, would be opened in).
+BACKEND_TMUX = "tmux"
+BACKEND_CMUX = "cmux"
 
 
 class DisclosureScope(enum.Enum):
@@ -89,11 +103,15 @@ class DisclosureScope(enum.Enum):
 @dataclass(frozen=True)
 class Workspace:
     """The minimum a workspace must state to be classified: which group and
-    slug its session name derives from, and the path a row reports."""
+    slug its session name derives from, and the path a row reports.
+
+    ``cmux_row`` is the workspace's cmux row name on a host switched to cmux,
+    and ``None`` on a host using tmux."""
 
     group: str
     slug: str
     path: str
+    cmux_row: str | None = None
 
 
 @dataclass(frozen=True)
@@ -108,12 +126,17 @@ class WorkspaceSession:
     instant (see `camp.launch.lasttouched`, which combines it with the
     caller's own worktree/manifest reads). ``attached`` is whether that
     session has at least one client attached, `None` when there is no
-    matched session.
+    matched session or the session is a cmux row.
+
+    ``backend`` is where the session lives — or, with none, where it would be
+    opened: tmux, or cmux for a workspace whose :attr:`Workspace.cmux_row`
+    names the session.
     """
 
     slug: str
     path: str
     state: str
+    backend: str = BACKEND_TMUX
     windows: int | None = None
     activity: int | None = None
     attached: bool | None = None
@@ -293,6 +316,7 @@ def classify_sessions(
     *,
     scope: DisclosureScope,
     host_claimed_names: Sequence[str] = (),
+    cmux_tabs: Mapping[str, int] | None = None,
 ) -> Classification:
     """Classify *workspaces* against tmux's *listing*. See the module docstring.
 
@@ -306,17 +330,13 @@ def classify_sessions(
     I/O. Omitted, every session not claimed by *workspaces* is a leftover
     candidate, which is the right answer only for a caller that already
     knows it holds the whole host.
-    """
-    if isinstance(listing, _Unanswered):
-        rows = tuple(
-            WorkspaceSession(slug=w.slug, path=w.path, state=STATE_UNKNOWN)
-            for w in workspaces
-        )
-        return Classification(
-            workspaces=rows, unmanaged=(), unmanaged_count=0, dropped=0
-        )
 
-    by_name = {session.name: session for session in listing.sessions}
+    *cmux_tabs* is the host's cmux enumeration — each row's name mapped to
+    its tab count — read only for a workspace that states a
+    :attr:`Workspace.cmux_row`; ``None`` there means cmux did not answer.
+    """
+    tmux_answered = not isinstance(listing, _Unanswered)
+    by_name = {session.name: session for session in listing.sessions} if tmux_answered else {}
     claimed: set[str] = set(host_claimed_names)
 
     workspace_rows: list[WorkspaceSession] = []
@@ -335,10 +355,35 @@ def classify_sessions(
                     attached=session.attached,
                 )
             )
+        elif w.cmux_row is not None:
+            if cmux_tabs is None:
+                state, windows = STATE_UNKNOWN, None
+            elif w.cmux_row in cmux_tabs:
+                state, windows = STATE_RUNNING, cmux_tabs[w.cmux_row]
+            else:
+                state, windows = STATE_NONE, None
+            workspace_rows.append(
+                WorkspaceSession(
+                    slug=w.slug,
+                    path=w.path,
+                    state=state,
+                    backend=BACKEND_CMUX,
+                    windows=windows,
+                )
+            )
         else:
             workspace_rows.append(
-                WorkspaceSession(slug=w.slug, path=w.path, state=STATE_NONE)
+                WorkspaceSession(
+                    slug=w.slug,
+                    path=w.path,
+                    state=STATE_NONE if tmux_answered else STATE_UNKNOWN,
+                )
             )
+
+    if not tmux_answered:
+        return Classification(
+            workspaces=tuple(workspace_rows), unmanaged=(), unmanaged_count=0, dropped=0
+        )
 
     leftover_rows: list[UnmanagedSession] = []
     for session in listing.sessions:

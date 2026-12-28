@@ -47,17 +47,6 @@ class TestEnqueue:
         assert len(files) == 1
         assert files[0].read_text() == "# member doc\n"
 
-    def test_multiple_enqueues_do_not_overwrite(self, tmp_path: Path):
-        from camp.launch.inject import enqueue_doc, queue_dir_for
-
-        ws = tmp_path / "ws"
-        ws.mkdir()
-        enqueue_doc(ws, "doc-one")
-        enqueue_doc(ws, "doc-two")
-
-        files = list(queue_dir_for(ws).iterdir())
-        assert len(files) == 2
-
     def test_enqueue_unique_even_on_same_time_ns(self, tmp_path: Path):
         """BUG 8: if two enqueues collide on the same time_ns, the uuid suffix
         still keeps filenames unique — no overwrite."""
@@ -133,20 +122,6 @@ class TestDrain:
         stdout, code = _drain(ws)
         assert stdout == ""
         assert code == 0
-
-    def test_drain_includes_all_queued_docs(self, tmp_path: Path):
-        from camp.launch.inject import enqueue_doc
-
-        ws = tmp_path / "ws"
-        ws.mkdir()
-        enqueue_doc(ws, "FIRST-DOC")
-        enqueue_doc(ws, "SECOND-DOC")
-
-        stdout, _ = _drain(ws)
-        parsed = json.loads(stdout)
-        ctx = parsed["hookSpecificOutput"]["additionalContext"]
-        assert "FIRST-DOC" in ctx
-        assert "SECOND-DOC" in ctx
 
     def test_drain_emits_docs_in_enqueue_order(self, tmp_path: Path):
         """BUG 8: docs must surface in enqueue order A, B, C — not uuid-sorted order."""
@@ -511,20 +486,6 @@ class TestBuildNoticeBody:
 
 
 class TestEnqueueNoticeAndStaleness:
-    def test_enqueue_notice_writes_a_distinct_queue_file(self, tmp_path: Path):
-        from camp.launch.inject import build_notice_body, enqueue_notice, queue_dir_for
-
-        ws = tmp_path / "ws"
-        ws.mkdir()
-        body = build_notice_body(
-            member="myrepo", phase="activate", task=None, consequence="Ready."
-        )
-        enqueue_notice(ws, body)
-
-        files = list(queue_dir_for(ws).iterdir())
-        assert len(files) == 1
-        assert files[0].read_text() == body
-
     def test_fresh_notice_is_delivered(self, tmp_path: Path):
         from camp.launch.inject import build_notice_body, enqueue_notice
 

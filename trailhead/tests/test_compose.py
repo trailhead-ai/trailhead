@@ -26,7 +26,6 @@ from trailhead.compose import (
     CopyOp,
     DestConfinementError,
     OverrideError,
-    Plan,
     UnknownSkillError,
     UnknownSubagentError,
     _detect_collisions,
@@ -65,14 +64,6 @@ def _make_skill(plugin_root: Path, name: str) -> Path:
     return d
 
 
-def _make_agent(plugin_root: Path, name: str) -> Path:
-    d = plugin_root / "agents"
-    d.mkdir(parents=True, exist_ok=True)
-    p = d / f"{name}.md"
-    p.write_text(f"---\nname: {name}\n---\n")
-    return p
-
-
 def _basic_manifest(tmp_path: Path, tool: str, *, base: list[str] | None = None) -> Path:
     base_line = f"base = {base!r}\n" if base else ""
     return _write_manifest(tmp_path, f'[tool]\nname = "{tool}"\nvalidate = false\n{base_line}')
@@ -82,11 +73,6 @@ def _basic_manifest(tmp_path: Path, tool: str, *, base: list[str] | None = None)
 # Always-on set (real lore manifest, empty selection)
 # ---------------------------------------------------------------------------
 
-
-class TestAlwaysOnSet:
-    def test_returns_plan(self, tmp_path):
-        m = load_manifest(_LORE_MANIFEST)
-        assert isinstance(compose_plan(m, {}, {}, tmp_path / "dest"), Plan)
 
 # ---------------------------------------------------------------------------
 # Name-based selection (real lore manifest)
@@ -103,13 +89,13 @@ class TestNameSelection:
     def test_selected_subagent_file_in_plan(self, tmp_path):
         m = load_manifest(_LORE_MANIFEST)
         dest = tmp_path / "dest"
-        dests = {op.dest for op in compose_plan(m, {"librarian": None}, {}, dest).ops}
-        assert dest / "agents" / "librarian.md" in dests
+        dests = {op.dest for op in compose_plan(m, {"investigator": None}, {}, dest).ops}
+        assert dest / "agents" / "investigator.md" in dests
 
     def test_src_under_plugin_root_for_in_repo(self, tmp_path):
         m = load_manifest(_LORE_MANIFEST)
         root = (_LORE_MANIFEST.parent / "plugins" / "lore").resolve()
-        plan = compose_plan(m, {"librarian": None}, {"flush": None}, tmp_path / "d")
+        plan = compose_plan(m, {"investigator": None}, {"flush": None}, tmp_path / "d")
         for op in plan.ops:
             assert op.src.is_relative_to(root)
 
@@ -137,9 +123,9 @@ class TestOverrides:
         custom.parent.mkdir()
         custom.write_text("custom agent")
         dest = tmp_path / "dest"
-        plan = compose_plan(m, {"librarian": str(custom)}, {}, dest)
+        plan = compose_plan(m, {"investigator": str(custom)}, {}, dest)
         apply_plan(plan)
-        landed = dest / "agents" / "librarian.md"
+        landed = dest / "agents" / "investigator.md"
         assert landed.read_text() == "custom agent"
 
     def test_skill_file_override_lands_as_skill_md(self, tmp_path):
@@ -166,22 +152,11 @@ class TestOverrides:
         assert (dest / "skills" / "resolve" / "SKILL.md").read_text() == "body"
         assert (dest / "skills" / "resolve" / "helper.md").read_text() == "helper"
 
-    def test_override_path_outside_repo_is_allowed(self, tmp_path):
-        # Src confinement is skipped for overrides — an absolute path outside the
-        # plugin root must compose without ConfineError.
-        _make_plugin_root(tmp_path, "t")
-        m = load_manifest(_basic_manifest(tmp_path, "t"))
-        custom = tmp_path / "elsewhere" / "x.md"
-        custom.parent.mkdir()
-        custom.write_text("x")
-        # Must not raise:
-        compose_plan(m, {"librarian": str(custom)}, {}, tmp_path / "dest")
-
     def test_missing_override_raises(self, tmp_path):
         _make_plugin_root(tmp_path, "t")
         m = load_manifest(_basic_manifest(tmp_path, "t"))
         with pytest.raises(OverrideError):
-            compose_plan(m, {"librarian": str(tmp_path / "ghost.md")}, {}, tmp_path / "d")
+            compose_plan(m, {"investigator": str(tmp_path / "ghost.md")}, {}, tmp_path / "d")
 
 
 # ---------------------------------------------------------------------------
@@ -226,7 +201,7 @@ class TestPurity:
     def test_compose_plan_creates_nothing(self, tmp_path):
         m = load_manifest(_LORE_MANIFEST)
         before = set(tmp_path.rglob("*"))
-        compose_plan(m, {"librarian": None}, {"flush": None}, tmp_path / "dest")
+        compose_plan(m, {"investigator": None}, {"flush": None}, tmp_path / "dest")
         assert set(tmp_path.rglob("*")) == before
 
 

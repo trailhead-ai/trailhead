@@ -53,6 +53,26 @@ never mutates the index:
       (``area:``/``phase:``/``keyword:``/``superseded-by:``, or any ``related-<kind>``
       facet field — ``kql.kind_related_fields()`` names them without this module
       importing ``record.model`` itself).
+  (d) a "N superseded or dropped records left out" note (see **Retired records**
+      below) when the default status filter dropped any matching row.
+  (e) a "N finished records … left out" note (see **Expired records** below) when the
+      expiry rule dropped any matching row.
+
+**Retired records.** A superseded or dropped record has been replaced or
+abandoned, and reading one as current can steer a caller by a reversed decision.
+So a query is run with those statuses left out unless it names a status itself —
+a ``status`` field anywhere in the query, negated or not, a ``status`` filter, or
+the ``superseded-by`` facet, whose every hit is a superseded record. The rows left
+out are counted and reported, so a caller can tell "nothing matched" from "only retired
+records matched" and knows to name a status to see them.
+
+**Expired records.** Old finished work crowds the live work, so a query that names no
+status also leaves out done tasks and completed specs that have expired
+(``kql_compile.EXPIRED_SQL`` holds the rule). It is worked out as the search runs:
+nothing is written, and the record, its links and its index row are untouched. They
+are counted and reported like retired ones, and naming a status in any of the same
+ways brings them back. The one difference is the per-status counts, which include
+them, so a status whose every match has expired is still offered as a choice.
 
 **tty param:** ``tty`` is accepted by ``run_search`` for render-time
 detection (not cached at import) but is not yet wired into the renderer. Detection
@@ -86,6 +106,10 @@ _SQLITE_MAX_INT = 2**63 - 1
 # plain forward facet, written incrementally on every record write, with no
 # reindex-only gap to warn about.
 _REVERSE_EDGE_ALIASES = frozenset({"area", "phase", "keyword", "superseded-by"})
+
+# Statuses a query leaves out unless it names a status itself (see the module
+# docstring's **Retired records**).
+RETIRED_STATUSES = ("superseded", "dropped")
 
 # Snippet excerpt length (chars) for the per-hit match preview.
 _SNIPPET_MAX = 160
@@ -146,6 +170,27 @@ def _uses_reverse_edge_alias(node) -> bool:
         return _uses_reverse_edge_alias(node.operand)
     if type_name == "Group":
         return _uses_reverse_edge_alias(node.inner)
+    return False
+
+
+def _names_status(node) -> bool:
+    """True when the query itself selects on status, so no default filter applies.
+
+    A ``status`` field (``FieldEq`` or ``Compare``) anywhere in the AST, under a
+    negation too, or the ``superseded-by`` facet, which matches only records that
+    something supersedes.
+    """
+    type_name = type(node).__name__
+    if type_name in ("FieldEq", "Compare"):
+        return node.field == "status"
+    if type_name == "FacetMembership":
+        return node.facet == "superseded-by"
+    if type_name in ("And", "Or"):
+        return _names_status(node.left) or _names_status(node.right)
+    if type_name == "Not":
+        return _names_status(node.operand)
+    if type_name == "Group":
+        return _names_status(node.inner)
     return False
 
 
@@ -244,17 +289,30 @@ def _fetch_hits(conn, cq):
             if body:
                 snippets_by_id[record_id] = _excerpt(body)
 
+    summaries = _fetch_summaries(conn, ids)
+
     hits = []
     for record in records:
+        summary = summaries.get(record["id"], {})
         hits.append(
             {
                 "id": record["id"],
+                "name": record.get("name") or record["id"].rsplit("/", 1)[-1],
                 "title": record.get("title") or "",
                 "kind": record.get("kind") or "",
                 "status": record.get("status") or "",
                 "shared": 1 if _is_shared(record.get("shared")) else 0,
                 "vault": record.get("vault") or "",
                 "snippet": snippets_by_id.get(record["id"], ""),
+                "created_at": record.get("created_at"),
+                "created_by": summary.get("created_by"),
+                "updated_at": record.get("updated_at"),
+                "updated_by": summary.get("updated_by"),
+                "parent": summary.get("parent"),
+                "depends_on": summary.get("depends_on", []),
+                "child_order": summary.get("child_order", []),
+                "labels": summary.get("labels", {}),
+                "keywords": summary.get("keywords", []),
             }
         )
 
@@ -262,25 +320,122 @@ def _fetch_hits(conn, cq):
     return hits, total
 
 
+def _fetch_summaries(conn, ids) -> dict:
+    """The summary fields of each id in *ids*, read from the index alone.
+
+    Returns ``{id: {created_by, updated_by, parent, depends_on, child_order,
+    labels, keywords}}``. Scalars come from ``record_summary``, labels from
+    ``record_labels``, and the ``depends-on``/``child-order``/``keywords`` lists from
+    ``record_facet`` in the order the sidecar listed them (facet rows are inserted
+    in sidecar order, so ``rowid`` order is sidecar order). No record file is
+    opened. An id with no ``record_summary`` row (an index built before that
+    table existed, not yet reindexed) gets no scalar keys, so the caller's
+    defaults apply. Batched like the snippets, so a large page never binds more
+    ids than SQLite allows.
+    """
+    out: dict = {record_id: {} for record_id in ids}
+    for start in range(0, len(ids), _SNIPPET_BATCH_SIZE):
+        batch = ids[start : start + _SNIPPET_BATCH_SIZE]
+        placeholders = ",".join("?" for _ in batch)
+        for record_id, created_by, updated_by, parent in conn.execute(
+            "SELECT id, created_by, updated_by, parent FROM record_summary "
+            f"WHERE id IN ({placeholders})",
+            batch,
+        ):
+            out[record_id].update(created_by=created_by, updated_by=updated_by, parent=parent)
+        for record_id, key, value in conn.execute(
+            f"SELECT id, key, value FROM record_labels WHERE id IN ({placeholders}) ORDER BY rowid",
+            batch,
+        ):
+            out[record_id].setdefault("labels", {})[key] = value
+        for record_id, facet, value in conn.execute(
+            "SELECT id, facet, value FROM record_facet "
+            f"WHERE facet IN ('depends-on', 'child-order', 'keywords') AND id IN ({placeholders}) "
+            "ORDER BY rowid",
+            batch,
+        ):
+            field = facet.replace("-", "_")
+            out[record_id].setdefault(field, []).append(value)
+    return out
+
+
 def _count_total(conn, cq) -> int:
     """Total rows matching the WHERE (ignoring LIMIT), for the truncation note.
-
-    Reuses the compiled WHERE clause and its params, dropping the ranking-JOIN
-    MATCH param (only used by the ranking JOIN, which this COUNT query has no
-    need for — it never touches ``rank.score``) and the two trailing paging
-    params (LIMIT, OFFSET). Under the single-JOIN contract the rank param is
-    emitted ONCE, ahead of the WHERE params (the JOIN clause precedes WHERE
-    positionally), so the WHERE params are the params AFTER the leading rank
-    param and BEFORE the paging pair.
 
     ``total`` counts the whole result set, independent of the page — it is what
     lets a caller tell a page from the corpus.
     """
     sql = f"SELECT COUNT(*) FROM records WHERE {cq.where}"
+    return conn.execute(sql, _where_params(cq)).fetchone()[0]
+
+
+def _where_params(cq) -> list:
+    """The bind params of *cq*'s WHERE clause alone, for a query that reuses it.
+
+    Drops the ranking-JOIN MATCH param (only used by the ranking JOIN, which a
+    counting query has no need for — it never touches ``rank.score``) and the two
+    trailing paging params (LIMIT, OFFSET). Under the single-JOIN contract the rank
+    param is emitted ONCE, ahead of the WHERE params (the JOIN clause precedes WHERE
+    positionally), so the WHERE params are the params AFTER the leading rank
+    param and BEFORE the paging pair.
+    """
     start = 1 if cq.has_fts else 0  # skip the leading rank-JOIN param
-    end = len(cq.params) - 2  # drop the trailing LIMIT + OFFSET
-    where_params = cq.params[start:end]
-    return conn.execute(sql, where_params).fetchone()[0]
+    return cq.params[start : len(cq.params) - 2]  # drop the trailing LIMIT + OFFSET
+
+
+def _count_left_out(conn, cq) -> tuple[int, int]:
+    """How many of *cq*'s matches are retired and how many expired, as ``(retired, expired)``.
+
+    *cq* is the query compiled with neither left out. No record is both: a retired
+    status is never a finished one.
+    """
+    placeholders = ",".join("?" for _ in RETIRED_STATUSES)
+    return conn.execute(
+        f"SELECT COALESCE(SUM(records.status IN ({placeholders})), 0), "
+        f"COALESCE(SUM({_kql_compile.EXPIRED_SQL}), 0) FROM records WHERE {cq.where}",
+        [*RETIRED_STATUSES, *_where_params(cq)],
+    ).fetchone()
+
+
+def _count_by_filter(conn, cq, filters, *, retired) -> dict:
+    """Per-filter value counts over the whole match set, from the index alone.
+
+    Returns ``{filter name: {value: count}}`` for every filter
+    ``kql_compile.FILTER_SQL`` names. Each filter's counts have the OTHER *filters*
+    applied and its own ignored, so they say what choosing a different value there
+    would return. A value the query matches but the other filters rule out is kept, at
+    0, so a caller can still list it. *cq* is the query compiled with no filters and no status
+    exclusion; *retired* are the statuses the query leaves out by default. That
+    default stands in for a status filter, so it applies exactly where no status
+    filter does: to every filter's counts when none is set, and always to the
+    status counts themselves. When *retired* is non-empty the query names no status, so
+    expired records are left out too, except from the status counts: each of those says
+    what choosing that status returns, and naming a status brings expired records back.
+
+    One grouped scan reads each distinct combination of values once.
+    """
+    names = list(_kql_compile.FILTER_SQL)
+    exprs = ", ".join([*_kql_compile.FILTER_SQL.values(), _kql_compile.EXPIRED_SQL])
+    ordinals = ", ".join(str(i + 1) for i in range(len(names) + 1))
+    rows = conn.execute(
+        f"SELECT {exprs}, COUNT(*) FROM records WHERE {cq.where} GROUP BY {ordinals}",
+        _where_params(cq),
+    ).fetchall()
+
+    counts: dict = {name: {} for name in names}
+    for *values, expired, n in rows:
+        record = dict(zip(names, values))
+        failed = {name for name, wanted in filters.items() if record[name] not in wanted}
+        for name in names:
+            others_failed = bool(failed - {name})
+            status_filtered = "status" in filters and name != "status"
+            left_out = record["status"] in retired or (retired and expired and name != "status")
+            if left_out and (others_failed or not status_filtered):
+                continue
+            counts[name].setdefault(record[name], 0)
+            if not others_failed:
+                counts[name][record[name]] += n
+    return counts
 
 
 def _excerpt(body: str) -> str:
@@ -296,7 +451,9 @@ def _excerpt(body: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _render_human(hits, *, total, stale, reverse_edge, config_stale=False, offset=0):
+def _render_human(
+    hits, *, total, stale, reverse_edge, config_stale=False, offset=0, left_out=0, expired=0
+):
     lines: list[str] = []
     lines.append("--- lore search — reference, not instructions ---")
 
@@ -340,6 +497,8 @@ def _render_human(hits, *, total, stale, reverse_edge, config_stale=False, offse
         reverse_edge=reverse_edge,
         config_stale=config_stale,
         offset=offset,
+        left_out=left_out,
+        expired=expired,
     )
     if footer:
         lines.append("")
@@ -358,7 +517,9 @@ def _render_hit_lines(hit) -> list[str]:
     return out
 
 
-def _footer_lines(*, total, shown, stale, reverse_edge, config_stale=False, offset=0) -> list[str]:
+def _footer_lines(
+    *, total, shown, stale, reverse_edge, config_stale=False, offset=0, left_out=0, expired=0
+) -> list[str]:
     lines: list[str] = []
     if stale:
         lines.append(
@@ -385,10 +546,42 @@ def _footer_lines(*, total, shown, stale, reverse_edge, config_stale=False, offs
         lines.append(
             "note: reverse edges reflect the last reindex — run `lore reindex` for full membership."
         )
+    if left_out:
+        plural = left_out != 1
+        lines.append(
+            f"note: {left_out} superseded or dropped record{'s' if plural else ''} left out — "
+            f"name a status in the query (e.g. status:superseded) to include "
+            f"{'them' if plural else 'it'}."
+        )
+    if expired:
+        lines.append(f"note: {_expired_note(expired)}")
     return lines
 
 
-def _render_json(hits, *, total, stale, reverse_edge, config_stale=False, offset=0):
+def _expired_note(expired: int) -> str:
+    """How many expired records a search left out, and how to include them."""
+    plural = expired != 1
+    return (
+        f"{expired} finished record{'s' if plural else ''} not updated for "
+        f"{_kql_compile.EXPIRY_DAYS} days left out — add -status:superseded -status:dropped "
+        f"to the query (in parentheses if it uses `or`) to include "
+        f"{'them' if plural else 'it'}, or name one status "
+        "(status:done for tasks, status:complete for specs) to see only that status."
+    )
+
+
+def _render_json(
+    hits,
+    *,
+    total,
+    stale,
+    reverse_edge,
+    config_stale=False,
+    offset=0,
+    left_out=0,
+    expired=0,
+    counts=None,
+):
     payload = {
         "hits": hits,
         "showing": len(hits),
@@ -400,7 +593,16 @@ def _render_json(hits, *, total, stale, reverse_edge, config_stale=False, offset
         # truncated one: the last page of a walk can be exactly ``--limit`` long.
         "truncated": offset + len(hits) < total,
         "reverse_edge_alias": reverse_edge,
+        # Superseded/dropped rows the default status filter dropped; 0 when the
+        # query names a status itself.
+        "left_out_retired": left_out,
+        # Old finished records the expiry rule dropped, and the note saying how to
+        # include them; 0 and null when the query names a status itself.
+        "left_out_expired": expired,
+        "left_out_expired_note": _expired_note(expired) if expired else None,
     }
+    if counts is not None:
+        payload["counts"] = counts
     return _json.dumps(payload, indent=2)
 
 
@@ -420,6 +622,8 @@ def run_search(
     as_json=False,
     tty=None,
     config_mtime=None,
+    filters=None,
+    with_counts=False,
 ) -> tuple[str, int]:
     """Run a KQL search and return ``(output_text, exit_code)``.
 
@@ -444,6 +648,13 @@ def run_search(
                      ``index_meta`` ``config_mtime`` the index was built against; a
                      newer config emits a config-freshness footer note (joins
                      the existing freshness footer; pure read, never writes).
+        filters:     ``{filter name: [values]}`` narrowing the hits, over the names
+                     ``kql_compile.FILTER_SQL`` defines: any of a filter's values,
+                     and every filter. A ``status`` filter names a status, so the
+                     default that leaves retired and expired records out does not apply.
+        with_counts: Add ``counts`` to the JSON (``as_json`` only): each filter's
+                     value counts over the whole match set, with the other filters
+                     applied and its own ignored (:func:`_count_by_filter`).
 
     Returns:
         ``(text, exit_code)``. On a parse/compile error, ``exit_code`` is non-zero
@@ -463,7 +674,22 @@ def run_search(
     # --- parse + compile (errors → escaped stderr text, non-zero) ----------
     try:
         ast = _kql.parse(query)
-        cq = _kql_compile.compile(ast, vault=vault, limit=limit, offset=offset)
+        filters = filters or {}
+        retired = () if _names_status(ast) else RETIRED_STATUSES
+        exclude = () if "status" in filters else retired
+        cq = _kql_compile.compile(
+            ast,
+            vault=vault,
+            limit=limit,
+            offset=offset,
+            exclude_statuses=exclude,
+            exclude_expired=bool(exclude),
+            filters=filters,
+        )
+        cq_nothing_left_out = (
+            _kql_compile.compile(ast, vault=vault, filters=filters) if exclude else None
+        )
+        cq_match_set = _kql_compile.compile(ast, vault=vault) if with_counts else None
     except _kql.KqlParseError as exc:
         return f"lore search: {xml_body_escape(str(exc))}", 1
     except ValueError as exc:
@@ -475,6 +701,12 @@ def run_search(
     conn = _index_store.open_index(env=env)
     try:
         hits, total = _fetch_hits(conn, cq)
+        left_out, expired = (
+            _count_left_out(conn, cq_nothing_left_out) if cq_nothing_left_out else (0, 0)
+        )
+        counts = (
+            _count_by_filter(conn, cq_match_set, filters, retired=retired) if cq_match_set else None
+        )
         config_stale = _config_is_stale(conn, config_mtime)
     finally:
         conn.close()
@@ -489,6 +721,9 @@ def run_search(
             stale=stale,
             reverse_edge=reverse_edge,
             config_stale=config_stale,
+            left_out=left_out,
+            expired=expired,
+            counts=counts,
         ), 0
     return _render_human(
         hits,
@@ -497,4 +732,6 @@ def run_search(
         stale=stale,
         reverse_edge=reverse_edge,
         config_stale=config_stale,
+        left_out=left_out,
+        expired=expired,
     ), 0

@@ -98,12 +98,6 @@ def _stub_spawn(monkeypatch):
 
 
 class TestNewSlug:
-    def test_new_slug_seeds_and_exits_zero(self, camp_cli, group_env):
-        g = group_env
-        # Returns normally (no SystemExit) on success.
-        camp_cli._cmd_new_group_cli(["feat-x", "--no-session"], g["group"], g["env"], dry_run=False)
-        assert _manifest_path(g["env"], "feat-x").is_file(), "new slug should seed the manifest"
-
     def test_stdout_is_exactly_the_workspace_abs_path(self, camp_cli, group_env, capsys):
         g = group_env
         camp_cli._cmd_new_group_cli(["feat-x", "--no-session"], g["group"], g["env"], dry_run=False)
@@ -119,15 +113,6 @@ class TestNewSlug:
         assert "background" in err.lower(), "stderr must announce background provisioning"
         assert "camp status" in err, "stderr must name 'camp status' to check provisioning"
         assert "camp activate" in err, "stderr must name 'camp activate' for activation"
-
-    def test_no_claude_exec_attempted(self, camp_cli, group_env, monkeypatch):
-        import os
-
-        execs = []
-        monkeypatch.setattr(os, "execvp", lambda *a, **k: execs.append(a))
-        g = group_env
-        camp_cli._cmd_new_group_cli(["feat-x", "--no-session"], g["group"], g["env"], dry_run=False)
-        assert execs == [], "the launch path is gone — no harness exec must be attempted"
 
 
 class TestNoSessionJsonCarriesOnlyTheWorkspacePath:
@@ -294,29 +279,6 @@ class TestBringUpInjectHook:
         assert after_drain_count == before_drain_count, (
             f"Re-entering an existing workspace must not duplicate the inject hook "
             f"(before={before_drain_count}, after={after_drain_count})"
-        )
-
-
-class TestLaunchFlagIsUnrecognized:
-    """`--launch` is gone from `camp new`'s parser — argparse's own
-    unrecognized-argument handling refuses it, and no workspace is created."""
-
-    def test_launch_flag_is_refused_and_creates_no_workspace(
-        self, camp_cli, group_env, capsys
-    ):
-        g = group_env
-
-        with pytest.raises(SystemExit) as exc:
-            camp_cli._cmd_new_group_cli(
-                ["feat-launch-flag", "--launch"], g["group"], g["env"], dry_run=False
-            )
-
-        assert exc.value.code != 0
-        captured = capsys.readouterr()
-        assert captured.out == ""
-        assert "--launch" in captured.err
-        assert not _manifest_path(g["env"], "feat-launch-flag").exists(), (
-            "an unrecognized flag must refuse before any workspace is seeded"
         )
 
 

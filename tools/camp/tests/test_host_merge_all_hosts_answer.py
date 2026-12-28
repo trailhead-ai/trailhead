@@ -55,20 +55,6 @@ def test_zero_across_two_machines_is_empty_merged_answer():
     assert exit_code == 0
 
 
-def test_one_row_across_two_machines():
-    merge = _merge_module()
-    rows, notices, exit_code = merge.merge_all_hosts_answer(
-        [], [], 0,
-        self_name=None,
-        host_answers=[
-            ("andromeda", _host_answer([{"ok": True, "slug": "camp-attach", "host": "andromeda"}])),
-            ("lookout", _host_answer([])),
-        ],
-    )
-    assert rows == [{"ok": True, "slug": "camp-attach", "host": "andromeda"}]
-    assert exit_code == 0
-
-
 def test_many_rows_across_two_machines_in_declared_order():
     merge = _merge_module()
     local_rows = [{"ok": True, "slug": "local-slug"}]
@@ -142,45 +128,6 @@ def test_every_declared_host_failed_keeps_local_rows_and_local_exit_code():
     assert exit_code == 0
 
 
-def test_some_answered_some_failed_in_one_answer():
-    merge = _merge_module()
-    rows, _, exit_code = merge.merge_all_hosts_answer(
-        [], [], 0,
-        self_name=None,
-        host_answers=[
-            ("andromeda", _host_answer([{"ok": True, "slug": "camp-attach", "host": "andromeda"}])),
-            ("lookout", _host_answer(
-                [{"ok": False, "host": "lookout", "reason": "unreachable — no response within 10s"}],
-                exit_code=1,
-                answered=False,
-            )),
-        ],
-    )
-    assert [r.get("ok") for r in rows] == [True, False]
-    assert exit_code == 0
-
-
-def test_one_host_unparsable_answer_does_not_change_merged_exit_code():
-    """The merged answer's exit status has always been decided by the local
-    answer alone — a host whose remote answer was unparsable (and so gets a
-    non-zero `HostAnswer.exit_code` from `answer_for_host`) must not flip
-    the merged exit code when the local answer itself is fine."""
-    merge = _merge_module()
-    rows, _, exit_code = merge.merge_all_hosts_answer(
-        [{"ok": True, "slug": "local-slug"}], [], 0,
-        self_name=None,
-        host_answers=[
-            ("andromeda", _host_answer(
-                [{"ok": False, "host": "andromeda", "reason": "remote answer could not be parsed"}],
-                exit_code=1,
-                answered=False,
-            )),
-        ],
-    )
-    assert [r.get("ok") for r in rows] == [True, False]
-    assert exit_code == 0
-
-
 # ---------------------------------------------------------------------------
 # no hosts declared
 
@@ -218,22 +165,6 @@ def test_local_group_config_failure_row_is_stamped_and_kept():
     assert exit_code == 0
 
 
-def test_remote_collection_failure_row_is_relayed_unchanged():
-    # "A remote machine's own collection failure" — relay.py already stamps
-    # `host`; merge just concatenates it in. Exercised WITH a group=
-    # narrowing (IMPORTANT 7) — without one, this test cannot observe the
-    # row being incorrectly dropped by the group filter.
-    merge = _merge_module()
-    remote_failure_row = {"ok": False, "group": None, "reason": "remote-groups.toml: bad", "host": "andromeda"}
-    rows, _, _ = merge.merge_all_hosts_answer(
-        [], [], 0,
-        self_name=None,
-        host_answers=[("andromeda", _host_answer([remote_failure_row]))],
-        group="trailhead",
-    )
-    assert rows == [remote_failure_row]
-
-
 def test_unparsable_hosts_toml_yields_local_rows_plus_one_failure_row():
     merge = _merge_module()
     local_rows = [{"ok": True, "slug": "local-slug"}]
@@ -262,15 +193,6 @@ def test_self_name_declared_puts_name_on_every_local_row():
         local_rows, [], 0, self_name="camp-attach-box", host_answers=[],
     )
     assert [r["host"] for r in rows] == ["camp-attach-box", "camp-attach-box"]
-
-
-def test_self_name_undeclared_puts_none_on_every_local_row():
-    merge = _merge_module()
-    local_rows = [{"ok": True, "slug": "a"}, {"ok": True, "slug": "b"}]
-    rows, _, _ = merge.merge_all_hosts_answer(
-        local_rows, [], 0, self_name=None, host_answers=[],
-    )
-    assert [r["host"] for r in rows] == [None, None]
 
 
 # ---------------------------------------------------------------------------

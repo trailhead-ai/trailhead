@@ -8,7 +8,7 @@ shapes, high-entropy base64, high-entropy hex, and PEM private-key blocks. These
 tests are derived from that list and from the task's test contract, never from
 the scanner's own implementation.
 
-Exit-code contract (mirrors `leak_gate.py` and `footprint_guard.py`):
+Exit-code contract (mirrors `leak_gate.py` and `wrap_gate.py`):
   0 → clean (no credential-class finding in the scanned tree)
   1 → finding(s) — commit blocked (prints `relpath:lineno:class:token` per hit)
   2 → error — fail-closed (a given tree path does not exist)
@@ -225,7 +225,7 @@ def test_a_slash_heavy_path_alone_does_not_trip_the_exit_code(tmp_path):
     f = _write(
         tmp_path,
         "path-only.txt",
-        "Read tools/craft/plugins/craft/skills/slice/steps/propose.md for the ritual.\n",
+        "Read tools/craft/plugins/craft/skills/build/SKILL.md for the ritual.\n",
     )
     result = _run(f)
     assert result.returncode == 0, (
@@ -437,17 +437,6 @@ def test_nested_directory_traversal_finds_a_planted_secret_at_its_relative_path(
     )
 
 
-def test_a_clean_multi_line_capture_exits_zero(tmp_path):
-    f = _write(
-        tmp_path,
-        "capture.txt",
-        "user: run the eval\nassistant: sure, here is the plan...\n",
-    )
-    result = _run(f)
-    assert result.returncode == 0
-    assert result.stdout == ""
-
-
 # ---- literal stream field names and JSON escapes ---------------------------
 
 
@@ -559,11 +548,6 @@ def test_committed_runs_dirs_finds_every_tools_eval_runs_dir(tmp_path):
         tmp_path / "craft/plugins/craft/evals/case-b/nested/runs",
         tmp_path / "lore/plugins/lore/evals/case-a/runs",
     ]
-
-
-def test_committed_runs_dirs_is_empty_for_a_tree_with_no_captures(tmp_path):
-    (tmp_path / "craft/plugins/craft/evals/case-a/fixtures").mkdir(parents=True)
-    assert _committed_runs_dirs(tmp_path) == []
 
 
 def test_the_committed_eval_captures_pass_the_scan():

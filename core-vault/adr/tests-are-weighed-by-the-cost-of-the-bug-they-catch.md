@@ -12,7 +12,7 @@ Worked example, entirely synthetic. A function `retry_delay(attempt)` doubles fr
 
 Before writing a test, ask whether an existing test already catches the break it would guard against. If one does, name it and write nothing.
 
-Testing follows the change's tier. Take the tier from the advisor when one is given, otherwise judge it from what a mistake would cost:
+Testing follows the change's tier. Take the tier from the task when it names one, otherwise judge it from what a mistake would cost:
 
 - **Trivial**: no behaviour changes, or one obvious change that is cheap to undo. No new test, or one if a behaviour changed.
 - **Normal**: new or changed behaviour that is reversible and caught by tests. One contract test per behaviour, through the public entry point. A boundary or failure-path test is added only where a mistake there is costly and no existing test catches it.

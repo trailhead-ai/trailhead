@@ -1,5 +1,5 @@
 """The ``attach`` verb (re-enter a workspace), plus the harness/store addressing
-helpers `camp remove`, `camp transfer` and `camp doctor` share.
+helpers `camp remove` and `camp doctor` share.
 
 `camp attach` resolves a slug against exactly one group — `--group` if given,
 else the same `resolve_from_cwd` every other group-resolved verb uses — and
@@ -11,8 +11,7 @@ the argv untouched to that machine, where it is that machine's own door.
 `_addressable_harnesses` is the pool of (harness, credential store) pairs camp
 can ask about sessions at all — every configured group's harness, not only the
 one the invocation resolved, because a store camp cannot bind is a session it
-cannot see. `camp remove`'s teardown guard, `camp transfer`'s conversation
-listing and `camp doctor` all read this pool; `_parsable_groups` is the
+cannot see. `camp remove`'s teardown guard and `camp doctor` both read this pool; `_parsable_groups` is the
 malformed-config-tolerant loader that feeds it.
 
 `trigger_activate_phase_work` is `camp new --activate`'s non-interactive
@@ -355,10 +354,10 @@ def resolve_cross_host_group(
     return group_name
 
 
-def _refuse_door(outcome, reason: str, *, as_json: bool) -> NoReturn:
+def _refuse_door(outcome, reason: str, *, as_json: bool, backend: str) -> NoReturn:
     """One refusal for `_open_workspace_door`: `camp attach: <reason>` on
     stderr under the plain form, or `{"ok": false, "outcome": <word or
-    null>, "reason": <reason>}` on stdout under `--json` — the same
+    null>, "reason": <reason>, "backend": <backend>}` on stdout under `--json` — the same
     `ok`-flagged shape every other `camp attach` JSON answer already
     carries. `outcome` is the machine-readable word for the two
     tmux-boundary refusals (`RefusedCreateFailed` vs `RefusedCreateRefused`
@@ -376,7 +375,16 @@ def _refuse_door(outcome, reason: str, *, as_json: bool) -> NoReturn:
 
     reason = printable_path(reason)
     if as_json:
-        print(json.dumps({"ok": False, "outcome": refusal_outcome_word(outcome), "reason": reason}))
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "outcome": refusal_outcome_word(outcome),
+                    "reason": reason,
+                    "backend": backend,
+                }
+            )
+        )
         sys.exit(exit_status(outcome))
     _die(f"camp attach: {reason}")
 
@@ -472,12 +480,15 @@ def _open_workspace_door(
     """Create, connect, or resurrect the workspace `target` resolved to,
     then hand the terminal over — `camp attach`'s door.
 
-    The tmux boundary is
+    The session boundary is `launch.backend.open_workspace_session`, which
+    picks this host's backend (cmux sessions are created by
+    `launch.workspace_session.create_or_connect_cmux_session`); on tmux it is
     `launch.workspace_session.create_or_connect_workspace_session` (the
     probe, the create, the race re-probe, and — once the workspace has a
     window record with entries — the resurrection dispatch, shared with
     `camp new`'s door at `cli/group.py:_door_dispatch_for_new`); the
-    handover is `host.handoff.hand_over_to_session` (the exec and
+    handover is `launch.backend.hand_over` — for cmux, switching the app to
+    the row; for tmux, `host.handoff.hand_over_to_session` (the exec and
     `switch-client` arms). What is `camp attach`'s alone, and stays here, is
     that every failure state is a refusal — the session is all this verb
     has, so an unanswered tmux, a failed create, a create refused by
@@ -490,7 +501,10 @@ def _open_workspace_door(
     a live window would.
 
     Success prints the outcome line on stdout (or the `--json` object),
-    then hands over. `attached` in that report is true on both handover
+    then hands over. Every `--json` answer, refusals included, names the
+    `backend` the door reached (`tmux` or `cmux`); a cmux success also
+    carries `cmux_row_id`, the row's id in this host's cmux server — what
+    another host's `camp attach --host` switches its own cmux app to. `attached` in that report is true on both handover
     arms and false whenever `interactive` is false — without a terminal the
     session is still created, connected, or resurrected, but nothing is
     handed over and neither handover seam is touched. Every success is
@@ -500,7 +514,7 @@ def _open_workspace_door(
     status (2, via `exit_status`) applies only on the non-interactive path —
     an interactive attach still hands the terminal over regardless.
     """
-    from ..host.handoff import hand_over_to_session
+    from ..launch.backend import hand_over, open_workspace_session
     from ..launch.door import (
         RefusedCreateFailed,
         RefusedCreateRefused,
@@ -510,24 +524,26 @@ def _open_workspace_door(
         render_human,
         render_json,
     )
-    from ..launch.workspace_session import DoorState, create_or_connect_workspace_session
+    from ..launch.workspace_session import DoorState
 
-    probe = create_or_connect_workspace_session(
+    opened = open_workspace_session(
         target.group, target.slug, target.path, env=resolved_env, tmux=tmux, harness=harness,
         group=group,
     )
+    probe = opened.probe
 
+    backend = opened.backend
     if probe.state is DoorState.TMUX_UNANSWERED:
-        _refuse_door(RefusedTmuxUnanswered(), probe.reason, as_json=as_json)
+        _refuse_door(RefusedTmuxUnanswered(), probe.reason, as_json=as_json, backend=backend)
         return
     if probe.state is DoorState.CREATE_FAILED:
-        _refuse_door(RefusedCreateFailed(), probe.reason, as_json=as_json)
+        _refuse_door(RefusedCreateFailed(), probe.reason, as_json=as_json, backend=backend)
         return
     if probe.state is DoorState.CREATE_REFUSED:
-        _refuse_door(RefusedCreateRefused(), probe.reason, as_json=as_json)
+        _refuse_door(RefusedCreateRefused(), probe.reason, as_json=as_json, backend=backend)
         return
     if probe.state is DoorState.RECORD_UNREADABLE:
-        _refuse_door(RefusedRecordUnreadable(), probe.reason, as_json=as_json)
+        _refuse_door(RefusedRecordUnreadable(), probe.reason, as_json=as_json, backend=backend)
         return
 
     outcome = _door_success_outcome(
@@ -539,14 +555,19 @@ def _open_workspace_door(
     )
 
     if as_json:
-        print(json.dumps(render_json(outcome)))
+        answer = {**render_json(outcome), "backend": backend}
+        if opened.cmux is not None:
+            rows, _why = opened.cmux.find(probe.session_name)
+            if rows:
+                answer["cmux_row_id"] = rows[0].id
+        print(json.dumps(answer))
     else:
         print(render_human(outcome))
 
     if not interactive:
         sys.exit(exit_status(outcome))
 
-    hand_over_to_session(tmux, probe.session_name, env=resolved_env)
+    hand_over(opened, tmux=tmux, env=resolved_env)
 
 
 # ---------------------------------------------------------------------------
@@ -714,8 +735,14 @@ def _cmd_attach_host_cli(
     it is to every other `--host` verb — `None` falls back to the
     transport's own documented default, for a caller with no resolved value
     in hand.
+
+    From a cmux terminal (:func:`_show_remote_cmux_row`), the far side's
+    camp is first asked, over the non-terminal transport, to open the
+    session; a session it opened in its own cmux server is shown by
+    switching this machine's cmux app to that row, and no ssh terminal is
+    opened. Any other answer falls through to the ssh handoff.
     """
-    from ..attach.prefix_warning import warn_if_nested
+    from ..attach.prefix_warning import inside_cmux_terminal, warn_if_nested
     from ..host.handoff import handoff, remote_argv
     from ..host.transport import DEFAULT_CONNECT_TIMEOUT_SECONDS
 
@@ -730,5 +757,104 @@ def _cmd_attach_host_cli(
     resolved_env = dict(env) if env is not None else dict(os.environ)
     group_name = resolve_cross_host_group("attach", parsed.group, resolved_env)
 
+    if inside_cmux_terminal(resolved_env):
+        _show_remote_cmux_row(
+            host, host_name, ref, group_name, env=resolved_env, connect_timeout=connect_timeout
+        )
+
     warn_if_nested(resolved_env)
     handoff(remote_argv(host, ref, group=group_name, connect_timeout=connect_timeout))
+
+
+def ask_far_side(
+    verb: str, host: "Host", host_name: str, camp_args: list[str], *, connect_timeout: float
+):
+    """Run *camp_args* on *host*'s camp with no terminal and return its
+    answer, showing what it printed on stderr. A host the call never
+    reached, or a far-side camp that refused, ends this invocation there in
+    the transport's or the far side's own words."""
+    from ..host.relay import _classify_transport_failure
+    from ..host.transport import RemoteRefusal, run_camp
+    from ..launch.recovery import printable_path
+
+    outcome = run_camp(host, camp_args, connect_timeout=connect_timeout)
+    failure = _classify_transport_failure(
+        verb, host, host_name, outcome, connect_timeout=connect_timeout
+    )
+    if failure is not None:
+        for notice in failure.notices:
+            print(printable_path(notice), file=sys.stderr)
+        sys.exit(failure.exit_code)
+    for line in (getattr(outcome, "stderr", "") or "").splitlines():
+        print(printable_path(line), file=sys.stderr)
+    if isinstance(outcome, RemoteRefusal):
+        sys.exit(outcome.exit_code)
+    return outcome
+
+
+def _show_remote_cmux_row(
+    host: "Host",
+    host_name: str,
+    ref: str,
+    group_name: str,
+    *,
+    env: dict[str, str],
+    connect_timeout: float,
+) -> None:
+    """Have *host*'s camp open the session for *ref* and, when it lives in
+    that host's cmux server, switch this machine's cmux app to its row and
+    end the invocation.
+
+    The far side runs its own door with no terminal (`camp attach <ref>
+    --group <g> --json`), so it creates or connects the session and
+    reports it without handing anything over. Only an answer naming the
+    cmux backend is acted on here: a cmux refusal is reported in the far
+    side's words, and a success is shown through
+    :meth:`camp.launch.cmux.Cmux.show_in_app` by the row id the far side
+    reported — never by name, since this machine's app can hold rows of
+    the same name. What the far side's door printed on stderr (window and
+    reconciliation lines) is shown either way, since the ssh handoff that
+    may follow only connects. A host the call never reached, or a far-side
+    camp that refused, ends the attach there, with no second attempt
+    through ssh to repeat it. Returns,
+    leaving the caller to the ssh handoff, for every other answer: a
+    session in tmux, a far-side camp that names no backend, or no readable
+    answer at all.
+    """
+    from ..host.config import HostConfigError, session_backend
+    from ..launch.cmux import Cmux
+    from ..launch.recovery import printable_path
+    from ..spine import _die
+
+    outcome = ask_far_side(
+        "attach",
+        host,
+        host_name,
+        ["attach", ref, "--group", group_name, "--json"],
+        connect_timeout=connect_timeout,
+    )
+    try:
+        answer = json.loads(getattr(outcome, "stdout", "") or "")
+    except ValueError:
+        return
+    if not isinstance(answer, dict) or answer.get("backend") != "cmux":
+        return
+
+    row = printable_path(str(answer.get("tmux_session") or ref))
+    if not answer.get("ok"):
+        _die(printable_path(f"camp attach: {host_name}: {answer.get('reason')}"))
+    row_id = answer.get("cmux_row_id")
+    if not isinstance(row_id, str) or not row_id or row_id.startswith("-"):
+        _die(f"camp attach: {host_name} opened {row} but did not report its cmux row id")
+    try:
+        cmux_bin = session_backend(env).cmux_bin
+    except HostConfigError as exc:
+        _die(printable_path(f"camp attach: cannot find this machine's cmux — {exc}"))
+
+    print(printable_path(f"{answer.get('outcome')} {answer.get('tmux_session')} on {host_name}"))
+    done, why = Cmux(cmux_bin).show_in_app(row_id)
+    if done is None:
+        _die(printable_path(f"camp attach: could not switch cmux to {row} — {why}"))
+    if done.returncode != 0:
+        print(printable_path(f"camp: {Cmux.failure_text(done)}"), file=sys.stderr)
+    sys.exit(done.returncode)

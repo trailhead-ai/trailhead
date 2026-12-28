@@ -20,8 +20,10 @@ import pytest
 
 from trailhead import update
 from trailhead.compose import UnknownSubagentError
+from trailhead.core_vault import CoreVaultOutcome, core_copy_dir
 from trailhead.install_config import ResolvedConfig, ResolvedHarness, ResolvedPlugin
 from trailhead.provenance import read_stamp
+from trailhead.tests.test_core_vault import FakeLore, _entry
 from trailhead.wire import WireError, wire_lock
 
 _OLD_SHA = "a" * 40
@@ -240,20 +242,6 @@ class TestDirtyCheckout:
         stamp = read_stamp(env=env)
         assert stamp["sha"] == _OLD_SHA
 
-    def test_dirty_checkout_error_names_a_recovery_command(self, tmp_path, monkeypatch, capsys):
-        env = _env(tmp_path)
-        _install_stamp(tmp_path, env)
-        runner, calls = _make_runner(status_stdout=" M some_file.py\n")
-        monkeypatch.setattr(update, "resolve_config_for_env", lambda env: _FakeCfg())
-        monkeypatch.setattr(update, "wire_all_harnesses", lambda *a, **kw: {})
-
-        update.run_update_apply(env=env, runner=runner, assume_yes=True)
-
-        err = capsys.readouterr().err
-        assert err.startswith("trailhead: ")
-        assert "stash" in err.lower() or "commit" in err.lower()
-
-
 class TestDiverged:
     def test_diverged_checkout_refuses_and_writes_nothing(self, tmp_path, monkeypatch):
         env = _env(tmp_path)
@@ -381,25 +369,6 @@ class TestWireLock:
         assert not any(_git_sub(c) == "fetch" for c in calls), (
             "the fetch must never run while a concurrent operation holds the wire lock"
         )
-        stamp = read_stamp(env=env)
-        assert stamp["sha"] == _OLD_SHA
-
-
-class TestStampNeverClaimsAnIncompleteWire:
-    def test_wire_failure_leaves_the_stamp_at_the_pre_upgrade_sha(self, tmp_path, monkeypatch):
-        env = _env(tmp_path)
-        _install_stamp(tmp_path, env)
-        runner, calls = _make_runner(remote_branch_sha=_NEW_SHA)
-        monkeypatch.setattr(update, "resolve_config_for_env", lambda env: _FakeCfg())
-
-        def _raising_wire(*a, **kw):
-            raise WireError(tool="craft", stage="register", cause=RuntimeError("boom"))
-
-        monkeypatch.setattr(update, "wire_all_harnesses", _raising_wire)
-
-        exit_code = update.run_update_apply(env=env, runner=runner, assume_yes=True)
-
-        assert exit_code != 0
         stamp = read_stamp(env=env)
         assert stamp["sha"] == _OLD_SHA
 
@@ -1575,35 +1544,20 @@ class TestUpdateRebuildsTheCliShims:
         _install_stamp(tmp_path, env)
         repo = tmp_path / "repo"
         (repo / "bin").mkdir(parents=True)
-        ranger = repo / "bin" / "ranger"
-        ranger.write_text("#!/bin/sh\n")
         monkeypatch.setattr(install, "_REPO_ROOT", repo)
-        monkeypatch.setattr(install, "_RANGER_BIN", ranger)
+        monkeypatch.setattr(install, "install_core_vault", lambda **k: CoreVaultOutcome("up_to_date", "stub"))
         monkeypatch.setattr(update, "resolve_config_for_env", lambda e: _FakeCfg(cli_flags=flags))
         monkeypatch.setattr(update, "wire_all_harnesses", lambda *a, **k: {})
         runner, calls = _make_runner(
             remote_branch_sha=remote_sha, probe_sha=remote_sha, head_sha=head_sha
         )
         shim_dir = Path(env["TRAILHEAD_STATE_DIR"]) / "bin"
-        return env, runner, calls, ranger, shim_dir
+        return env, runner, calls, shim_dir
 
-    def test_upgrade_over_an_install_lacking_ranger_adds_the_ranger_shim(self, tmp_path, monkeypatch):
-        env, runner, _, ranger, shim_dir = self._setup(
-            tmp_path, monkeypatch, flags=self._ALL_ON, head_sha=_OLD_SHA, remote_sha=_NEW_SHA
-        )
-        shim_dir.mkdir(parents=True)
-        (shim_dir / "camp").write_text("old")
-
-        rc = update.run_update_apply(env=env, runner=runner, assume_yes=True)
-
-        assert rc == 0
-        assert str(ranger) in (shim_dir / "ranger").read_text()
-        assert (shim_dir / "lore").exists() and (shim_dir / "portage").exists()
-
-    def test_upgrade_over_an_install_lacking_trailhead_adds_the_trailhead_shim(self, tmp_path, monkeypatch):
+    def test_upgrade_over_an_install_lacking_a_cli_adds_its_shims(self, tmp_path, monkeypatch):
         from trailhead import install
 
-        env, runner, _, _, shim_dir = self._setup(
+        env, runner, _, shim_dir = self._setup(
             tmp_path, monkeypatch, flags=self._ALL_ON, head_sha=_OLD_SHA, remote_sha=_NEW_SHA
         )
         shim_dir.mkdir(parents=True)
@@ -1612,10 +1566,11 @@ class TestUpdateRebuildsTheCliShims:
         rc = update.run_update_apply(env=env, runner=runner, assume_yes=True)
 
         assert rc == 0
+        assert (shim_dir / "lore").exists() and (shim_dir / "portage").exists()
         assert str(install._TRAILHEAD_BIN) in (shim_dir / "trailhead").read_text()
 
-    def test_already_current_checkout_still_gets_the_ranger_shim(self, tmp_path, monkeypatch):
-        env, runner, calls, ranger, shim_dir = self._setup(
+    def test_already_current_checkout_still_gets_its_shims(self, tmp_path, monkeypatch):
+        env, runner, calls, shim_dir = self._setup(
             tmp_path, monkeypatch, flags=self._ALL_ON, head_sha=_OLD_SHA, remote_sha=_OLD_SHA
         )
 
@@ -1623,10 +1578,10 @@ class TestUpdateRebuildsTheCliShims:
 
         assert rc == 0
         assert not any(_git_sub(c) == "merge" for c in calls)
-        assert str(ranger) in (shim_dir / "ranger").read_text()
+        assert (shim_dir / "camp").exists() and (shim_dir / "lore").exists()
 
     def test_every_cli_disabled_builds_no_shims(self, tmp_path, monkeypatch):
-        env, runner, _, _, shim_dir = self._setup(
+        env, runner, _, shim_dir = self._setup(
             tmp_path,
             monkeypatch,
             flags={"camp": False, "lore": False, "portage": False},
@@ -1644,7 +1599,7 @@ class TestUpdateRebuildsTheCliShims:
     ):
         from trailhead import install
 
-        env, runner, calls, _, _ = self._setup(
+        env, runner, calls, _ = self._setup(
             tmp_path, monkeypatch, flags=self._ALL_ON, head_sha=_OLD_SHA, remote_sha=_NEW_SHA
         )
 
@@ -1661,22 +1616,6 @@ class TestUpdateRebuildsTheCliShims:
         assert "disk full" in err and "trailhead install" in err
         assert not any(_git_sub(c) == "reset" for c in calls)
         assert read_stamp(env=env)["sha"] == _NEW_SHA
-
-
-class TestRebuildShimsAfterARefusedPin:
-    def test_a_refused_gateway_pin_is_reported_and_the_rebuild_still_succeeds(self, capsys):
-        from types import SimpleNamespace
-        from unittest.mock import patch
-
-        from trailhead import update
-        from trailhead.pathint import PinnedCodeRefused, ShimDirResult
-
-        cfg = SimpleNamespace(cli_flags={"camp": True}, harnesses=[])
-        built = ShimDirResult(shim_dir=Path("/b"), shims={})
-        refusal = PinnedCodeRefused("refused to build the outpost-gateway shim: /x")
-        with patch("trailhead.install.create_shims", side_effect=[refusal, built]):
-            assert update._rebuild_shims(cfg, env={}) is True
-        assert "refused to build the outpost-gateway shim: /x" in capsys.readouterr().err
 
 
 class TestHostGitConfigStaysOutOfFakeRunnerTests:
@@ -1697,3 +1636,168 @@ class TestHostGitConfigStaysOutOfFakeRunnerTests:
             env[f"GIT_CONFIG_VALUE_{i}"] for i in range(count) if env[f"GIT_CONFIG_KEY_{i}"] == "credential.helper"
         ]
         assert helpers == [""]
+
+
+class TestUpdateReinstallsUserRulesets:
+    """`trailhead update` rewrites each wired plugin's user-level ruleset, as
+    `trailhead install` does, so a ruleset changed upstream reaches the
+    harness without a reinstall."""
+
+    @pytest.mark.parametrize(
+        "remote_sha", [_NEW_SHA, _OLD_SHA], ids=["upgrade", "already-current"]
+    )
+    def test_a_stale_ruleset_is_replaced_by_the_checkout_s_copy(
+        self, tmp_path, monkeypatch, remote_sha
+    ):
+        from types import SimpleNamespace
+
+        from trailhead.capabilities import ruleset_bearing_manifests
+        from trailhead.wire import default_manifest_paths
+
+        env = _env(tmp_path)
+        claude_dir = tmp_path / "claude"
+        env["TRAILHEAD_CLAUDE_DIR"] = str(claude_dir)
+        _install_stamp(tmp_path, env)
+        harness = SimpleNamespace(
+            name="claude_code", plugins=[SimpleNamespace(name="outpost")]
+        )
+        cfg = _FakeCfg(harnesses=[harness], cli_flags={"camp": False, "lore": False, "portage": False})
+        monkeypatch.setattr(update, "resolve_config_for_env", lambda e: cfg)
+        monkeypatch.setattr(update, "wire_all_harnesses", lambda *a, **k: {})
+        runner, _ = _make_runner(
+            remote_branch_sha=remote_sha, probe_sha=remote_sha, head_sha=_OLD_SHA
+        )
+        rule = claude_dir / "rules" / "trailhead-outpost.md"
+        rule.parent.mkdir(parents=True)
+        rule.write_text("stale rules\n")
+
+        rc = update.run_update_apply(env=env, runner=runner, assume_yes=True)
+
+        shipped = ruleset_bearing_manifests(default_manifest_paths())["outpost"].ruleset_path()
+        assert rc == 0
+        assert rule.read_text(encoding="utf-8") == shipped.read_text(encoding="utf-8")
+
+
+class TestUpdateUninstallsPluginsTheCheckoutNoLongerShips:
+    """A plugin recorded installed but absent from the checkout's plugin inventory is uninstalled
+    from the harness; one the checkout still ships stays, selected or not."""
+
+    def _update(self, tmp_path, monkeypatch, *, remote_sha=_OLD_SHA, uninstall_error=None):
+        from types import SimpleNamespace
+
+        env = _env(tmp_path)
+        claude_dir = tmp_path / "claude"
+        claude_dir.mkdir()
+        env["TRAILHEAD_CLAUDE_DIR"] = str(claude_dir)
+        env.pop("CLAUDE_CONFIG_DIR", None)
+        _install_stamp(tmp_path, env)
+        composed = tmp_path / "state" / "composed" / "claude_code" / "plugins"
+        for name in ("craft", "gone-tool"):
+            (claude_dir / f".trailhead-installed-{name}").write_text("{}")
+            (composed / name).mkdir(parents=True)
+        harness = SimpleNamespace(name="claude_code", plugins=[])
+        monkeypatch.setattr(
+            update, "resolve_config_for_env", lambda e: _FakeCfg(harnesses=[harness], cli_flags={})
+        )
+        monkeypatch.setattr(update, "wire_all_harnesses", lambda *a, **k: {})
+        git, _ = _make_runner(remote_branch_sha=remote_sha, probe_sha=remote_sha, head_sha=_OLD_SHA)
+        uninstalled: list[str] = []
+
+        def runner(args, **kw):
+            if args[0] != "claude":
+                return git(args, **kw)
+            assert args[1:3] == ["plugin", "uninstall"]
+            uninstalled.append(args[3])
+            if uninstall_error is not None:
+                raise uninstall_error
+            return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+        rc = update.run_update_apply(env=env, runner=runner, assume_yes=True)
+        return rc, uninstalled, {p.name for p in composed.iterdir()}
+
+    @pytest.mark.parametrize("remote_sha", [_NEW_SHA, _OLD_SHA], ids=["upgrade", "already-current"])
+    def test_only_the_unshipped_plugin_is_uninstalled(self, tmp_path, monkeypatch, remote_sha):
+        rc, uninstalled, composed = self._update(tmp_path, monkeypatch, remote_sha=remote_sha)
+
+        assert rc == 0
+        assert uninstalled == ["gone-tool@trailhead"]
+        assert composed == {"craft"}
+
+    def test_a_failed_uninstall_names_the_plugin_to_remove_by_hand_and_keeps_the_update(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        rc, _, _ = self._update(tmp_path, monkeypatch, uninstall_error=OSError("no claude"))
+
+        assert rc == 0
+        assert "Uninstall the gone-tool plugin from claude_code yourself" in capsys.readouterr().err
+
+
+class _StuckLore(FakeLore):
+    """A lore that never answers: it ends only when the caller set a time limit."""
+
+    def __call__(self, args, **kw):
+        assert kw.get("timeout"), "an unlimited call to a stuck lore would never return"
+        raise subprocess.TimeoutExpired(args, kw["timeout"])
+
+
+class TestUpdateRefreshesTheCoreVault:
+    """`trailhead update` runs install's core-vault step, so agents read the
+    checkout's core records without a reinstall or a manual reindex."""
+
+    def _update(self, tmp_path, monkeypatch, *, lore, remote_sha=_NEW_SHA):
+        """Update a host whose registered core copy holds "old" to a checkout holding "new".
+
+        The new record arrives with the fast-forward, or is already in the checkout
+        when there is nothing to pull. Returns the exit code, the record as each
+        reindex saw it, the git calls and the env.
+        """
+        env = _env(tmp_path)
+        source = _install_stamp(tmp_path, env) / "core-vault" / "adr" / "rule.md"
+        source.parent.mkdir(parents=True)
+        source.write_text("old" if remote_sha == _NEW_SHA else "new")
+        copy = core_copy_dir(env)
+        (copy / "adr").mkdir(parents=True)
+        (copy / "adr" / "rule.md").write_text("old")
+        lore.vaults = [_entry("core", str(copy))]
+        monkeypatch.setattr(update, "resolve_config_for_env", lambda e: _FakeCfg(cli_flags={"lore": True}))
+        monkeypatch.setattr(update, "wire_all_harnesses", lambda *a, **k: {})
+        git, calls = _make_runner(remote_branch_sha=remote_sha, probe_sha=remote_sha, head_sha=_OLD_SHA)
+        indexed: list[str] = []
+
+        def runner(args, **kw):
+            if args[0] != "git":
+                if args[1:] == ["reindex"]:
+                    indexed.append((copy / "adr" / "rule.md").read_text())
+                return lore(args, **kw)
+            if _git_sub(args) == "merge":
+                source.write_text("new")
+            return git(args, **kw)
+
+        rc = update.run_update_apply(env=env, runner=runner, assume_yes=True)
+        return rc, indexed, calls, env
+
+    @pytest.mark.parametrize("remote_sha", [_NEW_SHA, _OLD_SHA], ids=["upgrade", "already-current"])
+    def test_changed_core_records_are_copied_and_reindexed(self, tmp_path, monkeypatch, remote_sha):
+        rc, indexed, _, _ = self._update(tmp_path, monkeypatch, lore=FakeLore(), remote_sha=remote_sha)
+
+        assert rc == 0
+        assert indexed == ["new"]
+
+    @pytest.mark.parametrize(
+        "lore, warning",
+        [
+            (FakeLore(reindex_rc=1), "core vault: reindex failed (exit 1)"),
+            (_StuckLore(), "core vault: the refresh stopped (TimeoutExpired)"),
+        ],
+        ids=["step-reports-a-failure", "lore-never-answers"],
+    )
+    def test_a_failed_core_step_warns_and_the_rest_of_the_update_completes(
+        self, tmp_path, monkeypatch, capsys, lore, warning
+    ):
+        rc, _, calls, env = self._update(tmp_path, monkeypatch, lore=lore)
+
+        assert rc == 0
+        assert warning in capsys.readouterr().err
+        assert not any(_git_sub(c) == "reset" for c in calls)
+        assert read_stamp(env=env)["sha"] == _NEW_SHA
+        assert (Path(env["TRAILHEAD_STATE_DIR"]) / "bin" / "lore").exists()

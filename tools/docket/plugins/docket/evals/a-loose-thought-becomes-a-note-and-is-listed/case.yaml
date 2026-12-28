@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: a-loose-thought-becomes-a-note-and-is-listed
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh

@@ -43,9 +43,6 @@ from typing import Any
 TASK_WRAPPER_ENV = "CAMP_TASK_WRAPPER"
 TASK_WRAPPER_PLACEHOLDERS = ("{worktree}", "{member}")
 
-#: Capabilities `camp capabilities --json` reports.
-CAPABILITIES = ("task-wrapper",)
-
 _PLACEHOLDER = re.compile(r"\{[^{}]*\}")
 
 _WRAPPER_LABEL = f"task wrapper ({TASK_WRAPPER_ENV})"

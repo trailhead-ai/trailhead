@@ -244,20 +244,6 @@ class TestCampStatusTwoFacts:
         r = _camp(cli_env, "status", "--group", "mygroup", "--name", "twf0")
         assert r.returncode == 0, f"expected 0, got {r.returncode}: {r.stderr}"
 
-    def test_exit_code_unaffected_by_failed_work_state(self, cli_env):
-        """A failed work_state must never push the exit code to 3 while boot
-        readiness is all-ready."""
-        self._seed_two_facts(
-            cli_env,
-            "twf1",
-            {
-                "repo_a": {"provision_state": "ready", "work_state": "ready"},
-                "repo_b": {"provision_state": "ready", "work_state": "failed"},
-            },
-        )
-        r = _camp(cli_env, "status", "--group", "mygroup", "--name", "twf1")
-        assert r.returncode == 0, f"expected 0, got {r.returncode}: {r.stderr}"
-
     def test_json_carries_work_rollup_independent_of_exit_code(self, cli_env):
         self._seed_two_facts(
             cli_env,
@@ -345,21 +331,6 @@ class TestCampStatusTwoFacts:
         i_seed = lines.index("    seed: ok")
         i_graphify = lines.index("    graphify: failed")
         assert i_member < i_seed < i_graphify
-
-    def test_rollup_precedes_per_member_output(self, cli_env):
-        self._seed_two_facts(
-            cli_env,
-            "twf8",
-            {
-                "repo_a": {"provision_state": "ready", "work_state": "ready"},
-                "repo_b": {"provision_state": "ready", "work_state": "ready"},
-            },
-        )
-        r = _camp(cli_env, "status", "--group", "mygroup", "--name", "twf8")
-        lines = r.stdout.splitlines()
-        i_header = lines.index("camp status: twf8 — ready")
-        i_member = next(idx for idx, line in enumerate(lines) if line.startswith("  repo_a"))
-        assert i_header < i_member
 
     def test_missing_worktree_line_is_byte_identical_to_before_drift(self, cli_env):
         """A member with no worktree yet (seed_pending_workspace never runs

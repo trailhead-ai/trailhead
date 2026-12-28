@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""suite-budget-gate — judge a CI run's suite times across legs, and count its tests per tool.
+
+Reads every record (`*.json`) that `scripts/suite-time-report --record` wrote into one directory,
+one per CI leg: a job (its tier) on one Python version. One leg over its budget is noise, a slow
+or contended runner, and suite-time-report only warns about it. Every leg of a job over its budget
+means the tests themselves got slower, so that fails the run: exit 1, naming each such job. A leg
+exactly at its budget is not over it. A job with no budget is never judged. Only legs that left a
+record are judged, so on a run where a leg crashed before its guard ran (already red), one slow
+leg can stand for its job.
+
+--summary writes markdown: each job's legs against its budget, and per tool (a `testpaths` entry:
+`tools/<tool>/tests` reads as `<tool>`) the tests passed and skipped and their test seconds across
+every job that left records (the default-run and tier jobs; the benchmarks job leaves none). Each job counts once: legs of one job run the same tests, so a tool's counts are the
+largest any leg of that job saw and its seconds the mean over those legs, summed over jobs.
+
+Exits 2 with `suite-budget-gate: <message>`, writing no summary, when the directory holds no
+record or a record it cannot read.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+PROG = "suite-budget-gate"
+
+
+class GateError(Exception):
+    pass
+
+
+def read_records(directory: Path) -> list[dict]:
+    records = []
+    for path in sorted(directory.glob("*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            float(data["wall"])
+            data["tier"], data["areas"]
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise GateError(f"cannot read record {path}: {exc}") from exc
+        records.append(data)
+    if not records:
+        raise GateError(f"no records (*.json) in {directory}")
+    return records
+
+
+def by_job(records: list[dict]) -> dict[str, list[dict]]:
+    jobs: dict[str, list[dict]] = {}
+    for r in records:
+        jobs.setdefault(r["tier"], []).append(r)
+    return jobs
+
+
+def over_in_every_leg(legs: list[dict]) -> bool:
+    budgets = [leg.get("budget") for leg in legs]
+    return all(b is not None for b in budgets) and all(leg["wall"] > leg["budget"] for leg in legs)
+
+
+def tool_name(area: str) -> str:
+    parts = Path(area).parts
+    return parts[1] if len(parts) > 2 and parts[0] == "tools" else parts[0] if parts else area
+
+
+def per_tool(jobs: dict[str, list[dict]]) -> dict[str, dict[str, float]]:
+    tools: dict[str, dict[str, float]] = {}
+    for legs in jobs.values():
+        for area in sorted({a for leg in legs for a in leg["areas"]}):
+            seen = [leg["areas"].get(area, {}) for leg in legs]
+            entry = tools.setdefault(tool_name(area), {"passed": 0, "skipped": 0, "seconds": 0.0})
+            entry["passed"] += max(s.get("passed", 0) for s in seen)
+            entry["skipped"] += max(s.get("skipped", 0) for s in seen)
+            entry["seconds"] += sum(s.get("seconds", 0.0) for s in seen) / len(seen)
+    return tools
+
+
+def markdown(jobs: dict[str, list[dict]], failing: list[str]) -> str:
+    verdict = f"FAIL: every leg over budget in {', '.join(failing)}" if failing else "OK"
+    md = [f"## Suite budget: {verdict}", "", "Job legs (wall seconds) against each job's budget:", ""]
+    for tier, legs in sorted(jobs.items()):
+        walls = ", ".join(f"{leg['wall']:.1f}" for leg in sorted(legs, key=lambda leg: leg["wall"]))
+        budget = legs[0].get("budget")
+        md.append(f"- {tier}: {walls}" + (f" (budget {budget:g})" if budget is not None else ""))
+    md += ["", "Tests per tool, across the default-run and tier jobs:", "", "| Tool | Passed | Skipped | Test seconds |",
+           "| --- | ---: | ---: | ---: |"]
+    for tool, t in sorted(per_tool(jobs).items()):
+        md.append(f"| {tool} | {int(t['passed'])} | {int(t['skipped'])} | {t['seconds']:.1f} |")
+    return "\n".join(md) + "\n"
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog=PROG, description=__doc__.splitlines()[0])
+    parser.add_argument("records", type=Path, help="directory of suite-time-report --record files")
+    parser.add_argument("--summary", type=Path, metavar="PATH", help="also write the report as markdown here")
+    args = parser.parse_args(argv)
+    try:
+        jobs = by_job(read_records(args.records))
+        failing = sorted(tier for tier, legs in jobs.items() if over_in_every_leg(legs))
+        if args.summary:
+            with args.summary.open("a", encoding="utf-8") as out:
+                out.write(markdown(jobs, failing))
+    except GateError as exc:
+        print(f"{PROG}: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(f"{PROG}: cannot write summary: {exc.strerror or exc}", file=sys.stderr)
+        return 2
+    for tier in failing:
+        legs = jobs[tier]
+        walls = ", ".join(f"{leg['wall']:.1f}s" for leg in legs)
+        print(f"{PROG}: FAIL {tier}: every leg over its budget of {legs[0]['budget']:g}s ({walls}); "
+              "the tests got slower: find the cause, or raise the budget in "
+              ".github/workflows/tests.yml with the newly measured spread", file=sys.stderr)
+    if not failing:
+        print(f"{PROG}: OK: no job has every leg over its budget ({len(jobs)} jobs)")
+    return 1 if failing else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

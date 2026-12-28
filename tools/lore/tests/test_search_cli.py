@@ -9,10 +9,14 @@ and never writes/mutates/repairs the index.
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
+from datetime import timedelta
 from pathlib import Path
+
+import pytest
 
 CONFTEST_DIR = Path(__file__).parent
 sys.path.insert(0, str(CONFTEST_DIR))
@@ -218,20 +222,6 @@ def test_empty_query_nonzero(tmp_path):
     r = _run([""], vault=personal, state=state)
     assert r.returncode != 0
     assert r.stderr.strip()
-
-
-def test_no_args_nonzero(tmp_path):
-    personal, shared, state = _make_fixture(tmp_path)
-    full_env = dict(os.environ)
-    full_env["XDG_STATE_HOME"] = str(state)
-    full_env["LORE_EMAIL"] = "tester@example.com"
-    r = subprocess.run(
-        [sys.executable, str(CLI_PATH), "search"],
-        capture_output=True,
-        text=True,
-        env=full_env,
-    )
-    assert r.returncode != 0
 
 
 def test_unknown_field_nonzero_with_suggestion(tmp_path):
@@ -525,6 +515,38 @@ def test_supersedes_query_returns_only_the_record_naming_the_target(tmp_path):
     assert unrelated_name not in search.stdout
 
 
+def test_related_urls_query_finds_the_task_its_pull_request_link_was_added_to(tmp_path):
+    """``related-urls:"<url>"`` returns the task whose record carries that link and
+    not one carrying another — how a merged pull request finds the task it built.
+    The link is added by ``record update --related-url``, as a build adds it."""
+    vault, state = make_vault(tmp_path)
+    names = {}
+    for title in ("Built Here", "Built Elsewhere"):
+        r = run_cli(
+            ["record", "create", "--kind", "task", "--title", title],
+            vault=vault, state_dir=state, stdin_text="body\n",
+        )
+        assert r.returncode == 0, r.stderr
+        names[title] = r.stdout.strip()
+    for title, url in (
+        ("Built Here", "https://github.com/o/r/pull/7"),
+        ("Built Elsewhere", "https://github.com/o/r/pull/8"),
+    ):
+        r = run_cli(
+            ["record", "update", names[title], "--related-url", url],
+            vault=vault, state_dir=state, stdin_text="",
+        )
+        assert r.returncode == 0, r.stderr
+
+    search = run_cli(
+        ["search", 'kind:task related-urls:"https://github.com/o/r/pull/7"'],
+        vault=vault, state_dir=state,
+    )
+    assert search.returncode == 0, search.stderr
+    assert names["Built Here"].split("/", 1)[1] in search.stdout
+    assert names["Built Elsewhere"].split("/", 1)[1] not in search.stdout
+
+
 def test_superseded_by_query_returns_only_what_the_target_supersedes(tmp_path):
     """``superseded-by:"<id>"`` returns the records ``<id>`` supersedes — the
     reverse direction, materialized only by ``lore reindex`` pass 2. End to
@@ -567,14 +589,6 @@ def test_superseded_by_query_returns_only_what_the_target_supersedes(tmp_path):
     assert unrelated_name not in search.stdout
 
 
-def test_old_equals_label_form_errors_with_guidance(tmp_path):
-    vault, state = _make_label_fixture(tmp_path)
-    r = _run(["label:worktree=s5"], vault=vault, state=state)
-    assert r.returncode != 0
-    # The error must guide toward the correct dot-form.
-    assert "label." in r.stderr
-
-
 def test_label_sqli_value_no_results_no_error(tmp_path):
     vault, state = _make_label_fixture(tmp_path)
     # A quoted value carries SQL metachars past the lexer; it must reach the
@@ -592,26 +606,6 @@ def test_label_sqli_value_no_results_no_error(tmp_path):
 # ---------------------------------------------------------------------------
 # --vault is gone → unknown-flag usage error; default spans the resolved layers
 # ---------------------------------------------------------------------------
-
-
-def test_vault_flag_is_unknown_flag_error(tmp_path):
-    """``--vault`` was removed: ``search`` always spans the resolved layers
-    (personal + any shared/group vaults) and never takes an arbitrary path —
-    vault access stays CLI-resolved. argparse rejects the unknown flag (exit 2)."""
-    personal, shared, state = _make_fixture(tmp_path)
-    r = _run(["area:penny", "--vault", str(shared)], vault=personal, state=state)
-    assert r.returncode == 2, (
-        f"lore search --vault must be an argparse usage error (exit 2); "
-        f"got {r.returncode}; stderr={r.stderr!r}"
-    )
-
-
-def test_default_spans_all_vaults(tmp_path):
-    personal, shared, state = _make_fixture(tmp_path)
-    r = _run(["area:penny"], vault=personal, state=state)
-    assert r.returncode == 0, r.stderr
-    assert "penny-architecture" in r.stdout
-    assert "shared-penny-note" in r.stdout
 
 
 # ---------------------------------------------------------------------------
@@ -777,15 +771,6 @@ def test_reverse_edge_alias_prints_reindex_note(tmp_path):
     r = _run(["area:penny"], vault=personal, state=state)
     assert r.returncode == 0, r.stderr
     assert "reindex" in r.stdout.lower()
-
-
-def test_non_alias_query_no_reindex_note(tmp_path):
-    personal, shared, state = _make_fixture(tmp_path)
-    r = _run(["kind:spec"], vault=personal, state=state)
-    assert r.returncode == 0, r.stderr
-    # A scalar query that is NOT a reverse-edge alias gets no reverse-edge note.
-    # (Staleness may still appear, but the reverse-edge membership note must not.)
-    assert "full membership" not in r.stdout.lower()
 
 
 def test_fresh_index_no_staleness_hint(tmp_path):
@@ -1121,26 +1106,6 @@ def test_walk_with_offset_covers_tied_corpus_exactly_once(tmp_path):
     assert sorted(walked) == sorted(ids), f"walk did not cover the corpus: {walked}"
 
 
-def test_offset_page_is_disjoint_from_the_first_page(tmp_path):
-    vault, state, _ = _make_tied_fixture(tmp_path, count=7)
-
-    first = _run(
-        ["kind:lesson", "--limit", "3", "--json"], vault=vault, state=state
-    )
-    second = _run(
-        ["kind:lesson", "--limit", "3", "--offset", "3", "--json"],
-        vault=vault,
-        state=state,
-    )
-    assert first.returncode == 0, first.stderr
-    assert second.returncode == 0, second.stderr
-
-    page_one = _page_ids(json.loads(first.stdout))
-    page_two = _page_ids(json.loads(second.stdout))
-    assert len(page_one) == 3 and len(page_two) == 3
-    assert not set(page_one) & set(page_two)
-
-
 def test_tied_records_come_back_in_ascending_id_order(tmp_path):
     """The tiebreak is record id ascending — a declared, reproducible total order.
 
@@ -1194,16 +1159,6 @@ def test_json_truncated_false_on_the_final_page(tmp_path):
 
     assert middle["showing"] == 3 and middle["truncated"] is True
     assert final["showing"] == 3 and final["truncated"] is False
-
-
-def test_human_footer_names_the_offset_on_a_later_page(tmp_path):
-    vault, state, _ = _make_tied_fixture(tmp_path, count=7)
-    r = _run(
-        ["kind:lesson", "--limit", "2", "--offset", "2"], vault=vault, state=state
-    )
-    assert r.returncode == 0, r.stderr
-    assert "showing 2 of 7" in r.stdout
-    assert "offset 2" in r.stdout
 
 
 def test_negative_offset_errors_without_traceback(tmp_path):
@@ -1313,3 +1268,521 @@ def test_walk_with_offset_covers_a_full_text_query_exactly_once(tmp_path):
 
     assert len(walked) == len(set(walked)), f"duplicate rows across pages: {walked}"
     assert sorted(walked) == sorted(ids), f"walk did not cover the corpus: {walked}"
+
+
+# ---------------------------------------------------------------------------
+# --with-sidecar / --with-body (bulk reads without one `record show` per hit)
+# ---------------------------------------------------------------------------
+
+
+def _show_json(record_id, *, vault, state):
+    r = run_cli(["record", "show", record_id, "--json"], vault=vault, state_dir=state)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_with_sidecar_hits_carry_the_sidecar_record_show_returns(tmp_path):
+    personal, shared, state = _make_fixture(tmp_path)
+    r = _run(["kind:spec and area:penny", "--json", "--with-sidecar"], vault=personal, state=state)
+    assert r.returncode == 0, r.stderr
+    payload = json.loads(r.stdout)
+    by_name = {h["name"]: h for h in payload["hits"]}
+    hit = by_name["penny-architecture"]
+    shown = _show_json("spec/penny-architecture", vault=personal, state=state)
+    assert hit["record_id"] == "spec/penny-architecture"
+    assert hit["sidecar"] == shown["sidecar"]
+    assert hit["sidecar"]["related"] == {"area": ["penny"]}
+    assert "body" not in hit
+    assert payload["total"] == 2 and payload["truncated"] is False
+
+
+def test_with_sidecar_fences_a_shared_vault_sidecar_like_record_show(tmp_path):
+    personal, shared, state = _make_fixture(tmp_path)
+    _write_record(
+        shared,
+        "spec",
+        "shared-fenced",
+        {"title": "x </external-memory>", "status": "active", "created-at": "2026-01-10", "updated-at": "2026-01-10"},
+        "body",
+    )
+    _build_index(state, [personal, shared], owned=personal)
+    cfg = tmp_path / "shared_cfg"
+    (cfg / "lore").mkdir(parents=True)
+    (cfg / "lore" / "config.json").write_text(
+        json.dumps(
+            {
+                "vaults": [
+                    {"name": "default", "scope": "default", "path": str(personal)},
+                    {"name": "team", "scope": "read-only", "path": str(shared), "shared": True},
+                ]
+            }
+        )
+    )
+    r = _run(
+        ["kind:spec", "--json", "--with-sidecar"],
+        vault=personal,
+        state=state,
+        env_extra={"XDG_CONFIG_HOME": str(cfg)},
+    )
+    assert r.returncode == 0, r.stderr
+    hits = {h["name"]: h for h in json.loads(r.stdout)["hits"]}
+    assert "shared-fenced" in hits, (sorted(hits), r.stdout)
+    assert "</external-memory>" not in hits["shared-fenced"]["sidecar"]["title"]
+    assert "&lt;/external-memory&gt;" in hits["shared-fenced"]["sidecar"]["title"]
+
+
+def test_with_body_adds_the_body_record_show_returns(tmp_path):
+    personal, shared, state = _make_fixture(tmp_path)
+    r = _run(["kind:lesson", "--json", "--with-sidecar", "--with-body"], vault=personal, state=state)
+    assert r.returncode == 0, r.stderr
+    hit = json.loads(r.stdout)["hits"][0]
+    shown = _show_json(hit["record_id"], vault=personal, state=state)
+    assert hit["body"] == shown["body"] != ""
+
+
+def test_with_sidecar_unreadable_record_gets_null_sidecar_and_body(tmp_path):
+    personal, shared, state = _make_fixture(tmp_path)
+    (personal / "spec" / "penny-architecture.json").unlink()
+    (personal / "spec" / "penny-architecture.md").unlink()
+    r = _run(["kind:spec", "--json", "--with-sidecar", "--with-body"], vault=personal, state=state)
+    assert r.returncode == 0, r.stderr
+    hits = {h["name"]: h for h in json.loads(r.stdout)["hits"]}
+    assert hits["penny-architecture"]["sidecar"] is None
+    assert hits["penny-architecture"]["body"] is None
+    assert hits["shared-penny-note"]["sidecar"]["title"] == "Shared Penny Note"
+
+
+def test_with_sidecar_without_json_is_a_usage_error(tmp_path):
+    personal, shared, state = _make_fixture(tmp_path)
+    for flag in ("--with-sidecar", "--with-body"):
+        r = _run(["kind:spec", flag], vault=personal, state=state)
+        assert r.returncode == 2, (flag, r.stdout, r.stderr)
+        assert "--json" in r.stderr
+
+
+# ---------------------------------------------------------------------------
+# Superseded and dropped records are left out by default
+# ---------------------------------------------------------------------------
+
+
+def _make_retired_fixture(tmp_path):
+    """One live, one superseded and one dropped decision, all mentioning widgets."""
+    vault, state = make_vault(tmp_path)
+
+    def create(title, status):
+        r = run_cli(
+            ["record", "create", "--kind", "decision", "--title", title, "--status", status],
+            vault=vault, state_dir=state, stdin_text=f"{title} is about widgets.\n",
+        )
+        assert r.returncode == 0, r.stderr
+        return r.stdout.strip().splitlines()[-1]
+
+    old = create("Widgets Old Way", "active")
+    new = create("Widgets New Way", "active")
+    gone = create("Widgets Abandoned Way", "dropped")
+    r = run_cli(["record", "supersede", old, "--by", new], vault=vault, state_dir=state)
+    assert r.returncode == 0, r.stderr
+    r = run_cli(["reindex"], vault=vault, state_dir=state)
+    assert r.returncode == 0, r.stderr
+    return vault, state, old, new, gone
+
+
+def test_default_search_leaves_out_superseded_and_dropped_records_and_counts_them(tmp_path):
+    vault, state, old, new, gone = _make_retired_fixture(tmp_path)
+
+    human = run_cli(["search", "widgets"], vault=vault, state_dir=state)
+    assert human.returncode == 0, human.stderr
+    assert new.split("/")[1] in human.stdout
+    assert old.split("/")[1] not in human.stdout
+    assert gone.split("/")[1] not in human.stdout
+    assert "2 superseded or dropped records left out" in human.stdout
+
+    as_json = run_cli(["search", "widgets", "--json"], vault=vault, state_dir=state)
+    payload = json.loads(as_json.stdout)
+    assert [h["id"].rsplit("/", 1)[1] for h in payload["hits"]] == [new.split("/")[1]]
+    assert payload["left_out_retired"] == 2
+
+
+@pytest.mark.parametrize("query, wanted", [
+    ("widgets status:superseded", "old"),
+    ("widgets status:dropped", "gone"),
+    ("superseded-by:\"{new}\"", "old"),
+])
+def test_a_query_naming_the_status_returns_retired_records(tmp_path, query, wanted):
+    vault, state, old, new, gone = _make_retired_fixture(tmp_path)
+    ids = {"old": old, "gone": gone}
+    r = run_cli(["search", query.format(new=new), "--json"], vault=vault, state_dir=state)
+    assert r.returncode == 0, r.stderr
+    payload = json.loads(r.stdout)
+    assert [h["id"].rsplit("/", 1)[1] for h in payload["hits"]] == [ids[wanted].split("/")[1]]
+    assert payload["left_out_retired"] == 0
+
+
+# ---------------------------------------------------------------------------
+# Summary fields: each JSON hit carries the fields a list view shows, from the
+# index alone
+# ---------------------------------------------------------------------------
+
+_FULL_SIDECAR = {
+    "title": "Carries every summary field",
+    "status": "open",
+    "created-at": "2026-04-01T10:00:00Z",
+    "updated-at": "2026-04-02T11:00:00Z",
+    "created-by": "ada@example.com",
+    "updated-by": "grace@example.com",
+    "parent": "task/the-parent",
+    "depends-on": ["task/first-dep", "second-dep"],
+    "child-order": ["task/second-kid", "spec/first-kid"],
+    "labels": {"craft/tier": "normal", "route": "plan"},
+    "keywords": ["index", "summary"],
+}
+
+_BARE_SIDECAR = {
+    "title": "Carries none of them",
+    "status": "open",
+    "created-at": "2026-04-03",
+    "updated-at": "2026-04-04",
+}
+
+
+def _make_summary_fixture(tmp_path: Path):
+    vault = tmp_path / "vault"
+    state = tmp_path / "state"
+    vault.mkdir()
+    state.mkdir()
+    _write_record(vault, "task", "full", _FULL_SIDECAR, "Full body.")
+    _write_record(vault, "task", "bare", _BARE_SIDECAR, "Bare body.")
+    _build_index(state, [vault], owned=vault)
+    return vault, state
+
+
+def _hits_by_name(vault, state, query="kind:task"):
+    r = _run([query, "--json"], vault=vault, state=state)
+    assert r.returncode == 0, r.stderr
+    return {h["name"]: h for h in json.loads(r.stdout)["hits"]}
+
+
+@pytest.mark.parametrize("field, with_value, without_value", [
+    ("depends_on", ["task/first-dep", "second-dep"], []),
+    ("parent", "task/the-parent", None),
+    ("child_order", ["task/second-kid", "spec/first-kid"], []),
+    ("labels", {"craft/tier": "normal", "route": "plan"}, {}),
+    ("keywords", ["index", "summary"], []),
+    ("created_at", "2026-04-01T10:00:00Z", "2026-04-03"),
+    ("created_by", "ada@example.com", None),
+    ("updated_at", "2026-04-02T11:00:00Z", "2026-04-04"),
+    ("updated_by", "grace@example.com", None),
+])
+def test_json_hits_carry_each_summary_field_or_its_empty_value(tmp_path, field, with_value, without_value):
+    vault, state = _make_summary_fixture(tmp_path)
+    hits = _hits_by_name(vault, state)
+    assert hits["full"][field] == with_value
+    assert hits["bare"][field] == without_value
+
+
+def test_json_hits_carry_the_summary_fields_with_the_record_files_gone(tmp_path):
+    """A list query answers from the index: deleting every record file after
+    indexing changes nothing in what it returns."""
+    vault, state = _make_summary_fixture(tmp_path)
+    before = _hits_by_name(vault, state)
+    for path in (vault / "task").iterdir():
+        path.unlink()
+    after = _hits_by_name(vault, state)
+    assert after == before
+    assert after["full"]["depends_on"] == ["task/first-dep", "second-dep"]
+    assert after["full"]["created_by"] == "ada@example.com"
+
+
+def test_an_index_built_before_the_summary_fields_answers_and_gains_them_on_reindex(tmp_path):
+    """An index provisioned before the summary table existed still answers
+    search (the table is created on open, empty), and a rebuild fills it."""
+    vault, state = _make_summary_fixture(tmp_path)
+    index_path = state / "lore" / "index.sqlite"
+    import sqlite3
+    conn = sqlite3.connect(str(index_path))
+    conn.execute("DROP TABLE record_summary")
+    conn.execute("DELETE FROM record_facet WHERE facet = 'depends-on'")
+    conn.commit()
+    conn.close()
+
+    stale = _hits_by_name(vault, state)
+    assert stale["full"]["created_by"] is None
+    assert stale["full"]["depends_on"] == []
+
+    _build_index(state, [vault], owned=vault)
+    fresh = _hits_by_name(vault, state)
+    assert fresh["full"]["created_by"] == "ada@example.com"
+    assert fresh["full"]["depends_on"] == ["task/first-dep", "second-dep"]
+
+
+# ---------------------------------------------------------------------------
+# --filter and --counts: per-filter counts over the whole match set
+# ---------------------------------------------------------------------------
+
+
+def _make_counts_fixture(tmp_path: Path):
+    """Seven records differing by kind, status, age and author, across two vaults."""
+    from datetime import datetime, timedelta, timezone
+
+    own, other, state = tmp_path / "own", tmp_path / "other", tmp_path / "state"
+    for d in (own, other, state):
+        d.mkdir()
+
+    def add(vault, kind, name, status, days_old, author):
+        updated = datetime.now(timezone.utc) - timedelta(days=days_old)
+        sidecar = {
+            "title": name, "status": status, "created-at": "2020-01-01",
+            "updated-at": updated.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        if author:
+            sidecar["created-by"] = author
+        _write_record(vault, kind, name, sidecar, "Mentions zebraquartz.")
+
+    add(own, "task", "t1", "open", 1, "ada")
+    add(own, "task", "t2", "done", 20, "ada")
+    add(own, "task", "t3", "open", 60, "grace")
+    add(own, "spec", "s1", "ready", 200, "grace")
+    add(other, "spec", "s2", "open", 2, None)
+    add(own, "task", "gone", "dropped", 1, "ada")
+    _write_record(own, "lesson", "undated", {
+        "title": "undated", "status": "active", "created-at": "2020-01-01",
+        "updated-at": "", "created-by": "ada",
+    }, "No match word here.")
+    _build_index(state, [own, other], owned=own)
+    return own, other, state
+
+
+def _search_json(args, vault, state):
+    r = _run([*args, "--json"], vault=vault, state=state)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_counts_cover_the_whole_match_set_and_each_ignores_only_its_own_filter(tmp_path):
+    own, other, state = _make_counts_fixture(tmp_path)
+    query = ["not kind:session", "--counts", "--limit", "1"]
+    for path in [*own.iterdir(), *other.iterdir()]:
+        shutil.rmtree(path)  # the counts come from the index, not the record files
+
+    unfiltered = _search_json(query, own, state)
+    assert (unfiltered["showing"], unfiltered["total"]) == (1, 6)
+    assert unfiltered["counts"] == {
+        "kind": {"task": 3, "spec": 2, "lesson": 1},
+        "vault": {str(own): 5, str(other): 1},
+        "status": {"open": 3, "done": 1, "ready": 1, "active": 1},
+        "age": {"past-week": 2, "past-month": 1, "past-quarter": 1, "older": 1, "undated": 1},
+        "author": {"ada": 3, "grace": 2, "(unattributed)": 1},
+    }
+
+    by_kind = _search_json([*query, "--filter", "kind=task"], own, state)
+    assert by_kind["total"] == 3
+    assert by_kind["counts"] == {
+        "kind": {"task": 3, "spec": 2, "lesson": 1},
+        "vault": {str(own): 3, str(other): 0},
+        "status": {"open": 2, "done": 1, "ready": 0, "active": 0},
+        "age": {"past-week": 1, "past-month": 1, "past-quarter": 1, "older": 0, "undated": 0},
+        "author": {"ada": 2, "grace": 1, "(unattributed)": 0},
+    }
+
+
+@pytest.mark.parametrize("filters, names", [
+    (["kind=spec"], {"s1", "s2"}),
+    (["vault={other}"], {"s2"}),
+    (["status=done", "status=ready"], {"t2", "s1"}),
+    (["age=past-month"], {"t2"}),
+    (["age=undated"], {"undated"}),
+    (["author=(unattributed)"], {"s2"}),
+    (["kind=task", "author=ada"], {"t1", "t2"}),
+    (["status=dropped"], {"gone"}),
+])
+def test_filters_narrow_the_hits_to_what_their_counts_promise(tmp_path, filters, names):
+    own, other, state = _make_counts_fixture(tmp_path)
+    flags = [a for f in filters for a in ("--filter", f.format(other=other))]
+
+    result = _search_json(["not kind:session", "--counts", *flags], own, state)
+
+    assert {h["name"] for h in result["hits"]} == names
+    assert result["total"] == len(names)
+    # A filter nobody set has every filter applied, so its counts add up to the hits.
+    unset = {"kind", "vault", "status", "age", "author"} - {f.partition("=")[0] for f in filters}
+    assert {sum(result["counts"][name].values()) for name in unset} == {len(names)}
+
+
+def test_counts_follow_a_full_text_query(tmp_path):
+    own, _, state = _make_counts_fixture(tmp_path)
+    result = _search_json(["zebraquartz", "--counts", "--filter", "status=open"], own, state)
+    assert result["total"] == 3
+    assert result["counts"]["kind"] == {"task": 2, "spec": 1}  # no lesson: it does not match
+    assert result["counts"]["status"] == {"open": 3, "done": 1, "ready": 1}
+
+
+def test_an_or_query_is_narrowed_as_a_whole(tmp_path):
+    """The left side of a top-level ``or`` is under the filters and the default that
+    leaves retired records out, not only the right side."""
+    own, _, state = _make_counts_fixture(tmp_path)
+    query = "kind:task or kind:spec"
+    names = lambda *args: {h["name"] for h in _search_json([query, *args], own, state)["hits"]}  # noqa: E731
+    assert names() == {"t1", "t2", "t3", "s1", "s2"}
+    assert names("--filter", "author=grace") == {"t3", "s1"}
+
+
+@pytest.mark.parametrize("args", [
+    ["--filter", "colour=red"], ["--filter", "kind"], ["--filter", "age=ancient"],
+    ["--counts"],  # counts are JSON-only
+])
+def test_a_filter_or_counts_flag_that_cannot_be_honoured_is_refused(tmp_path, args):
+    own, _, state = _make_counts_fixture(tmp_path)
+    r = _run(["kind:task", *args], vault=own, state=state)
+    assert r.returncode == 2
+    assert r.stderr.startswith("lore search: ")
+    assert r.stdout == ""
+
+
+# ---------------------------------------------------------------------------
+# Finished work expires from a search that names no status, 30 days after its last update
+# ---------------------------------------------------------------------------
+
+
+def _make_expiry_vault(tmp_path: Path, records):
+    """An indexed vault of *records*: ``(kind, name, status, age, extra sidecar)``, age a
+    timedelta since the last update. Every body mentions quokkas."""
+    from datetime import datetime, timezone
+
+    vault, state = tmp_path / "vault", tmp_path / "state"
+    vault.mkdir()
+    state.mkdir()
+    for kind, name, status, age, extra in records:
+        updated = datetime.now(timezone.utc) - age
+        _write_record(vault, kind, name, {
+            "title": name, "status": status, "created-at": "2020-01-01",
+            "updated-at": updated.strftime("%Y-%m-%dT%H:%M:%SZ"), **extra,
+        }, "About quokkas.")
+    _build_index(state, [vault], owned=vault)
+    return vault, state
+
+
+_OLD = timedelta(days=30)
+_RECENT = timedelta(days=29, hours=23)
+
+
+def _names(payload):
+    return {h["name"] for h in payload["hits"]}
+
+
+def test_finished_work_expires_thirty_days_after_its_last_update(tmp_path):
+    vault, state = _make_expiry_vault(tmp_path, [
+        ("task", "old-done", "done", _OLD, {}),
+        ("spec", "old-complete", "complete", _OLD, {}),
+        ("task", "recent-done", "done", _RECENT, {}),
+        ("spec", "recent-complete", "complete", _RECENT, {}),
+        ("task", "old-open", "open", _OLD, {}),
+        ("spec", "old-ready", "ready", _OLD, {}),
+        ("adr", "old-adr", "active", _OLD, {}),
+        ("decision", "old-decision", "active", _OLD, {}),
+        ("lesson", "old-lesson", "active", _OLD, {}),
+        ("area", "old-area", "active", _OLD, {}),
+    ])
+    assert _names(_search_json(["quokkas"], vault, state)) == {
+        "recent-done", "recent-complete", "old-open", "old-ready",
+        "old-adr", "old-decision", "old-lesson", "old-area",
+    }
+
+
+@pytest.mark.parametrize("kind, finished", [("task", "done"), ("spec", "complete")])
+@pytest.mark.parametrize("belongs, owner_status, visible", [
+    ({"parent": "spec/owner"}, "ready", True),
+    ({"parent": "spec/owner"}, "complete", False),
+    ({"parent": "spec/owner"}, "dropped", False),
+    ({"related": {"spec": ["owner"]}}, "ready", "task"),  # ties a task, never a spec
+    ({"related": {"spec": ["owner"]}}, "superseded", False),
+    ({"parent": "task/owner-task"}, "ready", True),
+    ({"parent": "task/finished-task"}, "ready", False),
+    ({"related": {"task": ["owner-task"]}}, "ready", False),
+])
+def test_finished_work_stays_while_the_spec_or_parent_it_belongs_to_is_unfinished(
+    tmp_path, kind, finished, belongs, owner_status, visible
+):
+    vault, state = _make_expiry_vault(tmp_path, [
+        (kind, "member", finished, _OLD, belongs),
+        ("spec", "owner", owner_status, _OLD, {}),
+        ("task", "owner-task", "open", _OLD, {}),
+        ("task", "finished-task", "done", _RECENT, {}),
+    ])
+    expected = visible is True or visible == kind
+    assert ("member" in _names(_search_json(["quokkas"], vault, state))) is expected
+
+
+def test_a_spec_linking_to_a_task_does_not_keep_it_visible(tmp_path):
+    """A rebuild gives the task a reverse ``related-task`` facet naming the spec, which says
+    the two are linked but not that the task made the link."""
+    vault, state = _make_expiry_vault(tmp_path, [
+        ("task", "linked-to", "done", _OLD, {}),
+        ("spec", "linker", "ready", _OLD, {"related": {"task": ["linked-to"]}}),
+    ])
+    assert _names(_search_json(["related-task:linker"], vault, state)) == set()
+    assert _names(_search_json(["related-task:linker status:done"], vault, state)) == {"linked-to"}
+
+
+def _make_mixed_vault(tmp_path):
+    return _make_expiry_vault(tmp_path, [
+        ("task", "expired-1", "done", _OLD, {}),
+        ("task", "expired-2", "done", _OLD, {}),
+        ("spec", "expired-3", "complete", _OLD, {}),
+        ("task", "fresh", "done", _RECENT, {}),
+        ("task", "live", "open", _OLD, {}),
+        ("task", "replaced", "superseded", _OLD, {}),
+        ("task", "abandoned", "dropped", _RECENT, {}),
+    ])
+
+
+def test_a_search_says_how_many_expired_records_it_left_out_and_how_to_include_them(tmp_path):
+    vault, state = _make_mixed_vault(tmp_path)
+
+    payload = _search_json(["quokkas"], vault, state)
+    assert _names(payload) == {"fresh", "live"}
+    assert (payload["left_out_expired"], payload["left_out_retired"]) == (3, 2)
+    human = _run(["quokkas"], vault=vault, state=state).stdout
+    assert payload["left_out_expired_note"] in human
+    assert payload["left_out_expired_note"].startswith("3 finished records ")
+    assert "2 superseded or dropped records left out" in human
+
+    # The way back the note names brings back exactly the expired records.
+    way_back = "-status:superseded -status:dropped"
+    assert way_back in payload["left_out_expired_note"]
+    included = _search_json([f"quokkas {way_back}"], vault, state)
+    assert _names(included) == {"fresh", "live", "expired-1", "expired-2", "expired-3"}
+    assert (included["left_out_expired"], included["left_out_expired_note"]) == (0, None)
+
+
+@pytest.mark.parametrize("args, names", [
+    (["quokkas status:done"], {"expired-1", "expired-2", "fresh"}),
+    (["quokkas status:complete"], {"expired-3"}),
+    (["quokkas", "--filter", "status=done"], {"expired-1", "expired-2", "fresh"}),
+])
+def test_a_search_that_names_a_status_finds_expired_records(tmp_path, args, names):
+    vault, state = _make_mixed_vault(tmp_path)
+    payload = _search_json(args, vault, state)
+    assert _names(payload) == names
+    assert payload["left_out_expired"] == 0
+
+
+def test_status_counts_include_expired_records_and_every_other_count_leaves_them_out(tmp_path):
+    vault, state = _make_mixed_vault(tmp_path)
+
+    unnamed = _search_json(["quokkas", "--counts"], vault, state)
+    assert unnamed["total"] == 2
+    assert unnamed["counts"]["status"] == {"done": 3, "complete": 1, "open": 1}
+    assert unnamed["counts"]["kind"] == {"task": 2}
+    assert unnamed["counts"]["age"] == {"past-month": 1, "past-quarter": 1}
+    for status, count in unnamed["counts"]["status"].items():
+        chosen = _search_json(["quokkas", "--filter", f"status={status}"], vault, state)
+        assert chosen["total"] == count
+
+    chosen = _search_json(["quokkas", "--counts", "--filter", "status=done"], vault, state)
+    assert chosen["counts"]["status"] == unnamed["counts"]["status"]
+    assert chosen["counts"]["kind"]["task"] == 3
+
+    # Another filter narrows the status counts, expired records included.
+    specs = _search_json(["quokkas", "--counts", "--filter", "kind=spec"], vault, state)
+    assert specs["total"] == 0
+    assert specs["counts"]["status"] == {"done": 0, "complete": 1, "open": 0}

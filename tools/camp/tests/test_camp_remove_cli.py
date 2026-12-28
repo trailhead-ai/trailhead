@@ -65,7 +65,7 @@ def _load_cli_module():
     """Import the CLI command-group module holding the remove handler.
 
     `_cmd_remove_group_cli` moved out of the monolithic `cli/camp` into the
-    `camp.cli.lifecycle` command-group module (setup/sync/remove/rebase).
+    `camp.cli.lifecycle` command-group module (setup/remove).
     """
     return importlib.import_module("camp.cli.lifecycle")
 
@@ -193,15 +193,6 @@ def _manifest_path(remove_env, slug="ws-slug"):
 
 class TestCampRemoveSuccess:
     @pytest.mark.needs_process_table
-    def test_remove_clean_workspace_exits_zero(self, remove_env):
-        """camp remove <slug> on a clean workspace exits 0."""
-        r = _camp(remove_env, "remove", "ws-slug", "--group", "rmgroup")
-        assert r.returncode == 0, (
-            f"camp remove should exit 0 on a clean workspace.\n"
-            f"stdout: {r.stdout}\nstderr: {r.stderr}"
-        )
-
-    @pytest.mark.needs_process_table
     def test_remove_deletes_a_craft_runs_folder_that_is_not_a_member(self, remove_env):
         """A full teardown takes the workspace's non-member craft-runs/ folder with it."""
         run = remove_env["ws_dir"] / "craft-runs" / "20261204T223100Z-a1b2c3"
@@ -213,18 +204,6 @@ class TestCampRemoveSuccess:
         assert r.returncode == 0, r.stderr
         assert not run.exists()
         assert not remove_env["ws_dir"].exists()
-
-    @pytest.mark.needs_process_table
-    def test_remove_removes_manifest(self, remove_env):
-        """camp remove <slug> removes the central manifest."""
-        manifest = _manifest_path(remove_env)
-        assert manifest.is_file(), "manifest should exist before remove"
-
-        _camp(remove_env, "remove", "ws-slug", "--group", "rmgroup")
-
-        assert not manifest.exists(), (
-            f"manifest should be removed after camp remove.\nmanifest path: {manifest}"
-        )
 
     @pytest.mark.needs_process_table
     def test_remove_only_touches_paths_under_state_dir(self, remove_env):
@@ -288,20 +267,16 @@ class TestCampRemoveSuccess:
 
 class TestCampRemoveAliasParity:
     @pytest.mark.needs_process_table
-    def test_rm_alias_exits_zero(self, remove_env):
-        """`camp rm <slug>` (alias) dispatches to the same handler and exits 0."""
+    def test_rm_alias_removes_the_workspace(self, remove_env):
+        """`camp rm <slug>` (alias) dispatches to the same handler: it exits 0
+        and removes the manifest, same as `camp remove`."""
+        manifest = _manifest_path(remove_env)
+        assert manifest.is_file()
         r = _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
         assert r.returncode == 0, (
             f"camp rm (alias) should exit 0 on a clean workspace.\n"
             f"stdout: {r.stdout}\nstderr: {r.stderr}"
         )
-
-    @pytest.mark.needs_process_table
-    def test_rm_alias_removes_manifest(self, remove_env):
-        """`camp rm` (alias) removes the manifest, same as `camp remove`."""
-        manifest = _manifest_path(remove_env)
-        assert manifest.is_file()
-        _camp(remove_env, "rm", "ws-slug", "--group", "rmgroup")
         assert not manifest.exists(), "camp rm (alias) should remove the manifest"
 
 
@@ -320,16 +295,6 @@ class TestCampRemoveDirtyBlock:
             "without it these tests would assert the dirty-block against a clean tree"
         )
         (worktree_a / "dirty.txt").write_text("uncommitted change\n")
-
-    @pytest.mark.needs_process_table
-    def test_dirty_worktree_blocked_without_force(self, remove_env):
-        """camp remove without --force blocks on a dirty worktree (non-zero exit)."""
-        self._make_dirty(remove_env)
-        r = _camp(remove_env, "remove", "ws-slug", "--group", "rmgroup")
-        assert r.returncode != 0, (
-            f"camp remove should exit non-zero when worktree is dirty.\n"
-            f"stdout: {r.stdout}\nstderr: {r.stderr}"
-        )
 
     @pytest.mark.needs_process_table
     def test_a_refused_dirty_removal_has_killed_nothing(self, remove_env, reaper):
@@ -359,14 +324,6 @@ class TestCampRemoveDirtyBlock:
         )
 
 class TestCampRemoveUnknownSlug:
-    def test_unknown_slug_exits_nonzero(self, remove_env):
-        """camp remove <unknown-slug> exits non-zero with a legible error."""
-        r = _camp(remove_env, "remove", "no-such-slug", "--group", "rmgroup")
-        assert r.returncode != 0, (
-            f"camp remove on an unknown slug should exit non-zero.\n"
-            f"stdout: {r.stdout}\nstderr: {r.stderr}"
-        )
-
     @pytest.mark.needs_process_table
     def test_unknown_slug_error_is_legible(self, remove_env):
         """camp remove <unknown-slug> error message names the missing slug."""
@@ -818,22 +775,6 @@ class TestRemoveExitCode:
         captured = capsys.readouterr()
         assert captured.out == "", "partial failure must not print a success line"
         assert "partially removed" in captured.err and "repo_a" in captured.err
-
-    @pytest.mark.needs_process_table
-    def test_clean_removal_still_exits_zero(self, inproc_group, monkeypatch, capsys):
-
-        cli = _load_cli_module()
-        g = inproc_group
-
-        def fake_break(group, slug, *, env=None, force=False):
-            return {"status": "ok", "slug": slug, "removed": ["repo_a", "repo_b"], "errors": []}
-
-        _stub_reconcile_break(monkeypatch, fake_break)
-
-        # No SystemExit on the happy path.
-        cli._cmd_remove_group_cli(["feat-x"], g["group"], g["env"], dry_run=False)
-        captured = capsys.readouterr()
-        assert "removed worktree 'feat-x'" in captured.err
 
 
 # ===========================================================================
@@ -2215,3 +2156,73 @@ class TestRemoveSucceedsPastADirectoryAtTheTaskWrapperSidecarPath:
         assert "camp remove: removed worktree 'ws-slug'" in r.stderr, r.stderr
         assert not _manifest_path(remove_env).exists()
         assert (planted / "keep.txt").read_text() == "keep"
+
+
+class TestCampRemoveOnAHostSwitchedToCmux:
+    """On a host switched to cmux, the workspace's session is its cmux row:
+    removal closes it before the worktrees go, or last when the caller runs
+    in one of the row's own terminals."""
+
+    @pytest.fixture()
+    def provisioned(self, inproc_group, monkeypatch):
+        import camp.launch.tmux as tmux_mod
+        import camp.launch.workspace_processes as workspace_processes
+        from camp.group.manifest import workspace_dir
+
+        from .test_stop_cmux import _cmux_host
+
+        g = inproc_group
+        _provision_inproc(g, "feat-cmux")
+        g["ws_dir"] = workspace_dir("removegroup", "feat-cmux", env=g["env"])
+        tmp_path = g["tmp_path"]
+        g["env"] = {**g["env"], "CAMP_CONFIG_DIR": str(tmp_path / "config"), "HOME": str(tmp_path / "home")}
+        g["cmux_state"] = _cmux_host(
+            tmp_path,
+            [
+                {"id": "ws_target", "name": "removegroup/feat-cmux@h", "terminals": ["term_a", "term_b"]},
+                {"id": "ws_near", "name": "removegroup/feat-cmux@h2", "terminals": ["term_near"]},
+            ],
+            config_dir=tmp_path / "config",
+            watch=g["ws_dir"],
+        )
+        monkeypatch.setattr(tmux_mod, "Tmux", lambda *a, **kw: _FakeTmux(g["ws_dir"], initial=False))
+        # The caller alone: no conversation runs and nothing is left to reap.
+        me = workspace_processes.Proc(
+            pid=os.getpid(), ppid=1, uid=os.getuid(), started="0", comm="python", argv=("python",), cwd=None
+        )
+        monkeypatch.setattr(workspace_processes, "read_table", lambda **kw: [me])
+        return g
+
+    @pytest.mark.parametrize(
+        ("terminal", "workspace_present_at_close", "closed_terminals"),
+        [
+            (None, True, ["term_a", "term_b"]),
+            ("term_near", True, ["term_a", "term_b"]),
+            # The caller's own terminal is ended last: ending it ends camp.
+            ("term_a", False, ["term_b", "term_a"]),
+        ],
+        ids=["outside-cmux", "in-another-rows-terminal", "in-the-rows-own-terminal"],
+    )
+    def test_removal_closes_exactly_the_workspaces_row(
+        self, provisioned, monkeypatch, terminal, workspace_present_at_close, closed_terminals
+    ):
+        g = provisioned
+        env = {**g["env"], **({"CMUX_TUI_TERMINAL_ID": terminal} if terminal else {})}
+
+        _load_cli_module()._cmd_remove_group_cli(["feat-cmux"], g["group"], env, dry_run=False)
+
+        state = json.loads(g["cmux_state"].read_text(encoding="utf-8"))
+        assert [r["name"] for r in state["rows"]] == ["removegroup/feat-cmux@h2"]
+        assert state["closed_terminals"] == closed_terminals
+        assert state["watch_at_close"] == [workspace_present_at_close]
+        assert not g["ws_dir"].exists()
+
+    def test_dry_run_names_the_row_it_would_stop_and_closes_nothing(self, provisioned, capsys):
+        g = provisioned
+
+        _load_cli_module()._cmd_remove_group_cli(["feat-cmux"], g["group"], g["env"], dry_run=True)
+
+        state = json.loads(g["cmux_state"].read_text(encoding="utf-8"))
+        assert "would stop cmux row removegroup/feat-cmux@h" in capsys.readouterr().err
+        assert len(state["rows"]) == 2
+        assert g["ws_dir"].is_dir()

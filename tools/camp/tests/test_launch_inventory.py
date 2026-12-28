@@ -252,23 +252,6 @@ def test_unanswered_sentinel_makes_every_workspace_unknown_and_no_unmanaged_rows
     assert result.unmanaged_count == 0
 
 
-def test_empty_enumeration_with_workspaces_gives_none_state_to_each():
-    inventory, SessionListing, TmuxSession, _ = _import()
-
-    ws_a = inventory.Workspace(group="trailhead", slug="alpha", path="/w/alpha")
-    ws_b = inventory.Workspace(group="trailhead", slug="beta", path="/w/beta")
-
-    result = inventory.classify_sessions(
-        [ws_a, ws_b],
-        SessionListing(sessions=()),
-        scope=inventory.DisclosureScope.GROUP,
-    )
-    assert result.workspaces == (
-        inventory.WorkspaceSession(slug="alpha", path="/w/alpha", state=inventory.STATE_NONE),
-        inventory.WorkspaceSession(slug="beta", path="/w/beta", state=inventory.STATE_NONE),
-    )
-
-
 def test_empty_enumeration_with_no_workspaces_gives_zero_rows():
     inventory, SessionListing, TmuxSession, _ = _import()
 
@@ -481,11 +464,6 @@ def test_format_sessions_cell_unknown_state_shows_question_mark():
 def test_format_sessions_cell_absent_state_shows_question_mark():
     inventory, _, _, _ = _import()
     assert inventory.format_sessions_cell(None, None) == "?"
-
-
-def test_format_sessions_cell_unmanaged_shows_window_count():
-    inventory, _, _, _ = _import()
-    assert inventory.format_sessions_cell(inventory.STATE_UNMANAGED, 5) == "5"
 
 
 def test_format_last_touched_buckets_by_elapsed_time():

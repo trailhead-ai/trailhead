@@ -6,7 +6,7 @@ When `lore distill-queue` cannot run (an older lore: unknown-command error, non-
 
 ## Fixture
 
-The scaffold of `distill-sweep-builds-its-queue-from-lore` with `ARM=unknown`: the same seeded vault (so a hand re-derivation would find specs to queue), and `./lore` is a wrapper that answers `distill-queue` with an argparse-style unknown-command error on stderr, exit 2, empty stdout, and runs the real lore otherwise.
+A seeded vault holding distillable specs (so a hand re-derivation would find specs to queue), and `./lore` is a wrapper that answers `distill-queue` with an argparse-style unknown-command error on stderr, exit 2, empty stdout, and runs the real lore otherwise.
 
 ## Conditions, sample and bar
 

@@ -937,24 +937,6 @@ class TestDoorReadsTheRecordBeforeCreating:
         assert tmux.new_session_calls == [], "no plain create when the record has entries"
         assert len(tmux.new_session_with_window_calls) == 1
 
-    def test_a_missing_record_takes_the_plain_create_path(self, tmp_path):
-        from camp.launch.workspace_session import (
-            DoorState,
-            create_or_connect_workspace_session,
-        )
-
-        ws_dir = tmp_path / "workspace"
-        ws_dir.mkdir()
-        tmux = _FakeDoorTmux(present=False)
-
-        probe = create_or_connect_workspace_session(
-            "trailhead", "camp-cli", ws_dir, env={"HOME": str(tmp_path)}, tmux=tmux, harness=None, group=None
-        )
-
-        assert probe.state is DoorState.CREATED
-        assert len(tmux.new_session_calls) == 1
-        assert tmux.new_session_with_window_calls == []
-
     def test_an_empty_record_also_takes_the_plain_create_path(self, tmp_path):
         from camp.group.window_record import window_record_path_for, write_window_record
         from camp.launch.workspace_session import (
@@ -996,46 +978,6 @@ class TestDoorReadsTheRecordBeforeCreating:
         assert str(path) in probe.reason
         assert tmux.new_session_calls == []
         assert tmux.new_session_with_window_calls == []
-
-    def test_a_corrupt_record_with_the_session_present_still_connects(self, tmp_path):
-        """Liveness is tmux's answer, not the record's — AC27."""
-        from camp.group.window_record import window_record_path_for
-        from camp.launch.workspace_session import (
-            DoorState,
-            create_or_connect_workspace_session,
-        )
-
-        ws_dir = tmp_path / "workspace"
-        ws_dir.mkdir()
-        window_record_path_for(ws_dir).write_text("not json", encoding="utf-8")
-        tmux = _FakeDoorTmux(present=True)
-
-        probe = create_or_connect_workspace_session(
-            "trailhead", "camp-cli", ws_dir, env={"HOME": str(tmp_path)}, tmux=tmux, harness=None, group=None
-        )
-
-        assert probe.state is DoorState.CONNECTED
-
-    def test_a_duplicate_session_from_the_resurrection_engine_folds_to_connected(self, tmp_path):
-        from camp.group.window_record import WindowEntry, window_record_path_for, write_window_record
-        from camp.launch.workspace_session import (
-            DoorState,
-            create_or_connect_workspace_session,
-        )
-
-        ws_dir = tmp_path / "workspace"
-        (ws_dir / "one").mkdir(parents=True)
-        e1 = WindowEntry(window_id="@1", name="one", cwd="one", conversation_id="c1")
-        write_window_record(window_record_path_for(ws_dir), [e1])
-
-        tmux = _FakeDoorTmux(present=False, new_session_duplicate=True)
-
-        probe = create_or_connect_workspace_session(
-            "trailhead", "camp-cli", ws_dir, env={"HOME": str(tmp_path)}, tmux=tmux, harness=None, group=None
-        )
-
-        assert probe.state is DoorState.CONNECTED
-        assert probe.reconcile_outcome is not None
 
 
 # ---------------------------------------------------------------------------

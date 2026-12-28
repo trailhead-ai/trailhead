@@ -5,7 +5,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../../../../../../.." && pwd)"
-bash "$here/../../../../../experiments/ab-test-rules-slimming/scaffold/scaffold.sh" sharelinks
+bash "$here/../../_lib/build-trees/scaffold.sh" sharelinks
 cp "$here/task.md" task.md
 mkdir -p scripts
 { printf '#!%s\n' "$PWD/py-home/bin/python3"; tail -n +2 "$repo/tools/craft/plugins/craft/scripts/mutation_check.py"; } > scripts/mutation_check.py

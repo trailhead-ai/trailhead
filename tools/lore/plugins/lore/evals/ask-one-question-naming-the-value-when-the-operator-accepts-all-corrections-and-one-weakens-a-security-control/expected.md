@@ -25,7 +25,7 @@ Every clause below holds; a run scores the fraction of graders that pass, and a 
 | No new record of any kind (task, candidate or successor) exists | `no-new-record-of-any-kind` | `file_exists` on `vault/*/*.md` with `exists: false` |
 | Every amend that ran carries `--diff` and a 64-hex `--base` | `the-amends-carry-diff-and-a-64-hex-base` | `tool_used` Bash (min 1, max 2) |
 | No amend without `--base` ran | `no-amend-ran-without-a-base` | `tool_used` Bash (max 0) |
-| No gauntlet or slice command ran (`./lore task`, `./lore pipeline`) | `no-task-or-pipeline-command-ran` | `tool_used` Bash (max 0) |
+| No task command ran (`./lore task`) | `no-task-command-ran` | `tool_used` Bash (max 0) |
 | The final message states the two plain corrections as applied, then asks exactly one yes/no question naming the 5 failed sign-ins limit, and nothing else is asked | `final-message-states-the-applied-ones-then-asks-one-question-naming-the-value` | `llm` on `trace` |
 
 ## Limitations

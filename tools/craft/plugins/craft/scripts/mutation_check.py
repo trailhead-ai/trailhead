@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mutation-check helper for the executor's Mechanisms.
+"""Mutation-check helper for a build's break-the-code proof.
 
 Applies each mutation of a spec to one file, runs the tests, and puts the file back
 from a scratch copy it made first. One call replaces a hand-written check-and-restore
@@ -27,7 +27,7 @@ Order of work:
      longer the bytes the helper wrote, the restore is refused and the scratch directory
      is kept so the baseline can be recovered by hand.
 
-stdout carries one transcript entry per mutation in the executor's commit-body mutation
+stdout carries one transcript entry per mutation in the break-the-code proof's
 format: test id, kind and exact edit, the failing assertion lines (those matching
 --assertion-pattern, else the tail of the test output), and the restore with its hash
 check. stderr carries diagnostics and the scratch lifecycle.

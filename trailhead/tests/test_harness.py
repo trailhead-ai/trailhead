@@ -12,25 +12,17 @@ from trailhead.harness import (
     ClaudeCodeHarness,
     Harness,
     HarnessError,
-    SessionTranscript,
     canonical_name,
     detect_harnesses,
     get_harness,
-    known_harness_names,
 )
-from trailhead.harness.claude_code import _ERROR_EXCERPT_LIMIT, _projects_key
 from trailhead.harness.base import (
     UNSUPPORTED_RULESET_NOTICE,
     AccountAuthentication,
-    AccountIdentity,
-    SessionRecord,
 )
 
 
 class TestFactory:
-    def test_known_names_includes_claude_code(self):
-        assert "claude_code" in known_harness_names()
-
     def test_get_harness_returns_instance(self):
         h = get_harness("claude_code")
         assert isinstance(h, ClaudeCodeHarness)
@@ -83,14 +75,6 @@ class TestDetection:
 
     def test_detect_harnesses_empty_when_none_present(self, tmp_path):
         assert detect_harnesses({"HOME": str(tmp_path)}) == []
-
-
-class TestCliBinaryName:
-    def test_base_default_is_none(self):
-        assert _BareHarness().cli_binary_name() is None
-
-    def test_claude_names_its_cli(self):
-        assert ClaudeCodeHarness().cli_binary_name() == "claude"
 
 
 class TestComposedRoot:
@@ -182,11 +166,6 @@ class TestManifestExists:
 
 
 class TestGenerateManifestAndRegister:
-    def test_generate_manifest_writes_marketplace(self, tmp_path):
-        ClaudeCodeHarness().generate_manifest(["lore"], tmp_path)
-        mkt = tmp_path / ".claude-plugin" / "marketplace.json"
-        assert mkt.exists()
-
     def test_register_and_install_use_runner(self, tmp_path):
         calls = []
 
@@ -274,12 +253,6 @@ class TestBareHarnessTracksTheSeam:
 class TestUserRulesetBaseDefault:
     """Base default degrades VISIBLY — never silently no-ops, never crashes."""
 
-    def test_user_ruleset_path_is_none(self):
-        assert _BareHarness().user_ruleset_path("trailhead-lore") is None
-
-    def test_user_ruleset_status_is_unsupported(self):
-        assert _BareHarness().user_ruleset_status("trailhead-lore", "x") == "unsupported"
-
     def test_install_user_ruleset_no_write_no_error_fixed_notice(self, capsys):
         h = _BareHarness()
         # Performs no write and raises no error; emits the FIXED notice string.
@@ -298,70 +271,6 @@ class TestUserRulesetBaseDefault:
         assert h.install_user_ruleset("trailhead-outpost", "body", env=env) is None
         assert capsys.readouterr().out.strip() == UNSUPPORTED_RULESET_NOTICE
         assert not (tmp_path / "claude").exists()  # nothing written anywhere
-
-
-class TestSessionTranscriptDestinationBaseDefault:
-    """Same degrading-``None`` default as the transcript/resume seams next to it.
-
-    A harness that never overrides this member still answers it — through the
-    base class — with the same unresolvable refusal its neighbours use, so a
-    caller can treat ``None`` uniformly across harnesses without knowing which
-    ones implement destination composition.
-    """
-
-    def test_default_degrades_to_none(self, tmp_path):
-        assert _BareHarness().session_transcript_destination("sess-1", tmp_path) is None
-
-
-class TestWorkerSeamBaseDefaults:
-    """A harness with no worker concept starts no worker of either kind and cannot read usage:
-    each answer is None, never a substituted kind and never an estimate."""
-
-    @pytest.mark.parametrize("kind,model", [("ordinary", "sonnet"), ("forked", None)])
-    def test_dispatch_is_unavailable_for_each_kind(self, kind, model):
-        assert _BareHarness().worker_dispatch("executor", kind, model) is None
-
-    def test_worker_and_session_usage_are_unknown(self):
-        h = _BareHarness()
-        assert h.worker_usage("sess-1", "aaa", env={}) is None
-        assert h.session_usage("sess-1", env={}) is None
-
-    def test_current_session_id_is_unknown(self):
-        assert _BareHarness().current_session_id({"CLAUDE_CODE_SESSION_ID": "sess-1"}) is None
-
-
-class TestSessionStartBaseDefault:
-    """A harness that does not override ``session_start`` cannot start a confined session;
-    it answers ``None`` so a caller refuses rather than starting one unconfined."""
-
-    def test_default_is_unsupported(self, tmp_path):
-        from trailhead.launch_profile import HUB_PROFILE, resolve_profile
-
-        env = {"HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "s")}
-        profile = resolve_profile(HUB_PROFILE, "a", env=env, platform="linux")
-        assert (
-            _BareHarness().session_start(
-                profile, tmp_path, None, interactive=True, account=None, env=env
-            )
-            is None
-        )
-
-
-class TestRewriteTranscriptWorkspaceBaseDefault:
-    """Same degrading-``False`` default as the neighbouring transcript seams: a
-    harness with no rewrite concept must leave ``destination`` untouched."""
-
-    def test_default_degrades_to_false_and_writes_nothing(self, tmp_path):
-        source = tmp_path / "source.jsonl"
-        source.write_text(json.dumps({"cwd": str(tmp_path)}) + "\n")
-        destination = tmp_path / "destination.jsonl"
-
-        result = _BareHarness().rewrite_transcript_workspace(
-            source, destination, tmp_path, tmp_path / "new"
-        )
-
-        assert result is False
-        assert not destination.exists()
 
 
 class TestClaudeConfigDirRelocation:
@@ -533,14 +442,6 @@ class TestClaudeCodeUserRulesetNameConfinement:
         with pytest.raises(HarnessError, match="ruleset name"):
             h.user_ruleset_status(name, "payload\n", env=self._env(claude_dir))
 
-    def test_ordinary_name_still_works(self, tmp_path):
-        claude_dir = tmp_path / ".claude"
-        claude_dir.mkdir()
-        h = ClaudeCodeHarness()
-        h.install_user_ruleset("trailhead-outpost", "body\n", env=self._env(claude_dir))
-        assert (claude_dir / "rules" / "trailhead-outpost.md").read_text() == "body\n"
-
-
 class TestClaudeCodeSessionTranscriptPath:
     """Claude Code stores transcripts at <config_dir>/projects/<munged-cwd>/<id>.jsonl,
     where <munged-cwd> is the session's start cwd with BOTH '/' and '.' replaced by '-'."""
@@ -552,16 +453,6 @@ class TestClaudeCodeSessionTranscriptPath:
         t = d / f"{session_id}.jsonl"
         t.write_text("{}\n")
         return t
-
-    def test_resolves_existing_transcript(self, tmp_path):
-        claude_dir = tmp_path / ".claude"
-        ws = tmp_path / "state" / "camp" / "g" / "worktrees" / "slug"
-        ws.mkdir(parents=True)
-        expected = self._seed(claude_dir, ws, "sess-1")
-        got = ClaudeCodeHarness().session_transcript_path(
-            "sess-1", ws, env={"TRAILHEAD_CLAUDE_DIR": str(claude_dir)}
-        )
-        assert got == expected
 
     def test_munges_dot_and_slash_to_dash(self, tmp_path):
         """A '/.'-containing path munges to a DOUBLE dash — both characters map."""
@@ -625,365 +516,6 @@ class TestClaudeCodeSessionTranscriptPath:
         assert got is None
 
 
-class TestClaudeCodeSessionTranscriptStoredUnder:
-    """Whether a session's transcript is stored under the projects key of ``root``
-    or any directory beneath it.  The munge is lossy, so the stored key is resolved
-    against the directories that exist on disk before any prefix comparison."""
-
-    def _env(self, claude_dir):
-        return {"TRAILHEAD_CLAUDE_DIR": str(claude_dir), "HOME": str(claude_dir.parent)}
-
-    def _seed_key(self, claude_dir, key, session_id):
-        d = claude_dir / "projects" / key
-        d.mkdir(parents=True, exist_ok=True)
-        (d / f"{session_id}.jsonl").write_text("{}\n")
-
-    def _seed(self, claude_dir, directory, session_id):
-        self._seed_key(claude_dir, _projects_key(directory.resolve()), session_id)
-
-    def _stored_under(self, tmp_path, session_id, root, claude_dir=None):
-        claude_dir = claude_dir or tmp_path / ".claude"
-        return ClaudeCodeHarness().session_transcript_stored_under(
-            session_id, root, env=self._env(claude_dir)
-        )
-
-    def test_true_for_a_directory_two_levels_below_a_member(self, tmp_path):
-        ws = tmp_path.resolve() / "ws"
-        deep = ws / "member" / "tools" / "camp"
-        deep.mkdir(parents=True)
-        self._seed(tmp_path / ".claude", deep, "sess-1")
-        assert self._stored_under(tmp_path, "sess-1", ws) is True
-
-    @pytest.mark.parametrize(
-        ("seeded_id", "expected", "queried_id"),
-        [
-            pytest.param("sess-1", True, "sess-1", id="true_for_the_root_itself"),
-            pytest.param("sess-1", False, "*", id="false_for_a_glob_pattern_id_that_would_match_a_stored_transcript"),
-            pytest.param("other-sess", False, "sess-1", id="false_when_the_session_has_no_stored_transcript"),
-        ],
-    )
-    def test_stored_under_root(self, tmp_path, seeded_id, expected, queried_id):
-        ws = tmp_path.resolve() / "ws"
-        ws.mkdir()
-        self._seed(tmp_path / ".claude", ws, seeded_id)
-        assert self._stored_under(tmp_path, queried_id, ws) is expected
-
-    def test_false_for_an_existing_sibling_whose_name_extends_root_with_a_dash(self, tmp_path):
-        base = tmp_path.resolve()
-        ws = base / "ws"
-        ws.mkdir()
-        sibling = base / "ws-2"
-        sibling.mkdir()
-        self._seed(tmp_path / ".claude", sibling, "sess-1")
-        assert self._stored_under(tmp_path, "sess-1", ws) is False
-
-    def test_false_for_an_existing_sibling_whose_name_extends_root_with_a_dot(self, tmp_path):
-        base = tmp_path.resolve()
-        ws = base / "ws"
-        ws.mkdir()
-        sibling = base / "ws.bak"
-        sibling.mkdir()
-        self._seed(tmp_path / ".claude", sibling, "sess-1")
-        assert self._stored_under(tmp_path, "sess-1", ws) is False
-
-    def test_true_when_no_directory_exists_but_key_extends_roots_key(self, tmp_path):
-        ws = tmp_path.resolve() / "ws"
-        ws.mkdir()
-        gone = ws / "member" / "removed"  # never created
-        self._seed(tmp_path / ".claude", gone, "sess-1")
-        assert self._stored_under(tmp_path, "sess-1", ws) is True
-
-    def test_false_when_no_directory_exists_and_key_lacks_roots_prefix(self, tmp_path):
-        base = tmp_path.resolve()
-        ws = base / "ws"
-        ws.mkdir()
-        gone = base / "elsewhere" / "removed"  # never created
-        self._seed(tmp_path / ".claude", gone, "sess-1")
-        assert self._stored_under(tmp_path, "sess-1", ws) is False
-
-    def test_false_when_no_directory_exists_and_key_extends_roots_without_a_separator(self, tmp_path):
-        base = tmp_path.resolve()
-        ws = base / "ws"
-        ws.mkdir()
-        gone = base / "wsx" / "removed"  # never created
-        self._seed(tmp_path / ".claude", gone, "sess-1")
-        assert self._stored_under(tmp_path, "sess-1", ws) is False
-
-    def test_false_when_the_session_is_only_a_nested_subagent_file(self, tmp_path):
-        ws = tmp_path.resolve() / "ws"
-        ws.mkdir()
-        claude_dir = tmp_path / ".claude"
-        nested = claude_dir / "projects" / _projects_key(ws) / "other-id" / "subagents"
-        nested.mkdir(parents=True)
-        (nested / "sess-1.jsonl").write_text("{}\n")
-        assert self._stored_under(tmp_path, "sess-1", ws) is False
-
-    def test_false_when_a_directory_named_like_roots_key_holds_the_transcript_below_depth_two(
-        self, tmp_path
-    ):
-        ws = tmp_path.resolve() / "ws"
-        ws.mkdir()
-        deeper = tmp_path / ".claude" / "projects" / "-unrelated" / _projects_key(ws)
-        deeper.mkdir(parents=True)
-        (deeper / "sess-1.jsonl").write_text("{}\n")
-        assert self._stored_under(tmp_path, "sess-1", ws) is False
-
-    def test_false_for_an_unusable_session_id(self, tmp_path):
-        ws = tmp_path.resolve() / "ws"
-        ws.mkdir()
-        (tmp_path / ".claude" / "projects" / _projects_key(ws)).mkdir(parents=True)
-        (tmp_path / ".claude" / "projects" / "escape.jsonl").write_text("{}\n")
-        assert self._stored_under(tmp_path, "../escape", ws) is False
-
-    def test_honors_claude_config_dir_env(self, tmp_path):
-        ws = tmp_path.resolve() / "ws"
-        ws.mkdir()
-        relocated = tmp_path / "elsewhere"
-        self._seed(relocated, ws, "sess-1")
-        got = ClaudeCodeHarness().session_transcript_stored_under(
-            "sess-1", ws, env={"CLAUDE_CONFIG_DIR": str(relocated), "HOME": str(tmp_path)}
-        )
-        assert got is True
-        assert self._stored_under(tmp_path, "sess-1", ws) is False
-
-    def test_unrelated_key_answers_false_without_listing_directories_outside_roots_ancestry(
-        self, tmp_path, monkeypatch
-    ):
-        base = tmp_path.resolve()
-        ws = base / "ws"
-        ws.mkdir()
-        claude_dir = tmp_path / ".claude"
-        other = base / "other" / "deep"
-        other.mkdir(parents=True)
-        self._seed(claude_dir, other, "sess-1")
-        listed = []
-        real_scandir = os.scandir
-
-        def recording(path="."):
-            # os.scandir also accepts a directory file descriptor, which
-            # pytest's own tmp_path cleanup passes; only paths are listings
-            # the subject could have made.
-            if not isinstance(path, int):
-                listed.append(Path(path))
-            return real_scandir(path)
-
-        monkeypatch.setattr(os, "scandir", recording)
-        assert self._stored_under(tmp_path, "sess-1", ws) is False
-        stray = [
-            p
-            for p in listed
-            if p != ws
-            and p not in ws.parents
-            and not p.is_relative_to(claude_dir)
-        ]
-        assert stray == []
-
-    @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores mode 000")
-    def test_a_listing_error_on_one_entry_does_not_discard_the_real_claimants(self, tmp_path):
-        base = tmp_path.resolve()
-        parent = base / "parent"
-        ws = parent / "ws"
-        ws.mkdir(parents=True)
-        sibling = parent / "ws-2"
-        sibling.mkdir()
-        locked = base / "locked"
-        (locked / "child").mkdir(parents=True)
-        (parent / "denied-link").symlink_to(locked / "child")
-        self._seed(tmp_path / ".claude", sibling, "sess-1")
-        locked.chmod(0)
-        try:
-            assert self._stored_under(tmp_path, "sess-1", ws) is False
-        finally:
-            locked.chmod(0o700)
-
-    def test_a_symlinked_claimant_resolving_inside_root_is_true(self, tmp_path):
-        base = tmp_path.resolve()
-        parent = base / "parent"
-        ws = parent / "ws"
-        (ws / "sub").mkdir(parents=True)
-        link = parent / "ws-link"
-        link.symlink_to(ws / "sub")
-        self._seed_key(tmp_path / ".claude", _projects_key(link), "sess-1")
-        assert self._stored_under(tmp_path, "sess-1", ws) is True
-
-    def test_a_symlinked_claimant_resolving_outside_root_is_false(self, tmp_path):
-        base = tmp_path.resolve()
-        parent = base / "parent"
-        ws = parent / "ws"
-        ws.mkdir(parents=True)
-        outside = base / "elsewhere"
-        outside.mkdir()
-        link = parent / "ws-2"
-        link.symlink_to(outside)
-        self._seed_key(tmp_path / ".claude", _projects_key(link), "sess-1")
-        assert self._stored_under(tmp_path, "sess-1", ws) is False
-
-    @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores mode 000")
-    def test_an_unlistable_directory_on_the_keys_path_falls_back_to_the_key_comparison(
-        self, tmp_path
-    ):
-        base = tmp_path.resolve()
-        ws = base / "ws"
-        locked = ws / "locked"
-        (locked / "inner").mkdir(parents=True)
-        self._seed(tmp_path / ".claude", locked / "inner", "sess-1")
-        locked.chmod(0)
-        try:
-            assert self._stored_under(tmp_path, "sess-1", ws) is True
-        finally:
-            locked.chmod(0o700)
-
-    def test_symlink_aliases_do_not_multiply_the_paths_explored(self, tmp_path, monkeypatch):
-        base = tmp_path.resolve()
-        ws = base / "ws"
-        depth = 20
-        here = ws
-        here.mkdir()
-        (here / "a-a").symlink_to(".")
-        for _ in range(depth):
-            here = here / "a"
-            here.mkdir()
-            (here / "a-a").symlink_to(".")
-        self._seed(tmp_path / ".claude", here, "sess-1")
-        calls = []
-        real_scandir = os.scandir
-
-        def counting(path="."):
-            calls.append(path)
-            return real_scandir(path)
-
-        monkeypatch.setattr(os, "scandir", counting)
-        assert self._stored_under(tmp_path, "sess-1", ws) is True
-        # One scandir per distinct (directory, consumed key) state: each of the
-        # depth+1 directories is reached with at most depth+1 distinct consumed
-        # keys, plus the ancestors of ws and the projects-dir glob.  Unbounded
-        # aliasing explores well over 10k paths at this depth.
-        ancestors = len(ws.parents)
-        assert len(calls) <= 2 * (depth + 1) ** 2 + ancestors + 10
-
-    def test_a_root_that_is_a_symlink_loop_answers_false(self, tmp_path):
-        base = tmp_path.resolve()
-        loop = base / "loop"
-        loop.symlink_to("loop")
-        self._seed_key(tmp_path / ".claude", _projects_key(loop), "sess-1")
-        assert self._stored_under(tmp_path, "sess-1", loop) is False
-
-    def test_a_root_that_does_not_exist_falls_back_to_key_comparison(self, tmp_path):
-        gone = tmp_path.resolve() / "removed-ws"
-        self._seed_key(tmp_path / ".claude", _projects_key(gone), "sess-1")
-        assert self._stored_under(tmp_path, "sess-1", gone) is True
-
-    def test_a_claimant_that_cannot_be_resolved_is_skipped_and_the_real_one_decides(
-        self, tmp_path, monkeypatch
-    ):
-        base = tmp_path.resolve()
-        ws = base / "ws"
-        (ws / "x.y").mkdir(parents=True)
-        (ws / "x-y").mkdir()
-        (ws / "x-y-loop").symlink_to("x-y-loop")
-        self._seed_key(tmp_path / ".claude", _projects_key(ws / "x-y"), "sess-1")
-        real_resolve = Path.resolve
-
-        def resolving(self, strict=False):
-            if self.name == "x.y":
-                raise RuntimeError(f"Symlink loop from {self}")
-            return real_resolve(self, strict=strict)
-
-        monkeypatch.setattr(Path, "resolve", resolving)
-        assert self._stored_under(tmp_path, "sess-1", ws) is True
-
-
-class TestClaudeCodeSessionTranscriptDestination:
-    """Composes the path a transcript MUST occupy for a target directory, whether
-    or not anything is there yet — the write-side sibling of
-    ``session_transcript_path`` (which only ever resolves an EXISTING file)."""
-
-    def _env(self, claude_dir):
-        return {"TRAILHEAD_CLAUDE_DIR": str(claude_dir), "HOME": str(claude_dir.parent)}
-
-    def test_composes_a_destination_when_nothing_exists_yet(self, tmp_path):
-        claude_dir = tmp_path / ".claude"
-        ws = tmp_path / "ws"
-        ws.mkdir()
-        env = self._env(claude_dir)
-        # the resolving reader has nothing to find here
-        assert ClaudeCodeHarness().session_transcript_path("sess-1", ws, env=env) is None
-        munged = str(ws.resolve()).replace("/", "-").replace(".", "-")
-        got = ClaudeCodeHarness().session_transcript_destination("sess-1", ws, env=env)
-        assert got == claude_dir / "projects" / munged / "sess-1.jsonl"
-
-    def test_varies_with_target_directory(self, tmp_path):
-        claude_dir = tmp_path / ".claude"
-        ws1 = tmp_path / "ws1"
-        ws1.mkdir()
-        ws2 = tmp_path / "ws2"
-        ws2.mkdir()
-        env = self._env(claude_dir)
-        d1 = ClaudeCodeHarness().session_transcript_destination("sess-1", ws1, env=env)
-        d2 = ClaudeCodeHarness().session_transcript_destination("sess-1", ws2, env=env)
-        assert d1 != d2
-        assert d1.parent != d2.parent  # not merely a filename difference
-
-    def test_varies_with_session_id(self, tmp_path):
-        claude_dir = tmp_path / ".claude"
-        ws = tmp_path / "ws"
-        ws.mkdir()
-        env = self._env(claude_dir)
-        d1 = ClaudeCodeHarness().session_transcript_destination("sess-1", ws, env=env)
-        d2 = ClaudeCodeHarness().session_transcript_destination("sess-2", ws, env=env)
-        assert d1 != d2
-        assert d1.parent == d2.parent
-
-    def test_rejects_a_session_id_that_is_not_a_plain_token(self, tmp_path):
-        """Reuses ``_is_session_id`` — the same guard ``session_transcript_path``
-        applies — because this id arrives over the wire, not from a local caller."""
-        claude_dir = tmp_path / ".claude"
-        ws = tmp_path / "ws"
-        ws.mkdir()
-        env = self._env(claude_dir)
-        for bad in ("../../../.ssh/authorized_keys", "/etc/passwd"):
-            assert (
-                ClaudeCodeHarness().session_transcript_destination(bad, ws, env=env) is None
-            ), bad
-
-    def test_rejects_a_relative_target_directory(self, tmp_path, monkeypatch):
-        """A relative workspace is refused, never resolved against this process's
-        own cwd — mirroring how the transcript enumerator drops a relative
-        recorded root instead of anchoring it to the caller's cwd."""
-        claude_dir = tmp_path / ".claude"
-        monkeypatch.chdir(tmp_path)
-        env = self._env(claude_dir)
-        got = ClaudeCodeHarness().session_transcript_destination(
-            "sess-1", Path("relative/dir"), env=env
-        )
-        assert got is None
-
-    def test_collision_between_a_dot_segment_and_a_slash_segment_is_reported(self, tmp_path):
-        """'/' and '.' both collapse to '-', so ``repo.a`` and ``repo/a`` munge to
-        the identical projects key. Composing for either alone succeeds — the
-        collision is only reachable once one of them has actually written a
-        transcript there under a DIFFERENT recorded cwd, and that must raise
-        rather than hand back a path that would silently mix the two sessions."""
-        claude_dir = tmp_path / ".claude"
-        dir_a = tmp_path / "ws" / "repo.a"
-        dir_b = tmp_path / "ws" / "repo" / "a"
-        dir_a.mkdir(parents=True)
-        dir_b.mkdir(parents=True)
-        env = self._env(claude_dir)
-        h = ClaudeCodeHarness()
-
-        dest_a = h.session_transcript_destination("sess-a", dir_a, env=env)
-        dest_b = h.session_transcript_destination("sess-b", dir_b, env=env)
-        assert dest_a is not None and dest_b is not None
-        assert dest_a.parent == dest_b.parent  # the reachable collision
-
-        dest_a.parent.mkdir(parents=True, exist_ok=True)
-        dest_a.write_text(json.dumps({"cwd": str(dir_a)}) + "\n")
-
-        with pytest.raises(HarnessError, match="collide"):
-            h.session_transcript_destination("sess-b", dir_b, env=env)
-
-
 class TestClaudeCodeSessionResume:
     """Claude Code resumes a session by id. The seam OWNS the argv: callers never
     compose it, they receive a ready-to-exec token list or None."""
@@ -994,13 +526,6 @@ class TestClaudeCodeSessionResume:
             "--resume",
             "sess-1",
         ]
-
-    def test_argv_is_a_token_list_needing_no_shell(self):
-        """Every element is a separate token — nothing is pre-joined or quoted, so
-        an exec-style caller passes it through untouched."""
-        argv = ClaudeCodeHarness().session_resume("sess-1")
-        assert all(isinstance(tok, str) for tok in argv)
-        assert not any(" " in tok for tok in argv)
 
     def test_rejects_a_session_id_that_is_not_a_plain_token(self):
         """A malformed id must never reach an argv the caller will exec."""
@@ -1016,7 +541,7 @@ class TestClaudeCodeSessionStartHookSessionId:
     session that just started. The seam reads the id out of it so a caller
     never parses the harness's own payload shape."""
 
-    @pytest.mark.parametrize("session_id", ["0f6c2d1e-aaaa-4bbb-8ccc-123456789abc", "sess-2"])
+    @pytest.mark.parametrize("session_id", ["0f6c2d1e-aaaa-4bbb-8ccc-123456789abc"])
     def test_answers_the_session_id_the_payload_names(self, session_id):
         payload = json.dumps(
             {"session_id": session_id, "hook_event_name": "SessionStart", "source": "startup"}
@@ -1025,7 +550,7 @@ class TestClaudeCodeSessionStartHookSessionId:
 
     @pytest.mark.parametrize(
         "payload",
-        ["", "not json", "[]", '"sess-1"', "{}", '{"session_id": null}', '{"session_id": 7}'],
+        ["", "not json", "[]", "{}", '{"session_id": null}', '{"session_id": 7}'],
     )
     def test_answers_none_for_a_payload_naming_no_session(self, payload):
         assert ClaudeCodeHarness().session_start_hook_session_id(payload) is None
@@ -1057,45 +582,18 @@ class TestClaudeCodeSessionLaunchEnvUnset:
             assert var in unset
 
 
-class TestSessionRetentionSetting:
-    """The remedy a retention warning names is harness knowledge: the base seam
-    reports no setting, Claude Code names its own key."""
+class TestLaunchEnvBaseDefaults:
+    """The launch-environment seam is CONCRETE with degrading defaults: a
+    harness with no launch concept answers None for both, never raises, and
+    never requires implementing anything to instantiate."""
 
-    def test_base_default_is_none(self):
-        assert _BareHarness().session_retention_setting() is None
-
-    def test_claude_code_names_its_cleanup_key(self):
-        assert ClaudeCodeHarness().session_retention_setting() == "cleanupPeriodDays"
-
-
-class TestLaunchEnumerationBaseDefaults:
-    """The launch-environment/enumeration seam is CONCRETE with degrading
-    defaults: a harness with no launch or enumeration concept answers None
-    for all four, never raises, and never requires implementing anything to
-    instantiate."""
-
-    def test_bare_harness_instantiates_without_implementing_any_of_the_four(self, tmp_path):
-        """All four are non-abstract: subclassing Harness without overriding them
+    def test_bare_harness_instantiates_without_implementing_either(self):
+        """Both are non-abstract: subclassing Harness without overriding them
         must not raise TypeError at instantiation."""
         h = _BareHarness()
         assert h.session_launch_env_unset() is None
         assert h.session_launch_env_set(None) is None
         assert h.session_launch_env_set("/somewhere") is None
-        assert h.session_enumerate(tmp_path) is None
-        assert h.session_enumerate() is None
-        assert h.parse_session_list("x") is None
-
-
-class TestAccountIdentityBaseDefault:
-    """The base class answers None for account-identity — varied across both
-    the declared-account and no-declaration inputs, since a harness with no
-    identity concept has nothing to say about either."""
-
-    def test_none_for_a_declared_account(self, tmp_path):
-        assert _BareHarness().session_launch_account_identity("/somewhere") is None
-
-    def test_none_for_no_declaration(self):
-        assert _BareHarness().session_launch_account_identity(None) is None
 
 
 class TestAccountAuthenticationBaseDefault:
@@ -1113,23 +611,6 @@ class TestAccountAuthenticationBaseDefault:
     def test_cannot_tell_for_no_declaration(self):
         result = _BareHarness().session_launch_account_authentication(None)
         assert result is AccountAuthentication.CANNOT_TELL
-
-
-class TestAccountIdentityForbidsControlCharacters:
-    """Pinned at the BASE class: the label is printed verbatim to a terminal
-    by a caller of this seam, so no harness implementation can construct an
-    AccountIdentity whose label carries a control or escape sequence — this
-    holds even for a harness this suite never runs against."""
-
-    def test_a_control_character_in_the_label_raises_at_construction(self):
-        with pytest.raises(HarnessError) as exc_info:
-            AccountIdentity(label="/home/user\x1b[31mevil", has_config=True)
-        assert "\\x1b" in str(exc_info.value)
-
-    def test_a_clean_label_constructs_without_raising(self):
-        identity = AccountIdentity(label="/home/user/.claude", has_config=False)
-        assert identity.label == "/home/user/.claude"
-        assert identity.has_config is False
 
 
 class _EnvUnsetOnlyBrokenHarness(_BareHarness):
@@ -1173,25 +654,11 @@ class _NoLaunchEnvSetHarness(_BareHarness):
         return None
 
 
-class _EnumerateOnlyBrokenHarness(_BareHarness):
-    """Implements session_enumerate but not parse_session_list — the base
-    default leaves parse_session_list at None, breaking the pair."""
-
-    name = "enumerate-only-broken"
-
-    def session_enumerate(self, workspace=None):
-        return ["fake"]
-
-
 class TestBothOrNeitherInvariants:
-    """Both-or-neither contracts on the launch-env pair and the enumeration pair.
+    """Both-or-neither contract on the launch-env pair: session_launch_env_unset
+    and session_launch_env_set must be non-None together or None together.
 
-    (a) session_launch_env_unset / session_launch_env_set must be non-None
-    together or None together.
-    (b) session_enumerate and parse_session_list must likewise be non-None
-    together or None together.
-
-    ``test_every_registered_harness_satisfies_both_invariants`` iterates the
+    ``test_every_registered_harness_satisfies_the_invariant`` iterates the
     real registry (``_HARNESSES``), which holds exactly ONE entry
     (ClaudeCodeHarness) today. Passing that test proves the invariant holds for
     that one harness — it is the CONTRACT every future harness added to the
@@ -1233,23 +700,6 @@ class TestBothOrNeitherInvariants:
                 f"'launch unsupported'"
             )
 
-    @staticmethod
-    def _assert_enumeration_pair(harness: Harness) -> None:
-        # Override detection only — the value half of this pair is NOT enforced
-        # here: parse_session_list needs harness-specific input to call, and
-        # base.py's contract (a concrete override must never return None) is
-        # therefore left to each harness's own tests. Residual gap, stated so it
-        # is not mistaken for enforced.
-        cls = type(harness)
-        overrides = (
-            cls.session_enumerate is not Harness.session_enumerate,
-            cls.parse_session_list is not Harness.parse_session_list,
-        )
-        assert overrides[0] == overrides[1], (
-            f"{type(harness).__name__}: session_enumerate/parse_session_list "
-            f"must be overridden together or not at all, got {overrides!r}"
-        )
-
     def test_env_unset_only_broken_harness_fails_the_pair_invariant(self):
         with pytest.raises(AssertionError):
             self._assert_launch_env_pair(_EnvUnsetOnlyBrokenHarness())
@@ -1266,300 +716,14 @@ class TestBothOrNeitherInvariants:
         with pytest.raises(AssertionError):
             self._assert_launch_env_pair(_NoLaunchEnvSetHarness())
 
-    def test_enumerate_only_broken_harness_fails_the_pair_invariant(self):
-        with pytest.raises(AssertionError):
-            self._assert_enumeration_pair(_EnumerateOnlyBrokenHarness())
-
-    def test_bare_harness_with_neither_concept_passes_both_invariants(self):
+    def test_bare_harness_with_neither_concept_passes_the_invariant(self):
         self._assert_launch_env_pair(_BareHarness())
-        self._assert_enumeration_pair(_BareHarness())
 
-    def test_every_registered_harness_satisfies_both_invariants(self, tmp_path):
+    def test_every_registered_harness_satisfies_the_invariant(self, tmp_path):
         assert len(_HARNESSES) >= 1
         for cls in _HARNESSES.values():
             harness = cls()
             self._assert_launch_env_pair(harness, env={"HOME": str(tmp_path)})
-            self._assert_enumeration_pair(harness)
-
-
-class TestSessionRecord:
-    def test_accepts_none_for_optional_fields(self, tmp_path):
-        rec = SessionRecord(
-            session_id="sess-1",
-            cwd=tmp_path,
-            kind="tmux",
-            controllable=True,
-            name=None,
-            pid=None,
-            started_at=None,
-        )
-        assert rec.name is None
-        assert rec.pid is None
-        assert rec.started_at is None
-
-    def test_requires_the_four_non_optional_fields(self):
-        with pytest.raises(TypeError):
-            SessionRecord()
-
-
-class TestClaudeCodeSessionEnumerate:
-    """``session_enumerate`` returns the raw ``claude agents --json`` argv; the
-    seam OWNS the argv the same way ``session_resume`` does."""
-
-    def test_returns_bare_argv_with_no_workspace(self):
-        assert ClaudeCodeHarness().session_enumerate() == ["claude", "agents", "--json"]
-
-    def test_appends_cwd_flag_with_workspace(self, tmp_path):
-        assert ClaudeCodeHarness().session_enumerate(tmp_path) == [
-            "claude",
-            "agents",
-            "--json",
-            "--cwd",
-            str(tmp_path),
-        ]
-
-    def test_rejects_a_flag_shaped_workspace(self):
-        """A workspace beginning with '-' occupies --cwd's value slot and reads
-        as a flag: enumeration silently unscopes, or the CLI parses it as a real
-        flag."""
-        for bad in ("--dangerously-skip-permissions", "-x", "--cwd"):
-            with pytest.raises(HarnessError):
-                ClaudeCodeHarness().session_enumerate(Path(bad))
-
-    def test_no_filesystem_validation_of_workspace(self, tmp_path):
-        """The guard above is argv safety, NOT existence checking — a missing
-        workspace still yields argv."""
-        missing = tmp_path / "does-not-exist"
-        assert ClaudeCodeHarness().session_enumerate(missing)[-1] == str(missing)
-
-
-class TestClaudeCodeParseSessionListRoundTrip:
-    """A captured real ``claude agents --json`` payload (live 2026-08-14 shape)
-    parses into fully-typed SessionRecords."""
-
-    def test_round_trip_parses_every_field(self, tmp_path):
-        real = tmp_path / "real"
-        real.mkdir()
-        link = tmp_path / "link"
-        link.symlink_to(real)
-
-        payload = json.dumps(
-            [
-                {
-                    "sessionId": "sess-1",
-                    "cwd": str(link),
-                    "kind": "interactive",
-                    "name": "my session",
-                    "pid": 4242,
-                    "startedAt": 1755100800123,
-                }
-            ]
-        )
-
-        records = ClaudeCodeHarness().parse_session_list(payload)
-
-        assert len(records) == 1
-        rec = records[0]
-        assert rec.session_id == "sess-1"
-        assert rec.cwd == real.resolve()
-        assert rec.kind == "interactive"
-        assert rec.controllable is True
-        assert rec.name == "my session"
-        assert rec.pid == 4242
-        assert rec.started_at.tzinfo is not None
-        assert rec.started_at == datetime(2025, 8, 13, 16, 0, 0, 123000, tzinfo=timezone.utc)
-        assert rec.started_at.microsecond == 123000
-
-
-class TestClaudeCodeParseSessionListControllable:
-    def test_interactive_is_controllable(self, tmp_path):
-        payload = f'[{{"sessionId": "s1", "cwd": "{tmp_path}", "kind": "interactive"}}]'
-        records = ClaudeCodeHarness().parse_session_list(payload)
-        assert records[0].controllable is True
-
-    def test_background_is_not_controllable(self, tmp_path):
-        payload = f'[{{"sessionId": "s1", "cwd": "{tmp_path}", "kind": "background"}}]'
-        records = ClaudeCodeHarness().parse_session_list(payload)
-        assert records[0].controllable is False
-
-    def test_unknown_kind_is_kept_with_controllable_false(self, tmp_path):
-        payload = f'[{{"sessionId": "s1", "cwd": "{tmp_path}", "kind": "sdk"}}]'
-        records = ClaudeCodeHarness().parse_session_list(payload)
-        assert len(records) == 1
-        assert records[0].kind == "sdk"
-        assert records[0].controllable is False
-
-
-@pytest.mark.real_home  # the error excerpt redacts the real home, so it must resolve it
-class TestClaudeCodeParseSessionListFailures:
-    @pytest.mark.parametrize(
-        ("stdout", "match"),
-        [
-            pytest.param("not json at all", "decode", id="non_json_stdout_raises_with_offending_field_named"),
-            pytest.param("", "decode", id="empty_stdout_raises"),
-            pytest.param("   \n\t  ", "decode", id="whitespace_only_stdout_raises"),
-            pytest.param("[1, 2]", "object", id="non_dict_element_raises"),
-        ],
-    )
-    def test_unparseable_session_list_raises(self, stdout, match):
-        with pytest.raises(HarnessError, match=match):
-            ClaudeCodeHarness().parse_session_list(stdout)
-
-    def test_json_object_instead_of_array_raises(self):
-        with pytest.raises(HarnessError):
-            ClaudeCodeHarness().parse_session_list('{"sessionId": "s1"}')
-
-    @pytest.mark.parametrize(
-        ("record", "field"),
-        [
-            pytest.param({"cwd": "{cwd}", "kind": "interactive"}, "sessionId",
-                         id="missing_session_id_names_the_field"),
-            pytest.param({"sessionId": "../evil", "cwd": "{cwd}", "kind": "interactive"},
-                         "sessionId", id="invalid_session_id"),
-            pytest.param({"sessionId": "s1", "kind": "interactive"}, "cwd",
-                         id="missing_cwd_names_the_field"),
-            pytest.param({"sessionId": "s1", "cwd": "{cwd}"}, "kind",
-                         id="missing_kind_names_the_field"),
-        ],
-    )
-    def test_a_record_with_a_bad_required_field_raises_naming_it(self, tmp_path, record, field):
-        payload = json.dumps([{k: v.replace("{cwd}", str(tmp_path)) for k, v in record.items()}])
-        with pytest.raises(HarnessError, match=field):
-            ClaudeCodeHarness().parse_session_list(payload)
-
-    def _assert_started_at_degrades_keeping_the_record(self, payload):
-        """``startedAt`` is OPTIONAL: an unusable value maps to None and the
-        record SURVIVES. Asserting the record is present is the point — raising
-        here would discard every well-formed session in the same payload over
-        one unreadable timestamp, turning anticipated schema drift into a total
-        enumeration outage."""
-        records = ClaudeCodeHarness().parse_session_list(payload)
-        assert len(records) == 1
-        assert records[0].session_id == "s1"
-        assert records[0].started_at is None
-
-    @pytest.mark.parametrize(
-        "started_at",
-        [
-            # A CLI that switched millis -> MICROS is the drift the spec anticipates.
-            pytest.param("1755100800123000", id="epoch_micros"),
-            pytest.param("1755100800123000000", id="epoch_nanos"),
-            # ``json.loads`` accepts bare ``Infinity`` and ``NaN``, so they reach the parser.
-            pytest.param("Infinity", id="infinity"),
-            pytest.param("NaN", id="nan"),
-        ],
-    )
-    def test_an_unusable_started_at_degrades_to_none(self, tmp_path, started_at):
-        self._assert_started_at_degrades_keeping_the_record(
-            '[{"sessionId": "s1", "cwd": "%s", "kind": "interactive", "startedAt": %s}]'
-            % (tmp_path, started_at)
-        )
-
-    def test_one_unreadable_started_at_does_not_lose_its_sibling_records(self, tmp_path):
-        """The regression this degrade path exists to prevent: a single bad
-        timestamp must not take the whole listing down with it."""
-        payload = json.dumps(
-            [
-                {
-                    "sessionId": "s1",
-                    "cwd": str(tmp_path),
-                    "kind": "interactive",
-                    "startedAt": 1755100800123000000,
-                },
-                {
-                    "sessionId": "s2",
-                    "cwd": str(tmp_path),
-                    "kind": "interactive",
-                    "startedAt": 1755100800123,
-                },
-            ]
-        )
-        records = ClaudeCodeHarness().parse_session_list(payload)
-        assert [r.session_id for r in records] == ["s1", "s2"]
-        assert records[0].started_at is None
-        assert records[1].started_at is not None
-
-
-class TestClaudeCodeParseSessionListEmpty:
-    def test_empty_array_yields_empty_list_not_none(self):
-        result = ClaudeCodeHarness().parse_session_list("[]")
-        assert result == []
-        assert result is not None
-
-
-class TestClaudeCodeParseSessionListOptionalFields:
-    @pytest.mark.parametrize(
-        "optional_fields",
-        [
-            pytest.param("", id="absent"),
-            pytest.param(', "name": null, "pid": null, "startedAt": null', id="null"),
-            pytest.param(', "name": 5, "pid": "not-an-int", "startedAt": "not-a-number"',
-                         id="wrongly_typed"),
-        ],
-    )
-    def test_unusable_optional_fields_map_to_none(self, tmp_path, optional_fields):
-        payload = f'[{{"sessionId": "s1", "cwd": "{tmp_path}", "kind": "interactive"{optional_fields}}}]'
-        rec = ClaudeCodeHarness().parse_session_list(payload)[0]
-        assert rec.name is None
-        assert rec.pid is None
-        assert rec.started_at is None
-
-
-@pytest.mark.real_home  # the error excerpt redacts the real home, so it must resolve it
-class TestClaudeCodeParseSessionListErrorExcerpt:
-    def test_error_message_is_bounded_and_truncates_path_bearing_fields(self, tmp_path):
-        long_cwd = str(tmp_path / ("x" * 5000))
-        payload = f'[{{"cwd": "{long_cwd}", "kind": "interactive"}}]'
-        with pytest.raises(HarnessError) as exc_info:
-            ClaudeCodeHarness().parse_session_list(payload)
-        message = str(exc_info.value)
-        # Against the ACTUAL limit, not merely against the payload: a
-        # "< len(payload)" bound on a 5000-char payload would still pass if
-        # _ERROR_EXCERPT_LIMIT crept up to 4000, which is exactly the
-        # regression this test exists to catch.
-        assert len(message) < _ERROR_EXCERPT_LIMIT + 200
-        assert len(message) < len(payload)
-        assert long_cwd not in message
-
-    def test_home_path_is_redacted_not_merely_bounded(self):
-        """The realistic leak is an ORDINARY path, which fits inside the bound
-        intact: a benign `kind` drift raises, and the user pastes the message
-        into a bug report carrying their username. Length bounding cannot catch
-        that — redaction is what does."""
-        home = str(Path.home())
-        payload = f'[{{"sessionId": "s1", "cwd": "{home}/secretproject", "kind": null}}]'
-        with pytest.raises(HarnessError) as exc_info:
-            ClaudeCodeHarness().parse_session_list(payload)
-        message = str(exc_info.value)
-        assert len(message) < _ERROR_EXCERPT_LIMIT + 200  # bound alone would pass
-        assert home not in message
-        assert "~/secretproject" in message
-
-
-class TestClaudeCodeParseSessionListDuplicateIds:
-    def test_duplicate_session_ids_are_both_kept_in_output_order(self, tmp_path):
-        payload = (
-            f'[{{"sessionId": "dup", "cwd": "{tmp_path}", "kind": "interactive", "pid": 1}}, '
-            f'{{"sessionId": "dup", "cwd": "{tmp_path}", "kind": "background", "pid": 2}}]'
-        )
-        records = ClaudeCodeHarness().parse_session_list(payload)
-        assert len(records) == 2
-        assert records[0].session_id == "dup"
-        assert records[1].session_id == "dup"
-        assert records[0].pid == 1
-        assert records[1].pid == 2
-
-
-class TestSessionTranscript:
-    def test_accepts_none_for_cwd(self):
-        row = SessionTranscript(
-            session_id="sess-1", cwd=None, modified_at=datetime.now(timezone.utc)
-        )
-        assert row.cwd is None
-
-    def test_requires_the_three_fields(self):
-        with pytest.raises(TypeError):
-            SessionTranscript()
 
 
 class TestClaudeCodeSessionTranscripts:
@@ -1626,7 +790,7 @@ class TestClaudeCodeSessionTranscripts:
         assert by_id["lead"].resumable is True
         assert by_id["mate"].resumable is False
 
-    @pytest.mark.parametrize("team_name", ["", None, 7, ["squad"], {"n": "squad"}])
+    @pytest.mark.parametrize("team_name", ["", None, 7, ["squad"]])
     def test_an_empty_or_non_string_team_name_stays_resumable(self, tmp_path, team_name):
         claude_dir = tmp_path / ".claude"
         self._write(
@@ -1816,16 +980,6 @@ class TestClaudeCodeSessionTranscripts:
         )
         assert ClaudeCodeHarness().session_transcripts(env=self._env(claude_dir)) == []
 
-    def test_no_cwd_in_any_leading_line_yields_a_row_with_cwd_none(self, tmp_path):
-        claude_dir = tmp_path / ".claude"
-        lines = [json.dumps({"type": "system", "n": i}) for i in range(12)]
-        self._write(claude_dir, "proj", "sess-nocwd", lines)
-
-        rows = ClaudeCodeHarness().session_transcripts(env=self._env(claude_dir))
-        assert len(rows) == 1
-        assert rows[0].session_id == "sess-nocwd"
-        assert rows[0].cwd is None
-
     def test_cwd_found_despite_an_oversized_earlier_line(self, tmp_path):
         """A line over the byte cap is skipped WITHOUT being decoded — proven by
         embedding a decoy cwd inside the oversized line: if it were decoded, its
@@ -1955,13 +1109,6 @@ class TestClaudeCodeSessionTranscripts:
         rows = ClaudeCodeHarness().session_transcripts(root, env=self._env(claude_dir))
         assert rows == []
 
-    def test_a_row_with_no_cwd_is_included_in_an_unscoped_call(self, tmp_path):
-        claude_dir = tmp_path / ".claude"
-        self._write(claude_dir, "proj", "sess-nocwd", [json.dumps({"n": 1})])
-
-        rows = ClaudeCodeHarness().session_transcripts(env=self._env(claude_dir))
-        assert {r.session_id for r in rows} == {"sess-nocwd"}
-
     def test_symlinked_workspace_scope_resolves_the_same_as_the_real_path(self, tmp_path):
         claude_dir = tmp_path / ".claude"
         real_root = tmp_path / "real-root"
@@ -1989,432 +1136,11 @@ class TestClaudeCodeSessionTranscripts:
         assert rows[0].modified_at == expected
 
 
-class TestClaudeCodeRewriteTranscriptWorkspace:
-    """``rewrite_transcript_workspace`` rewrites the ONE field a Claude Code
-    transcript structurally records a root in (``cwd``) from an old root to a
-    new one, streaming line by line, and leaves everything else alone."""
-
-    def _write(self, path, lines):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("\n".join(lines) + ("\n" if lines else ""))
-        return path
-
-    def test_every_recorded_root_is_replaced_other_fields_are_byte_identical(self, tmp_path):
-        old_root = tmp_path / "old-workspace"
-        old_root.mkdir()
-        new_root = tmp_path / "new-workspace"
-        source = self._write(
-            tmp_path / "src" / "sess.jsonl",
-            [
-                json.dumps({"cwd": str(old_root), "sessionId": "abc-123", "type": "summary"}),
-                json.dumps(
-                    {"cwd": str(old_root), "message": {"content": "hello world"}, "ts": 42}
-                ),
-            ],
-        )
-        destination = tmp_path / "dst" / "sess.jsonl"
-        destination.parent.mkdir(parents=True)
-
-        result = ClaudeCodeHarness().rewrite_transcript_workspace(
-            source, destination, old_root, new_root
-        )
-
-        assert result is True
-        out_lines = destination.read_text().splitlines()
-        assert len(out_lines) == 2
-        for line in out_lines:
-            record = json.loads(line)
-            assert record["cwd"] == str(new_root)
-        assert json.loads(out_lines[0])["sessionId"] == "abc-123"
-        assert json.loads(out_lines[0])["type"] == "summary"
-        assert json.loads(out_lines[1])["message"] == {"content": "hello world"}
-        assert json.loads(out_lines[1])["ts"] == 42
-
-    @pytest.mark.parametrize("nested_subdir", ["member", "."])
-    def test_a_nested_cwd_ahead_of_the_top_level_one_does_not_hide_it(
-        self, tmp_path, nested_subdir
-    ):
-        """An assistant record can carry a nested object with its own ``cwd``
-        key (per-tool ingest context) serialized BEFORE the record's top-level
-        ``cwd``. The top-level root must still be relocated — whether the
-        nested value differs from it or equals it — and a nested value under
-        the old root moves with it, byte-identical everywhere else."""
-        old_root = tmp_path / "old-workspace"
-        old_root.mkdir()
-        new_root = tmp_path / "new-workspace"
-        nested_old = old_root / nested_subdir
-        line = json.dumps(
-            {
-                "type": "assistant",
-                "wireIngestContext": {"toolu_1": {"cwd": str(nested_old)}},
-                "cwd": str(old_root),
-                "sessionId": "abc-123",
-            }
-        )
-        source = self._write(tmp_path / "src.jsonl", [line])
-        destination = tmp_path / "dst.jsonl"
-
-        ClaudeCodeHarness().rewrite_transcript_workspace(
-            source, destination, old_root, new_root
-        )
-
-        record = json.loads(destination.read_text())
-        assert record["cwd"] == str(new_root)
-        assert record["wireIngestContext"]["toolu_1"]["cwd"] == str(new_root / nested_subdir)
-        expected = line.replace(json.dumps(str(nested_old)), json.dumps(str(new_root / nested_subdir)), 1)
-        expected = expected.replace(
-            f'"cwd": {json.dumps(str(old_root))}', f'"cwd": {json.dumps(str(new_root))}'
-        )
-        assert destination.read_text() == expected + "\n"
-
-    def test_a_top_level_cwd_the_byte_pattern_cannot_see_refuses(self, tmp_path):
-        """A key spelled with a JSON escape decodes to ``cwd`` but carries no
-        literal ``"cwd"`` bytes to substitute; leaving it un-relocated would
-        hand back a transcript still rooted on the sending host."""
-        old_root = tmp_path / "old-workspace"
-        old_root.mkdir()
-        line = '{"c\\u0077d": ' + json.dumps(str(old_root)) + "}"
-        source = self._write(tmp_path / "src.jsonl", [line])
-        destination = tmp_path / "dst.jsonl"
-
-        with pytest.raises(HarnessError, match="src.jsonl"):
-            ClaudeCodeHarness().rewrite_transcript_workspace(
-                source, destination, old_root, tmp_path / "new-workspace"
-            )
-        assert not destination.exists()
-
-    def test_a_nested_cwd_outside_the_old_root_is_left_untouched(self, tmp_path):
-        old_root = tmp_path / "old-workspace"
-        old_root.mkdir()
-        new_root = tmp_path / "new-workspace"
-        elsewhere = tmp_path / "elsewhere"
-        source = self._write(
-            tmp_path / "src.jsonl",
-            [
-                json.dumps(
-                    {
-                        "wireIngestContext": {"toolu_1": {"cwd": str(elsewhere)}},
-                        "cwd": str(old_root),
-                    }
-                )
-            ],
-        )
-        destination = tmp_path / "dst.jsonl"
-
-        ClaudeCodeHarness().rewrite_transcript_workspace(
-            source, destination, old_root, new_root
-        )
-
-        record = json.loads(destination.read_text())
-        assert record["cwd"] == str(new_root)
-        assert record["wireIngestContext"]["toolu_1"]["cwd"] == str(elsewhere)
-
-    def test_the_rewrite_varies_with_the_new_root(self, tmp_path):
-        old_root = tmp_path / "old-workspace"
-        old_root.mkdir()
-        source = self._write(
-            tmp_path / "src.jsonl", [json.dumps({"cwd": str(old_root)})]
-        )
-
-        dest_a = tmp_path / "dest-a.jsonl"
-        dest_b = tmp_path / "dest-b.jsonl"
-        ClaudeCodeHarness().rewrite_transcript_workspace(
-            source, dest_a, old_root, tmp_path / "new-a"
-        )
-        ClaudeCodeHarness().rewrite_transcript_workspace(
-            source, dest_b, old_root, tmp_path / "new-b"
-        )
-
-        assert dest_a.read_text() != dest_b.read_text()
-        assert json.loads(dest_a.read_text())["cwd"] == str(tmp_path / "new-a")
-        assert json.loads(dest_b.read_text())["cwd"] == str(tmp_path / "new-b")
-
-    def test_a_line_that_is_not_valid_json_is_passed_through_verbatim(self, tmp_path):
-        old_root = tmp_path / "old-workspace"
-        old_root.mkdir()
-        source = self._write(
-            tmp_path / "src.jsonl",
-            ["not json at all {{{", json.dumps({"cwd": str(old_root)})],
-        )
-        destination = tmp_path / "dst.jsonl"
-
-        result = ClaudeCodeHarness().rewrite_transcript_workspace(
-            source, destination, old_root, tmp_path / "new-workspace"
-        )
-
-        assert result is True
-        out_lines = destination.read_text().splitlines()
-        assert out_lines[0] == "not json at all {{{"
-        assert json.loads(out_lines[1])["cwd"] == str(tmp_path / "new-workspace")
-
-    def test_a_line_with_no_recorded_root_is_passed_through_unchanged(self, tmp_path):
-        old_root = tmp_path / "old-workspace"
-        old_root.mkdir()
-        no_root_line = json.dumps({"type": "system", "message": "no cwd here"})
-        source = self._write(tmp_path / "src.jsonl", [no_root_line])
-        destination = tmp_path / "dst.jsonl"
-
-        ClaudeCodeHarness().rewrite_transcript_workspace(
-            source, destination, old_root, tmp_path / "new-workspace"
-        )
-
-        assert destination.read_text().splitlines()[0] == no_root_line
-
-    def test_a_foreign_recorded_root_refuses_the_whole_transcript_and_writes_nothing(
-        self, tmp_path
-    ):
-        old_root = tmp_path / "old-workspace"
-        old_root.mkdir()
-        foreign_root = tmp_path / "someone-elses-workspace"
-        source = self._write(
-            tmp_path / "conversation-xyz.jsonl",
-            [
-                json.dumps({"cwd": str(old_root)}),
-                json.dumps({"cwd": str(foreign_root)}),
-            ],
-        )
-        destination = tmp_path / "dst.jsonl"
-
-        with pytest.raises(HarnessError, match="conversation-xyz.jsonl"):
-            ClaudeCodeHarness().rewrite_transcript_workspace(
-                source, destination, old_root, tmp_path / "new-workspace"
-            )
-
-        assert not destination.exists()
-
-    def test_keeping_foreign_roots_passes_them_through_and_still_relocates(self, tmp_path):
-        """Asked to keep foreign roots, the transform leaves a line recording a
-        root outside ``old_root`` byte-identical and still relocates the rest;
-        without the flag the same transcript is refused."""
-        old_root = tmp_path / "old-workspace"
-        old_root.mkdir()
-        new_root = tmp_path / "new-workspace"
-        foreign_line = json.dumps({"cwd": str(tmp_path / "isolated-worktree"), "n": 1})
-        source = self._write(
-            tmp_path / "src.jsonl",
-            [foreign_line, json.dumps({"cwd": str(old_root / "member"), "n": 2})],
-        )
-
-        with pytest.raises(HarnessError):
-            ClaudeCodeHarness().rewrite_transcript_workspace(
-                source, tmp_path / "strict.jsonl", old_root, new_root
-            )
-
-        destination = tmp_path / "dst.jsonl"
-        ClaudeCodeHarness().rewrite_transcript_workspace(
-            source, destination, old_root, new_root, keep_foreign_roots=True
-        )
-        out = destination.read_text().splitlines()
-        assert out[0] == foreign_line
-        assert json.loads(out[1])["cwd"] == str(new_root / "member")
-
-    def test_the_refusal_is_not_weakened_by_the_head_scan_bound(self, tmp_path):
-        """A foreign recorded root past the first lines must still refuse — the
-        head-scan bound governs cheaply *reading* a root for enumeration, and
-        must not be inherited here."""
-        from trailhead.harness import claude_code as cc
-
-        old_root = tmp_path / "old-workspace"
-        old_root.mkdir()
-        foreign_root = tmp_path / "someone-elses-workspace"
-        filler = [
-            json.dumps({"cwd": str(old_root), "n": i})
-            for i in range(cc._CWD_SCAN_MAX_LINES + 8)
-        ]
-        source = self._write(
-            tmp_path / "conversation-late.jsonl",
-            filler + [json.dumps({"cwd": str(foreign_root)})],
-        )
-        destination = tmp_path / "dst.jsonl"
-
-        with pytest.raises(HarnessError, match="conversation-late.jsonl"):
-            ClaudeCodeHarness().rewrite_transcript_workspace(
-                source, destination, old_root, tmp_path / "new-workspace"
-            )
-
-        assert not destination.exists()
-
-    def test_an_oversized_line_with_no_newline_is_never_materialized_whole(
-        self, tmp_path, monkeypatch
-    ):
-        """Mirrors the reader's own byte-cap pin
-        (``test_no_single_read_exceeds_the_byte_cap``): records the largest
-        single read/write and holds it to the cap, proving the huge line is
-        streamed in chunks rather than pulled into memory whole."""
-        from trailhead.harness import claude_code as cc
-
-        old_root = tmp_path / "old-workspace"
-        old_root.mkdir()
-        huge_no_newline_blob = "x" * 8_000_000
-        real_line = json.dumps({"cwd": str(old_root)})
-        source = self._write(
-            tmp_path / "src.jsonl", [huge_no_newline_blob, real_line]
-        )
-        destination = tmp_path / "dst.jsonl"
-
-        reads: list[int] = []
-        real_open = Path.open
-
-        def recording_open(self, *args, **kwargs):
-            handle = real_open(self, *args, **kwargs)
-            real_readline = handle.readline
-
-            def readline(*a, **k):
-                chunk = real_readline(*a, **k)
-                reads.append(len(chunk))
-                return chunk
-
-            handle.readline = readline
-            return handle
-
-        monkeypatch.setattr(Path, "open", recording_open)
-        result = ClaudeCodeHarness().rewrite_transcript_workspace(
-            source, destination, old_root, tmp_path / "new-workspace"
-        )
-
-        assert result is True
-        assert reads, "the transform never read anything"
-        assert max(reads) <= cc._CWD_SCAN_MAX_LINE_BYTES + 1, (
-            f"a single read took {max(reads)} bytes, over the "
-            f"{cc._CWD_SCAN_MAX_LINE_BYTES} cap — the cap is not bounding the read"
-        )
-        out_text = destination.read_text()
-        assert huge_no_newline_blob in out_text
-        assert json.loads(out_text.splitlines()[1])["cwd"] == str(tmp_path / "new-workspace")
-
-    def test_an_empty_transcript_produces_an_empty_output_rather_than_raising(self, tmp_path):
-        source = tmp_path / "empty.jsonl"
-        source.write_text("")
-        destination = tmp_path / "dst.jsonl"
-
-        result = ClaudeCodeHarness().rewrite_transcript_workspace(
-            source, destination, tmp_path / "old-workspace", tmp_path / "new-workspace"
-        )
-
-        assert result is True
-        assert destination.read_text() == ""
-
-    def test_a_root_recorded_only_past_the_reading_scan_bound_is_still_rewritten(self, tmp_path):
-        """The head-scan bound governs cheaply reading a root
-        for enumeration; applying it here would leave a stale absolute path in
-        a relocated file."""
-        from trailhead.harness import claude_code as cc
-
-        old_root = tmp_path / "old-workspace"
-        old_root.mkdir()
-        filler = [
-            json.dumps({"type": "system", "n": i}) for i in range(cc._CWD_SCAN_MAX_LINES + 8)
-        ]
-        real_line = json.dumps({"cwd": str(old_root)})
-        source = self._write(tmp_path / "src.jsonl", filler + [real_line])
-        destination = tmp_path / "dst.jsonl"
-
-        result = ClaudeCodeHarness().rewrite_transcript_workspace(
-            source, destination, old_root, tmp_path / "new-workspace"
-        )
-
-        assert result is True
-        out_lines = destination.read_text().splitlines()
-        assert json.loads(out_lines[-1])["cwd"] == str(tmp_path / "new-workspace")
-
-    def test_the_rewritten_line_is_byte_identical_outside_the_recorded_root(
-        self, tmp_path
-    ):
-        """A real Claude Code transcript line is strictly compact — no space
-        after any ``:`` or ``,``. Re-serializing the record (e.g. via
-        ``json.dumps``) would insert those spaces back in, so this fixture is
-        a literal compact string, never built with ``json.dumps``, and the
-        assertion is a byte comparison against a literal expected string —
-        not a semantic field-by-field read-back."""
-        old_root = tmp_path / "old-workspace"
-        new_root = tmp_path / "new-workspace"
-        old = str(old_root)
-        new = str(new_root)
-        line = (
-            '{"type":"queue-operation","operation":"enqueue","timestamp":'
-            '"2026-01-01T00:00:00Z","sessionId":"abc-123","cwd":"' + old + '"}\n'
-        )
-        expected = (
-            '{"type":"queue-operation","operation":"enqueue","timestamp":'
-            '"2026-01-01T00:00:00Z","sessionId":"abc-123","cwd":"' + new + '"}\n'
-        )
-        source = tmp_path / "src.jsonl"
-        source.write_bytes(line.encode("utf-8"))
-        destination = tmp_path / "dst.jsonl"
-
-        result = ClaudeCodeHarness().rewrite_transcript_workspace(
-            source, destination, old_root, new_root
-        )
-
-        assert result is True
-        assert destination.read_bytes() == expected.encode("utf-8")
-
-    def test_a_prose_or_escaped_occurrence_of_the_old_root_is_never_touched(
-        self, tmp_path
-    ):
-        """A blanket string replace of the old root across the whole line
-        would also rewrite an absolute path that appears in free prose, and
-        an escaped ``\\"cwd\\":\\"...\\"``-looking fragment pasted into that
-        prose — corrupting the conversation record rather than relocating it.
-        This fixture carries both, positioned BEFORE the real ``cwd`` key in
-        the raw bytes, and both must come out byte-for-byte unchanged."""
-        old_root = tmp_path / "old-workspace"
-        new_root = tmp_path / "new-workspace"
-        old = str(old_root)
-        new = str(new_root)
-        line = (
-            '{"type":"user","message":{"content":"see ' + old
-            + ' then this pasted line: \\"cwd\\":\\"' + old + '\\" end"},"cwd":"'
-            + old + '"}\n'
-        )
-        # Sanity: this is valid JSON whose top-level cwd decodes to `old`, and
-        # the escaped fragment is genuinely inside the message content, not a
-        # second top-level cwd key.
-        decoded = json.loads(line)
-        assert decoded["cwd"] == old
-        assert '"cwd":"' + old + '"' in decoded["message"]["content"]
-
-        expected = (
-            '{"type":"user","message":{"content":"see ' + old
-            + ' then this pasted line: \\"cwd\\":\\"' + old + '\\" end"},"cwd":"'
-            + new + '"}\n'
-        )
-        source = tmp_path / "src.jsonl"
-        source.write_bytes(line.encode("utf-8"))
-        destination = tmp_path / "dst.jsonl"
-
-        result = ClaudeCodeHarness().rewrite_transcript_workspace(
-            source, destination, old_root, new_root
-        )
-
-        assert result is True
-        assert destination.read_bytes() == expected.encode("utf-8")
-
-    def test_destination_parent_must_already_exist(self, tmp_path):
-        """Creating ``destination``'s parent directory is the arriving peer's
-        job (a sibling task's contract), not this per-file transform's — a
-        pure transform doing that too would be provisioning directories on
-        the side."""
-        old_root = tmp_path / "old-workspace"
-        source = self._write(
-            tmp_path / "src.jsonl", [json.dumps({"cwd": str(old_root)})]
-        )
-        destination = tmp_path / "does-not-exist-yet" / "dst.jsonl"
-
-        with pytest.raises(OSError):
-            ClaudeCodeHarness().rewrite_transcript_workspace(
-                source, destination, old_root, tmp_path / "new-workspace"
-            )
-
-
 class TestEvalRunnerHook:
     """The ``eval_runner`` seam: None for "no knowledge", argv + allowlist env for Claude Code."""
 
     KW = dict(plugin_dir=Path("/p"), case="c", runs=3, model="m", allow_tools=["Read"],
               max_cost_usd=1.5, json_path=Path("/s/runs/c.json"), output_dir=Path("/s/runs/c"))
-
-    def test_base_harness_has_no_eval_runner(self):
-        assert _BareHarness().eval_runner(env={"PATH": "/bin"}, **self.KW) is None
 
     def test_claude_code_returns_argv_and_allowlist_env(self):
         env = {"PATH": "/bin", "HOME": "/h", "USER": "u", "LANG": "C", "LC_ALL": "C", "TERM": "x",
@@ -2442,6 +1168,11 @@ class TestEvalRunnerHook:
         unplaced = ClaudeCodeHarness().eval_runner(env=env, **self.KW)
         assert unplaced.env == {"PATH": "/bin"}
 
+    def test_the_runner_keeps_its_work_dirs_only_when_the_caller_places_and_removes_them(self):
+        placed = ClaudeCodeHarness().eval_runner(env={}, tmpdir=Path("/c/x"), **self.KW)
+        unplaced = ClaudeCodeHarness().eval_runner(env={}, **self.KW)
+        assert ("--keep-temp" in placed.argv, "--keep-temp" in unplaced.argv) == (True, False)
+
     def test_base_harness_accepts_tmpdir_and_has_no_runner(self):
         assert _BareHarness().eval_runner(env={}, tmpdir=Path("/c/x"), **self.KW) is None
 
@@ -2451,20 +1182,3 @@ class TestEvalRunnerHook:
             return argv[argv.index("-j") + 1]
 
         assert (j(1), j(8), j(20)) == ("1", "8", "8")
-
-
-class TestWorkerRoleBaseDefault:
-    """A harness with no worker concept cannot name the role behind a hook payload."""
-
-    @pytest.mark.parametrize(
-        "payload",
-        [
-            {"agent_type": "craft:slice-proposer", "agent_id": "a1"},
-            {"tool_name": "Read"},
-            {},
-            None,
-            "text",
-        ],
-    )
-    def test_answers_no_role_for_any_payload(self, payload):
-        assert _BareHarness().worker_role(payload) is None

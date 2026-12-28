@@ -78,7 +78,7 @@ trailhead update       # check for (or apply) an upgrade from your source checko
 |---|---|
 | `--harness <name>` | Target a harness explicitly (repeatable). Default: auto-detect. |
 | `--plugin <name>` | Install only these agent-plugins (repeatable). Default: all. |
-| `--no-camp` / `--no-lore` / `--no-portage` / `--no-docket` | Skip installing/updating that CLI onto PATH. |
+| `--no-camp` / `--no-lore` / `--no-portage` | Skip installing/updating that CLI onto PATH. |
 | `--config <path>` | Drive the install from a TOML config (absolute, or relative to the repo `config/` dir). Default: `config/default.toml`. |
 | `--quiet` / `--json` | Suppress progress / emit a machine-readable summary. |
 
@@ -155,7 +155,6 @@ exact subagents/skills per plugin, plus local file overrides:
 install_camp_cli = true
 install_lore_cli = false
 install_portage_cli = true
-install_docket_cli = true
 
 # Top-level default plugin set, applied to every detected/--harness harness.
 plugins = ["camp", "lore", "craft", "portage", "outpost"]
@@ -170,18 +169,18 @@ name = "codex"
     # Map form: pick specific subagents/skills (omit a key to mean "all").
     [[harness.plugins]]
     name = "craft"
-    subagents = ["advocate", "breaker"]
-    skills = ["execute"]
+    subagents = ["attacker", "breaker"]
+    skills = ["build"]
 
     # Override form: point a subagent/skill at your own file or directory.
     [[harness.plugins]]
-    name = "portage"
+    name = "lore"
         [[harness.plugins.subagents]]
-        name = "updater"
-        file_path = "/path/to/custom/updater.md"
+        name = "researcher"
+        file_path = "/path/to/custom/researcher.md"
         [[harness.plugins.skills]]
-        name = "pull_request"
-        file_path = "/path/to/custom/pull_request"
+        name = "search"
+        file_path = "/path/to/custom/search"
 ```
 
 A plugin written as a bare string (`plugins = ["camp"]`) expands to **all** of its
@@ -196,9 +195,9 @@ subagents and skills. The full schema and resolution rules live in
 |---|---|
 | `lore` | Agent-native project memory — capture, recall, sessions |
 | `camp` | Worktree + group orchestration across repos |
-| `craft` | Dev rituals — planning, TDD execute, review, council |
-| `portage` | PR lifecycle — open, update, watch CI, merge |
-| `docket` | The project's docket from the terminal (CLI only so far) |
+| `craft` | Dev rituals — brainstorm, spec review, test-first build, review |
+| `portage` | Running eval cases for a session, and merging a group's PRs in order |
+| `cairn` | Occasional maintenance passes: consolidate lessons, retire eval cases. Opt-in: add `"cairn"` to an install config's `plugins` |
 
 `camp` and `lore` also ship standalone CLIs (`camp`, `lore`) that trailhead puts
 on your PATH.
@@ -229,7 +228,7 @@ format, as part of the same change.
 - [lore](tools/lore/README.md) — skills, recall mechanics, vault layout
 - [craft](tools/craft/README.md) — agents and skills
 - [camp](tools/camp/README.md) — worktree commands, group config
-- [portage](tools/portage/README.md) — PR lifecycle agents and skills
+- [portage](tools/portage/README.md) — the eval runner and the merge skill
 
 ## License
 

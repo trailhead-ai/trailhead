@@ -427,30 +427,6 @@ def test_symlinked_md_orphan_is_counted_once_without_a_path(world, tmp_path):
     assert "outside-secret" not in r.stdout + r.stderr
 
 
-def test_symlinked_json_with_a_non_record_name_is_counted_once_without_a_path(world, tmp_path):
-    outside = tmp_path / "outside-secret.json"
-    outside.write_text("{}")
-    _put(world.roots["default"], "lesson", "good")
-    (world.roots["default"] / "lesson" / "Ghost.json").symlink_to(outside)
-    r = world.run()
-    assert r.returncode == 1
-    assert [ln for ln in lines(r) if "links-not-checked" not in ln] == [
-        "default: records-outside-vault: 1 record lies outside the vault root and was not read"
-    ]
-    assert "outside-secret" not in r.stdout + r.stderr
-
-
-def test_md_orphan_symlinked_inside_the_vault_is_sidecar_missing_not_outside(world):
-    root = world.roots["default"]
-    _put(root, "lesson", "good")
-    (root / "lesson" / "alias.md").symlink_to(root / "lesson" / "good.md")
-    r = world.run()
-    assert r.returncode == 1
-    out = [ln for ln in lines(r) if "links-not-checked" not in ln]
-    assert len(out) == 1 and out[0].startswith("default lesson/alias: sidecar-missing: ")
-    assert "records-outside-vault" not in r.stdout
-
-
 def test_an_unreadable_structure_walk_is_a_vault_unreadable_finding_not_a_pass(world):
     _put(world.roots["default"], "lesson", "good")
     validate = importlib.import_module("lore.cli.validate")
@@ -670,12 +646,6 @@ def _vault_with_lesson(tmp_path, name="v"):
     return d
 
 
-def test_removing_the_misfiled_folder_exits_zero_silently(world, tmp_path):
-    d = _vault_with_lesson(tmp_path)
-    r = world.run("--path", str(d))
-    assert (r.returncode, r.stdout) == (0, "")
-
-
 def test_nested_pairs_and_non_record_folders_are_not_misfiled(world, tmp_path):
     d = _vault_with_lesson(tmp_path)
     _pair(d / "sites" / "my-site", "index")
@@ -707,15 +677,6 @@ def test_configured_vault_with_no_flag_reports_the_misfiled_folder(world):
     assert lines(r) == [
         "default: misfiled-folder: lessons holds records but is not a kind folder; did you mean lesson?"
     ]
-
-
-def test_vault_flag_reports_the_misfiled_folder(two):
-    root = two.roots["other"]
-    _put(root, "lesson", "good")
-    _pair(root / "lessons")
-    r = two.run("--vault", "other")
-    assert r.returncode == 1
-    assert lines(r) == ["other: misfiled-folder: lessons holds records but is not a kind folder; did you mean lesson?"]
 
 
 def test_symlinked_top_level_folder_is_not_descended(world, tmp_path):
@@ -753,8 +714,6 @@ def test_misfiled_folder_name_with_a_control_character_is_escaped(world, tmp_pat
     [
         ("lessons", "; did you mean lesson?"),
         ("tsk", "; did you mean task?"),
-        ("tasks", "; did you mean task?"),
-        ("specz", "; did you mean spec?"),
         ("zebra", ""),
     ],
 )

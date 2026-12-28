@@ -76,31 +76,16 @@ def _transcript(
     )
 
 
-def _record(session_id: str, cwd: Path, *, name: str | None = None):
-    from trailhead.harness.base import SessionRecord
-
-    return SessionRecord(
-        session_id=session_id,
-        cwd=cwd,
-        kind="agent",
-        controllable=True,
-        name=name,
-        pid=None,
-        started_at=None,
-    )
-
-
 # ---------------------------------------------------------------------------
 # Resumability
 # ---------------------------------------------------------------------------
 
 
-def _candidates(tmp_path: Path, *, transcripts, live_records):
+def _candidates(tmp_path: Path, *, transcripts):
     from camp.launch.recovery import session_candidates
 
     return session_candidates(
         transcripts=transcripts,
-        live_records=live_records,
         groups=[_group("g")],
         env=_env(tmp_path),
         now=_NOW,
@@ -111,35 +96,15 @@ def test_a_non_resumable_transcript_makes_a_non_resumable_candidate(tmp_path: Pa
     (candidate,) = _candidates(
         tmp_path,
         transcripts=[_transcript(_UUID_A, tmp_path, resumable=False)],
-        live_records=[],
     )
     assert candidate.resumable is False
 
 
 def test_a_resumable_transcript_makes_a_resumable_candidate(tmp_path: Path) -> None:
     (candidate,) = _candidates(
-        tmp_path, transcripts=[_transcript(_UUID_A, tmp_path)], live_records=[]
+        tmp_path, transcripts=[_transcript(_UUID_A, tmp_path)]
     )
     assert candidate.resumable is True
-
-
-def test_a_live_only_record_is_resumable(tmp_path: Path) -> None:
-    (candidate,) = _candidates(
-        tmp_path, transcripts=[], live_records=[_record(_UUID_A, tmp_path)]
-    )
-    assert candidate.resumable is True
-
-
-def test_a_transcript_and_live_record_for_one_id_keep_the_transcripts_answer(
-    tmp_path: Path,
-) -> None:
-    (candidate,) = _candidates(
-        tmp_path,
-        transcripts=[_transcript(_UUID_A, tmp_path, resumable=False)],
-        live_records=[_record(_UUID_A, tmp_path)],
-    )
-    assert candidate.live is True
-    assert candidate.resumable is False
 
 
 # ---------------------------------------------------------------------------
@@ -156,7 +121,6 @@ def _derived(cwd: Path, groups: list, env: dict[str, str]) -> str:
 
     result = session_candidates(
         transcripts=[_transcript(_UUID_A, cwd)],
-        live_records=[],
         groups=groups,
         env=env,
         now=_NOW,
@@ -204,14 +168,6 @@ def test_cwd_deep_under_a_member_stops_at_the_member(tmp_path: Path) -> None:
     assert _derived(deep, [_group("alpha")], _env(state)) == "feat-x-member"
 
 
-def test_cwd_at_the_workspace_itself_derives_the_slug_alone(tmp_path: Path) -> None:
-    """The workspace root has no member to name, and gains no suffix for one."""
-    state = tmp_path / "state"
-    ws = _workspace(state, "alpha", "feat-x")
-
-    assert _derived(ws, [_group("alpha")], _env(state)) == "feat-x"
-
-
 def test_member_segment_is_folded_like_every_other_component(tmp_path: Path) -> None:
     """A member directory carrying a tmux target separator is folded, not passed through."""
     state = tmp_path / "state"
@@ -233,14 +189,6 @@ def test_cwd_under_an_unconfigured_groups_worktrees_derives_the_basename(tmp_pat
     deep = ws / "member"
     deep.mkdir()
     assert _derived(deep, [_group("alpha")], _env(state)) == "member"
-
-
-def test_unrelated_cwd_derives_the_basename(tmp_path: Path) -> None:
-    state = tmp_path / "state"
-    elsewhere = tmp_path / "code" / "some-repo"
-    elsewhere.mkdir(parents=True)
-
-    assert _derived(elsewhere, [_group("alpha")], _env(state)) == "some-repo"
 
 
 def test_nonexistent_cwd_derives_the_basename_without_raising(tmp_path: Path) -> None:
@@ -479,7 +427,6 @@ class TestNameComponentIsAddressable:
 
         result = session_candidates(
             transcripts=[_transcript(_UUID_A, dotted)],
-            live_records=[],
             groups=[_group("alpha")],
             env=_env(state),
             now=_NOW,

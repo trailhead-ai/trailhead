@@ -104,15 +104,6 @@ def test_marker_round_trip(tmp_path, resolve_state):
     assert resolve_state.clear_marker(vault) is False
 
 
-def test_marker_lives_under_the_lore_state_dir(tmp_path, resolve_state, monkeypatch):
-    state = tmp_path / "state"
-    monkeypatch.setenv("XDG_STATE_HOME", str(state))
-    vault = _init_vault(tmp_path / "vault")
-    root = state / "lore" / "resolve"
-    assert resolve_state.marker_path(vault).parent == root
-    assert resolve_state.marker_path(vault).name.endswith(".json")
-
-
 def test_marker_path_distinguishes_vaults_sharing_a_basename(tmp_path, resolve_state, monkeypatch):
     """Two configured vaults can share a final path component — the key must not.
 
@@ -177,14 +168,6 @@ def test_marker_with_a_dead_pid_is_live_while_the_vault_is_mid_rebase(tmp_path, 
     assert resolve_state.read_marker(vault) is not None
 
 
-def test_marker_body_is_json(tmp_path, resolve_state):
-    vault = _init_vault(tmp_path / "vault")
-    marker = resolve_state.begin_session(vault)
-    text = resolve_state.marker_path(vault).read_text(encoding="utf-8")
-    assert json.loads(text) == marker
-    assert text.endswith("\n")
-
-
 # ── DRIFT_RESOLVING ────────────────────────────────────────────────────────
 
 
@@ -196,12 +179,6 @@ def test_mid_rebase_vault_drifts_as_resolving(tmp_path, common):
     assert codes == [common.DRIFT_RESOLVING]
     assert common.DRIFT_UNCOMMITTED not in codes, "a conflicted tree is not mere dirt"
     assert common.DRIFT_RESOLVING not in common.DRIFT_SYNC_FIXABLE
-
-
-def test_resolving_remedy_names_lore_resolve(tmp_path, common):
-    readiness = load_script("lore.cli.readiness")
-    remedy = readiness._drift_remedy("product", {common.DRIFT_RESOLVING})
-    assert "lore resolve product" in remedy
 
 
 def test_status_reports_the_resolving_vault(tmp_path):

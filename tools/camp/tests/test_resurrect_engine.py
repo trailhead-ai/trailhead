@@ -169,6 +169,8 @@ def _env(tmp_path) -> dict[str, str]:
 def test_three_restorable_entries_ride_new_session_with_window_then_two_new_windows(
     tmp_path,
 ):
+    from camp.launch.workspace_session import _CREATE_SESSION_TIMEOUT_SECONDS
+
     ws = _mkws(tmp_path)
     e1, e2, e3 = _entries()
     path = window_record_path_for(ws)
@@ -192,6 +194,7 @@ def test_three_restorable_entries_ride_new_session_with_window_then_two_new_wind
     first_call = tmux.new_session_with_window_calls[0]
     assert first_call["window_name"] == "one"
     assert Path(first_call["cwd"]) == (ws / "one").resolve()
+    assert tmux.new_session_with_window_calls[0]["timeout"] == _CREATE_SESSION_TIMEOUT_SECONDS
 
     assert [c["window_name"] for c in tmux.new_window_calls] == ["two", "three"]
 
@@ -205,6 +208,10 @@ def test_three_restorable_entries_ride_new_session_with_window_then_two_new_wind
 
     record = read_window_record(path)
     assert record.entries == result.restored
+
+    options = {c["key"]: c["value"] for c in tmux.set_option_calls}
+    assert options == {"@camp_workspace": "1", "@camp_group": "trailhead", "@camp_slug": "camp-cli"}
+    assert len(tmux.set_option_calls) == 3, "each option must be set exactly once"
 
 
 def test_the_record_holds_tmuxs_read_back_name_not_the_requested_one(tmp_path):
@@ -235,34 +242,6 @@ def test_the_record_holds_tmuxs_read_back_name_not_the_requested_one(tmp_path):
 
     record = read_window_record(path)
     assert record.entries[1].name == "two (1)"
-
-
-# -- 1b. the session-starting call gets the same 30s budget the create arm's
-#         own server-starting `new_session` call does, not tmux's 5s default --
-
-
-def test_the_session_starting_call_gets_the_create_arms_thirty_second_budget(tmp_path):
-    from camp.launch.workspace_session import _CREATE_SESSION_TIMEOUT_SECONDS
-
-    ws = _mkws(tmp_path)
-    e1, e2, e3 = _entries()
-    path = window_record_path_for(ws)
-    write_window_record(path, [e1, e2, e3])
-
-    tmux = _FakeTmux(
-        first_window=NewWindowResult(window_id="@10", window_name="one"),
-        window_answers=[
-            NewWindowResult(window_id="@11", window_name="two"),
-            NewWindowResult(window_id="@12", window_name="three"),
-        ],
-    )
-
-    resurrect_workspace_session(
-        "trailhead", "camp-cli", ws, [e1, e2, e3], env=_env(tmp_path), tmux=tmux, harness=None, group=None,
-        session_env=SessionEnvironment(),
-    )
-
-    assert tmux.new_session_with_window_calls[0]["timeout"] == _CREATE_SESSION_TIMEOUT_SECONDS
 
 
 # -- 2. one window fails, the rest still come back ---------------------------
@@ -296,37 +275,6 @@ def test_a_failed_window_is_isolated_and_the_rest_still_come_back(tmp_path, bad_
 
     lines = render_resurrection_lines(result)
     assert any("c2" in line for line in lines), lines
-
-
-def test_a_refused_windows_failure_line_carries_tmuxs_own_stderr(tmp_path):
-    """A `NewWindowFailure` answer's `stderr` reaches the operator-facing
-    failure line verbatim, distinct from an `UNANSWERED` answer's fixed
-    'tmux did not answer' wording — varied across two distinct stderr
-    strings so the assertion pins that the exact text is forwarded, not a
-    fixed sentence."""
-    ws = _mkws(tmp_path)
-    e1, e2, e3 = _entries()
-    path = window_record_path_for(ws)
-    write_window_record(path, [e1, e2, e3])
-
-    tmux = _FakeTmux(
-        first_window=NewWindowResult(window_id="@10", window_name="one"),
-        window_answers=[
-            NewWindowFailure(stderr="tmux: create window failed: no space for new pane"),
-            NewWindowResult(window_id="@12", window_name="three"),
-        ],
-    )
-
-    result = resurrect_workspace_session(
-        "trailhead", "camp-cli", ws, [e1, e2, e3], env=_env(tmp_path), tmux=tmux, harness=None, group=None,
-        session_env=SessionEnvironment(),
-    )
-
-    lines = render_resurrection_lines(result)
-    assert any(
-        "no space for new pane" in line for line in lines
-    ), lines
-    assert not any("tmux refused to create it" in line for line in lines), lines
 
 
 def test_a_refused_windows_failure_line_strips_tmuxs_trailing_newline(tmp_path):
@@ -439,30 +387,6 @@ def test_a_failed_first_call_returns_create_failed_and_touches_the_record_not_at
 
 
 # -- 5. marked exactly once; a refused option kills and fails ----------------
-
-
-def test_the_three_camp_options_are_set_exactly_once_on_success(tmp_path):
-    ws = _mkws(tmp_path)
-    e1, e2, e3 = _entries()
-    path = window_record_path_for(ws)
-    write_window_record(path, [e1, e2, e3])
-
-    tmux = _FakeTmux(
-        first_window=NewWindowResult(window_id="@10", window_name="one"),
-        window_answers=[
-            NewWindowResult(window_id="@11", window_name="two"),
-            NewWindowResult(window_id="@12", window_name="three"),
-        ],
-    )
-
-    resurrect_workspace_session(
-        "trailhead", "camp-cli", ws, [e1, e2, e3], env=_env(tmp_path), tmux=tmux, harness=None, group=None,
-        session_env=SessionEnvironment(),
-    )
-
-    options = {c["key"]: c["value"] for c in tmux.set_option_calls}
-    assert options == {"@camp_workspace": "1", "@camp_group": "trailhead", "@camp_slug": "camp-cli"}
-    assert len(tmux.set_option_calls) == 3, "each option must be set exactly once"
 
 
 def test_a_refused_option_kills_the_session_and_returns_create_failed(tmp_path):

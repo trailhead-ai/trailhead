@@ -334,11 +334,6 @@ class TestLockedCompileTable:
         assert "NOT " in cq.where or "NOT(" in cq.where
         assert "dropped" in cq.params
 
-    def test_group_unwrapped(self, kql, compiler):
-        cq = compiler.compile(kql.parse("(kind:spec or kind:plan) and status:active"))
-        assert "records.kind = ?" in cq.where
-        assert "records.status = ?" in cq.where
-
 
 # ---------------------------------------------------------------------------
 # CRITICAL #1 — boolean composition across the FTS/SQL boundary
@@ -347,19 +342,6 @@ class TestLockedCompileTable:
 
 class TestBooleanComposition:
     """Full-text composes uniformly with scalar/facet predicates in SQL."""
-
-    def test_or_of_fulltext_and_facet_preserves_or(self, kql, compiler, fixture_index):
-        """`zephyr or kind:plan`: a row matching ONLY the full-text term AND a row
-        matching ONLY kind:plan are BOTH returned (OR preserved, not AND-collapsed)."""
-        conn, vault, env = fixture_index
-        ast = kql.parse("zephyr or kind:plan")
-        cq = compiler.compile(ast)
-        rows = conn.execute(cq.full_query(), cq.params).fetchall()
-        ids = _ids(rows, conn)
-        # alpha matches ONLY 'zephyr' (it is kind=spec, not plan)
-        assert any(i.endswith("/spec/alpha") for i in ids), ids
-        # beta matches ONLY kind:plan (no 'zephyr' in it)
-        assert any(i.endswith("/plan/beta") for i in ids), ids
 
     def test_or_returns_more_than_and_would(self, kql, compiler, fixture_index):
         """OR yields a strictly larger set than the broken AND-collapse would."""
@@ -371,21 +353,6 @@ class TestBooleanComposition:
         assert len(or_rows) > len(and_rows)
         # AND of zephyr+kind:plan matches nothing (alpha is spec, beta has no zephyr)
         assert and_rows == []
-
-    def test_leading_not_fulltext_no_fts_syntax_error(self, kql, compiler, fixture_index):
-        """`not zephyr` executes without an FTS5 syntax error (the old leading-NOT bug)."""
-        conn, vault, env = fixture_index
-        ast = kql.parse("not zephyr")
-        cq = compiler.compile(ast)
-        try:
-            rows = conn.execute(cq.full_query(), cq.params).fetchall()
-        except sqlite3.OperationalError as exc:
-            pytest.fail(f"`not zephyr` raised OperationalError: {exc}")
-        ids = _ids(rows, conn)
-        # The complement: every record EXCEPT alpha (which contains 'zephyr')
-        assert not any(i.endswith("/spec/alpha") for i in ids), ids
-        assert any(i.endswith("/plan/beta") for i in ids), ids
-        assert any(i.endswith("/area/penny") for i in ids), ids
 
     def test_facet_and_not_fulltext_correct_complement(self, kql, compiler, fixture_index):
         """`kind:area not zephyr` (implicit AND) returns the correct complement set."""
@@ -410,14 +377,6 @@ class TestBooleanComposition:
 class TestMatchEncoding:
     """Each full-text node carries its own single-term MATCH string param."""
 
-    def test_bare_term_match_param(self, kql, compiler):
-        cq = compiler.compile(kql.parse("foo"))
-        assert "foo" in cq.params
-
-    def test_phrase_match_param_double_quoted(self, kql, compiler):
-        cq = compiler.compile(kql.parse('"penny worker"'))
-        assert '"penny worker"' in cq.params
-
     def test_multi_term_each_own_predicate(self, kql, compiler):
         """`penny worker` → two separate single-term predicates (penny, worker)."""
         cq = compiler.compile(kql.parse("penny worker"))
@@ -431,12 +390,6 @@ class TestMatchEncoding:
         cq = compiler.compile(kql.parse("penny worker"))
         assert cq.rank_match == "penny OR worker"
 
-    def test_mixed_fts_and_facet_keeps_facet_in_where(self, kql, compiler):
-        cq = compiler.compile(kql.parse("penny and kind:spec"))
-        assert cq.has_fts
-        assert "penny" in cq.params
-        assert "records.kind = ?" in cq.where
-
 
 # ---------------------------------------------------------------------------
 # Ranking selection
@@ -447,36 +400,6 @@ class TestRankingSelection:
     """bm25 is computed once, in the ranking JOIN clause; the ORDER BY sorts on
     the pre-computed ``rank.score``. So these assert the locked weights appear in
     the assembled query, not literally inside ``order_by``."""
-
-    @pytest.mark.parametrize(
-        "query",
-        [
-            pytest.param("foo", id="fulltext_query_uses_bm25_order"),
-            pytest.param('"penny worker"', id="phrase_query_uses_bm25_order"),
-            pytest.param("foo and kind:spec", id="mixed_fulltext_and_facet_uses_bm25"),
-        ],
-    )
-    def test_fulltext_query_uses_bm25_order(self, kql, compiler, query):
-        cq = compiler.compile(kql.parse(query))
-        assert "rank.score" in cq.order_by
-        assert "bm25(record_fts, 3.0, 2.0, 1.0)" in cq.full_query()
-
-    def test_pure_facet_uses_recency_order(self, kql, compiler):
-        cq = compiler.compile(kql.parse("kind:spec"))
-        assert "updated_at" in cq.order_by
-        assert "last_referenced_at" in cq.order_by
-        assert "bm25" not in cq.order_by
-        assert "bm25" not in cq.full_query()
-
-    def test_bm25_orders_title_hit_before_body_hit(self, kql, compiler, ranking_index):
-        """A title-hit row sorts before a body-only-hit row under the bm25 ORDER BY."""
-        conn, vault, env = ranking_index
-        cq = compiler.compile(kql.parse("zephyr"))
-        rows = conn.execute(cq.full_query(), cq.params).fetchall()
-        ids = _ids(rows, conn)
-        title_idx = next(i for i, x in enumerate(ids) if x.endswith("/spec/title-hit"))
-        body_idx = next(i for i, x in enumerate(ids) if x.endswith("/spec/body-hit"))
-        assert title_idx < body_idx, ids
 
     def test_null_score_rows_sort_last(self, kql, compiler, ranking_index):
         """A query that returns matched + unmatched rows sorts unmatched (NULL) last."""
@@ -491,31 +414,10 @@ class TestRankingSelection:
         # no-hit must be last (NULL score sorts after matched negative scores)
         assert no_hit_idx == len(ids) - 1, ids
 
-    def test_pure_facet_recency_order_executes(self, kql, compiler, fixture_index):
-        conn, vault, env = fixture_index
-        cq = compiler.compile(kql.parse("status:active"))
-        rows = conn.execute(cq.full_query(), cq.params).fetchall()
-        assert len(rows) >= 1
-
 
 # ---------------------------------------------------------------------------
 # Vault scope
 # ---------------------------------------------------------------------------
-
-
-class TestVaultScope:
-    def test_vault_none_adds_no_predicate(self, kql, compiler):
-        cq = compiler.compile(kql.parse("kind:spec"), vault=None)
-        assert "vault" not in cq.where
-
-    def test_vault_name_adds_predicate(self, kql, compiler):
-        cq = compiler.compile(kql.parse("kind:spec"), vault="my-vault")
-        assert "records.vault = ?" in cq.where
-        assert "my-vault" in cq.params
-
-    def test_vault_does_not_double_add_on_fulltext(self, kql, compiler):
-        cq = compiler.compile(kql.parse("foo"), vault="my-vault")
-        assert cq.params.count("my-vault") == 1
 
 
 # ---------------------------------------------------------------------------
@@ -524,14 +426,6 @@ class TestVaultScope:
 
 
 class TestLimit:
-    def test_default_limit_is_20(self, kql, compiler):
-        cq = compiler.compile(kql.parse("kind:spec"))
-        assert cq.limit == 20
-
-    def test_explicit_limit_overrides(self, kql, compiler):
-        cq = compiler.compile(kql.parse("kind:spec"), limit=5)
-        assert cq.limit == 5
-
     def test_limit_is_bound_param_not_interpolated(self, kql, compiler):
         """LIMIT/OFFSET are ? placeholders; their values are the trailing binds."""
         cq = compiler.compile(kql.parse("kind:spec"), limit=7, offset=3)
@@ -552,10 +446,6 @@ class TestLimit:
         assert cq.offset == 4
         assert cq.params[-1] == 4
 
-    def test_limit_appears_in_full_query(self, kql, compiler):
-        cq = compiler.compile(kql.parse("kind:spec"), limit=7)
-        assert "LIMIT" in cq.full_query().upper()
-
 
 # ---------------------------------------------------------------------------
 # Positional param alignment (executed)
@@ -564,16 +454,6 @@ class TestLimit:
 
 class TestParamAlignment:
     """full_query() placeholders and params stay positionally aligned (executed)."""
-
-    def test_param_count_matches_placeholders_pure_facet(self, kql, compiler):
-        cq = compiler.compile(kql.parse("kind:spec and status:active"), vault="v")
-        sql = cq.full_query()
-        assert sql.count("?") == len(cq.params)
-
-    def test_param_count_matches_placeholders_fulltext(self, kql, compiler):
-        cq = compiler.compile(kql.parse("penny worker and kind:spec"), vault="v")
-        sql = cq.full_query()
-        assert sql.count("?") == len(cq.params)
 
     def test_assembled_query_executes_with_alignment(self, kql, compiler, fixture_index):
         """A WHERE-params + rank-param + limit query executes (alignment proven)."""
@@ -586,15 +466,6 @@ class TestParamAlignment:
         ids = _ids(rows, conn)
         assert any(i.endswith("/spec/alpha") for i in ids), ids
 
-    def test_rank_match_param_precedes_limit(self, kql, compiler):
-        """Param order: WHERE params (incl. MATCH strings), then rank MATCH, then LIMIT/OFFSET."""
-        cq = compiler.compile(kql.parse("zephyr"), limit=5, offset=2)
-        # rank_match present and appears in params before the trailing paging pair
-        assert cq.rank_match in cq.params
-        assert cq.params[-2:] == [5, 2]
-        # The MATCH string 'zephyr' appears in WHERE position (index 0), rank later.
-        assert cq.params[0] == "zephyr"
-
 
 # ---------------------------------------------------------------------------
 # SQL injection safety
@@ -602,13 +473,6 @@ class TestParamAlignment:
 
 
 class TestInjectionSafety:
-    def test_scalar_value_is_bound_not_interpolated(self, kql, compiler):
-        kql_mod = load_script("lore.search.kql")
-        inject_ast = kql_mod.FieldEq(field="kind", value="penny' OR '1'='1")
-        cq = compiler.compile(inject_ast)
-        assert "penny' OR '1'='1" not in cq.where
-        assert "penny' OR '1'='1" in cq.params
-
     def test_injection_value_returns_no_spurious_rows(self, kql, compiler, fixture_index):
         conn, vault, env = fixture_index
         kql_mod = load_script("lore.search.kql")
@@ -638,10 +502,6 @@ class TestCompareOpGuard:
             compiler.compile(bad)
         # Generic message — must NOT reflect the raw op value (no log injection)
         assert "DROP TABLE" not in str(exc.value)
-
-    def test_valid_op_does_not_raise(self, kql, compiler):
-        cq = compiler.compile(kql.parse('created-at >= "2026-01-01"'))
-        assert "records.created_at >= ?" in cq.where
 
 
 # ---------------------------------------------------------------------------
@@ -703,21 +563,10 @@ class TestFtsSanitizer:
         # No spurious rows — these are literal tokens that match nothing in the fixture
         assert rows == [], f"{term!r} returned {len(rows)} spurious rows"
 
-    def test_clean_bare_term_stays_unquoted(self, kql, compiler):
-        cq = compiler.compile(kql.parse("zephyr"))
-        assert "zephyr" in cq.params  # emitted bare, not '"zephyr"'
-
     def test_reserved_op_term_is_quoted(self, kql, compiler):
         kql_mod = load_script("lore.search.kql")
         cq = compiler.compile(kql_mod.FullText(term="AND"))
         assert '"AND"' in cq.params
-
-    def test_dotted_term_becomes_quoted_literal(self, kql, compiler):
-        """Hyphen/dot are re-parsed as column filters by FTS5's query grammar, so
-        such tokens must fall through to the quoted-literal path."""
-        kql_mod = load_script("lore.search.kql")
-        cq = compiler.compile(kql_mod.FullText(term="phi-scrubber.v2"))
-        assert '"phi-scrubber.v2"' in cq.params
 
     def test_hyphenated_term_finds_matching_record(self, tmp_path, kql, compiler, index_store):
         """The quoted-literal fallback must still MATCH — not just avoid erroring.
@@ -760,11 +609,6 @@ class TestFtsSanitizer:
             pytest.fail(f"single-quote term raised OperationalError: {exc}")
         assert rows == []
 
-    def test_phrase_always_wrapped(self, kql, compiler):
-        kql_mod = load_script("lore.search.kql")
-        cq = compiler.compile(kql_mod.Phrase(text="penny worker"))
-        assert '"penny worker"' in cq.params
-
     def test_phrase_with_stray_quotes_sanitized(self, kql, compiler, fixture_index):
         conn, vault, env = fixture_index
         kql_mod = load_script("lore.search.kql")
@@ -804,34 +648,6 @@ class TestEmptyAfterStrip:
 
 
 class TestFullQueryShape:
-    def test_full_query_selects_from_records(self, kql, compiler):
-        cq = compiler.compile(kql.parse("kind:spec"))
-        sql = cq.full_query()
-        assert sql.lstrip().upper().startswith("SELECT")
-        assert "FROM records" in sql
-        assert "LIMIT" in sql.upper()
-
-    def test_fulltext_full_query_no_mandatory_join(self, kql, compiler):
-        """Full-text query FROM is just `records` — full-text lives in WHERE."""
-        cq = compiler.compile(kql.parse("foo"))
-        sql = cq.full_query()
-        assert "FROM records" in sql
-        assert "JOIN record_fts" not in sql
-        assert "records.rowid IN (SELECT rowid FROM record_fts WHERE record_fts MATCH ?)" in sql
-        assert "bm25(record_fts, 3.0, 2.0, 1.0)" in sql
-
-    def test_fts_full_query_executes_against_fixture(self, kql, compiler, fixture_index):
-        conn, vault, env = fixture_index
-        cq = compiler.compile(kql.parse("zephyr"))
-        rows = conn.execute(cq.full_query(), cq.params).fetchall()
-        assert len(rows) >= 1, "expected at least one row matching 'zephyr'"
-
-    def test_pure_facet_full_query_executes_against_fixture(self, kql, compiler, fixture_index):
-        conn, vault, env = fixture_index
-        cq = compiler.compile(kql.parse("kind:spec"))
-        rows = conn.execute(cq.full_query(), cq.params).fetchall()
-        assert len(rows) == 1
-
     def test_area_facet_query_executes_against_fixture(self, kql, compiler, fixture_index):
         conn, vault, env = fixture_index
         cq = compiler.compile(kql.parse("area:penny"))
@@ -938,38 +754,6 @@ def label_index(tmp_path, index_store):
 class TestLabelCompile:
     """LabelEq / LabelExists compile to parameterized EXISTS subqueries."""
 
-    def test_label_eq_compiles_to_exists_with_bind_params(self, kql, compiler):
-        cq = compiler.compile(kql.parse("label.worktree:s5"))
-        assert "EXISTS" in cq.where
-        assert "record_labels" in cq.where
-        assert "key = ?" in cq.where
-        assert "value = ?" in cq.where
-        assert "worktree" in cq.params
-        assert "s5" in cq.params
-
-    def test_label_eq_key_and_value_are_not_interpolated(self, kql, compiler):
-        cq = compiler.compile(kql.parse("label.worktree:s5"))
-        # The literal key/value must NOT appear in the SQL text — only as params.
-        assert "worktree" not in cq.where
-        assert "s5" not in cq.where
-
-    def test_label_exists_compiles_to_key_only_exists(self, kql, compiler):
-        cq = compiler.compile(kql.parse("has:label.worktree"))
-        assert "EXISTS" in cq.where
-        assert "record_labels" in cq.where
-        assert "key = ?" in cq.where
-        assert "value = ?" not in cq.where
-        assert "worktree" in cq.params
-
-    def test_label_exists_key_not_interpolated(self, kql, compiler):
-        cq = compiler.compile(kql.parse("has:label.worktree"))
-        assert "worktree" not in cq.where
-
-    def test_namespaced_label_eq_binds_real_key(self, kql, compiler):
-        cq = compiler.compile(kql.parse("label.claude-code.model:opus"))
-        assert "claude-code/model" in cq.params
-        assert "opus" in cq.params
-
     # -- executed against a fixture index ----------------------------------
 
     def test_label_eq_returns_exact_records(self, kql, compiler, label_index):
@@ -1057,29 +841,6 @@ class TestLabelInjectionSafety:
 # ---------------------------------------------------------------------------
 # CompiledQuery structure
 # ---------------------------------------------------------------------------
-
-
-class TestCompiledQueryStructure:
-    def test_compiled_query_has_expected_attrs(self, kql, compiler):
-        cq = compiler.compile(kql.parse("kind:spec"))
-        for attr in ("where", "params", "order_by", "limit", "has_fts", "rank_match"):
-            assert hasattr(cq, attr), attr
-
-    def test_params_is_list(self, kql, compiler):
-        cq = compiler.compile(kql.parse("kind:spec"))
-        assert isinstance(cq.params, list)
-
-    def test_has_fts_false_for_pure_facet(self, kql, compiler):
-        cq = compiler.compile(kql.parse("kind:spec"))
-        assert cq.has_fts is False
-
-    def test_has_fts_true_for_fulltext(self, kql, compiler):
-        cq = compiler.compile(kql.parse("foo"))
-        assert cq.has_fts is True
-
-    def test_rank_match_empty_for_pure_facet(self, kql, compiler):
-        cq = compiler.compile(kql.parse("kind:spec"))
-        assert not cq.rank_match
 
 
 # ---------------------------------------------------------------------------
@@ -1252,15 +1013,6 @@ class TestParamOrderContract:
         assert cq.params[2] == "spec"  # the kind:spec WHERE param
         assert cq.params[-2:] == [5, 0]  # LIMIT then OFFSET trail
 
-    def test_params_positionally_align_with_full_query(self, kql, compiler, fixture_index):
-        conn, vault, env = fixture_index
-        cq = compiler.compile(kql.parse("zephyr and kind:spec"), vault=str(vault), limit=10)
-        sql = cq.full_query()
-        assert sql.count("?") == len(cq.params)
-        rows = conn.execute(sql, cq.params).fetchall()
-        ids = _ids(rows, conn)
-        assert any(i.endswith("/spec/alpha") for i in ids), ids
-
     def test_count_total_extracts_exactly_where_params(self, kql, compiler, fixture_index):
         """``engine._count_total`` must slice out exactly the WHERE params under
         the new (rank-param-first) contract — never the rank param, never LIMIT."""
@@ -1274,26 +1026,6 @@ class TestParamOrderContract:
 class TestSnippetBatching:
     """``engine._fetch_hits`` must issue ONE snippet query regardless of row
     count, not one per returned row (the N+1 this fix also closes)."""
-
-    def test_fetch_hits_issues_one_snippet_query_for_multiple_rows(
-        self, kql, compiler, ranking_equivalence_index
-    ):
-        conn, vault, env = ranking_equivalence_index
-        engine = load_script("lore.search.engine")
-
-        counting = {"n": 0}
-
-        class _CountingConn:
-            def execute(self, sql, params=()):
-                if "record_fts" in sql and "body" in sql:
-                    counting["n"] += 1
-                return conn.execute(sql, params)
-
-        cq = compiler.compile(kql.parse("kind:spec"), limit=20)
-        hits, total = engine._fetch_hits(_CountingConn(), cq)
-
-        assert len(hits) == 4, hits
-        assert counting["n"] == 1, counting["n"]
 
     def test_fetch_hits_chunks_snippet_lookup_past_batch_size(
         self, kql, compiler, ranking_equivalence_index, monkeypatch

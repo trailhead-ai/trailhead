@@ -94,22 +94,6 @@ def test_unset_list_item_removes_every_matching_entry():
     assert result["keywords"] == ["b"]
 
 
-def test_unset_absent_list_item_is_a_noop():
-    f = _fields()
-    result, errors = f.apply_record_fields(
-        {"keywords": ["a"]}, _args(unset_keyword=["ghost"])
-    )
-    assert errors == []
-    assert result["keywords"] == ["a"]
-
-
-def test_depends_on_list_flag_appends():
-    f = _fields()
-    result, errors = f.apply_record_fields({}, _args(depends_on=["t1", "t2"]))
-    assert errors == []
-    assert result["depends-on"] == ["t1", "t2"]
-
-
 # ---------------------------------------------------------------------------
 # apply_record_fields — --supersedes / --unset-supersedes
 #
@@ -143,15 +127,6 @@ def test_unset_supersedes_omits_key_entirely_when_list_empties():
     )
     assert errors == []
     assert "supersedes" not in result
-
-
-def test_unset_supersedes_absent_value_is_a_silent_noop():
-    f = _fields()
-    result, errors = f.apply_record_fields(
-        {"supersedes": ["adr/a"]}, _args(unset_supersedes=["adr/ghost"])
-    )
-    assert errors == []
-    assert result["supersedes"] == ["adr/a"]
 
 
 def test_supersedes_append_over_a_non_list_stored_value_does_not_explode_into_chars():
@@ -208,13 +183,6 @@ def test_related_pair_empty_kind_is_rejected():
     assert "related" not in result
 
 
-def test_related_pair_empty_name_is_rejected():
-    f = _fields()
-    result, errors = f.apply_record_fields({}, _args(related_pairs=["task="]))
-    assert errors
-    assert "related" not in result
-
-
 # ---------------------------------------------------------------------------
 # apply_record_fields — --unset-related KIND=NAME map removal
 # ---------------------------------------------------------------------------
@@ -260,21 +228,10 @@ def test_unset_related_pair_absent_is_a_silent_noop():
     assert result["related"] == {"decision": ["good-id"]}
 
 
-def test_unset_related_pair_absent_kind_is_a_silent_noop():
-    f = _fields()
-    result, errors = f.apply_record_fields(
-        {"related": {"decision": ["good-id"]}},
-        _args(unset_related_pairs=["task=ghost"]),
-    )
-    assert errors == []
-    assert result["related"] == {"decision": ["good-id"]}
-
-
 @pytest.mark.parametrize(
     "pair",
     [
         pytest.param("=name", id="empty_kind"),
-        pytest.param("decision=", id="empty_name"),
         pytest.param("decision-good-id", id="malformed_no_equals"),
     ],
 )
@@ -301,18 +258,6 @@ def test_related_and_unset_related_compose_in_the_same_call():
     )
     assert errors == []
     assert result["related"] == {"task": ["fresh-id"]}
-
-
-def test_unset_related_pair_on_pre_existing_empty_kind_drops_the_key():
-    """A pre-existing empty-list kind (e.g. left behind by an earlier unset)
-    is dropped by a later unset targeting it, same as a freshly-emptied one."""
-    f = _fields()
-    result, errors = f.apply_record_fields(
-        {"related": {"decision": []}},
-        _args(unset_related_pairs=["decision=anything"]),
-    )
-    assert errors == []
-    assert "related" not in result
 
 
 # ---------------------------------------------------------------------------

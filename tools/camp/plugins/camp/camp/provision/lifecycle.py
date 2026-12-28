@@ -9,9 +9,6 @@ cmd_status_group(group, slug, env):
 
 cmd_ls_group(group, env):
     List all worktrees for the group (reads the central state dir).
-
-cmd_sync_group(group, env):
-    Sync canonical member repos to latest (fetch + ff-only).
 """
 
 from __future__ import annotations
@@ -24,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..gitutil import _git_branch_drift, _git_is_dirty, _git_out, _git_repo_status
+from ..gitutil import _git_branch_drift, _git_repo_status
 from ..group.resolve import central_state_dir
 from ..group.manifest import (
     ManifestError,
@@ -32,7 +29,10 @@ from ..group.manifest import (
     read_central_manifest,
     reconcile_lock,
 )
+from ..launch.cmux import row_name
 from ..launch.inventory import (
+    BACKEND_CMUX,
+    BACKEND_TMUX,
     DisclosureScope,
     STATE_NONE,
     STATE_UNMANAGED,
@@ -237,15 +237,17 @@ class GroupListing:
     the two scopes' counts is comparing the same fact — see
     :func:`~camp.launch.inventory.classify_sessions`.
 
-    ``notice``, when not ``None``, is the one stderr line owed when tmux
-    never answered the enumeration at all (distinct from tmux answering "no
-    server running", which is silently ``STATE_NONE`` with no notice).
+    ``notices`` are the stderr lines owed for a backend whose state the
+    listing could not read: tmux never answering the enumeration at all
+    (distinct from tmux answering "no server running", which is silently
+    ``STATE_NONE`` with no notice), the host's cmux server not answering, or
+    a hosts.toml that does not say which backend the host uses.
     """
 
     entries: list[dict[str, Any]]
     unmanaged: list[dict[str, Any]]
     unmanaged_count: int
-    notice: str | None
+    notices: list[str]
 
 
 #: The stderr line owed when tmux's enumeration never answered at all.
@@ -253,6 +255,48 @@ class GroupListing:
 #: it: `Tmux.list_sessions` collapses every non-"no server" non-zero exit to
 #: the UNANSWERED sentinel without preserving it (see `launch/stop.py`).
 _TMUX_UNANSWERED_NOTICE = "camp list: tmux did not answer — session state is unknown"
+_CMUX_UNANSWERED_NOTICE = "camp list: cmux did not answer — cmux session state is unknown"
+
+
+@dataclass(frozen=True)
+class HostCmuxRead:
+    """What one listing learned about this host's cmux sessions.
+
+    ``host`` is this host's name in a row name, ``None`` on a host using tmux
+    (cmux was not asked). ``tabs`` maps each cmux row's name to its tab count,
+    ``None`` when cmux did not answer. ``notices`` are the stderr lines owed."""
+
+    host: str | None
+    tabs: dict[str, int] | None
+    notices: tuple[str, ...]
+
+
+def read_host_cmux(env: dict[str, str] | None, cmux: Any | None = None) -> HostCmuxRead:
+    """Ask this host's cmux server for its rows, once, when the host is
+    switched to cmux. A hosts.toml camp cannot read lists tmux alone, with a
+    notice; *cmux* is the injectable seam, defaulting to the host's configured
+    cmux command line."""
+    from trailhead.paths import PathResolutionError
+
+    from ..host.config import HostConfigError, session_backend
+    from ..launch.backend import CMUX, local_host_name
+    from ..launch.cmux import Cmux
+
+    try:
+        setting = session_backend(env)
+        host = local_host_name(env) if setting.kind == CMUX else None
+    except PathResolutionError:
+        # No config directory resolves, so there is no hosts.toml to name cmux.
+        return HostCmuxRead(None, None, ())
+    except HostConfigError as exc:
+        return HostCmuxRead(None, None, (f"camp list: cannot tell this host's session backend — {exc}",))
+    if host is None:
+        return HostCmuxRead(None, None, ())
+    cmux = cmux if cmux is not None else Cmux(setting.cmux_bin)
+    tabs, why = cmux.tab_counts()
+    if tabs is None:
+        return HostCmuxRead(host, None, (f"{_CMUX_UNANSWERED_NOTICE} ({why})",))
+    return HostCmuxRead(host, tabs, ())
 
 
 def cmd_ls_group(
@@ -261,8 +305,9 @@ def cmd_ls_group(
     env: dict[str, str] | None = None,
     scope: DisclosureScope = DisclosureScope.GROUP,
     tmux: Any | None = None,
+    cmux_read: HostCmuxRead | None = None,
 ) -> GroupListing:
-    """Return every worktree for the group, annotated with tmux session state.
+    """Return every worktree for the group, annotated with session state.
 
     Reads tmux exactly once (via the injectable *tmux* seam, defaulting to a
     real :class:`~camp.launch.stop.Tmux`) and runs
@@ -279,9 +324,18 @@ def cmd_ls_group(
     (:data:`~camp.launch.inventory.DisclosureScope.WIDENED`) or only as a
     count (:data:`~camp.launch.inventory.DisclosureScope.GROUP`, the
     default) — see :class:`GroupListing`.
+
+    On a host switched to cmux it also reads the host's cmux server once
+    (:func:`read_host_cmux`), unless the caller passes the *cmux_read* it
+    already made, so a listing spanning groups reads cmux once for all of
+    them. A workspace's session not running in tmux is then its cmux row,
+    ``<group>/<slug>@<host>``, which ``tmux_session`` carries and ``backend``
+    names.
     """
     tmux = tmux if tmux is not None else Tmux()
     group_name = group["group"]["name"]
+    cmux_read = cmux_read if cmux_read is not None else read_host_cmux(env)
+    host, cmux_tabs, notices = cmux_read.host, cmux_read.tabs, list(cmux_read.notices)
 
     pairs = _list_group_worktrees(group, env=env)
     entries: list[dict[str, Any]] = []
@@ -307,7 +361,14 @@ def cmd_ls_group(
                 "tmux_session": workspace_session_name(group_name, slug_name),
             }
         )
-        workspaces.append(Workspace(group=group_name, slug=slug_name, path=ws_path))
+        workspaces.append(
+            Workspace(
+                group=group_name,
+                slug=slug_name,
+                path=ws_path,
+                cmux_row=row_name(group_name, slug_name, host) if host else None,
+            )
+        )
         member_paths_by_slug[slug_name] = [
             Path(m["worktree_path"]) for m in data.get("members", [])
         ]
@@ -319,12 +380,16 @@ def cmd_ls_group(
         listing,
         scope=scope,
         host_claimed_names=host_claimed_session_names(env=env),
+        cmux_tabs=cmux_tabs,
     )
 
     by_slug = {row.slug: row for row in classification.workspaces}
     for e in entries:
         row = by_slug[e["slug"]]
         e["state"] = row.state
+        e["backend"] = row.backend
+        if row.backend == BACKEND_CMUX:
+            e["tmux_session"] = row_name(group_name, e["slug"], host)
         # A running session with no windows exists in no circumstance, so 0
         # is the true count for a workspace with no session — a null there
         # would only invite a caller to special-case it. An unknown row
@@ -347,19 +412,21 @@ def cmd_ls_group(
             "state": STATE_UNMANAGED,
             "window_count": u.windows,
             "tmux_session": u.name,
+            "backend": BACKEND_TMUX,
             "last_touched": float(u.activity) if u.activity is not None else None,
             "attached": u.attached,
         }
         for u in classification.unmanaged
     ]
 
-    notice = _TMUX_UNANSWERED_NOTICE if isinstance(listing, _Unanswered) else None
+    if isinstance(listing, _Unanswered):
+        notices.insert(0, _TMUX_UNANSWERED_NOTICE)
 
     return GroupListing(
         entries=entries,
         unmanaged=unmanaged,
         unmanaged_count=classification.unmanaged_count,
-        notice=notice,
+        notices=notices,
     )
 
 
@@ -376,6 +443,7 @@ _LIST_JSON_KEYS = (
     "tmux_session",
     "last_touched",
     "attached",
+    "backend",
 )
 
 
@@ -402,6 +470,7 @@ def project_list_rows(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "tmux_session": e.get("tmux_session"),
             "last_touched": to_iso_utc(e.get("last_touched")),
             "attached": e.get("attached"),
+            "backend": e.get("backend"),
         }
         for e in entries
     ]
@@ -409,11 +478,14 @@ def project_list_rows(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 #: The `camp list --json` keys an older remote camp may not send.
 _LIST_ROW_DEFAULT_KEYS = ("last_touched", "attached")
+#: The backend an older camp's row is in: a camp predating `backend` had only tmux.
+_LIST_ROW_DEFAULT_BACKEND = "tmux"
 
 
 def fill_list_row_defaults(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """*rows* with `last_touched` and `attached` set to null on every `ok`
-    row that omits them — an older camp's answer, which predates those keys.
+    """*rows* with `last_touched` and `attached` set to null, and `backend`
+    to `tmux`, on every `ok` row that omits them — an older camp's answer,
+    which predates those keys and could only have run sessions in tmux.
     The row keeps its own key order; only the missing keys are appended.
 
     Applied to relayed rows before they are printed: `--host --json` (through
@@ -425,7 +497,11 @@ def fill_list_row_defaults(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     reading `camp.host.merge` gives it.
     """
     return [
-        {**row, **{key: None for key in _LIST_ROW_DEFAULT_KEYS if key not in row}}
+        {
+            **row,
+            **{key: None for key in _LIST_ROW_DEFAULT_KEYS if key not in row},
+            **({} if "backend" in row else {"backend": _LIST_ROW_DEFAULT_BACKEND}),
+        }
         if row.get("ok", True)
         else row
         for row in rows
@@ -1033,81 +1109,3 @@ def wait_for_provisioning_ready(
         elapsed += interval
 
 
-def cmd_sync_group(
-    group: dict[str, Any],
-    *,
-    force: bool = False,
-    env: dict[str, str] | None = None,
-) -> dict[str, Any]:
-    """Sync canonical member repos to latest origin/main.
-
-    Safe by default: dirty or off-main members are skipped.
-    force=True: hard-reset to origin/main.
-
-    Returns:
-        {
-            "status": "ok" | "ok_with_warnings",
-            "members": {
-                "<name>": {"action": "ff" | "skip-dirty" | "skip-off-main" | "absent" | ...}
-            }
-        }
-    """
-    members_result: dict[str, Any] = {}
-    errors = 0
-
-    for member in group["members"]:
-        name = member["name"]
-        repo_root = Path(member["repo_root"])
-
-        if not (repo_root / ".git").exists() and not (repo_root / ".git").is_file():
-            members_result[name] = {"action": "absent"}
-            continue
-
-        # Fetch
-        subprocess.run(
-            ["git", "-C", str(repo_root), "fetch", "origin", "--quiet"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-
-        is_dirty = _git_is_dirty(repo_root)
-        branch = _git_out(repo_root, "rev-parse", "--abbrev-ref", "HEAD")
-        on_main = branch == "main"
-
-        if not force and is_dirty:
-            members_result[name] = {"action": "skip-dirty"}
-            continue
-        if not force and not on_main:
-            members_result[name] = {"action": "skip-off-main", "branch": branch}
-            continue
-
-        if force:
-            subprocess.run(
-                ["git", "-C", str(repo_root), "checkout", "main", "--quiet"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            r = subprocess.run(
-                ["git", "-C", str(repo_root), "reset", "--hard", "origin/main"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        else:
-            r = subprocess.run(
-                ["git", "-C", str(repo_root), "merge", "--ff-only", "origin/main"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-
-        if r.returncode != 0:
-            members_result[name] = {"action": "error", "error": r.stderr.strip()}
-            errors += 1
-        else:
-            members_result[name] = {"action": "ff" if not force else "reset-force"}
-
-    status = "ok" if errors == 0 else "ok_with_warnings"
-    return {"status": status, "members": members_result}

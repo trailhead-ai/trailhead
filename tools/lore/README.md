@@ -75,11 +75,13 @@ lore init                 Scaffold the default vault
 lore flush                Evaluate session candidates and wrap the session (dirty → clean), commit, and request a background publish for every vault (--wait to sync inline, --no-sync to skip)
 lore sync                 Stage, commit, pull, and push every configured vault (--vault <name> for one)
 lore status               Report ruleset drift, host signing state, and any vault holding unsynced records (--json: the same host prerequisites as data, which `trailhead doctor` reads)
-lore search <query>       Query all records (KQL-subset: field:value, full-text, and/or/not)
-lore record show <id>     Read a record's body (add --json for the sidecar)
+lore search <query>       Query all records (KQL-subset: field:value, full-text, and/or/not); --filter NAME=VALUE narrows by kind, vault, status, age or author, and --json --counts adds how many results each value of those has
+lore record show <id>     Read a record's body (add --json for the sidecar and, for a spec or task, everything beneath it: each child's title, status, stage, tier, dependencies and Done when text, at every depth)
 lore record amend <id>    Correct a record's body in place, even a frozen record's, recording who/why/diff in its change-history (--reason, --initiated-by operator|agent, body on stdin or --diff)
 lore record history <id>  Print a record's change history, newest first, entries numbered (what amend recorded: when, by whom, who asked, why, the diff); --body-before N previews the body before entry N
-lore record criteria <spec-id>  Print, read-only, one JSON object `{record, declared, removed}`: the criterion IDs a spec's body declares (document order) and the ones its change-history recorded as removed (numeric order); refuses a non-spec, a missing or duplicate `## Acceptance Criteria` heading, or a malformed stored history
+lore record links <id>    List the records that link into a record, by link type (related, supersedes, wikilink, depends_on, parent), from the index; --json for data, which also has the links the record itself makes and what each points at
+lore task graph <name>    Print everything beneath a task or spec (spec/<name>) as a tree, with statuses and dependencies
+lore task next <name>     Print the one record to do next beneath a task or spec (spec/<name>), by the same rule as Outpost's In flight tab; --json gives {"next": {kind, name, title, status}}, or {"next": null} when nothing is next; exits non-zero when a record could not be read; read-only
 lore validate             Check every record is well formed and every link resolves, one line per finding; exits non-zero on any (--vault <name> for one vault, --path <dir> for a bare directory, --max-scan-mib N to raise the per-vault read budget); read-only
 lore distill-queue        List, read-only, the specs waiting to be condensed into ADRs (oldest first) and the deferred specs no task links to; the same rule `lore health`'s `distill-queue` check reports; refuses when any vault could not be read or holds an unreadable or escaping spec or task record, naming each one (at most 10, then "and N more"); a vault over the read budget is refused with its size reason, and `--max-scan-mib N` raises the budget
 lore areas                List the area profiles across every configured non-shared vault
@@ -97,13 +99,13 @@ is frozen is judged on the record's status **before** the write:
 | Kind | Frozen statuses | Plain update still allowed |
 |---|---|---|
 | `adr` | `active`, `superseded`, `dropped` | metadata only |
-| `spec` | `ready`, `planned`, `complete`, `superseded`, `dropped` | metadata, and changes confined to `## Slices` |
+| `spec` | `ready`, `planned`, `complete`, `superseded`, `dropped` | metadata, and changes confined to `## Follow-ups` |
 | `decision` | every status | metadata only |
-| `task` | `done`, `dropped`, `superseded` | metadata, and changes confined to `## Driver run` or `## Unattended run` blocks |
+| `task` | `done`, `dropped`, `superseded` | metadata only |
 
 `lesson`, `area`, `collaboration`, `blob` and `session` are never frozen. Authored
-content is the body minus the kind's pipeline-maintained sections, so the slice
-ledger and the driver checkpoint stay writable. The refusal is
+content is the body minus the kind's pipeline-maintained sections, so a spec's
+`## Follow-ups` stays writable. The refusal is
 `graph-guard [frozen-body]`; it names the first authored line that differs and the
 exact amend command for that record. An `adr` or `spec` also cannot leave a frozen
 status for `draft` (`graph-guard [frozen-status]`); a `task` can be reopened with a
@@ -152,8 +154,8 @@ identical to the stored one, a missing record, and any `session` record.
   writing nothing; re-read, reapply, retry the update. `--base` is **required** when the
   update creates, edits or removes the `## Follow-ups` section of a spec at a frozen
   status (ready, planned, complete, superseded, dropped), because a body composed from an
-  earlier read would erase another writer's entry. Other updates (a `## Slices` append
-  that leaves `## Follow-ups` unchanged, a draft spec) need no `--base`.
+  earlier read would erase another writer's entry. Other updates (one that leaves
+  `## Follow-ups` unchanged, a draft spec) need no `--base`.
   `update` and `delete` never seed scopes from a camp group; only an explicit scope flag
   re-routes a record.
 - **`--initiated-by`** says who asked for the edit. `operator` means a human
@@ -337,9 +339,8 @@ The kind set is closed — nine kinds:
 
 ## Searching the vault
 
-Use the `/lore:librarian` agent to search and synthesize across the vault.
-It works only through the `lore` CLI (`lore search` + `lore record show`) — no
-MCP, no direct vault reads — and returns a cited synthesis, not a raw dump.
+Use `/lore:search` to look records up, and the `lore:investigator` agent for an
+open-ended question that spans the vault and the code it describes.
 
 ## Development
 

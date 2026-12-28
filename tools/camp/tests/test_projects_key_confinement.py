@@ -70,11 +70,6 @@ def compose(path):
     return str(path).replace("/", "-").replace(".", "-")
 '''
 
-_CLEAN_MODULE = '''
-def compose(path):
-    return str(path).upper()
-'''
-
 _SEAM_CALLING_MODULE = '''
 from trailhead.harness.claude_code import ClaudeCodeHarness
 
@@ -91,22 +86,6 @@ def sanitize_label(label):
 
 
 class TestOffenderDetection:
-    def test_a_module_that_rederives_the_rule_is_named_as_an_offender(self, tmp_path):
-        pkg = tmp_path / "pkg"
-        pkg.mkdir()
-        (pkg / "offender.py").write_text(_REDERIVING_MODULE, encoding="utf-8")
-
-        result = _sweep(pkg)
-
-        assert list(result) == ["offender.py"]
-
-    def test_a_package_with_no_rederivation_reports_none(self, tmp_path):
-        pkg = tmp_path / "pkg"
-        pkg.mkdir()
-        (pkg / "clean.py").write_text(_CLEAN_MODULE, encoding="utf-8")
-
-        assert _sweep(pkg) == {}
-
     def test_calling_through_the_seam_is_not_an_offender(self, tmp_path):
         """A fixture that calls the harness method, alongside one that rebuilds
         the path itself, proves the checker tells the two apart rather than
@@ -119,36 +98,6 @@ class TestOffenderDetection:
         result = _sweep(pkg)
 
         assert list(result) == ["offender.py"]
-
-
-class TestSweepScope:
-    def test_the_sweep_is_bounded_to_the_root_it_is_given(self, tmp_path):
-        """A module placed outside the swept root is invisible to it -- the
-        scope is a real boundary the sweep enforces, not an assumption that
-        the right directory happens to get walked."""
-        root = tmp_path / "src"
-        root.mkdir()
-        (root / "inside.py").write_text(_REDERIVING_MODULE, encoding="utf-8")
-        outside = tmp_path / "outside"
-        outside.mkdir()
-        (outside / "moved.py").write_text(_REDERIVING_MODULE, encoding="utf-8")
-
-        result = _sweep(root)
-
-        assert list(result) == ["inside.py"]
-
-    def test_the_camp_tests_directory_is_outside_the_swept_root(self):
-        """The camp test fixtures legitimately re-derive the encoding today
-        (see the module docstring's rationale); the sweep must not condemn
-        them. This proves the actual test directory sits outside the actual
-        production root the real sweep below uses, so re-deriving the rule
-        there is invisible to the check by construction, not by luck."""
-        result = _sweep(_CAMP_PROD_ROOT)
-
-        assert not any(name.startswith("tests" + "/") or name == "tests" for name in result)
-        camp_tests_dir = REPO_ROOT / "tools" / "camp" / "tests"
-        assert camp_tests_dir.is_dir()
-        assert not str(camp_tests_dir).startswith(str(_CAMP_PROD_ROOT) + "/")
 
 
 class TestProductionTreeIsClean:

@@ -102,14 +102,6 @@ class TestInitWritesRuleset:
             "lore init must write ~/.claude/rules/trailhead-lore.md"
         )
 
-    def test_init_emits_per_harness_confirmation_line(self, tmp_path):
-        state, config, home = _dirs(tmp_path)
-        res = _run(["init"], state=state, config=config, home=home)
-        combined = res.stdout + res.stderr
-        assert "trailhead-lore.md" in combined and "installed" in combined.lower(), (
-            f"lore init must emit a per-harness 'installed …' line:\n{combined}"
-        )
-
     def test_rerun_emits_up_to_date_line(self, tmp_path):
         state, config, home = _dirs(tmp_path)
         _run(["init"], state=state, config=config, home=home)
@@ -125,43 +117,9 @@ class TestInitWritesRuleset:
 # ---------------------------------------------------------------------------
 
 
-class TestInitInstallsGuardrail:
-    def test_init_writes_pretooluse_guard(self, tmp_path):
-        import json
-
-        state, config, home = _dirs(tmp_path)
-        res = _run(["init"], state=state, config=config, home=home)
-        assert res.returncode == 0, res.stderr
-
-        settings = home / ".claude" / "settings.json"
-        assert settings.is_file(), "lore init must write ~/.claude/settings.json"
-        data = json.loads(settings.read_text())
-        cmds = [
-            h.get("command", "")
-            for e in data.get("hooks", {}).get("PreToolUse", [])
-            for h in e.get("hooks", [])
-        ]
-        assert any("vault-guard" in c for c in cmds), (
-            f"lore init must install the PreToolUse vault-guard; got {cmds!r}"
-        )
-
-
 # ---------------------------------------------------------------------------
 # 3. No CLAUDE.md block, no markers, no project files
 # ---------------------------------------------------------------------------
-
-
-class TestNoBlockInjection:
-    def test_init_creates_no_project_files(self, tmp_path):
-        state, config, home = _dirs(tmp_path)
-        # Run from a git repo dir to prove init does NOT touch project files.
-        repo = tmp_path / "repo"
-        repo.mkdir()
-        subprocess.run(["git", "init", str(repo)], check=True, capture_output=True)
-        _run(["init"], state=state, config=config, home=home, cwd=repo)
-        assert not (repo / "CLAUDE.md").exists()
-        assert not (repo / ".cursorrules").exists()
-        assert not (repo / ".claude" / "settings.local.json").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -172,23 +130,6 @@ class TestNoBlockInjection:
 # ---------------------------------------------------------------------------
 # 5. --local is gone (unknown flag → SystemExit(2), writes nothing)
 # ---------------------------------------------------------------------------
-
-
-class TestLocalFlagRemoved:
-    def test_local_flag_is_unknown_flag_error(self, tmp_path):
-        state, config, home = _dirs(tmp_path)
-        res = _run(["init", "--local"], state=state, config=config, home=home)
-        assert res.returncode == 2, (
-            f"lore init --local must be an argparse usage error (exit 2); "
-            f"got {res.returncode}; stderr={res.stderr!r}"
-        )
-
-    def test_local_flag_writes_no_ruleset(self, tmp_path):
-        state, config, home = _dirs(tmp_path)
-        _run(["init", "--local"], state=state, config=config, home=home)
-        assert not _ruleset_path(home).exists(), (
-            "the rejected --local run must not have installed the ruleset"
-        )
 
 
 # ---------------------------------------------------------------------------

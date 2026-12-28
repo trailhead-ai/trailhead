@@ -5,8 +5,8 @@ Usage:
     ready_flip.py --spec <name> --vault <v> [--stamp-file <path>]
 
 The spec is read fresh (`spec_write.read_record`, personal layer only), must be a `draft`, and its
-body is put through the ready gate in-process (`criterion_gate.certify` with `--ready`, the same
-run `criterion_gate.py --ready` makes, gap-task reads included). Only a pass writes
+body is put through the ready gate in-process (`criterion_gate.certify_outcome`, the same run
+`criterion_gate.py` makes). Only a pass writes
 `--status ready`, with `--base <revision read>`, so a spec edited since the read is never
 overwritten and the body is never rewritten. A write that does not take is decided by re-reading:
 a spec that is now `ready` landed; a changed revision is `stale-spec`; otherwise `spec-write-failed`.
@@ -16,17 +16,17 @@ line-separator character other than the line-ending newline (a lone carriage ret
 U+0085, a zero-width space: each can hide a line break from this check that the gate and the
 section writer still see) is `invalid-stamp`, exit 1, and an unreadable file is
 `unreadable-stamp`, exit 2), the file's lines (the review provenance stamp) are
-appended to the spec's `## Gauntlet` section in the same `--base` write as the status, and the ready
+appended to the spec's `## Spec review` section in the same `--base` write as the status, and the ready
 gate runs over that final stamped body, so only a pass leaves a stamp; a refusal leaves the spec
 exactly as it was.
 
-A refusal prints the gate's own `ready-refusal: ACn: [code] message` lines (and its `reason:`
-lines) on stderr, one per held criterion, and writes nothing. A spec with no `**ACn.**`
-identifiers is the gauntlet's legacy carve-out and flips without a class check; the carve-out is
-decided from the reason code `criterion_gate.certify_outcome` returns, never from printed text.
+A refusal prints the gate's own `reason:` line, naming every held criterion, on stderr and writes
+nothing. A spec with no `**ACn.**` identifiers predates them and flips without a criterion check;
+that carve-out is decided from the reason code `criterion_gate.certify_outcome` returns, never
+from printed text.
 
 Exit codes: 0 flipped; 1 refused (`ready-gate-refused`, `spec-not-draft`, `spec-not-found`);
-2 could not complete (the gate could not check, e.g. an unreadable gap task; `ready-gate-unchecked`,
+2 could not complete (the gate could not check, e.g. a duplicate criteria heading; `ready-gate-unchecked`,
 `stale-spec`, `spec-write-failed`, `lore-too-old`, and lore's own).
 """
 
@@ -36,6 +36,7 @@ import argparse
 import contextlib
 import io
 import sys
+import unicodedata
 from pathlib import Path
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
@@ -43,8 +44,7 @@ if str(_SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPT_DIR))
 
 import criterion_gate  # noqa: E402
-import followup_gather as gather  # noqa: E402
-import gap_task  # noqa: E402
+import lore_read  # noqa: E402
 import spec_write as sw  # noqa: E402
 from gate_plumbing import Refusal, emit_refusal  # noqa: E402
 
@@ -52,13 +52,18 @@ PROG = "ready-flip"
 MAX_STAMP_BYTES = 64 * 1024
 
 
-def _run_gate(body: str, runner) -> tuple[int, str | None, str]:
+def _run_gate(body: str) -> tuple[int, str | None, str]:
     """The gate's exit code, its structured reason code (only the no-identifiers carve-out has
     one), and its stderr for display; the carve-out is never read from the text."""
     err = io.StringIO()
     with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-        code, reason = criterion_gate.certify_outcome(True, body.encode("utf-8"), runner)
+        code, reason = criterion_gate.certify_outcome(body.encode("utf-8"))
     return code, reason, err.getvalue()
+
+
+def _breaks_line(ch: str) -> bool:
+    """A control, format or line-separator character: one that could end or hide a line."""
+    return unicodedata.category(ch)[0] == "C" or unicodedata.category(ch) in ("Zl", "Zp")
 
 
 def _read_stamp(stamp_file: str) -> list[str]:
@@ -70,7 +75,7 @@ def _read_stamp(stamp_file: str) -> list[str]:
         text = raw.decode("utf-8").rstrip("\n")
     except (OSError, ValueError) as e:
         raise Refusal(f"--stamp-file could not be read: {type(e).__name__}", "unreadable-stamp", 2)
-    if any(ch != "\n" and gap_task._breaks_line(ch) for ch in text):
+    if any(ch != "\n" and _breaks_line(ch) for ch in text):
         raise Refusal(
             "--stamp-file carries a control, format or line-separator character other than a newline",
             "invalid-stamp",
@@ -83,7 +88,7 @@ def _read_stamp(stamp_file: str) -> list[str]:
 
 
 def _stamped_body(body: str, stamp_file: str) -> str:
-    return sw.append_to_section(body, "## Gauntlet", "duplicate-gauntlet-heading", _read_stamp(stamp_file))
+    return sw.append_to_section(body, "## Spec review", "duplicate-spec-review-heading", _read_stamp(stamp_file))
 
 
 def _flip(args, runner) -> None:
@@ -93,7 +98,7 @@ def _flip(args, runner) -> None:
     if sidecar.get("status") != "draft":
         raise Refusal(f"{spec_id} is not a draft, so it has already advanced", "spec-not-draft", 1)
     final = _stamped_body(body, args.stamp_file) if args.stamp_file else body
-    code, reason, stderr = _run_gate(final, runner)
+    code, reason, stderr = _run_gate(final)
     if code != 0 and not (code == 2 and reason == criterion_gate._ZERO_CRITERIA_REASON_CODE):
         sys.stderr.write(stderr)
         if code == 1:
@@ -122,7 +127,7 @@ def main(argv: list[str], runner=None) -> int:
     parser.add_argument("--stamp-file")
     args = parser.parse_args(argv)
     try:
-        _flip(args, runner or gather.lore_runner)
+        _flip(args, runner or lore_read.lore_runner)
     except Refusal as r:
         return emit_refusal(PROG, r)
     print(f"ready: spec/{args.spec}")

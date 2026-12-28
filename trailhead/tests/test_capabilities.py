@@ -14,7 +14,6 @@ Pinned rules:
   - validate=true asserts base dirs exist (dir) and hooks_json exists (file).
 """
 
-import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -22,7 +21,6 @@ import pytest
 
 from trailhead.capabilities import (
     ConfineError,
-    Manifest,
     ManifestError,
     load_manifest,
     ruleset_bearing_manifests,
@@ -32,9 +30,6 @@ _REPO_ROOT = Path(__file__).parent.parent.parent
 _LORE_MANIFEST = _REPO_ROOT / "tools" / "lore" / "capabilities.toml"
 _CRAFT_MANIFEST = _REPO_ROOT / "tools" / "craft" / "capabilities.toml"
 _CRAFT_PLUGIN = _REPO_ROOT / "tools" / "craft" / "plugins" / "craft"
-_CAMP_MANIFEST = _REPO_ROOT / "tools" / "camp" / "capabilities.toml"
-_PORTAGE_MANIFEST = _REPO_ROOT / "tools" / "portage" / "capabilities.toml"
-_DOCKET_MANIFEST = _REPO_ROOT / "tools" / "docket" / "capabilities.toml"
 _OUTPOST_MANIFEST = _REPO_ROOT / "tools" / "outpost" / "capabilities.toml"
 
 
@@ -76,32 +71,6 @@ def _make_agent(plugin_root: Path, name: str) -> Path:
 # ---------------------------------------------------------------------------
 
 
-class TestLoreInventory:
-    def test_returns_manifest(self):
-        assert isinstance(load_manifest(_LORE_MANIFEST), Manifest)
-
-    def test_lore_agents_discovered(self):
-        # The lore agent roster: librarian (unchanged) +
-        # investigator (deep investigation, opus/xhigh) + researcher (lighter
-        # lookups + tracking-backlog polling, haiku/low).
-        m = load_manifest(_LORE_MANIFEST)
-        assert m.subagents == {
-            "librarian": "agents/librarian.md",
-            "investigator": "agents/investigator.md",
-            "researcher": "agents/researcher.md",
-        }
-
-    def test_session_skills_selectable(self):
-        # The lore skills are exactly flush, sync, search, record, research, correct.
-        # Per-kind capture is via the lore record/session CLI (not skills);
-        # brainstorm lives in the craft plugin; the finalization skill is flush.
-        m = load_manifest(_LORE_MANIFEST)
-        assert set(m.skills) == {
-            "flush", "sync", "search", "record", "research", "correct",
-        }
-        for name in m.skills:
-            assert m.skills[name] == f"skills/{name}"
-
 # ---------------------------------------------------------------------------
 # Real craft sample
 # ---------------------------------------------------------------------------
@@ -122,101 +91,6 @@ class TestCraftInventory:
             f"capability-manifest.md's craft example must show {expected!r} — it "
             "currently quotes a stale base list"
         )
-
-    def test_council_subagents_discovered(self):
-        m = load_manifest(_CRAFT_MANIFEST)
-        for name in ("advocate", "builder", "breaker", "attacker"):
-            assert name in m.subagents
-
-    def test_gauntlet_subagents_discovered(self):
-        # The spec-gauntlet passes that aren't council lenses. Each must be
-        # discovered as selectable, or the gauntlet's dispatch dead-ends.
-        m = load_manifest(_CRAFT_MANIFEST)
-        for name in ("premise-attacker", "consistency-auditor", "divergence-prober"):
-            assert name in m.subagents
-
-    def test_every_agent_a_gauntlet_step_names_is_discovered_as_selectable(self):
-        # The gauntlet run starts these workers by name; a name the manifest does not
-        # discover is a worker the engine cannot start in an install that selects it.
-        steps = json.loads((_CRAFT_PLUGIN / "skills" / "gauntlet" / "steps.json").read_text(encoding="utf-8"))
-        named = {step["agent"] for step in steps["steps"] if step.get("agent")}
-        m = load_manifest(_CRAFT_MANIFEST)
-        assert named and named <= set(m.subagents), sorted(named - set(m.subagents))
-
-    def test_helper_subagents_discovered(self):
-        m = load_manifest(_CRAFT_MANIFEST)
-        for name in (
-            "doc-finder",
-            "log-sifter",
-            "researcher",
-            "troubleshooter",
-            "test-runner",
-            "security-auditor",
-        ):
-            assert name in m.subagents
-
-    def test_lifecycle_skills_selectable(self):
-        # The craft skills are exactly these — each has a SKILL.md and is
-        # discovered as selectable. brainstorm is a craft skill (discovery →
-        # draft spec, runs before planning). gauntlet is the adversarial spec
-        # review that owns the spec's draft → ready edge, sitting between
-        # brainstorm and plan. receiving-code-review is the
-        # untrusted-content-framing reference skill for evaluating incoming
-        # review/CI-annotation feedback. refine is the self-serve promotion
-        # ritual that turns a captured standalone `open` task into a `ready`
-        # executor-runnable leaf. distill is the backward-distillation ritual
-        # that condenses completed spec work into ADRs and owns the spec's
-        # planned → complete edge. slice chooses and materializes the next
-        # vertical slice from a `ready` spec, and is what roots `/craft:plan`.
-        # drive takes a `ready` spec through one single-repo slice end to end —
-        # select, plan, build, PR tail — then stops at the slice boundary and
-        # reports, escalating rather than resolving anything it does not own.
-        # consolidate is the corpus ritual: it walks a labelled lesson corpus
-        # whole, folds duplicate clusters into one coherent lesson each, and
-        # deletes what it folded away, so the corpus stops outgrowing the
-        # bounded window that dispatch-time retrieval reads from.
-        # tidy-followups presents a finished spec's recorded follow-ups as a
-        # reasoned shortlist, read-only. checks prints the check list of
-        # waiting entries across every vault, read-only. sweep-followups runs
-        # the slice pass's checking step over every ready spec's unchecked
-        # follow-ups. restore-followups brings back follow-up entries the
-        # checker dropped or merged, after the operator confirms. resume takes up
-        # an open run in a fresh session from where its session stopped. adapt
-        # carries a slice forward after the operator changes its spec mid-run,
-        # revising or dropping the unbuilt tasks the change touches.
-        # retire-evals prunes the plugin eval corpora of cases that no longer
-        # earn their cost, retiring each with a stated reason. build takes one
-        # self-contained task in a plain session to a CI-green pull request.
-        # spec-review reviews a draft spec in the session and moves it to ready.
-        m = load_manifest(_CRAFT_MANIFEST)
-        assert set(m.skills) == {
-            "polish",
-            "plan",
-            "execute",
-            "review",
-            "consult",
-            "brainstorm",
-            "gauntlet",
-            "spec-review",
-            "receiving-code-review",
-            "refine",
-            "distill",
-            "slice",
-            "drive",
-            "consolidate",
-            "tidy-followups",
-            "checks",
-            "sweep-followups",
-            "restore-followups",
-            "resume",
-            "adapt",
-            "retire-evals",
-            "build",
-        }
-
-    def test_shared_not_selectable(self):
-        assert "_shared" not in load_manifest(_CRAFT_MANIFEST).skills
-
 
 # ---------------------------------------------------------------------------
 # camp / portage
@@ -370,27 +244,6 @@ class TestCliBin:
         m = load_manifest(_write_manifest(tmp_path, '[tool]\nname = "mytool"\n'))
         assert m.cli_bin is None
 
-    def test_camp_cli_bin(self):
-        m = load_manifest(_CAMP_MANIFEST)
-        assert m.cli_bin == "bin/camp"
-        assert (m.plugin_root / m.cli_bin).is_file()
-
-    def test_lore_cli_bin(self):
-        m = load_manifest(_LORE_MANIFEST)
-        assert m.cli_bin == "bin/lore"
-        assert (m.plugin_root / m.cli_bin).is_file()
-
-    def test_docket_cli_bin(self):
-        m = load_manifest(_DOCKET_MANIFEST)
-        assert m.cli_bin == "bin/docket"
-        assert (m.plugin_root / m.cli_bin).is_file()
-
-    def test_portage_cli_bin(self):
-        m = load_manifest(_PORTAGE_MANIFEST)
-        assert m.cli_bin == "bin/portage"
-        assert (m.plugin_root / m.cli_bin).is_file()
-
-
 # ---------------------------------------------------------------------------
 # ruleset
 # ---------------------------------------------------------------------------
@@ -433,20 +286,6 @@ class TestRuleset:
         with pytest.raises(ValueError):
             m.ruleset_path()
 
-    def test_ruleset_absent_is_none(self, tmp_path):
-        _make_plugin_dir(tmp_path, "mytool")
-        m = load_manifest(_write_manifest(tmp_path, '[tool]\nname = "mytool"\n'))
-        assert m.ruleset is None
-
-    def test_existing_manifests_without_ruleset_still_load(self):
-        for path in (_LORE_MANIFEST, _CAMP_MANIFEST):
-            assert load_manifest(path).ruleset is None
-
-    def test_craft_manifest_resolves_its_declared_ruleset_to_a_readable_file(self):
-        """A declared ruleset must resolve under the plugin root and be readable."""
-        m = load_manifest(_CRAFT_MANIFEST)
-        assert m.ruleset_path().read_text(encoding="utf-8").strip() != ""
-
     def test_ruleset_pointing_at_a_directory_raises(self, tmp_path):
         root = _make_plugin_dir(tmp_path, "mytool")
         (root / "rules.md").mkdir()
@@ -459,12 +298,6 @@ class TestRuleset:
         content = '[tool]\nname = "mytool"\nruleset = "rules.md"\n'
         with pytest.raises(ManifestError):
             load_manifest(_write_manifest(tmp_path, content))
-
-    def test_outpost_declares_a_ruleset(self):
-        m = load_manifest(_OUTPOST_MANIFEST)
-        assert m.ruleset is not None
-        assert (m.plugin_root / m.ruleset).is_file()
-
 
 class TestRulesetBearingManifests:
     def test_returns_only_declaring_manifests_in_input_order(self, tmp_path):

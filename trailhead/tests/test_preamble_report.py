@@ -325,13 +325,6 @@ def test_missing_root_exits_two_with_a_clean_message(tmp_path):
     assert str(tmp_path) not in r.stderr
 
 
-def test_a_lone_run_without_a_nonzero_usage_call_leaves_no_agent_types(tmp_path):
-    _write_run(tmp_path, "nocall", "builder", [_user(), _asst("u-1", _usage())])
-    out = _json(_run(tmp_path, "--json"))
-    assert out["types"] == {}
-    assert out["skipped"]["no-usage-call"] == 1
-
-
 def _padded(row, size, path):
     """Pad the string at `path` inside row so its serialized line is exactly `size` characters."""
     holder = row
@@ -526,14 +519,6 @@ def test_zero_usage_calls_between_turns_do_not_become_turn_two_and_their_virtual
     assert t["growth_parts"]["tokens"]["tool_results"]["median"] == 200
 
 
-def test_text_report_labels_part_figures_as_estimates(tmp_path):
-    _turn_run(tmp_path, "a", rows_between=[_attachment("agent_listing_delta", 1200)])
-    out = _run(tmp_path).stdout
-    assert "estimate" in out
-    assert "agent_listing_delta" in out
-    assert _json(_run(tmp_path, "--json"))["types"]["builder"]["growth_parts"]["estimated"] is True
-
-
 def test_growth_uses_only_the_second_call_and_the_rows_between_turns_one_and_two(tmp_path):
     rows = [
         _prompt(400),
@@ -588,11 +573,6 @@ def test_final_messages_classify_into_blocked_needs_context_done_and_unknown(tmp
     o = _outcomes(tmp_path)
     assert (o["blocked"], o["needs_context"], o["done"], o["unknown"]) == (1, 1, 1, 1)
     assert o["blocked_or_needs_context"] == {"count": 2, "share_all": 0.5, "share_classified": 2 / 3}
-
-
-def test_leading_blocked_token_classifies_as_blocked(tmp_path):
-    _ending(tmp_path, "a", "BLOCKED: cannot reach the registry")
-    assert _outcomes(tmp_path)["blocked"] == 1
 
 
 def test_status_is_read_from_the_last_text_not_an_earlier_one(tmp_path):

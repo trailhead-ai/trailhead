@@ -16,8 +16,7 @@ Group-aware command routing: ``main`` loads the group config from cwd (or a
 ``--group`` override) and routes lifecycle commands through the central manifest
 + reconcile functions; everything else falls through to the spine dispatcher.
 The verb dispatch tables live in ``camp.workspace.verb_taxonomy`` (imported here,
-a tiny pure-data module) so both entry points share one alias/disabled/legacy
-resolution order.
+a tiny pure-data module) so both entry points share one alias table.
 """
 from __future__ import annotations
 
@@ -37,9 +36,8 @@ if TYPE_CHECKING:
 # tiny pure-data module (no regex/subprocess/spine), so importing it at module
 # load keeps the inject route light while letting the router share the tables.
 from ..workspace.verb_taxonomy import (
-    LEGACY_REDIRECTS as _LEGACY_REDIRECTS,
     bare_slug_message as _bare_slug_message,
-    resolve_verb as _resolve_verb,
+    canonical_verb as _canonical_verb,
 )
 
 # This module lives at plugins/camp/camp/cli/dispatch.py; parents[2] is the
@@ -85,13 +83,6 @@ _ALL_GROUPS_VERBS = frozenset({"list"})
 ALL_HOSTS_FLAGS = ("--all-hosts", "-a")
 _ALL_HOSTS_VERBS = frozenset({"list", "doctor"})
 
-#: Verbs whose trailing argv is an opaque payload forwarded to something else
-#: — never camp's own flags. `camp foreach <cmd…>` forwards everything after
-#: its own `--name`/`--fail-fast`/`--json` to the wrapped command verbatim, so
-#: a `-g` or `--all-groups` in THAT command's own argv (e.g. `git log -g`)
-#: must never be scanned for camp's widen-to-every-group option at all.
-_OPAQUE_PAYLOAD_VERBS = frozenset({"foreach"})
-
 #: The one spelling of the resolve-a-single-declared-remote-host option, and
 #: the only verbs it has any meaning for. Held here, once, so the reader
 #: `main()` consults for every verb and its applicability check can never
@@ -103,9 +94,6 @@ _OPAQUE_PAYLOAD_VERBS = frozenset({"foreach"})
 #: the JSON relay transport `_dispatch_host_command` builds for "list" — see
 #: that function's own docstring.
 #:
-#: A retired verb (`_LEGACY_REDIRECTS`) is classified and handled ahead of
-#: ALL host routing (both the --all-hosts branch and the --host branch
-#: below), so it never reaches this set's applicability check at all.
 #: "list" is groupless under `--host`: `--host` together with `--group` is
 #: refused as a collision for it, because no group is forwarded to the far
 #: side — the far side resolves its own. Every other member is an
@@ -206,8 +194,8 @@ def _refuse_host_flag(verb: str) -> "NoReturn":
     """Refuse ``--host`` on a verb that has no meaning for it.
 
     The one place this refusal is worded, so the verbs dispatched before the
-    router's own ``--host`` handling (``group``, ``groups``, ``transfer-probe``,
-    ``transfer-receive``) and the applicability check in `main()` cannot come to
+    router's own ``--host`` handling (``group``, ``groups``,
+    ``site-export``, ``site-fetch``) and the applicability check in `main()` cannot come to
     say it differently.
     """
     print(f"camp {verb}: {HOST_FLAG} has no meaning here", file=sys.stderr)
@@ -277,10 +265,12 @@ def _dispatch_host_command(
     reaching here, so *verb* is always one of those below.
 
     "list" is wired to the SSH transport (`camp.host.transport.run_camp`, via
-    `camp.host.relay.relay_all_groups`). "attach" is not: it carries the
-    slug across untouched and hands this process to an interactive
-    `ssh -t` (`camp.host.handoff`) rather than relaying a JSON answer — see
-    `cli/session.py`'s `_cmd_attach_host_cli`. "new" hands off the same way,
+    `camp.host.relay.relay_all_groups`). "attach" carries the slug
+    across untouched and hands this process to an interactive `ssh -t`
+    (`camp.host.handoff`) — except from a cmux terminal, where it first asks
+    the far side over the transport to open the session and, when that host
+    opened it in its own cmux server, switches this machine's cmux app to the
+    row instead — see `cli/session.py`'s `_cmd_attach_host_cli`. "new" hands off the same way,
     to the far side's own `camp new` — see `cli/group.py`'s
     `_cmd_new_host_cli`. "remove", "stop" and "status" hand off to the far
     side's own verb too, but over plain `ssh` with no terminal requested, so
@@ -497,20 +487,9 @@ def main() -> None:
         _cmd_which()
         return
 
-    if argv and argv[0] == "capabilities":
-        from .status import _cmd_capabilities
-        _cmd_capabilities(argv[1:])
-        return
-
-    # Read (never consume) --dry-run; spine re-checks it on its own path. An
-    # opaque payload is excluded from the argv read for the reason
-    # `_OPAQUE_PAYLOAD_VERBS` exists: a `--dry-run` past the wrapped command is
-    # that command's, so reading it here would both refuse a legal invocation
-    # and answer for a flag camp was never given. The env switch is unaffected.
+    # Read (never consume) --dry-run; spine re-checks it on its own path.
     dry_run = bool(os.environ.get("CAMP_DRY_RUN")) or (
-        bool(argv)
-        and _resolve_verb(argv[0])[0] not in _OPAQUE_PAYLOAD_VERBS
-        and read_dry_run_option(argv, verb=argv[0])
+        bool(argv) and read_dry_run_option(argv, verb=argv[0])
     )
 
     first = argv[0] if argv else None
@@ -519,12 +498,10 @@ def main() -> None:
     # `read_router_options` parses argv with argparse, which splits a bundle
     # into its individual short options natively, and only when every
     # character in it is one of camp's own. `argv` therefore stays exactly as
-    # the operator typed it — including `foreach`'s opaque payload, which is
-    # forwarded verbatim to the wrapped command and must never be rewritten.
+    # the operator typed it.
 
     # ---------------------------------------------------------------------------
-    # Hook handler subcommands (session-bootstrap, record-conversation,
-    # worktree-cleanup)
+    # Hook handler subcommands (session-bootstrap, record-conversation)
     # These run before group resolution — they handle their own silent no-op logic.
     # ---------------------------------------------------------------------------
     if first == "session-bootstrap":
@@ -538,15 +515,6 @@ def main() -> None:
         cmd_record_conversation()
         return
 
-    if first == "worktree-cleanup":
-        from ..launch.hook_handlers import cmd_worktree_cleanup
-        from .parser import CampParser
-
-        parser = CampParser(verb="worktree-cleanup")
-        parser.add_argument("--force", action="store_true")
-        cmd_worktree_cleanup(force=parser.parse_args(argv[1:]).force)
-        return
-
     # Hidden inject hook handler (PostToolUse → drain the inject queue).
     # Runs before group resolution; resilient (drain_queue never crashes a tool call).
     if first == "inject":
@@ -554,7 +522,6 @@ def main() -> None:
         _cmd_inject_cli(argv[1:])
         return
 
-    # 'group' is the new name for 'init'; 'init' redirects to 'group'.
     if first == "group":
         _refuse_host_flag_if_present(first, argv[1:])
         from .group import _cmd_group_cli
@@ -576,36 +543,14 @@ def main() -> None:
         _cmd_groups_cli(argv[1:])
         return
 
-    # 'env' lists dev environments; like 'groups' it is dispatched before group
-    # resolution, never needs a resolved group, and --host has no meaning for it
-    # (opted-in machines come from env_hosts, not a flag).
-    if first == "env":
+    # 'pick' is the cmux picker over every session on every host. It reads the
+    # cross-host listing itself and opens what is chosen through camp's own
+    # attach and new, so it needs no resolved group, and --host has no meaning
+    # for it: it always runs on this machine.
+    if first == "pick":
         _refuse_host_flag_if_present(first, argv[1:])
-        from .env import _cmd_env_cli
-        _cmd_env_cli(argv[1:])
-        return
-
-    # 'transfer-probe' answers what THIS host is, for the transfer preflight's
-    # sending side — dispatched here, before group resolution, for the same
-    # reason 'groups' is: "the named group is not configured here" is a valid,
-    # distinct answer this verb must produce itself, never a dispatch-time
-    # refusal that never gets the chance to say so. --host has no meaning
-    # here either — this verb never asks a third host about itself.
-    if first == "transfer-probe":
-        _refuse_host_flag_if_present(first, argv[1:])
-        from .transfer import _cmd_transfer_probe_cli
-        _cmd_transfer_probe_cli(argv[1:])
-        return
-
-    # 'transfer-receive' is the peer side of a workspace move (begin/finish),
-    # dispatched here before group resolution for the same reason
-    # 'transfer-probe' is: "the named group is not configured here" is a
-    # valid, distinct answer this verb must produce itself. --host has no
-    # meaning here either — this verb never asks a third host about itself.
-    if first == "transfer-receive":
-        _refuse_host_flag_if_present(first, argv[1:])
-        from .transfer import _cmd_transfer_receive_cli
-        _cmd_transfer_receive_cli(argv[1:])
+        from ..attach.cmux_picker import run_cli as _pick_cli
+        _pick_cli(argv[1:])
         return
 
     # 'site-export' is the remote half of a site fetch: it writes a tar to
@@ -629,41 +574,16 @@ def main() -> None:
         _site_fetch_cli(argv[1:])
         return
 
-    if first == "init":
-        from ..spine import cmd_legacy_redirect
-        cmd_legacy_redirect("init", "group")
-        return
-
     # ---------------------------------------------------------------------------
     # --all-groups / -g — read ONCE here, before a single group is ever
     # resolved, before any group config is loaded, and before any session or
     # workspace is enumerated. A refusal below therefore costs nothing: not
     # one file has been read yet and no harness has been asked anything.
     # ---------------------------------------------------------------------------
-    scan_rest = argv[1:] if first and first not in _OPAQUE_PAYLOAD_VERBS else []
+    scan_rest = argv[1:] if first else []
     router_options, scan_rest = read_router_options(first or "camp", scan_rest)
     all_groups = router_options.all_groups
     all_hosts = router_options.all_hosts
-
-    # ---------------------------------------------------------------------------
-    # Retired-verb redirect — classified and handled here, BEFORE any host
-    # routing below (the --all-hosts branch and the --host branch alike). A
-    # retired verb (e.g. "launch") must never reach a live-host
-    # applicability check, an --all-hosts state-changing refusal, a
-    # hosts.toml load, or a forward to another machine that may still run
-    # pre-retirement code — it must redirect locally exactly as it does with
-    # no host flag at all. Without this check first, a retired verb removed
-    # from `_HOST_VERBS`/`_ALL_HOSTS_VERBS` would instead earn the generic
-    # "has no meaning here" refusal those checks give an inapplicable verb —
-    # a wrong answer about a flag, not the right answer that the verb itself
-    # is gone.
-    # ---------------------------------------------------------------------------
-    _legacy_canonical, _legacy_kind = _resolve_verb(first) if first else (first, "live")
-    if _legacy_kind == "legacy":
-        from ..spine import cmd_legacy_redirect
-
-        cmd_legacy_redirect(_legacy_canonical, _LEGACY_REDIRECTS[_legacy_canonical])
-        return
 
     # ---------------------------------------------------------------------------
     # --all-hosts / -a — read at the same early point as --all-groups, and
@@ -674,7 +594,7 @@ def main() -> None:
     # option existed.
     # ---------------------------------------------------------------------------
     if all_hosts:
-        canonical, _kind = _resolve_verb(first) if first else (first, "live")
+        canonical = _canonical_verb(first) if first else first
         # "attach" is checked ahead of the `_ALL_HOSTS_VERBS` membership
         # check below rather than through it: `-a`/`--all-hosts` is retired
         # for attach, and gets its own line naming the replacement rather
@@ -722,7 +642,7 @@ def main() -> None:
         return
 
     if all_groups:
-        canonical, _kind = _resolve_verb(first) if first else (first, "live")
+        canonical = _canonical_verb(first) if first else first
         if canonical not in _ALL_GROUPS_VERBS:
             print(f"camp {first}: --all-groups has no meaning here", file=sys.stderr)
             sys.exit(1)
@@ -771,7 +691,7 @@ def main() -> None:
         # is also missing its value — a value check that ran first would
         # instead report "requires a value" on a verb where no value would
         # ever have been accepted.
-        canonical, _kind = _resolve_verb(first) if first else (first, "live")
+        canonical = _canonical_verb(first) if first else first
         if canonical not in _HOST_VERBS:
             _refuse_host_flag(first)
         if host_name == "":
@@ -829,8 +749,8 @@ def main() -> None:
     # ---------------------------------------------------------------------------
     _SKIP_GROUP_RESOLVE = frozenset({
         "help", "--help", "-h", "doctor",
-        "foreach", "path", "which",
-        "--version", "version", "capabilities",
+        "path", "which",
+        "--version", "version",
         # Resolves its own group (`_resolve_group_for_attach`) over only the
         # configs that parse, so resolving a group here first would let a
         # sibling group's malformed config block an attach.
@@ -865,8 +785,7 @@ def _dispatch_all_groups_command(verb: str, rest: list[str]) -> None:
     single group is resolved — the whole point of the option is an answer with
     no one group to resolve against, and refusing a named group alongside it
     (in `main()`, before this function ever runs) is what keeps that true.
-    `verb` is always `"list"` — the only `_ALL_GROUPS_VERBS` member the legacy
-    redirect check above does not already intercept.
+    `verb` is always `"list"`, the only `_ALL_GROUPS_VERBS` member.
     """
     from ..group.config import GroupConfigError
     from .workspace import _cmd_ls_all_groups_cli
@@ -1194,9 +1113,8 @@ def _doctor_account_rows(
 #: and how long each `account` / `reason` string is — nothing upstream caps
 #: either before this reader parses, strips, and renders them, so a
 #: malicious host could otherwise flood the operator's terminal and this
-#: side's memory with an unbounded roster. Follows the same shape as
-#: `trailhead/harness/claude_code.py`'s `_ERROR_EXCERPT_LIMIT`: a fixed
-#: bound applied at the point the untrusted payload is parsed, not at the
+#: side's memory with an unbounded roster. The bound is fixed and
+#: applied at the point the untrusted payload is parsed, not at the
 #: transport (widening the transport-wide stdout cap is explicitly out of
 #: scope here — see that module's own docstring).
 _DOCTOR_ACCOUNT_ROW_LIMIT = 50
@@ -1418,20 +1336,6 @@ def _doctor_probe_worker(host_name: str, host: "Host", *, connect_timeout: float
             _doctor_host_row(host_name, "WARN", detail),
             answered=False,
             notices=failure.notices if failure is not None else None,
-        )
-
-    if isinstance(outcome, _transport.ProducerFailed):
-        # `run_camp` never returns this today — only `stream_camp` does,
-        # for a channel doctor's probe never uses. Handled anyway so this
-        # mapping stays total over the closed outcome set rather than
-        # relying on the trailing assert to also cover it.
-        failure = _classify_transport_failure(
-            "doctor", host, host_name, outcome, connect_timeout=connect_timeout
-        )
-        return _doctor_probe_answer(
-            _doctor_host_row(host_name, "WARN", failure.reason),
-            answered=False,
-            notices=failure.notices,
         )
 
     if isinstance(outcome, _transport.RemoteRefusal):
@@ -1780,16 +1684,12 @@ def _dispatch_group_command(
     """Dispatch a group-aware command."""
     from ..spine import (
         _die,
-        cmd_disabled,
-        cmd_legacy_redirect,
         RESERVED,
     )
     from .group import _cmd_new_group_cli
     from .lifecycle import (
         _cmd_remove_group_cli,
         _cmd_setup_group_cli,
-        _cmd_sync_group_cli,
-        _cmd_rebase_group_cli,
     )
     from .workspace import (
         _cmd_activate_group_cli,
@@ -1797,21 +1697,10 @@ def _dispatch_group_command(
         _cmd_ls_group_cli,
     )
     from .status import _cmd_status_group_cli
-    from .transfer import _cmd_transfer_group_cli
 
-    # One resolver classifies alias→disabled→legacy in a single defined order,
-    # shared with spine.main, so a token routes identically at both entry points
-    # (previously cli/camp checked disabled/legacy BEFORE the alias table and
-    # spine checked them AFTER — a future colliding alias would diverge).
-    # 'init' is intercepted earlier in main(); 'open'/'break'/'ai'/'enter' are the
-    # legacy redirects reachable on the group-aware path.
-    cmd, kind = _resolve_verb(cmd)
-    if kind == "disabled":
-        cmd_disabled(cmd)
-        return
-    if kind == "legacy":
-        cmd_legacy_redirect(cmd, _LEGACY_REDIRECTS[cmd])
-        return
+    # The alias table is shared with spine.main, so a token routes identically
+    # at both entry points.
+    cmd = _canonical_verb(cmd)
 
     # Canonical verb surface.
     if cmd == "new":
@@ -1829,9 +1718,6 @@ def _dispatch_group_command(
     if cmd == "pwd":
         _cmd_pwd_group_cli(rest, group, group_env)
         return
-    if cmd == "transfer":
-        _cmd_transfer_group_cli(rest, group, group_env, dry_run)
-        return
     # Bare slug removed: any non-RESERVED token that isn't a known verb → error
     # (shared message, defined in verb_taxonomy).
     if cmd not in RESERVED:
@@ -1842,10 +1728,6 @@ def _dispatch_group_command(
         _cmd_status_group_cli(rest, group, group_env, dry_run)
     elif cmd == "list":
         _cmd_ls_group_cli(rest, group, group_env)
-    elif cmd == "sync":
-        _cmd_sync_group_cli(rest, group, group_env, dry_run)
-    elif cmd == "rebase":
-        _cmd_rebase_group_cli(rest, group, group_env, dry_run)
     else:
         # Fall through to spine for non-group commands
         from ..spine import main as _spine_main

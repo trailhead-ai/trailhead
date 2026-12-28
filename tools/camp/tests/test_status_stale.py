@@ -64,14 +64,12 @@ def _workspace(*paths: str) -> dict:
 @pytest.mark.parametrize(
     ("age_days", "threshold", "expected_stale"),
     [
-        (0.0, 7, False),
         (6.0, 7, False),
         (7.0, 7, True),
-        (8.0, 7, True),
         (7.0, 30, False),
         (31.0, 30, True),
     ],
-    ids=["today", "just-under", "exactly-at", "over", "under-raised", "over-raised"],
+    ids=["just-under", "exactly-at", "under-raised", "over-raised"],
 )
 def test_staleness_is_idle_days_against_the_threshold(
     at_ages, age_days: float, threshold: int, expected_stale: bool

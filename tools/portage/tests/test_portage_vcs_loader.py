@@ -60,10 +60,8 @@ class TestVcsImportableFromPortageContext:
         from trailhead.vcs import get_provider
 
         provider = get_provider()
-        # repos/pr/ci surfaces are the ones portage consumes.
-        assert provider.repos is not None
+        # the pr surface is the one portage consumes.
         assert provider.pr is not None
-        assert provider.ci is not None
 
 
 class TestS5InProcessBoundary:

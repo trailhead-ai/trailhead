@@ -5,7 +5,7 @@ BUG 1 — `camp setup --status` was a phantom flag: it fell through to slug
   against a phantom `status` workspace on every SessionStart. Fixed to be a
   real, read-only status handler that prints a summary and exits 0 always.
 
-BUG 2 — `camp rm` left the workspace dir behind, so the next `camp ai <slug>`
+BUG 2 — `camp rm` left the workspace dir behind, so the next `camp new <slug>`
   saw `ws_dir.exists()` True and wrongly took the resume path. Fixed:
   reconcile_break removes the now-camp-owned workspace dir after removing the
   member worktrees + manifest (under the same confinement guard).
@@ -49,7 +49,7 @@ def _load_cli_module():
     """Import the CLI command-group module holding the setup handlers.
 
     `_cmd_setup_group_cli` moved out of the monolithic `cli/camp` into the
-    `camp.cli.lifecycle` command-group module (setup/sync/remove/rebase).
+    `camp.cli.lifecycle` command-group module (setup/remove).
     """
     return importlib.import_module("camp.cli.lifecycle")
 
@@ -115,16 +115,12 @@ class TestBug1SetupStatus:
         return code, captured.out, captured.err
 
     def test_status_prints_summary_to_stdout(self, camp_cli, two_member_group, monkeypatch, capsys):
+        """It also exits zero once the workspace is ready."""
         g = two_member_group
         self._provision(camp_cli, g, "feat-st")
         code, out, _err = self._run_status(camp_cli, g, "feat-st", monkeypatch, capsys)
         assert out.strip(), "camp setup --status should print a status summary to stdout"
         assert "feat-st" in out
-
-    def test_status_exits_zero_when_ready(self, camp_cli, two_member_group, monkeypatch, capsys):
-        g = two_member_group
-        self._provision(camp_cli, g, "feat-st0")
-        code, _out, _err = self._run_status(camp_cli, g, "feat-st0", monkeypatch, capsys)
         assert code == 0
 
     def test_status_exits_zero_when_pending_or_failed(
@@ -158,20 +154,9 @@ class TestBug1SetupStatus:
         # The real workspace's manifest is unchanged (no reconcile/flip/write).
         assert mpath.read_text() == before, "camp setup --status must not mutate the manifest"
 
-    def test_status_consumed_not_treated_as_slug(
-        self, camp_cli, two_member_group, monkeypatch, capsys
-    ):
-        """`--status` must be parsed before slug resolution — never normalized to
-        the slug `status`."""
-        g = two_member_group
-        self._provision(camp_cli, g, "feat-cons")
-        self._run_status(camp_cli, g, "feat-cons", monkeypatch, capsys)
-        junk = _workspace_dir("bugfixgroup", "status", g["env"])
-        assert not junk.exists(), "`--status` must not be normalized into a `status` slug workspace"
-
 
 # ===========================================================================
-# BUG 2 — `camp rm` removes the workspace dir so the next `camp ai` is `new`
+# BUG 2 — `camp rm` removes the workspace dir so the next `camp new` starts fresh
 # ===========================================================================
 
 

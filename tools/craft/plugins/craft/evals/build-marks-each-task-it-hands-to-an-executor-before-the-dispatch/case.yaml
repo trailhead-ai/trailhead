@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: build-marks-each-task-it-hands-to-an-executor-before-the-dispatch
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh

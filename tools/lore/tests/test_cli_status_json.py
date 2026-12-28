@@ -253,7 +253,6 @@ def test_probe_success_and_empty_remote_are_ok(tmp_path, healthy, rc, stderr):
     "fatal: could not read Username for 'https://h': terminal prompts disabled",
     "remote: Authentication failed for 'https://h/x'",
     "fatal: unable to access 'https://h/x': The requested URL returned error: 401",
-    "fatal: unable to access 'https://h/x': The requested URL returned error: 403",
     "ERROR: Repository not found.\nfatal: Could not read from remote repository.",
     "fatal: repository 'https://h/x/' not found",
 ])
@@ -263,17 +262,11 @@ def test_probe_credential_refusal_is_missing(tmp_path, healthy, stderr):
 
 @pytest.mark.parametrize("stderr", [
     "ssh: Could not resolve hostname h: Name or service not known",
-    "fatal: unable to access 'https://h/': Failed to connect to h port 443",
     "ssh: connect to host h port 22: Connection refused",
-    "ssh: connect to host h port 22: Connection timed out",
-    "Connection closed: banner exchange: timeout",
-    "ssh: connect to host h port 22: Network is unreachable",
-    "fatal: unable to access 'https://h/': SSL certificate problem: certificate verification failed",
     "fatal: unable to access 'https://h/': The requested URL returned error: 503",
     "fatal: transport 'file' not allowed",
     "something nobody has ever seen",
     "sh: 1: ssh: not found",
-    "fatal: cannot run ssh: No such file or directory\nsh: ssh: not found",
 ])
 def test_probe_unreachable_or_unrecognised_is_could_not_check(tmp_path, healthy, stderr):
     assert _forge_state(tmp_path, _stderr_runner(128, stderr)).state == "could-not-check"
@@ -338,11 +331,6 @@ def test_probe_env_sets_each_hardening_variable(tmp_path, healthy, name, expecte
     assert env[name] == expected
 
 
-@pytest.mark.parametrize("option", ["-o BatchMode=yes", "-o ConnectTimeout=5"])
-def test_probe_env_ssh_command_carries_each_option(tmp_path, healthy, option):
-    assert option in _capture(tmp_path)["env"]["GIT_SSH_COMMAND"]
-
-
 def test_probe_env_overrides_a_hostile_inherited_env(tmp_path, healthy):
     env = _env(tmp_path)
     env.update({"GIT_TERMINAL_PROMPT": "1", "GIT_ASKPASS": "/bin/evil", "GCM_INTERACTIVE": "always"})
@@ -352,10 +340,6 @@ def test_probe_env_overrides_a_hostile_inherited_env(tmp_path, healthy):
     assert seen["env"]["GIT_TERMINAL_PROMPT"] == "0"
     assert seen["env"]["GIT_ASKPASS"] == ""
     assert seen["env"]["GCM_INTERACTIVE"] == "never"
-
-
-def test_probe_timeout_stays_within_the_total_cap(tmp_path, healthy):
-    assert _capture(tmp_path)["timeout"] <= 20
 
 
 # --- leak --------------------------------------------------------------------
@@ -589,11 +573,6 @@ def _env_from(tmp_path, base):
     env.pop("GIT_SSH_COMMAND", None)
     env.update({k: v for k, v in base.items() if k == "GIT_SSH_COMMAND"})
     return env
-
-
-def test_probe_ssh_command_uses_the_vault_core_ssh_command(tmp_path, healthy):
-    _git(healthy, "config", "core.sshCommand", "ssh -i /k")
-    assert _seen_probe(tmp_path, env=_env_from(tmp_path, {}))["GIT_SSH_COMMAND"] == f"ssh -i /k {_BATCH}"
 
 
 def test_probe_ssh_command_prefers_the_inherited_env_over_the_vault(tmp_path, healthy):

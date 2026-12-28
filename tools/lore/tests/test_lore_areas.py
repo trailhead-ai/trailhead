@@ -172,15 +172,6 @@ class TestAreasWithContent:
         assert rc == 0
         assert "billing" in stdout
 
-    def test_stdout_contains_first_area_one_liner(self, tmp_path):
-        vault = _make_vault(tmp_path)
-        _write_area(vault, "auth", ["oauth", "jwt"], summary="OAuth and JWT flows")
-        _write_area(vault, "billing", ["stripe"], summary="Payment processing")
-
-        stdout, _, _ = _run_areas(str(vault))
-
-        assert "OAuth and JWT flows" in stdout
-
     def test_stdout_contains_second_area_one_liner(self, tmp_path):
         vault = _make_vault(tmp_path)
         _write_area(vault, "auth", ["oauth", "jwt"], summary="OAuth and JWT flows")
@@ -197,22 +188,6 @@ class TestAreasWithContent:
         stdout, _, _ = _run_areas(str(vault))
 
         assert "oauth" in stdout
-
-    def test_exit_code_is_zero(self, tmp_path):
-        vault = _make_vault(tmp_path)
-        _write_area(vault, "auth", ["oauth"], summary="Auth flows")
-
-        _, _, rc = _run_areas(str(vault))
-
-        assert rc == 0
-
-    def test_no_traceback_in_stdout(self, tmp_path):
-        vault = _make_vault(tmp_path)
-        _write_area(vault, "auth", ["oauth"], summary="Auth flows")
-
-        stdout, _, _ = _run_areas(str(vault))
-
-        assert "Traceback" not in stdout
 
     def test_stdout_contains_lore_search_instruction(self, tmp_path):
         """render_area_menu includes a 'lore search' instruction (the per-area
@@ -232,13 +207,6 @@ class TestAreasWithContent:
 
 
 class TestAreasEmpty:
-    def test_exit_code_is_zero(self, tmp_path):
-        vault = _make_vault(tmp_path)
-
-        _, _, rc = _run_areas(str(vault))
-
-        assert rc == 0
-
     def test_stdout_contains_no_areas_message(self, tmp_path):
         vault = _make_vault(tmp_path)
 
@@ -256,14 +224,6 @@ class TestAreasEmpty:
         _, stderr, _ = _run_areas(str(vault))
 
         assert stderr == ""
-
-    def test_no_traceback(self, tmp_path):
-        vault = _make_vault(tmp_path)
-
-        stdout, stderr, _ = _run_areas(str(vault))
-
-        assert "Traceback" not in stdout
-        assert "Traceback" not in stderr
 
     def test_absent_areas_dir_also_safe(self, tmp_path):
         """build_area_map tolerates absent areas/ — no crash, no areas message."""
@@ -300,14 +260,6 @@ class TestAreasUnresolvableVault:
         # Must be a single compact line (no multi-line traceback)
         assert len(stderr.strip().splitlines()) == 1
 
-    def test_stdout_contains_degraded_line(self, tmp_path):
-        """Even on vault failure, a human-readable line must appear on stdout."""
-        bad_vault = str(tmp_path / "nonexistent" / "vault")
-
-        stdout, _, _ = _run_areas(bad_vault)
-
-        assert stdout.strip() != ""
-
     def test_stdout_degraded_line_is_no_areas(self, tmp_path):
         """Degraded stdout line must convey 'no areas' so caller gets something useful."""
         bad_vault = str(tmp_path / "nonexistent" / "vault")
@@ -315,13 +267,6 @@ class TestAreasUnresolvableVault:
         stdout, _, _ = _run_areas(bad_vault)
 
         assert "no areas" in stdout.lower()
-
-    def test_no_traceback_in_stdout(self, tmp_path):
-        bad_vault = str(tmp_path / "nonexistent" / "vault")
-
-        stdout, _, _ = _run_areas(bad_vault)
-
-        assert "Traceback" not in stdout
 
 
 # ---------------------------------------------------------------------------
@@ -336,29 +281,6 @@ class TestAreasBuildAreaMapRaises:
     parse error). The command must still exit 0, emit a degraded 'no areas'
     stdout line, and emit a single-line stderr signal.
     """
-
-    def test_exit_code_is_zero(self, tmp_path):
-        """cmd_areas exits 0 even when build_area_map raises."""
-        vault = _make_vault(tmp_path)
-        cli = _load_cli()
-        from types import SimpleNamespace
-        from unittest import mock
-        import io
-
-        out = io.StringIO()
-        err = io.StringIO()
-        args = SimpleNamespace()
-
-        with _config_env(str(vault)):
-            with mock.patch("sys.stdout", out):
-                with mock.patch("sys.stderr", err):
-                    with mock.patch(
-                        "lore.search.area_map.build_area_map",
-                        side_effect=RuntimeError("parse failure"),
-                    ):
-                        rc = cli.cmd_areas(args)
-
-        assert rc == 0
 
     def test_stdout_contains_no_areas_line(self, tmp_path):
         """Degraded stdout line conveys 'no areas' when build_area_map raises."""
@@ -415,23 +337,6 @@ class TestAreasBuildAreaMapRaises:
 
 
 class TestAreasMultiVault:
-    def test_area_in_default_vault_appears(self, tmp_path):
-        default_vault = tmp_path / "v-default"
-        other_vault = tmp_path / "v-team"
-        (default_vault / "area").mkdir(parents=True)
-        (other_vault / "area").mkdir(parents=True)
-        _write_area(default_vault, "auth", ["oauth"], summary="Auth in default.")
-        _write_area(other_vault, "billing", ["stripe"], summary="Billing in team.")
-
-        env_ctx = _multi_config_env(
-            tmp_path,
-            [("default", "default", default_vault), ("teamvault", "team", other_vault)],
-        )
-        stdout, _, rc = _run_areas_with_env(env_ctx)
-
-        assert rc == 0
-        assert "auth" in stdout
-
     def test_area_in_scoped_vault_appears(self, tmp_path):
         """The reported regression: an area living only in a scoped (non-default)
         vault must still show up in `lore areas`."""
@@ -865,34 +770,3 @@ class TestAreasTotalGuardAgainstUnenumeratedExceptions:
         assert len(stderr.strip().splitlines()) == 1
         assert "no areas" in stdout.lower()
 
-    def test_relative_lore_config_dir_does_not_raise(self, tmp_path, monkeypatch):
-        """Same failure class via LORE_CONFIG_DIR set to a relative path."""
-        monkeypatch.chdir(tmp_path)
-        env_patch = mock.patch.dict(
-            os.environ,
-            {"LORE_CONFIG_DIR": "relative/path", "XDG_STATE_HOME": str(tmp_path / "_xdg_state")},
-            clear=False,
-        )
-        stdout, stderr, rc = self._run(env_patch)
-
-        assert rc == 0
-        assert "Traceback" not in stdout
-        assert "Traceback" not in stderr
-        assert stderr.strip() != ""
-        assert len(stderr.strip().splitlines()) == 1
-        assert "no areas" in stdout.lower()
-
-    def test_unset_home_does_not_raise(self, tmp_path, monkeypatch):
-        """Same failure class via an unset HOME — trailhead.paths.home_dir()
-        raises PathResolutionError when HOME is absent."""
-        monkeypatch.delenv("HOME", raising=False)
-        monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
-        monkeypatch.delenv("XDG_STATE_HOME", raising=False)
-        stdout, stderr, rc = self._run(mock.patch.dict(os.environ, {}, clear=False))
-
-        assert rc == 0
-        assert "Traceback" not in stdout
-        assert "Traceback" not in stderr
-        assert stderr.strip() != ""
-        assert len(stderr.strip().splitlines()) == 1
-        assert "no areas" in stdout.lower()

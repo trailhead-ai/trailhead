@@ -41,18 +41,6 @@ art as design input rather than adoption candidates. This declaration is scoped 
 this repository only — a vault serving several repositories does not inherit this
 posture for any sibling repository.
 
-**The one exception: files shipped inside published pages.** The scratch pad's kit
-(`tools/outpost/plugins/outpost/skills/scratch-pad/kit/`) carries the Architects
-Daughter font, `ArchitectsDaughter-Regular.ttf`, so a pad is plain files that open
-from disk with no network. It is the only third-party file the repository ships, and
-it is data in a page, never a runtime dependency of the Python code. Source:
-`https://raw.githubusercontent.com/google/fonts/main/ofl/architectsdaughter/ArchitectsDaughter-Regular.ttf`
-(SHA-256 `6159718a08898e34bc1cb7354086141a5f9a70b73e54dbec27ead0d59a697359`),
-licensed SIL Open Font License 1.1, Copyright (c) 2010 Kimberly Geswein; the licence
-text travels beside it as `OFL.txt` (SHA-256
-`0e441ae9f18ad0c294cc5b6ae3974c2db1614cab220598578b1b58c4cc334485`). Any further
-third-party file in a published page needs its own entry here.
-
 ## Commands
 
 Requires **Python 3.11+**, **zero third-party runtime deps** (stdlib only). The
@@ -73,7 +61,8 @@ scripts/bootstrap-venv            # create/converge .venv (idempotent, cheap to 
 pip install -e .                  # editable install (optional; bin/trailhead works without it)
 .venv/bin/python -m pytest        # default run: everything except the opt-in tiers below
 .venv/bin/python -m pytest -m "not benchmark"   # ALL tiers: the default run plus every tier
-.venv/bin/python -m pytest -m chromium $(.venv/bin/python scripts/test-area-args --tier chromium)   # one tier, over the paths its CI job collects (`--tier seam_real` for the other)
+.venv/bin/python -m pytest -c pyproject.toml $(scripts/test-select)   # before a pull request: the areas this change touches
+.venv/bin/python -m pytest -m seam_real $(.venv/bin/python scripts/test-area-args --tier seam_real)   # one tier, over the paths its CI job collects
 .venv/bin/python -m pytest trailhead/tests/test_compose.py             # one CLI test file
 .venv/bin/python -m pytest trailhead/tests/test_paths.py::TestMacosBranch  # one class/test
 .venv/bin/python -m pytest tools/lore/tests                            # one tool's suite
@@ -96,6 +85,21 @@ Wherever `-n auto` IS in effect, `--pdb` does not work, and `-p no:xdist` is
 serial escape hatch is `-n 0`, e.g.
 `.venv/bin/python -m pytest -n 0 --pdb trailhead/tests/test_paths.py::TestMacosBranch`.
 
+**Before a pull request, run what the change touches, not the whole suite.** CI runs every area
+and every tier on every pull request, so the local run before one is
+`.venv/bin/python -m pytest -c pyproject.toml $(scripts/test-select)`: the areas (entries of
+`testpaths`) holding a changed file, plus the areas whose Python files import or name one of them,
+plus, when a tool's own files change (not its tests), every test file that names the tools directory
+itself (`ROOT / "tools"`) and so reads every tool. A changed file under no area (the root config,
+`scripts/`, `docs/`) selects every area. References are followed one step only, and a test that
+reaches the tools directory without naming it (`Path(__file__).parents[2]`) is not seen, so those
+breaks show up in CI, not locally. The full suite and every tier run in CI before a merge.
+
+**Measuring test time.** `scripts/suite-measure --concurrency 3 --runs 2 --cold --label <name> -- <paths>`
+times a selection while three copies of it run at once, the load several workers on one machine put
+on it, with the first run cold (no `__pycache__`). Compare a change's before and after with the same
+command on the same machine.
+
 **Worker count: keep `-n auto`.** Measured on the default selection in a 4-CPU Linux
 container (relative times, not CI's): two workers took 1.7x as long as four; 11 workers
 on 4 CPUs (what `auto` reads there) took 1.18x as long as four; with the CPUs half taken by
@@ -107,12 +111,11 @@ of all test time, spread over 499 cheap tests (median 0.1 s, the slowest 5 s), s
 `--dist loadfile` measured 164 s against 161 s for the default distribution, so neither it nor
 `loadgroup` is used.
 
-**Opt-in test tiers.** Two kinds of test are left out of the default command because they
-launch real processes and dominate its run time: `chromium` (drives a real headless
-Chromium) and `seam_real` (its subject is a real lore or git process end to end). A default
+**Opt-in test tiers.** One kind of test is left out of the default command because it
+launches real processes and dominates its run time: `seam_real` (its subject is a real lore or
+git process end to end). A default
 run ends with `deselected tiers: ... — run them with <command>`; that line means the green
-result does not cover them (it also names `gateway-e2e` until `TRAILHEAD_GATEWAY_E2E=1` is set; that
-host-terminal tier is a collect-time gate, not a marker), so run the all-tiers command before calling work done. The three
+result does not cover them, so run the all-tiers command before calling work done. The three
 tool configs (`tools/craft`, `tools/lore`, `tools/camp`) carry the same exclusion and register
 the same markers, so a path-scoped run behaves the same way, and `strict_markers` makes a
 misspelled marker a collection error. Mark a new test with `pytestmark = pytest.mark.<tier>`
@@ -138,11 +141,13 @@ when every job of the `tests` workflow is green. Each tier is a job of that work
 (`pytest-tiers`), beside the default job, which CI splits by area into parallel jobs
 (`[tool.trailhead.test-areas]` in `pyproject.toml`, `scripts/test-area-args`; a path added to
 `testpaths` lands in the `rest` job). The split is CI-only: the default command above stays
-one run. Every one of them runs the run-time guard
-with its own tier name, budget and passed-count baseline, so a tier job that selects nothing
+one run. Every one of them except `benchmarks` (the serial timing tests, gated only by pytest's own
+exit) runs the run-time guard with its own tier name, budget and passed-count baseline, so a tier job that selects nothing
 (pytest exits nonzero) or skips a test it should run (the passed count falls under its
-baseline) fails. A wall time over budget, or a test over the per-test cap, is a warning
-annotated on the run, never a failure. To undo the split, delete `and not chromium and not seam_real` from the
+baseline) fails. One leg's wall time over its budget, or a test over the per-test cap, is a
+warning annotated on the run; when every leg of a job is over its budget, the `suite budget` job
+fails the run (`scripts/suite-budget-gate`), and writes the tests passed and skipped per tool to
+the run summary. To undo the split, delete `and not seam_real` from the
 `addopts` in the root `pyproject.toml` and the three tool configs: the default command then
 runs everything again.
 
@@ -176,13 +181,17 @@ fallback, no GNU `readlink -f`, macOS-safe).
   code-vs-document consistency check** — a document must name a token, reason-code, or
   constant the code actually emits, with the expected set derived from the module rather
   than retyped. That is wiring, not behavior, and an eval is the wrong instrument for it.
-- **Eval runs outside the sandbox.** A session's sandbox hides Outpost's credentials, so
-  `claude plugin eval` and `portage eval-gate` run from a host terminal. The
-  `portage-eval` shim runs from a session when the operator's settings exclude it from the
-  sandbox: put its absolute path, unquoted, first in the command, and start one case per
-  request (see `docs/eval-protocol.md`, the agent route). A sandboxed `start` stops with
-  `could-not-leave-sandbox` and names the command to run from a terminal: report that case
-  as not run and ask the operator to run it.
+- **An agent runs evals itself, through the `portage-eval` shim.** A session's sandbox hides
+  the operator's Claude Code sign-in, so `claude plugin eval` cannot run inside it; the shim
+  runs outside it because the operator's settings exclude it. Put its absolute path, unquoted,
+  first in the command, with nothing chained to it, from the plain Bash tool, and read the
+  verdict from `wait` (see `docs/eval-protocol.md`, the agent route). From a Code Mode REPL
+  script, measurements disagree on whether the exclusion holds, so try the same command form
+  there (a `$` template, the shim's absolute path first) before falling back. Inside the sandbox `start`
+  stops before any case runs: `runner-broken` when it cannot create its request (the sandbox
+  makes the eval state read-only), or `could-not-sign-in` when its worker cannot sign in. Either
+  way, report the case as not run and give the operator the `run from a host terminal:` command
+  it printed, to run bare as `! <command>` or from a terminal.
 - **A test needs an input it can vary.** Running the subject is the floor; the bar is
   showing its answer changes with what it was given. An assertion whose subject has one
   possible output — a default value, a shipped inventory, a byte-for-byte snapshot, a
@@ -202,7 +211,7 @@ fallback, no GNU `readlink -f`, macOS-safe).
   file where a directory is expected) instead of patching `os`, `shutil` or `open`; patch only
   where no real trigger exists, such as a full disk.
 - **Wait on an observable, never a sleep.** Wait for the sentinel file, log line or process exit.
-  Where a duration is the subject, inject it (`stream_camp` takes `producer_wait_seconds`).
+  Where a duration is the subject, inject it (`run_camp` takes `execution_timeout`).
 - **Re-home a slow test, add a case to the existing file.** A slow real-process test moves to a
   tier (above), never deleted. A new case goes in the file that already tests the subject, and
   cases of one shape with different values are one `pytest.mark.parametrize` test, which needs a

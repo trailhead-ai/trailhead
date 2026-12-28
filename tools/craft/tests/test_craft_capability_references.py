@@ -1,7 +1,7 @@
 """Every craft capability a craft document names resolves through the real manifest loader.
 
-craft's skills and agents refer to each other constantly: `_shared/execute.md`
-dispatches eight subagents by name across its build loop, and the README
+craft's skills and agents refer to each other constantly: `skills/build/SKILL.md`
+dispatches subagents by name, and the README
 advertises the whole inventory as `/craft:<skill>` and `craft:<agent>`. A name
 that no longer resolves reads perfectly well and dead-ends at the harness — the
 dispatch finds no such subagent, the advertised skill cannot be invoked.
@@ -39,9 +39,8 @@ _SKILLS = frozenset(_MANIFEST_OBJ.skills)
 def _installed_subagents() -> dict[str, str]:
     """Every subagent every tool declares, name -> the tool that ships it.
 
-    craft's `drive` skill hands a finished change to portage's `updater` and
-    `monitor`, which is the point of the skill — so a craft-only allowlist would
-    report those correct dispatches as dead ends. The resolvable set is the union
+    craft's skills may dispatch a sibling tool's agents, so a craft-only allowlist
+    would report those correct dispatches as dead ends. The resolvable set is the union
     across the monorepo, and each dispatch is reported with the tool that owns it.
     """
     installed: dict[str, str] = {}
@@ -56,7 +55,7 @@ _CRAFT_SUBAGENTS = frozenset(_MANIFEST_OBJ.subagents)
 
 # The two shapes craft prose uses to name a subagent it hands work to. Both are
 # anchored on a backticked token so an ordinary sentence mentioning, say, the word
-# "executor" is not swept in.
+# "reviewer" is not swept in.
 _DISPATCH_PATTERNS = (
     re.compile(r'subagent_type:\s*"([a-z][a-z0-9-]*)"'),
     re.compile(r"[Dd]ispatch(?:es|ing|ed)?\s+(?:a\s+second\s+)?`([a-z][a-z0-9-]*)`"),

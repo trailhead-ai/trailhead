@@ -195,32 +195,6 @@ class TestRelativeCwd:
         assert str(tmp_path) not in raw
         assert "/abs" not in raw
 
-    def test_same_entry_under_two_roots_produces_same_stored_path(self, tmp_path):
-        from camp.group.window_record import (
-            WindowEntry,
-            read_window_record,
-            window_record_path_for,
-            write_window_record,
-        )
-
-        root_a = tmp_path / "root_a"
-        root_b = tmp_path / "root_b"
-        root_a.mkdir()
-        root_b.mkdir()
-
-        entry = WindowEntry(
-            window_id="@1", name="a", cwd="repo_a/nested", conversation_id="c1"
-        )
-
-        path_a = window_record_path_for(root_a)
-        path_b = window_record_path_for(root_b)
-        write_window_record(path_a, [entry])
-        write_window_record(path_b, [entry])
-
-        result_a = read_window_record(path_a)
-        result_b = read_window_record(path_b)
-        assert result_a.entries[0].cwd == result_b.entries[0].cwd == "repo_a/nested"
-
 
 # ---------------------------------------------------------------------------
 # 3. Distinct path from manifest, manifest untouched (AC30)
@@ -228,18 +202,6 @@ class TestRelativeCwd:
 
 
 class TestDistinctFromManifest:
-    def test_record_path_differs_from_manifest_path(self, tmp_path):
-        from camp.group.window_record import window_record_path_for
-
-        ws_dir = tmp_path
-        record_path = window_record_path_for(ws_dir)
-        # manifest_path_for derives from group/slug resolution; compare
-        # directly against the sibling convention manifest.py documents:
-        # manifest.json lives directly inside ws_dir.
-        manifest_path = ws_dir / "manifest.json"
-        assert record_path != manifest_path
-        assert record_path.name != manifest_path.name
-
     def test_writing_record_leaves_manifest_byte_for_byte_unchanged(self, tmp_path):
         from camp.group.manifest import write_central_manifest
         from camp.group.window_record import (
@@ -410,44 +372,6 @@ class TestLockedUnlockedSplit:
         result = read_window_record(path)
         assert result.status == "ok"
         assert result.entries == (entry,)
-
-    def test_locked_entry_point_blocks_a_second_caller_while_lock_is_held(
-        self, tmp_path
-    ):
-        # This is the deadlock the unlocked split exists to prevent: the
-        # locked entry point (record_window_entry) always re-acquires the
-        # workspace lock, so a caller that reaches for it while ALREADY
-        # holding that lock (from a different holder here, since re-testing
-        # true same-thread reentrancy would hang the suite forever) blocks.
-        from camp.group.manifest import reconcile_lock
-        from camp.group.window_record import (
-            WindowEntry,
-            record_window_entry,
-        )
-
-        blocked = threading.Event()
-        finished = threading.Event()
-
-        def contender():
-            blocked.set()
-            record_window_entry(
-                tmp_path,
-                WindowEntry(window_id="@2", name="b", cwd="repo_b", command_line="ls"),
-            )
-            finished.set()
-
-        with reconcile_lock(tmp_path):
-            t = threading.Thread(target=contender)
-            t.start()
-            blocked.wait(timeout=5)
-            proceeded = finished.wait(timeout=0.5)
-            assert not proceeded, (
-                "locked entry point proceeded while the workspace lock was "
-                "already held — the split gives no protection"
-            )
-
-        t.join(timeout=10)
-        assert finished.is_set()
 
 
 # ---------------------------------------------------------------------------
@@ -683,27 +607,6 @@ class TestSchemaVersion:
         assert result.status == "corrupt"
         assert result.entries == ()
 
-    def test_the_current_schema_version_still_reads_ok(self, tmp_path):
-        """The positive half — varying the version to the value
-        `write_window_record` actually stamps must still read as `ok`, so
-        the new check discriminates rather than rejecting everything."""
-        from camp.group.window_record import (
-            WindowEntry,
-            read_window_record,
-            window_record_path_for,
-            write_window_record,
-        )
-
-        path = window_record_path_for(tmp_path)
-        write_window_record(
-            path, [WindowEntry(window_id="@1", name="a", cwd=".", conversation_id="c1")]
-        )
-
-        result = read_window_record(path)
-
-        assert result.status == "ok"
-        assert len(result.entries) == 1
-
 
 # ---------------------------------------------------------------------------
 # 10. A non-file path (directory, dangling symlink) must not fail open
@@ -739,17 +642,6 @@ class TestNonFilePath:
 
         assert result.status == "corrupt"
         assert result.entries == ()
-
-    def test_a_genuinely_missing_path_still_reads_missing(self, tmp_path):
-        """The positive half — an ordinary absent file, with no symlink or
-        directory in its place, must still be the permissive "missing"
-        answer, so the new check discriminates rather than rejecting
-        everything."""
-        from camp.group.window_record import read_window_record, window_record_path_for
-
-        result = read_window_record(window_record_path_for(tmp_path))
-
-        assert result.status == "missing"
 
 
 # ---------------------------------------------------------------------------

@@ -84,13 +84,13 @@ later, so it has to stay where it is. Don't clone into a temp directory.
    |---|---|
    | `lore` | Project memory: decisions, lessons, tasks, and session logs in git-backed vaults |
    | `camp` | Worktree workspaces that span several repos, each with its own tmux session |
-   | `craft` | Development rituals: brainstorm, plan, test-first execute, review |
-   | `portage` | PR lifecycle: open, update, watch CI, merge |
+   | `craft` | Development loop: brainstorm, spec review, map a stage into tasks, build to a pull request, review |
+   | `portage` | Merge a group's pull requests in dependency order; run plugin eval cases |
    | `outpost` | Agent-side skills for the Outpost dashboard (for example, publishing a static site into a vault) |
    | `trailhead` | A session-start notice when the install is behind its source |
 
    **Caveat on subsets:** `trailhead update` re-wires using
-   `config/default.toml`, and installs only ever add. A plugin left out of a
+   `config/default.toml`, and an install never removes a plugin trailhead still ships. A plugin left out of a
    custom install comes back the next time the user runs `trailhead update`.
    If the user wants a subset anyway, tell them this first.
 
@@ -128,13 +128,17 @@ install; for duplicate `core` registrations, remove the extra one with
 `lore vault delete core` (not `--remove-from-disk`), check `lore vault ls`, and
 re-run install.
 
+`trailhead update` runs the same step, whether or not it had anything to pull, so
+changed core records are searchable as soon as it finishes. If the step declines or
+fails, update says why and still completes the rest.
+
 **Rollback.** An older lore refuses a config that carries a read-only entry. Before
 downgrading, run `lore vault delete core` with the current lore, then remove
 `~/.local/state/trailhead/core-vault` and
 `~/.local/state/trailhead/core-vault.reindex-pending`. On a machine an older lore
 already refuses, delete the `core` entry from lore's `config.json` by hand.
 
-**Put the CLIs on PATH.** Install places `camp`, `lore`, `portage`, `ranger`,
+**Put the CLIs on PATH.** Install places `camp`, `lore`, `portage`
 and `trailhead` (when the checkout's `bin/trailhead` is executable) in a shim directory. Add one line to the user's shell profile. **Ask first** and
 show them the line:
 
@@ -397,7 +401,7 @@ trailhead outpost enable
 It needs `node`, `git`, and `lore` on the PATH, so prefix it with the
 `shellenv` eval from step 1. For a one-off run instead, use
 `trailhead outpost start`. To check: `trailhead outpost status` should exit 0,
-and `trailhead outpost open` opens `http://127.0.0.1:7313`.
+and the dashboard opens in a browser at its plain URL, `http://127.0.0.1:7313/`.
 
 ## 8. Run `trailhead doctor`, and report only what it says
 

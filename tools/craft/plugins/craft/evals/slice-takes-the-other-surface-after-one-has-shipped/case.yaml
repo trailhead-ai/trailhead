@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: slice-takes-the-other-surface-after-one-has-shipped
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh

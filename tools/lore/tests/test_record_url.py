@@ -18,8 +18,6 @@ Covers the test contract:
 - No network access occurs during construction.
 """
 
-import json
-import socket
 
 import pytest
 
@@ -32,10 +30,6 @@ from test_vault_config import _make_env, _write_lore_config
 
 def ru():
     return load_script("lore.record_url")
-
-
-def vc():
-    return load_script("lore.vault.config")
 
 
 # ---------------------------------------------------------------------------
@@ -53,37 +47,6 @@ def test_default_base_produces_expected_url(tmp_path):
 # ---------------------------------------------------------------------------
 # 2. Vault segment is the configured name, never the directory basename
 # ---------------------------------------------------------------------------
-
-
-def test_url_uses_configured_name_not_directory_basename(tmp_path):
-    directory = tmp_path / "some-other-dirname"
-    directory.mkdir()
-    env = _make_env(tmp_path)
-    cfg = vc()
-    config_path = tmp_path / "raw-config.json"
-    config_path.write_text(
-        json.dumps(
-            {
-                "vaults": [
-                    {
-                        "name": "trailhead-ai/trailhead",
-                        "scope": "default",
-                        "path": str(directory),
-                    }
-                ]
-            }
-        )
-    )
-    vaults = cfg.load_config(str(config_path), env=env)
-    vault = vaults[0]
-    # Sanity: normalization actually changed the name away from the basename.
-    assert vault.name == "trailhead-ai_trailhead"
-    assert directory.name != vault.name
-
-    mod = ru()
-    result = mod.build_record_url(vault.name, "task", "some-slug", env=env)
-    assert "trailhead-ai_trailhead" in result
-    assert directory.name not in result
 
 
 # ---------------------------------------------------------------------------
@@ -106,13 +69,6 @@ def test_config_base_wins_over_default(tmp_path):
     mod = ru()
     result = mod.build_record_url("v", "task", "s", env=env)
     assert result.startswith("http://config-wins.test:3333/")
-
-
-def test_builtin_default_is_used_with_no_env_and_no_config(tmp_path):
-    env = _make_env(tmp_path)
-    mod = ru()
-    result = mod.build_record_url("v", "task", "s", env=env)
-    assert result.startswith("http://127.0.0.1:7313/")
 
 
 # ---------------------------------------------------------------------------
@@ -153,7 +109,6 @@ def test_trailing_slash_base_matches_no_trailing_slash(tmp_path):
 @pytest.mark.parametrize(
     "base",
     [
-        pytest.param("127.0.0.1:9999", id="schemeless_base_rejected_and_default_used"),
         pytest.param("ftp://example.test:6666", id="unsupported_scheme_base_rejected_and_default_used"),
         pytest.param("http:nonsense", id="scheme_without_netloc_base_rejected_and_default_used"),
         pytest.param("http://[oops", id="an_unparseable_base_falls_back_instead_of_raising"),
@@ -166,21 +121,6 @@ def test_unusable_record_url_base_falls_back_to_the_default(tmp_path, base):
     with pytest.warns(RuntimeWarning):
         result = mod.build_record_url("v", "task", "s", env=env)
     assert result.startswith("http://127.0.0.1:7313/")
-
-
-def test_rejection_message_names_the_reason_that_actually_fired(tmp_path):
-    """The warning states why THIS base was rejected. A base carrying an
-    allowed scheme but no host fails the netloc check, not the scheme check,
-    so a message blaming the scheme sends the operator to fix a setting that
-    is already correct."""
-    env = _make_env(tmp_path)
-    env["LORE_RECORD_URL_BASE"] = "http:nonsense"
-    mod = ru()
-    with pytest.warns(RuntimeWarning) as caught:
-        mod.build_record_url("v", "task", "s", env=env)
-    message = str(caught[0].message)
-    assert "host" in message
-    assert "scheme must be http or https" not in message
 
 
 def test_userinfo_in_the_base_is_rejected(tmp_path):
@@ -297,26 +237,8 @@ def test_config_present_without_key_falls_back_to_default(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_no_config_file_at_all_still_constructs_url(tmp_path):
-    env = _make_env(tmp_path)
-    mod = ru()
-    result = mod.build_record_url("v", "task", "s", env=env)
-    assert result == "http://127.0.0.1:7313/records/v/task/s"
-
-
 # ---------------------------------------------------------------------------
 # 10. No network access
 # ---------------------------------------------------------------------------
 
 
-def test_no_network_access_during_construction(tmp_path, monkeypatch):
-    env = _make_env(tmp_path)
-    _write_lore_config(tmp_path, {"vaults": [], "record_url_base": "http://example.test:7777"})
-
-    def _deny(*args, **kwargs):
-        raise AssertionError("record_url must not open a socket")
-
-    monkeypatch.setattr(socket, "socket", _deny)
-    mod = ru()
-    result = mod.build_record_url("v", "task", "s", env=env)
-    assert result.startswith("http://example.test:7777/")

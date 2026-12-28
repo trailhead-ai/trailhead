@@ -25,16 +25,8 @@ area-membered memory lookup is ``lore search 'area:<name>'``:
   3. render_area_menu(entries)      -> str
      Renders the full on-demand menu (called by `lore areas`).
 
-  4. render_area_pointer(vault)     -> str
-     Single-line pointer summarizing the area count and a trigger cue for
-     `lore areas` / `lore search 'area:<name>'`. Not currently wired to any
-     caller — lore has no push hook to inject it into; see its own docstring.
-     Returns "" for 0 areas.
-
 Security: area resolution is a LOOKUP into the enumerated area names from
-build_area_map — never a path built from a caller-supplied string. Only the
-area count (not names) would reach any future injection point, so untrusted
-frontmatter cannot flow out through the pointer.
+build_area_map — never a path built from a caller-supplied string.
 
 Interpreter gotcha: ``@dataclass`` + ``importlib``-loaded module +
 ``from __future__ import annotations`` crashes the local interpreter's dataclass
@@ -266,35 +258,3 @@ def render_area_menu(entries: list[AreaEntry]) -> str:
                 lines.append(name_part)
     lines.append("--- end lore area map ---")
     return "\n".join(lines)
-
-
-def render_area_pointer(vault: Path) -> str:
-    """Return a single-line pointer to `lore areas`.
-
-    Emits the area count plus a trigger cue and the commands to use so the
-    agent knows when and how to discover areas without inlining the full menu.
-    Returns empty string when there are 0 areas (matching today's empty-menu
-    behavior).
-
-    Orphaned: lore installs no push hook, so nothing calls this today — its
-    only caller is `tests/test_recall_retired.py`, which pins its output
-    shape in case a future caller (e.g. a UserPromptSubmit hook, see
-    ROADMAP.md) wires it in. May raise (like build_area_map); any future
-    caller should wrap it and degrade gracefully rather than propagate.
-
-    Security: only the count is emitted, not area names, so untrusted
-    frontmatter would not reach any future caller through this path.
-
-    The per-area memory lookup is ``lore search 'area:<name>'`` (``recall`` is
-    retired in favor of the ``search`` facade).
-    """
-    vault = Path(vault)
-    entries = build_area_map(vault)
-    if not entries:
-        return ""
-    n = len(entries)
-    return (
-        f"**Areas:** {n} profile{'s' if n != 1 else ''} — when starting on an"
-        " unfamiliar topic, run `lore areas` to list them,"
-        " then `lore search 'area:<name>'`."
-    )

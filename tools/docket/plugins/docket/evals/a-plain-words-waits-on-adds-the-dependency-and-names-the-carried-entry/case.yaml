@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: a-plain-words-waits-on-adds-the-dependency-and-names-the-carried-entry
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh

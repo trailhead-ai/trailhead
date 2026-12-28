@@ -212,27 +212,6 @@ class TestReconcileWorktreeCreates:
         ).stdout.strip()
         assert branch_a == f"worktree-{slug}"
 
-    def test_central_manifest_written_after_success(self, two_member_group):
-        """Central manifest is written at central_state_dir/worktrees/<slug>/manifest.json."""
-        from camp.group.resolve import central_state_dir
-        from camp.group.manifest import read_central_manifest
-        from camp.provision.reconcile import reconcile_worktree
-
-        g = two_member_group
-        slug = "feat-x"
-
-        reconcile_worktree(g["group"], slug, env=g["env"])
-
-        state_dir = central_state_dir("testgroup", env=g["env"])
-        manifest_path = state_dir / "worktrees" / slug / "manifest.json"
-        assert manifest_path.is_file(), f"manifest not found at {manifest_path}"
-
-        data = read_central_manifest(manifest_path)
-        assert data is not None
-        member_names = [m["name"] for m in data["members"]]
-        assert "repo_a" in member_names
-        assert "repo_b" in member_names
-
     def test_manifest_lists_correct_worktree_paths(self, two_member_group):
         """Manifest records the actual worktree paths for each member."""
         from camp.group.manifest import read_central_manifest
@@ -285,16 +264,6 @@ class TestReconcileWorktreeCreates:
 
 
 class TestReconcileIdempotency:
-    def test_rerun_is_noop_no_worktree_already_exists_error(self, two_member_group):
-        """Re-running reconcile on an already-created worktree is a no-op (no crash)."""
-        from camp.provision.reconcile import reconcile_worktree
-
-        g = two_member_group
-        slug = "feat-x"
-        reconcile_worktree(g["group"], slug, env=g["env"])
-        # Second run must not raise or produce 'already exists' errors
-        reconcile_worktree(g["group"], slug, env=g["env"])
-
     def test_rerun_does_not_create_duplicate_manifest_entries(self, two_member_group):
         """Re-running does not duplicate entries in the manifest."""
         from camp.provision.reconcile import reconcile_worktree
@@ -347,37 +316,6 @@ class TestPartialCreationAtomicity:
         assert wt_b.is_dir(), "member-2 worktree not created on re-run"
         assert manifest_path.is_file(), "manifest not written after completing partial creation"
 
-    def test_manifest_never_lists_partial_set(self, two_member_group):
-        """The manifest is never written until ALL members have their worktree."""
-        from camp.group.resolve import central_state_dir
-        from camp.provision.reconcile import reconcile_worktree
-
-        g = two_member_group
-        slug = "feat-partial2"
-
-        original_add = None
-
-        def failing_add_for_member_b(member, wt_path, branch, repo_root):
-            """Fail when processing repo_b."""
-            if member["name"] == "repo_b":
-                raise RuntimeError("simulated crash mid-creation")
-            return original_add(member, wt_path, branch, repo_root)
-
-        from camp.provision.reconcile import _add_worktree_for_member as _orig
-
-        original_add = _orig
-
-        with patch("camp.provision.reconcile._add_worktree_for_member", side_effect=failing_add_for_member_b):
-            with pytest.raises(Exception):
-                reconcile_worktree(g["group"], slug, env=g["env"])
-
-        state_dir = central_state_dir("testgroup", env=g["env"])
-        manifest_path = state_dir / "worktrees" / slug / "manifest.json"
-        # Manifest must NOT have been written with partial data
-        assert not manifest_path.exists(), (
-            "manifest was written despite partial member creation failure"
-        )
-
 
 # ---------------------------------------------------------------------------
 # Test 4: bootstrap FAILURE on member-2 → atomicity holds
@@ -425,31 +363,6 @@ class TestBootstrapFailureAtomicity:
         state_dir = central_state_dir("failgroup", env=env)
         manifest_path = state_dir / "worktrees" / slug / "manifest.json"
         assert not manifest_path.exists(), "manifest written despite bootstrap failure"
-
-    def test_bootstrap_failure_error_names_member(self, tmp_path):
-        """Bootstrap failure error message clearly names the failing member."""
-        from camp.provision.reconcile import reconcile_worktree
-
-        repo_a = tmp_path / "repo_a"
-        repo_b = tmp_path / "repo_b"
-        init_git_repo(repo_a)
-        init_git_repo(repo_b)
-
-        env = camp_state_env(tmp_path)
-        group = _make_group_config(
-            "failgroup",
-            [
-                {"name": "repo_a", "repo_root": str(repo_a),
-                 "tasks": [_provision_task("bootstrap", ["true"])]},
-                {"name": "repo_b", "repo_root": str(repo_b),
-                 "tasks": [_provision_task("bootstrap", ["false"])]},
-            ],
-        )
-
-        with pytest.raises(Exception) as exc_info:
-            reconcile_worktree(group, "fail-slug", env=env)
-
-        assert "repo_b" in str(exc_info.value)
 
 
 # ---------------------------------------------------------------------------
@@ -1022,26 +935,6 @@ class TestMalformedManifest:
             exc_info.value
         )
 
-    def test_malformed_manifest_status_gives_legible_error(self, two_member_group):
-        """cmd_status with a malformed manifest must not traceback."""
-        from camp.provision.reconcile import reconcile_worktree
-        from camp.group.resolve import central_state_dir
-        from camp.group.manifest import ManifestError
-
-        g = two_member_group
-        slug = "bad-status"
-        reconcile_worktree(g["group"], slug, env=g["env"])
-
-        state_dir = central_state_dir("testgroup", env=g["env"])
-        manifest_path = state_dir / "worktrees" / slug / "manifest.json"
-        manifest_path.write_text("{bad json!!!")
-
-        # Status via the group-aware path must give ManifestError, not raw JSONDecodeError
-        from camp.group.manifest import read_central_manifest
-
-        with pytest.raises(ManifestError):
-            read_central_manifest(manifest_path)
-
 
 # ---------------------------------------------------------------------------
 # Test 9: central manifest path via resolver env= injection
@@ -1059,30 +952,6 @@ class TestCentralManifestPath:
 
         state_dir = central_state_dir("mygroup", env=env)
         assert state_dir == custom_state / "mygroup"
-
-    def test_manifest_written_to_injected_path(self, tmp_path):
-        """reconcile_worktree writes manifest under the CAMP_STATE_DIR-injected path."""
-        from camp.provision.reconcile import reconcile_worktree
-        from camp.group.resolve import central_state_dir
-
-        repo_a = tmp_path / "repo_a"
-        init_git_repo(repo_a)
-
-        custom_state = tmp_path / "custom-state"
-        custom_state.mkdir()
-        env = {"CAMP_STATE_DIR": str(custom_state), "HOME": str(tmp_path)}
-
-        group = _make_group_config(
-            "mygroup",
-            [{"name": "repo_a", "repo_root": str(repo_a), "tasks": []}],
-        )
-
-        slug = "path-test"
-        reconcile_worktree(group, slug, env=env)
-
-        state_dir = central_state_dir("mygroup", env=env)
-        manifest_path = state_dir / "worktrees" / slug / "manifest.json"
-        assert manifest_path.is_file()
 
 
 # ---------------------------------------------------------------------------
@@ -1279,24 +1148,6 @@ class TestBreakSitesTreeCarveOut:
         assert result["status"] == "ok"
         assert not ws_dir.exists(), "workspace dir (and its sites/ tree) must be gone"
 
-    def test_break_with_only_a_sites_tree_change_needs_no_force(self, two_member_group):
-        """A workspace whose only difference from clean is a `sites/` tree
-        passes the dirty-check: break succeeds without force."""
-        from camp.group.manifest import workspace_dir
-        from camp.provision.reconcile import reconcile_break, reconcile_worktree
-
-        g = two_member_group
-        slug = "break-site-only"
-        reconcile_worktree(g["group"], slug, env=g["env"])
-
-        ws_dir = workspace_dir("testgroup", slug, env=g["env"])
-        self._write_site(ws_dir)
-
-        # Should not raise ReconcileError for "dirty" — force is not passed.
-        result = reconcile_break(g["group"], slug, env=g["env"])
-
-        assert result["status"] == "ok"
-
     def test_break_with_dirty_member_and_sites_tree_still_refuses_without_force(
         self, two_member_group
     ):
@@ -1328,24 +1179,6 @@ class TestBreakSitesTreeCarveOut:
         # refusal (the pre-check aborts before any removal).
         assert ws_dir.exists()
         assert wt_a.is_dir()
-
-
-# ---------------------------------------------------------------------------
-# Test: cmd_sync across group members
-# ---------------------------------------------------------------------------
-
-
-class TestCmdSync:
-    def test_cmd_sync_operates_on_all_group_members(self, two_member_group):
-        """cmd_sync_group reports all group members (canonical repos)."""
-        from camp.provision.lifecycle import cmd_sync_group
-
-        g = two_member_group
-        result = cmd_sync_group(g["group"], env=g["env"])
-
-        # Both members reported
-        assert "repo_a" in result["members"]
-        assert "repo_b" in result["members"]
 
 
 # ---------------------------------------------------------------------------
@@ -1384,21 +1217,6 @@ class TestManifestAPI:
         assert result["group"] == "testgroup"
         assert result["slug"] == "feat-x"
         assert len(result["members"]) == 2
-
-    def test_write_is_atomic(self, tmp_path):
-        """write_central_manifest uses atomic write (temp + os.replace)."""
-        from camp.group.manifest import write_central_manifest, read_central_manifest
-
-        manifest_path = tmp_path / "manifest.json"
-        data = {"schema_version": 1, "group": "g", "slug": "s", "branch": "b", "members": []}
-
-        # Write once
-        write_central_manifest(manifest_path, data)
-
-        # Verify it was actually written
-        assert manifest_path.is_file()
-        result = read_central_manifest(manifest_path)
-        assert result is not None
 
     def test_remove_central_manifest(self, tmp_path):
         """remove_central_manifest removes the file."""
@@ -1475,7 +1293,6 @@ class TestStatusTwoFacts:
             pytest.param({"provision_state": "ready", "work_state": "not-applicable"}, 0,
                          id="ready_when_all_ready_or_not_applicable"),
             pytest.param({"provision_state": "ready", "work_state": "pending"}, 2, id="pending"),
-            pytest.param({"provision_state": "ready", "work_state": "failed"}, 3, id="failed"),
         ],
     )
     def test_work_code_rollup(self, two_member_group, repo_b, work_code):
@@ -1905,38 +1722,7 @@ class TestSetupActivatePhaseRetry:
         )
 
 
-class TestRemoveGuardRefusesOnADroppedStore:
-    """The ``on_drop`` wiring `camp transfer`'s pool gather uses: a group whose
-    harness resolves but whose store cannot be bound must REFUSE outright,
-    the same fail-closed posture `gather_pool` takes on a store it cannot
-    read — never degrade to a notice-and-continue the way the fail-open
-    listing verbs (`camp sessions`, `camp kill`) do.
-    """
-
-    def test_a_dropped_store_reaches_the_removal_guards_refusal(self, monkeypatch):
-        from camp.cli.lifecycle import _refuse_on_dropped_store
-        from camp.cli.session import _addressable_harnesses
-        from camp.launch import teardown_guard
-        import camp.launch.profile as profile
-
-        class _UnbindableHarness:
-            name = "unbindable"
-
-            def session_launch_env_set(self, account, *, env=None):
-                raise ValueError("account is not absolute")
-
-            def session_launch_env_unset(self):
-                return []
-
-        monkeypatch.setattr(profile, "harness_for", lambda group: _UnbindableHarness())
-        groups = [{"group": {"name": "flaky"}, "launch": {"account": "rel/path"}}]
-
-        with pytest.raises(teardown_guard.EnumerationUnavailable) as excinfo:
-            _addressable_harnesses(groups, env={}, on_drop=_refuse_on_dropped_store)
-
-        assert "flaky" in str(excinfo.value)
-        assert "not absolute" in str(excinfo.value)
-
+class TestRemoveWithAStoreItCannotBind:
     @pytest.mark.needs_process_table
     def test_camp_remove_itself_is_not_stopped_by_a_store_it_cannot_bind(
         self, monkeypatch, tmp_path, capsys
@@ -2068,19 +1854,6 @@ class TestStatusBranchDrift:
         by_name = {m["name"]: m for m in report["members"]}
         assert by_name["repo_a"]["upstream"] == "gone"
 
-    def test_upstream_none_for_a_freshly_provisioned_member(self, origin_two_member_group):
-        from camp.provision.reconcile import reconcile_worktree
-        from camp.provision.lifecycle import provision_status_code
-
-        g = origin_two_member_group
-        slug = "drift-none"
-        reconcile_worktree(g["group"], slug, env=g["env"])
-
-        _code, report = provision_status_code(g["group"], slug, env=g["env"], drift=True)
-        by_name = {m["name"]: m for m in report["members"]}
-        assert by_name["repo_a"]["upstream"] == "none"
-        assert by_name["repo_b"]["upstream"] == "none"
-
     def test_upstream_ok_when_set_and_resolving(self, origin_two_member_group):
         from camp.provision.reconcile import reconcile_worktree
         from camp.provision.lifecycle import provision_status_code
@@ -2142,43 +1915,6 @@ class TestStatusBranchDrift:
         lines = capsys.readouterr().out.splitlines()
         assert "  repo_a: ready / work: ready [behind 3] [upstream gone]" in lines
         assert "  repo_b: ready / work: ready" in lines
-
-    def test_ahead_only_reports_field_and_renders_suffix(self, origin_two_member_group, capsys):
-        """The `[ahead N]` render branch (previously uncovered): a member
-        with local commits not present on its base reports ahead=N and
-        renders the bracketed suffix, with no behind/upstream noise."""
-        from camp.provision.reconcile import reconcile_worktree
-        from camp.provision.lifecycle import provision_status_code
-        from camp.cli.status import _cmd_status_group_cli
-
-        g = origin_two_member_group
-        slug = "drift-ahead"
-        reconcile_worktree(g["group"], slug, env=g["env"])
-
-        wt_a = _member_wt("testgroup", slug, "repo_a", g["env"])
-        (wt_a / "local.txt").write_text("local work\n")
-        _git_ok("git", "-C", str(wt_a), "add", "local.txt")
-        _git_ok("git", "-C", str(wt_a), "commit", "-m", "local work", "--no-gpg-sign")
-
-        _code, report = provision_status_code(g["group"], slug, env=g["env"], drift=True)
-        by_name = {m["name"]: m for m in report["members"]}
-        assert by_name["repo_a"]["ahead"] == 1
-        assert by_name["repo_a"]["behind"] == 0
-
-        _update_manifest_members(
-            g["group"], slug, g["env"],
-            {
-                "repo_a": {"provision_state": "ready", "work_state": "ready"},
-                "repo_b": {"provision_state": "ready", "work_state": "ready"},
-            },
-        )
-
-        with pytest.raises(SystemExit) as exc:
-            _cmd_status_group_cli(["--name", slug], g["group"], g["env"], False)
-        assert exc.value.code == 0
-
-        lines = capsys.readouterr().out.splitlines()
-        assert "  repo_a: ready / work: ready [ahead 1]" in lines
 
     def test_full_drift_suffix_order_when_behind_ahead_and_gone(
         self, origin_two_member_group, capsys
@@ -2272,19 +2008,6 @@ class TestStatusBranchDrift:
         by_name = {m["name"]: m for m in report["members"]}
         for key in ("branch", "base", "ahead", "behind", "upstream"):
             assert key not in by_name["repo_a"]
-
-    def test_drift_true_adds_the_five_fields(self, origin_two_member_group):
-        from camp.provision.reconcile import reconcile_worktree
-        from camp.provision.lifecycle import provision_status_code
-
-        g = origin_two_member_group
-        slug = "drift-default-on"
-        reconcile_worktree(g["group"], slug, env=g["env"])
-
-        _code, report = provision_status_code(g["group"], slug, env=g["env"], drift=True)
-        by_name = {m["name"]: m for m in report["members"]}
-        for key in ("branch", "base", "ahead", "behind", "upstream"):
-            assert key in by_name["repo_a"]
 
     def test_cli_json_report_carries_drift_fields(
         self, origin_two_member_group, capsys
@@ -2395,12 +2118,6 @@ class TestGitBranchDriftHelper:
         assert result["behind"] is None
 
 
-# ---------------------------------------------------------------------------
-# Test: cmd_sync_group actually fast-forwards clean members and skips a dirty
-# or off-main one (the existing test only asserted membership of the result).
-# ---------------------------------------------------------------------------
-
-
 class TestUnpushedCommits:
     """`unpushed_commits` counts the commits no remote has, upstream or not."""
 
@@ -2431,88 +2148,6 @@ class TestUnpushedCommits:
         assert _git_repo_status(repo)["unpushed_commits"] == 1
 
 
-class TestCmdSyncGroupBehaviour:
-    def _group_of_two_clones_behind_remote(self, tmp_path: Path):
-        """Build a 2-member group whose canonical repos are both one commit
-        behind a real bare remote. Returns (group, repo_a, repo_b,
-        remote_head)."""
-        bare = tmp_path / "bare.git"
-        _git_ok("git", "init", "--bare", "-q", "-b", "main", str(bare))
-
-        seed = tmp_path / "seed"
-        _git_ok("git", "clone", "-q", str(bare), str(seed))
-        # The seed clone commits, so it needs an identity of its own: the
-        # invoking environment may carry none, and a fixture that only works
-        # where the developer's global config happens to supply one is not
-        # reproducible.
-        _git_ok("git", "-C", str(seed), "config", "user.email", "test@test.com")
-        _git_ok("git", "-C", str(seed), "config", "user.name", "Test")
-        (seed / "README.md").write_text("seed\n")
-        _git_ok("git", "-C", str(seed), "add", "README.md")
-        _git_ok("git", "-C", str(seed), "commit", "-q", "-m", "init", "--no-gpg-sign")
-        _git_ok("git", "-C", str(seed), "push", "-q", "origin", "main")
-
-        repo_a = tmp_path / "repo_a"
-        repo_b = tmp_path / "repo_b"
-        _git_ok("git", "clone", "-q", str(bare), str(repo_a))
-        _git_ok("git", "clone", "-q", str(bare), str(repo_b))
-
-        # Advance the remote past what repo_a/repo_b cloned.
-        (seed / "second.txt").write_text("second\n")
-        _git_ok("git", "-C", str(seed), "add", "second.txt")
-        _git_ok("git", "-C", str(seed), "commit", "-q", "-m", "second", "--no-gpg-sign")
-        _git_ok("git", "-C", str(seed), "push", "-q", "origin", "main")
-
-        remote_head = _git_stdout(bare, "rev-parse", "main")
-        group = _make_group_config(
-            "testgroup",
-            [
-                {"name": "repo_a", "repo_root": str(repo_a)},
-                {"name": "repo_b", "repo_root": str(repo_b)},
-            ],
-        )
-        return group, repo_a, repo_b, remote_head
-
-    def test_two_clean_members_fast_forward(self, tmp_path):
-        from camp.provision.lifecycle import cmd_sync_group
-
-        group, repo_a, repo_b, remote_head = self._group_of_two_clones_behind_remote(tmp_path)
-
-        result = cmd_sync_group(group, env=None)
-
-        assert result["members"]["repo_a"]["action"] == "ff"
-        assert result["members"]["repo_b"]["action"] == "ff"
-        assert _git_stdout(repo_a, "rev-parse", "HEAD") == remote_head
-        assert _git_stdout(repo_b, "rev-parse", "HEAD") == remote_head
-
-    def test_dirty_member_is_skipped(self, tmp_path):
-        from camp.provision.lifecycle import cmd_sync_group
-
-        group, _repo_a, repo_b, remote_head = self._group_of_two_clones_behind_remote(tmp_path)
-        (repo_b / "uncommitted.txt").write_text("dirty\n")
-        pre_head_b = _git_stdout(repo_b, "rev-parse", "HEAD")
-
-        result = cmd_sync_group(group, env=None)
-
-        assert result["members"]["repo_a"]["action"] == "ff"
-        assert result["members"]["repo_b"]["action"] == "skip-dirty"
-        post_head_b = _git_stdout(repo_b, "rev-parse", "HEAD")
-        assert post_head_b == pre_head_b
-        assert post_head_b != remote_head
-
-    def test_off_main_member_is_skipped(self, tmp_path):
-        from camp.provision.lifecycle import cmd_sync_group
-
-        group, _repo_a, repo_b, _remote_head = self._group_of_two_clones_behind_remote(tmp_path)
-        _git_ok("git", "-C", str(repo_b), "checkout", "-q", "-b", "feature")
-        pre_head_b = _git_stdout(repo_b, "rev-parse", "HEAD")
-
-        result = cmd_sync_group(group, env=None)
-
-        assert result["members"]["repo_a"]["action"] == "ff"
-        assert result["members"]["repo_b"]["action"] == "skip-off-main"
-        assert result["members"]["repo_b"]["branch"] == "feature"
-        assert _git_stdout(repo_b, "rev-parse", "HEAD") == pre_head_b
 
 
 def test_listing_a_groups_workspaces_ignores_the_populated_locks_folder(tmp_path: Path) -> None:

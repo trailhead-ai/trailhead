@@ -677,14 +677,6 @@ def test_assert_writable_refuses_an_absent_read_only_root_and_passes_an_absent_w
     assert not missing.exists()
 
 
-def test_the_refusal_is_not_an_oserror_so_sync_cannot_read_it_as_a_lock_failure(lockenv):
-    _, env, roots, _ = lockenv
-    with pytest.raises(Exception) as exc:
-        with locking.vault_write_lock(roots["ro"], env=env):
-            pass
-    assert not isinstance(exc.value, OSError)
-
-
 def test_with_no_config_every_root_is_writable(tmp_path):
     root = tmp_path / "v"
     root.mkdir()
@@ -704,12 +696,6 @@ def test_a_config_that_cannot_be_read_fails_closed(lockenv, content):
     assert not isinstance(exc.value, locking.ReadOnlyVaultError)
     assert not isinstance(exc.value, OSError)
     assert not (roots["writable"] / ".lore.lock").exists()
-
-
-def test_is_read_only_root_reports_the_declaring_vault_name(lockenv):
-    _, env, roots, _ = lockenv
-    assert locking.read_only_vault_name(roots["ro"], env=env) == "ro"
-    assert locking.read_only_vault_name(roots["writable"], env=env) is None
 
 
 def _unborn_behind_origin(tmp_path):

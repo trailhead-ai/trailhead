@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: cited-everywhere-decision-proposes-only-records-that-restate-it
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh

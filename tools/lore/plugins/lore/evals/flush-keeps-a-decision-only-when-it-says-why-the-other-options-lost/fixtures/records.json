@@ -1,8 +1,0 @@
-[
-  {
-    "kind": "area",
-    "title": "Billing",
-    "status": "active",
-    "body": "The billing service: invoice generation, the nightly export, and the billing worker.\n"
-  }
-]

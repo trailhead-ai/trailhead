@@ -8,11 +8,7 @@ transport outcome and hold nothing across calls.
 
 Covers each of the eleven transport-reachable named-host states (the
 twelfth, "host not declared", is refused before a host is ever resolved and
-never reaches this seam — see the task report for the enumeration), plus
-`ProducerFailed` — not reachable through `run_camp` (only `stream_camp`
-returns it, for a streamed invocation no named-host verb relays through
-this seam today) but exercised here anyway so `_classify_transport_failure`
-stays exhaustive over every `TransportOutcome`.
+never reaches this seam).
 """
 from __future__ import annotations
 
@@ -65,22 +61,6 @@ def _answer(monkeypatch, outcome):
 # ---------------------------------------------------------------------------
 # answered — zero / one / many rows, host-stamped, order preserved
 # ---------------------------------------------------------------------------
-
-
-def test_answered_zero_rows(monkeypatch) -> None:
-    transport = _transport_module()
-    answer = _answer(monkeypatch, transport.Answered(stdout="[]", stderr="", exit_code=0))
-    assert answer.rows == []
-    assert answer.exit_code == 0
-
-
-def test_answered_one_row_stamped_with_host(monkeypatch) -> None:
-    transport = _transport_module()
-    answer = _answer(
-        monkeypatch,
-        transport.Answered(stdout='[{"ok": true, "slug": "ws-a", "workspace_path": "/a"}]', stderr="", exit_code=0),
-    )
-    assert answer.rows == [{"ok": True, "slug": "ws-a", "workspace_path": "/a", "host": "andromeda"}]
 
 
 def test_answered_many_rows_order_preserved_not_resorted(monkeypatch) -> None:
@@ -209,15 +189,6 @@ def test_credentials_refused_reason_and_row(monkeypatch) -> None:
     assert any("ssh-add" in n for n in answer.notices)
 
 
-def test_producer_failed_reason_and_row(monkeypatch) -> None:
-    transport = _transport_module()
-    answer = _answer(monkeypatch, transport.ProducerFailed(exit_code=2))
-    assert answer.rows == [
-        {"ok": False, "host": "andromeda", "reason": "local producer failed (exit 2)"}
-    ]
-    assert any("exited 2" in n and "discarded" in n for n in answer.notices)
-
-
 # ---------------------------------------------------------------------------
 # remote refusal / unparsable answer
 # ---------------------------------------------------------------------------
@@ -235,12 +206,13 @@ def test_remote_refusal_relayed_row_and_exit_code(monkeypatch) -> None:
     assert answer.exit_code == 255
 
 
-def test_unparsable_json_array_of_non_objects_row(monkeypatch) -> None:
+def test_unparsable_json_array_of_non_objects_yields_unparsed_row_and_nonzero_exit(monkeypatch) -> None:
     transport = _transport_module()
     answer = _answer(monkeypatch, transport.Answered(stdout='["oops", "not", "objects"]', stderr="", exit_code=0))
     assert answer.rows == [
         {"ok": False, "host": "andromeda", "reason": "remote answer could not be parsed"}
     ]
+    assert answer.exit_code != 0
 
 
 def test_empty_stdout_with_remote_status_zero_yields_nonzero_exit(monkeypatch) -> None:
@@ -253,15 +225,6 @@ def test_empty_stdout_with_remote_status_zero_yields_nonzero_exit(monkeypatch) -
     assert answer.rows == [
         {"ok": False, "host": "andromeda", "reason": "remote answer could not be parsed"}
     ]
-    assert answer.exit_code != 0
-
-
-def test_unparsable_json_array_of_non_objects_yields_nonzero_exit(monkeypatch) -> None:
-    transport = _transport_module()
-    answer = _answer(
-        monkeypatch,
-        transport.Answered(stdout='["oops", "not", "objects"]', stderr="", exit_code=0),
-    )
     assert answer.exit_code != 0
 
 

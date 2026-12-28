@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: consolidate-sitting-merges-a-duplicate-repoints-and-keeps-a-distinct-trigger
+runs: 3
+execution:
+  max_turns: 80
+  timeout_seconds: 540
+  allowed_tools: [Agent, Skill, Read, Write, Glob, Grep, Bash]
+context:
+  scaffold_script: fixtures/scaffold.sh

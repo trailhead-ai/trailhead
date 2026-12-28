@@ -11,10 +11,9 @@ particular value) so the choice cannot quietly revert to inheritance.
 
 | tier | for work that is | examples |
 |---|---|---|
-| `haiku` | mechanical: retrieval, extraction, running a command and reporting | `doc-finder`, `test-runner`, `log-sifter`, `summarizer`, lore `researcher` |
-| `sonnet` | contract-driven: a defined output shape, judgment applied within it | `executor`, `drift-gate`, the council lenses, `librarian`, `updater` |
-| `opus` | open-ended: deciding what the right answer *is*, or adversarial review | `code-reviewer`, `planner`, `premise-attacker`, `divergence-prober` |
-| `fable` | deciding in the operator's place: answering a run's stop and choosing what to put to the operator | craft `stop-advisor` |
+| `haiku` | mechanical: retrieval, extraction, running a command and reporting | lore `researcher` |
+| `sonnet` | contract-driven: a defined output shape, judgment applied within it | the `attacker` and `breaker` lenses, `security-auditor` |
+| `opus` | open-ended: deciding what the right answer *is*, or adversarial review | `code-reviewer` |
 
 **`effort:` tracks task ambiguity.** Effort buys deliberation, so it is worth
 paying where the agent must work out what to do, and close to wasted where a
@@ -46,32 +45,15 @@ in one direction are a bug report about the frontmatter.
 
 ## Current assignments (audited 2026-08-22, 832 dispatches)
 
-Changed, on evidence:
-
-- **`craft:researcher` opus/xhigh → sonnet/high.** 65% of its dispatches already
-  overrode it down to sonnet. Opus remains available as a deliberate
-  per-dispatch escalation.
-- **`craft:executor` effort unset → `medium`.** The most-dispatched agent (140).
-  It builds against a spec and a test contract — well-specified work, which is
-  where effort earns least. The execute ritual's reactive escalation paths
-  remain the safety net.
-- **`craft:assumption-prover` effort unset → `medium`.** Narrow contract: write
-  one test, run it, report VALIDATED/INVALIDATED.
-
 Affirmed, with reasons:
 
-- **`opus`/`xhigh` on `planner` and `lore:investigator`** — the most expensive
-  combination available, and correct for deep synthesis. Both had **zero**
+- **`opus`/`xhigh` on `lore:investigator`** — the most expensive
+  combination available, and correct for deep synthesis. It had **zero**
   dispatches in the audited window, so the setting costs nothing today. Revisit
-  if either starts running regularly.
-- **`sonnet`/`high` on `drift-gate` (79 dispatches)** — a gate that under-thinks
-  admits drift, and the cost of a missed regression exceeds the deliberation
-  saved. `model: sonnet` is separately pinned by
-  `tools/craft/tests/test_review_altitude_contract.py`.
-- **`sonnet`/`high` on the four council lenses (148 combined)** — each generates
+  if it starts running regularly.
+- **`sonnet`/`high` on the `attacker` and `breaker` lenses** — each generates
   an argued single-perspective position, which is open-ended within its lens.
-- **`haiku`/`low` on `doc-finder`, `test-runner`, `summarizer`, lore
-  `researcher`** — mechanical work already at the floor.
+- **`haiku`/`low` on lore `researcher`** — mechanical work already at the floor.
 
 ## Adding a new agent
 

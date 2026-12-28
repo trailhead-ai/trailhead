@@ -73,7 +73,7 @@ def _merged_widened_entries(
 ) -> tuple[list[dict], list[str]]:
     """Every group's rows read at
     :data:`~camp.launch.inventory.DisclosureScope.WIDENED`, merged into one
-    group-sorted list, alongside each group's tmux-unanswered notice.
+    group-sorted list, alongside the notices the listings owed, each once.
 
     The one place the two widened local answers — `local_list_answer`'s
     `--all-groups` branch and `_cmd_ls_all_groups_cli` — merge several
@@ -85,19 +85,23 @@ def _merged_widened_entries(
     session that belongs to one of the merged groups is not a leftover in
     ANY group's listing (`cmd_ls_group` claims against the whole host), so
     it reaches this merge exactly once, as its own group's workspace row.
-    Notices are returned rather
+    Every group reads the same host's tmux and cmux, so a notice one group
+    owes every group owes; each distinct notice is returned once, in the
+    order first seen. Notices are returned rather
     than printed, because one of the two callers must not print at all.
     """
     from ..launch.inventory import DisclosureScope
-    from ..provision.lifecycle import cmd_ls_group
+    from ..provision.lifecycle import cmd_ls_group, read_host_cmux
 
     entries: list[dict] = []
     notices: list[str] = []
     seen_unmanaged: set[str] = set()
+    cmux_read = read_host_cmux(env)
     for group in groups:
-        listing = cmd_ls_group(group, env=env, scope=DisclosureScope.WIDENED, tmux=tmux)
-        if listing.notice:
-            notices.append(listing.notice)
+        listing = cmd_ls_group(
+            group, env=env, scope=DisclosureScope.WIDENED, tmux=tmux, cmux_read=cmux_read
+        )
+        notices.extend(n for n in listing.notices if n not in notices)
         entries.extend(listing.entries)
         for u in listing.unmanaged:
             if u["tmux_session"] in seen_unmanaged:
@@ -161,7 +165,7 @@ def local_list_answer(
         rows = project_list_rows(listing.entries)
         if listing.unmanaged_count:
             rows.append(unmanaged_count_row(listing.unmanaged_count))
-        return rows, ([listing.notice] if listing.notice else []), 0
+        return rows, list(listing.notices), 0
 
     notices: list[str] = []
     groups, unparsable = load_answerable_groups(_groups_dir())
@@ -216,8 +220,8 @@ def _cmd_ls_group_cli(
     as_json = parser.parse_args(args).json
 
     listing = cmd_ls_group(group, env=env, tmux=tmux)
-    if listing.notice:
-        print(listing.notice, file=sys.stderr)
+    for notice in listing.notices:
+        print(notice, file=sys.stderr)
     render_workspace_list(
         listing.entries, as_json=as_json, unmanaged_count=listing.unmanaged_count
     )
@@ -271,8 +275,8 @@ def _cmd_ls_all_groups_cli(
         return
 
     entries, notices = _merged_widened_entries(groups, env=env, tmux=tmux)
-    if notices:
-        print(notices[0], file=sys.stderr)
+    for notice in notices:
+        print(notice, file=sys.stderr)
 
     render_workspace_list(
         entries, as_json=as_json, group_failures=unparsable, show_group=True

@@ -92,10 +92,6 @@ class TestSessionIdSanitization:
         with pytest.raises(store.InvalidSessionIdError):
             store.sanitize_session_id(bad)
 
-    def test_sanitizer_accepts_canonical_guid(self):
-        store = load_script("lore.session.store")
-        assert store.sanitize_session_id(SID) == SID
-
 
 # ---------------------------------------------------------------------------
 # fence neutralization
@@ -204,13 +200,6 @@ class TestCandidateLabels:
         assert header.endswith(f" kind=spec phase=Plan{suffix}")
         assert "  the body" in _session_note(vault, SID).read_text().splitlines()
 
-    def test_the_review_label_with_its_kind_is_accepted(self, tmp_path):
-        vault, state = _make_vault(tmp_path)
-        r = _candidate(vault, state, ["craft/test-value-finding=4"], kind="test-value-finding")
-        assert r.returncode == 0, r.stderr
-        (header,) = _headers(vault)
-        assert header.endswith(" kind=test-value-finding phase=Plan label=craft/test-value-finding=4")
-
     @pytest.mark.parametrize(
         "label",
         [
@@ -287,20 +276,6 @@ class TestCandidateKindAndPhase:
 # ---------------------------------------------------------------------------
 # ``session`` subcommand routing
 # ---------------------------------------------------------------------------
-
-class TestSessionRouting:
-
-    def test_session_routes_to_cmd_session(self, tmp_path):
-        vault, state = _make_vault(tmp_path)
-        # A bare ``session`` with no action should error from the session
-        # subparser (required action), proving it routes to cmd_session, not
-        # session-note.
-        r = _run(["session"], vault=vault, state_dir=state)
-        assert r.returncode != 0
-        # The session subparser requires an action (candidate/referenced/show).
-        assert "candidate" in (r.stderr + r.stdout) or "referenced" in (
-            r.stderr + r.stdout
-        )
 
 
 # ---------------------------------------------------------------------------

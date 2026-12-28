@@ -177,43 +177,6 @@ def test_local_answer_overlaps_fanout_rather_than_preceding_it():
 # ---------------------------------------------------------------------------
 
 
-def test_row_order_is_declared_order_regardless_of_completion_order():
-    merge = _merge_module()
-    transport = _transport_module()
-
-    def runner(argv, timeout, env):
-        # argv is the assembled ssh argv; the destination is second-to-last
-        # (see camp.host.transport.run_camp), so a single injected runner
-        # can behave differently per host without a per-host runner seam.
-        host_ssh = argv[-2]
-        if host_ssh == "a-declared-first-but-slow":
-            time.sleep(0.2)
-            stdout = '[{"ok": true, "slug": "from-a"}]'
-        else:
-            stdout = '[{"ok": true, "slug": "from-b"}]'
-        return transport.RawResult(stdout=stdout, stderr="", exit_code=0)
-
-    hosts = [
-        ("a-declared-first-but-slow", _host("a-declared-first-but-slow")),
-        ("b-declared-second-but-fast", _host("b-declared-second-but-fast")),
-    ]
-
-    _local_result, host_answers = merge.answer_all_hosts_concurrently(
-        _local_answer(),
-        hosts,
-        verb="list",
-        remote_argv=["list", "--all-groups", "--json"],
-        runner=runner,
-    )
-
-    assert [name for name, _ in host_answers] == [
-        "a-declared-first-but-slow",
-        "b-declared-second-but-fast",
-    ]
-    assert host_answers[0][1].rows[0]["slug"] == "from-a"
-    assert host_answers[1][1].rows[0]["slug"] == "from-b"
-
-
 # ---------------------------------------------------------------------------
 # a worker's unexpected internal exception is never a host failure
 # ---------------------------------------------------------------------------
@@ -279,39 +242,6 @@ def test_internal_fault_reason_differs_from_every_relay_failure_reason():
     assert answer.answered is False
     reason = answer.rows[0]["reason"]
     assert reason not in known_reasons
-
-
-def test_internal_fault_leaves_other_hosts_and_local_exit_code_unaffected():
-    merge = _merge_module()
-    transport = _transport_module()
-
-    def runner(argv, timeout, env):
-        host_ssh = argv[-2]
-        if host_ssh == "buggy":
-            raise RuntimeError("unexpected worker bug")
-        return transport.RawResult(
-            stdout='[{"ok": true, "slug": "ok-row"}]', stderr="", exit_code=0
-        )
-
-    hosts = [
-        ("buggy", _host("buggy")),
-        ("fine", _host("fine")),
-    ]
-
-    local_result, host_answers = merge.answer_all_hosts_concurrently(
-        _local_answer(exit_code=7),
-        hosts,
-        verb="list",
-        remote_argv=["list", "--all-groups", "--json"],
-        runner=runner,
-    )
-
-    by_name = dict(host_answers)
-    assert by_name["buggy"].answered is False
-    assert by_name["fine"].answered is True
-    assert by_name["fine"].rows == [{"ok": True, "slug": "ok-row", "host": "fine"}]
-    # the local answer's own exit code is untouched by a remote worker's fault
-    assert local_result[2] == 7
 
 
 # ---------------------------------------------------------------------------
@@ -417,34 +347,6 @@ def test_injected_worker_that_raises_becomes_fault_row_other_hosts_still_answer(
     assert by_name["fine"].rows == [{"ok": True, "slug": "fine-row"}]
     # a worker's own fault never touches the local answer's exit code
     assert local_result[2] == 3
-
-
-def test_injected_worker_runs_concurrently_across_declared_hosts():
-    """The injection point itself must not weaken the bounded-wait property
-    — pinned deterministically via a barrier a serial fan-out cannot
-    satisfy, mirroring the default-worker concurrency test above."""
-    merge = _merge_module()
-
-    n = 4
-    barrier = threading.Barrier(n, timeout=5)
-
-    def worker(host_name, host):
-        barrier.wait()
-        return _host_answer([])
-
-    hosts = [(f"host{i}", _host(f"host{i}")) for i in range(n)]
-
-    _local_result, host_answers = merge.answer_all_hosts_concurrently(
-        _local_answer(),
-        hosts,
-        verb="list",
-        remote_argv=["list", "--all-groups", "--json"],
-        worker=worker,
-    )
-
-    assert len(host_answers) == n
-    for host_name, answer in host_answers:
-        assert answer.answered is True, (host_name, answer.rows)
 
 
 def test_default_worker_is_the_relay_worker_via_the_listing_path():

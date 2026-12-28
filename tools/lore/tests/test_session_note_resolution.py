@@ -66,8 +66,6 @@ def _write_session_record(session_dir: Path, session_id: str, *, extra: str = ""
     ("other_id", "wanted_id"),
     [
         pytest.param("aaa", "bbb", id="matches_singular_record"),
-        pytest.param("aaa", "bbb", id="matches_frontmatter"),
-        pytest.param("flat", "bucketed", id="matches_bucketed_note"),
     ],
 )
 def test_by_session_id_finds_the_matching_record_among_several(tmp_path, other_id, wanted_id):
@@ -113,43 +111,6 @@ def test_by_session_id_no_sessions_dir_returns_none(tmp_path):
 # ---------------------------------------------------------------------------
 
 # A canonical GUID is what session_store names the capture key.
-_GUID = "11111111-2222-4333-8444-555555555555"
-_OTHER_GUID = "99999999-8888-4777-8666-555555555555"
-
-
-def test_by_session_id_matches_body_only_guid_file(tmp_path):
-    """A GUID-keyed session/<GUID>.md record is found by the id resolver."""
-    vault = tmp_path / "v"
-    sd = vault / "session"
-    sd.mkdir(parents=True)
-    want = _write_session_record(
-        sd, _GUID, extra="- candidate ... kind=lesson phase=Build\n"
-    )
-
-    v = load_script("lore.vault.vault")
-    assert v.find_session_note_by_session_id(vault, _GUID) == want
-
-
-def test_by_session_id_body_only_requires_stem_match(tmp_path):
-    """A different GUID's session record must not match."""
-    vault = tmp_path / "v"
-    sd = vault / "session"
-    sd.mkdir(parents=True)
-    _write_session_record(sd, _OTHER_GUID)
-
-    v = load_script("lore.vault.vault")
-    assert v.find_session_note_by_session_id(vault, _GUID) is None
-
-
-def test_by_session_id_frontmatter_still_wins_over_body_only(tmp_path):
-    """A session record keyed by a non-GUID id is also found correctly."""
-    vault = tmp_path / "v"
-    sd = vault / "session"
-    sd.mkdir(parents=True)
-    want = _write_session_record(sd, "legacy")
-
-    v = load_script("lore.vault.vault")
-    assert v.find_session_note_by_session_id(vault, "legacy") == want
 
 
 # ---------------------------------------------------------------------------

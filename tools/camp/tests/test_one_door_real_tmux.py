@@ -1,6 +1,5 @@
 """Real-tmux end-to-end proof — `camp attach` brings up a workspace
-session whose every pane starts on the group's account, `camp launch` is a
-dead redirect, and a group's stale `[launch] roots` key is tolerated with a
+session whose every pane starts on the group's account, and a group's stale `[launch] roots` key is tolerated with a
 notice on every `camp` invocation that reads it.
 
 Drives a REAL tmux 3.7c server on a throwaway `-L` socket, the same
@@ -17,7 +16,7 @@ every call camp's OWN production code makes onto the isolated socket.
 verbatim from `test_resurrect_real_tmux.py`'s own real-tmux suite, never
 reinvented: `camp.provision.lifecycle.cmd_ls_group` (so the test needs no
 real git worktree on disk for a member's `repo_root`) and, only for the
-transfer-rooting test, the trailhead harness seam
+member-subpath test, the trailhead harness seam
 (`camp.launch.profile.harness_for`) — the resurrection planner's own
 boundary, faked there for the same reason `test_resurrect_real_tmux.py`
 fakes it: only the harness knows a transcript path and a resume argv, and
@@ -28,10 +27,7 @@ The account tests deliberately do NOT fake the harness. A group's
 resolving the REAL `ClaudeCodeHarness` (the group's `[harness]` block is
 omitted, so `resolve_harness_profile` defaults `binary` to `"claude"`,
 which `trailhead.harness.get_harness` resolves unconditionally — a pure
-registry lookup, no filesystem check). A tiny `claude` stub on `PATH`
-answers `ClaudeCodeHarness.session_enumerate`'s `claude agents --json …`
-call with an empty list, since `camp attach` builds its addressable pool
-before it reaches the door. What each test asserts on is the pane's OWN
+registry lookup, no filesystem check). What each test asserts on is the pane's OWN
 environment, dumped by the pane itself — never what camp reports it set.
 """
 
@@ -77,11 +73,8 @@ pytestmark = pytest.mark.real_home  # this test intentionally talks to a real tm
 
 _CLAUDE_STUB = (
     "#!/usr/bin/env python3\n"
-    "import sys, time\n"
-    "if 'agents' in sys.argv:\n"
-    "    print('[]')\n"
-    "else:\n"
-    "    time.sleep(30)\n"
+    "import time\n"
+    "time.sleep(30)\n"
 )
 
 
@@ -183,7 +176,7 @@ def _wire_group_listing(monkeypatch: pytest.MonkeyPatch, *, ws_dir: Path, slug: 
             ],
             unmanaged=[],
             unmanaged_count=0,
-            notice=None,
+            notices=[],
         )
 
     monkeypatch.setattr(lifecycle, "cmd_ls_group", fake_cmd_ls_group)
@@ -288,36 +281,6 @@ def test_a_group_declaring_no_account_starts_every_pane_on_the_default_account(
 
 
 # ---------------------------------------------------------------------------
-# `camp launch` is a dead redirect that never touches tmux.
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.skipif(_REAL_TMUX is None, reason="no tmux binary on PATH (captured at import time)")
-def test_camp_launch_redirects_and_leaves_the_socket_untouched(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, make_server
-) -> None:
-    server = make_server()
-    _sock_run(server.sock, "new-session", "-d", "-s", "plainsess", "-x", "80", "-y", "24")
-    before_sessions = _sock_run(server.sock, "list-sessions").stdout.splitlines()
-    before_windows = _sock_run(server.sock, "list-windows", "-t", "plainsess").stdout.splitlines()
-
-    code = _run(["launch", "camp-cli"], monkeypatch)
-    captured = capsys.readouterr()
-
-    assert code == 1
-    assert (
-        captured.err.strip()
-        == "camp launch: this command has been replaced — use 'camp attach' instead."
-    )
-    assert captured.out == ""
-
-    after_sessions = _sock_run(server.sock, "list-sessions").stdout.splitlines()
-    after_windows = _sock_run(server.sock, "list-windows", "-t", "plainsess").stdout.splitlines()
-    assert after_sessions == before_sessions
-    assert after_windows == before_windows
-
-
-# ---------------------------------------------------------------------------
 # A stale `[launch] roots` key is tolerated, with one notice per `camp`
 # invocation.
 # ---------------------------------------------------------------------------
@@ -361,22 +324,19 @@ def test_roots_prints_the_notice_exactly_once_on_every_separate_camp_invocation(
 
 
 # ---------------------------------------------------------------------------
-# A transferred conversation's member subpath roots the resurrected
+# A recorded conversation's member subpath roots the resurrected
 # window there, varied across two members.
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.needs_tmux
 @pytest.mark.skipif(_REAL_TMUX is None, reason="no tmux binary on PATH (captured at import time)")
-def test_a_transferred_conversations_member_subpath_roots_the_resurrected_window_there(
+def test_a_recorded_conversations_member_subpath_roots_the_resurrected_window_there(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, make_server
 ) -> None:
-    """`camp transfer` needs a second host to set up, so this seeds the
-    received record the way `test_transfer_receive.py` does — writing a
-    `WindowEntry` whose `cwd` is a member subpath directly via the real
-    `write_window_record`, rather than running an actual two-host transfer
-    — then reaches it through the door (`camp attach`), exactly the way an
-    operator would after the receiving side's provisioner ran. Varied
+    """Seeds a window record whose `WindowEntry` `cwd` is a member subpath
+    directly via the real `write_window_record`, then reaches it through the
+    door (`camp attach`), exactly the way an operator would. Varied
     across TWO members (not member-vs-root) so the resurrected windows'
     directories cannot trivially agree by both being the workspace root.
     """
@@ -494,7 +454,7 @@ def _wire_workspace_with_account(
             ],
             unmanaged=[],
             unmanaged_count=0,
-            notice=None,
+            notices=[],
         )
 
     monkeypatch.setattr(lifecycle, "cmd_ls_group", fake_cmd_ls_group)
@@ -561,3 +521,28 @@ def test_a_declared_accounts_resurrected_pane_has_the_binding_in_its_environment
     )
     output = _wait_for_output(server.sock, window_id, marker)
     assert f"{marker}-{account_dir}" in output.replace("\n", ""), output
+
+
+@pytest.mark.needs_tmux
+@pytest.mark.skipif(_REAL_TMUX is None, reason="no tmux binary on PATH (captured at import time)")
+def test_a_running_session_is_still_reached_when_hosts_toml_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, make_server
+) -> None:
+    from camp.launch.naming import workspace_session_name
+
+    server = make_server()
+    (Path(server.env["CAMP_CONFIG_DIR"]) / "hosts.toml").write_text(
+        'session_backend = "cmux\n', encoding="utf-8"
+    )
+    slug = "camp-cli"
+    ws_dir = server.workspace_dir(slug)
+    ws_dir.mkdir(parents=True)
+    _wire_group_listing(monkeypatch, ws_dir=ws_dir, slug=slug)
+    session = workspace_session_name(server.group_name, slug)
+    _sock_run(server.sock, "new-session", "-d", "-s", session, "-c", str(ws_dir))
+
+    code = _run(["attach", slug, "--group", server.group_name], monkeypatch)
+    captured = capsys.readouterr()
+
+    assert code == 0, captured.err
+    assert f"connected {session}" in captured.out

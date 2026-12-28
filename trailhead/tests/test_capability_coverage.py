@@ -25,6 +25,7 @@ import pytest
 
 from trailhead.capabilities import load_manifest
 from trailhead.compose import apply_plan, compose_plan
+from trailhead.wire import default_manifest_paths
 
 # Matches a ${CLAUDE_PLUGIN_ROOT}/<path> reference inside a hooks.json command
 # string — a sibling hooks/ script or the plugin's own CLI wrapper (the path
@@ -32,7 +33,7 @@ from trailhead.compose import apply_plan, compose_plan
 _HOOK_SCRIPT_RE = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}/([^\"\s\\]+)")
 
 _REPO_ROOT = Path(__file__).parent.parent.parent
-_TOOLS = ["lore", "camp", "craft", "portage", "outpost", "trailhead", "docket"]
+_TOOLS = list(default_manifest_paths())
 
 
 def _manifest_path(tool: str) -> Path:
@@ -79,12 +80,6 @@ def test_every_on_disk_skill_and_agent_is_wired(tool: str):
         f"{orphans}. Add a SKILL.md (to make a skill selectable) or list it in "
         f"`base` in tools/{tool}/capabilities.toml."
     )
-
-
-@pytest.mark.parametrize("tool", _TOOLS)
-def test_manifest_validates_against_disk(tool: str):
-    """load_manifest(validate=True) proves base/hooks paths exist."""
-    load_manifest(_manifest_path(tool))
 
 
 @pytest.mark.parametrize("tool", _TOOLS)

@@ -206,7 +206,7 @@ def _sidecar_references(record: ScannedRecord) -> Iterable[Reference]:
                     yield Reference("depends-on", entry.partition("@")[0], None, position)
 
     parent = sidecar.get("parent")
-    if record.kind == "task" and isinstance(parent, str):
+    if record.kind in ("task", "spec") and isinstance(parent, str):
         yield Reference("parent", parent, "task", None)
 
 

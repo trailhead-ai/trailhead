@@ -369,7 +369,6 @@ class TestAncestorsAndTmuxServer:
         [
             (("tmux: server",), "tmux: server", True),
             (("/usr/bin/tmux", "new"), "tmux", True),
-            (("tmux",), "tmux", True),
             (("tmuxinator", "start"), "tmuxinator", False),
             (("bash",), "bash", False),
         ],

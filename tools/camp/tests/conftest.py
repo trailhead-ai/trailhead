@@ -73,6 +73,18 @@ def _sandbox_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("USERPROFILE", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _outside_a_cmux_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run every camp test as if from a terminal cmux does not own.
+
+    camp decides how to show a session from whether it runs in a cmux terminal
+    (`CMUX_TUI_TERMINAL_ID`), so a suite started from one would otherwise take
+    the cmux arm wherever a test did not choose. A test that means a cmux
+    terminal sets the variable itself.
+    """
+    monkeypatch.delenv("CMUX_TUI_TERMINAL_ID", raising=False)
+
+
 #: Claude Code's real global config file, resolved ONCE at import time — before any
 #: fixture redirects `HOME` — so the watchdog below always watches the operator's
 #: own file rather than whatever a test redirected to.

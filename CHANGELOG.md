@@ -5,6 +5,100 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- `trailhead update` now refreshes the bundled core vault and its search index, as `trailhead install`
+  does, so changed core records are searchable without a reinstall. If that step declines or fails,
+  the update says why and still completes everything else. The update that brings this change in
+  still runs the old code: run `trailhead update` once more to refresh the core vault.
+- `lore task next <name>` prints the one record to do next in a spec or task's tree, the same answer
+  as Next on Outpost's In flight tab. `--json` gives its kind, name, title and status.
+- `/craft:map-stage` places each task it writes beneath its spec and sets the order of the spec's
+  children to the order they are meant to be built. Mapping again keeps the children already
+  there, plans the order of all of them afresh, and reports the order it replaced.
+  Specs mapped earlier are not changed until their stage is mapped again.
+- `/craft:map-stage` ends by checking where the spec belongs among its parent's children. When it
+  belongs elsewhere now, it sets the parent's order and checks the parent the same way, up to the
+  first level where nothing changes, and reports each old order, new order and reason.
+- Specs written by `/craft:brainstorm` and tasks written by `/craft:map-stage` carry their stage and
+  tier as the labels `craft/stage` and `craft/tier`, in lowercase. Existing records are not changed.
+- Docket is gone: the `docket` command and skill, `--no-docket`, and Outpost's Docket page. Order a
+  spec's or task's children with `lore record update --child-order` and follow them on Outpost's
+  In flight tab. Run `trailhead update` twice: the first run removes the command, the second
+  uninstalls the plugin. An install config that names `docket` in `plugins` is refused as an
+  unknown plugin, so take it out; a leftover `install_docket_cli` is ignored. The lists under the
+  default vault's `sites/docket/` are no longer read and can be deleted.
+- `trailhead install` and `trailhead update` now uninstall a plugin that trailhead no longer ships.
+- Portage no longer has `portage hold` or `portage release`, and `portage merge` no longer takes
+  `--operator-directed` or reads `[release] auto_merge`: a merge runs when the operator says so,
+  which the merge skill keeps to, and a group TOML that still sets `auto_merge` is ignored rather
+  than refused. A call that passes `--operator-directed` fails as an unknown argument; drop the flag.
+  `~/.local/state/portage/holds/` is no longer read and can be deleted. The VCS provider library
+  keeps only `pr.merge`.
+- `portage eval start` no longer takes `--merge-model` or `--full-bar`, and an eval mapping no
+  longer accepts `runner.push_model`, `runner.build_session_runs` or a case's `needs_merge_model`:
+  every run holds each case to its own runs and pass bar on the mapping's one model. Let a request
+  started before updating finish or discard it: `wait` no longer says its runs were reduced.
+- Craft no longer has `/craft:consult` or the `builder` and `advocate` agents; `attacker` and
+  `breaker` stay, and spec review still starts them beside the spec reader on a Sensitive spec.
+  Spec review no longer asks the operator to approve human-only criteria: `human_only.py` is gone,
+  `criterion_gate.py` no longer takes `--ready`, and a manual-check criterion passes the ready gate
+  like any other sanctioned method. Ready flip now writes its review stamp under `## Spec review`; a draft that
+  already has a `## Gauntlet` section gets a new `## Spec review` section beside it.
+  The core vault drops the two test ADRs its current testing ADRs superseded.
+- Camp no longer has `camp foreach`, `camp sync`, `camp rebase`, `camp capabilities` or the
+  `camp worktree-cleanup` hook handler; each is now an unknown command. Run git in each member, or
+  `camp remove` to tear a workspace down. The harness seam drops the methods only their own tests
+  called: current session id, session retention setting, session listing and the launch account
+  identity.
+- `trailhead update` now rewrites each plugin's always-loaded rules file (such as
+  `~/.claude/rules/trailhead-outpost.md`), as `trailhead install` does, so a rule changed upstream
+  reaches a host on the next update instead of waiting for a reinstall.
+- Outpost no longer ships the `/scratch-pad` skill, and its rule no longer tells a session to draw
+  a design question as a pad. Pads already built under Outpost's state folder
+  (`~/.local/state/outpost/pads/`, with `pad-locks/` beside it) are no longer read and can be deleted.
+- Craft no longer ships `/craft:polish` or the `craft:executor` agent: a batch of fix-ups is built
+  in the session, with `/craft:build` for anything that needs a pull request. `/lore:correct` no
+  longer takes `--unattended`: a change to a security-control value is always asked about.
+  Lore no longer treats a task's `## Unattended run` section as pipeline-maintained, so on a done
+  task it is authored content like the rest of the body.
+- The Outpost dashboard has no login: open it at its plain URL, `http://127.0.0.1:7313/`. It
+  answers only requests addressed to this machine's loopback names and refuses a change sent from
+  another site's page. `trailhead outpost open` is gone, and nothing reads Outpost's operator
+  credential any more. Under Outpost's state folder (`~/.local/state/outpost/`), `operator/` and
+  `gateway/` are no longer read and can be deleted.
+- Sessions no longer reach Outpost. The `outpost-gateway` command and `trailhead gateway register`
+  are gone, with their shims, and the Outpost plugin no longer registers a session when it starts.
+  The docket skill no longer asks Outpost where workspaces run when camp cannot, and `docket` no
+  longer takes `--workspace-state`: inside the sandbox, an attached entry's workspace state is
+  reported unknown. Outpost no longer needs a native build step on macOS. Under Outpost's state
+  folder (`~/.local/state/outpost/`), `sessions/` and `registration/` are no longer read and can
+  be deleted, as can the checkout's `build/` folder left by the old macOS build step.
+- A session can no longer have Outpost create a camp workspace: `outpost-gateway workspace new` and
+  `trailhead session-start` are gone, and the docket skill no longer offers to start an entry in a new
+  workspace; run `camp new` yourself and `docket attach` the entry. Outpost no longer confines camp
+  setup steps, so it no longer needs bubblewrap, socat or ripgrep (Linux) or `sandbox-exec` (macOS)
+  for them. The setup policies Outpost kept under `~/.local/state/outpost/gateway-workspaces/` are no
+  longer read and can be deleted.
+- `outpost-gateway` no longer starts, follows, lists or cancels CI runs: its `run` verbs are gone,
+  and Outpost no longer runs workflow jobs on the host. Outpost ignores a `[runs]` table left in its
+  `config.toml`. The runner state folders `/var/lib/outpost-runner-engine` and `/var/lib/outpost-runs`
+  are no longer read and can be deleted, as can the `outpost-runner` account, the `outpost-run` group
+  and `/usr/local/lib/outpost-runner` where a host was provisioned with them.
+- Outpost no longer starts hub sessions or drives specs, so the Outpost supervisor no longer needs
+  tmux or a harness CLI on its PATH: `trailhead outpost enable` writes a PATH of the trailhead
+  shims plus node, git and lore, and `trailhead doctor` reports the supervisor healthy on a host
+  without tmux. The Outpost plugin no longer registers an MCP tool server, and the
+  `trailhead-gateway-auth-header` shim is no longer built. Outpost's stored forge bot identity
+  (`~/.local/state/outpost/forge-identity/`) is no longer read and can be deleted, as can the
+  folders of hub and ritual sessions under `~/.local/state/outpost/sessions/`; hub sessions still
+  running end with `tmux -L outpost-hubs kill-server`. The supervisor's PATH no longer carries the
+  harness CLI's folder (often `~/.local/bin`), so a camp provision step that relied on a tool
+  installed only there must name it by its full path.
+- The unattended drive loop is removed: the `ranger` CLI and its shim, and the `trailhead`
+  subcommands `drive-groups`, `forge-rules`, `pr-state`, `read-outcome` and `broker-header`.
+  `trailhead install` and `trailhead update` remove a trailhead-managed shim
+  whose binary no longer exists, so the `ranger` shim goes on the next update. The ranger config,
+  state and cache folders (`~/.config/ranger`, `~/.local/state/ranger`, `~/.cache/ranger`) are no
+  longer read by trailhead and can be deleted.
 - `lore distill-queue` lists the specs waiting to be condensed into ADRs, oldest first, and the
   deferred specs no task links to, which are distilled by target. `lore health` gains a fifth
   check, `distill-queue`, that reports the same waiting specs from the same rule, and skips when
