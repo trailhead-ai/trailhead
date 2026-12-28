@@ -129,6 +129,52 @@ def test_attach_from_a_tmux_pane_outside_cmux_warns_about_the_key_prefix_first(
     assert handed == [[str(cmux), "attach"]]
 
 
+@pytest.mark.needs_process_table
+@pytest.mark.parametrize("shown_in_cmux", [False, True], ids=["ssh-login", "cmux-tab"])
+def test_attach_from_a_tmux_pane_goes_by_the_terminal_showing_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shown_in_cmux: bool
+) -> None:
+    """A pane inherits cmux's variable, or its absence, from whatever started
+    the tmux server. The attached client's own environment says which
+    terminal the operator is looking at, so here the two always disagree.
+
+    Switching the app's row can change which client tmux says was last used,
+    so tmux stops answering here once cmux has been told to focus the row."""
+    import os
+    import subprocess
+
+    client_env = {k: v for k, v in os.environ.items() if k != "CMUX_TUI_TERMINAL_ID"}
+    if shown_in_cmux:
+        client_env["CMUX_TUI_TERMINAL_ID"] = "term_client"
+    else:
+        monkeypatch.setenv("CMUX_TUI_TERMINAL_ID", "term_that_started_the_server")
+    monkeypatch.setenv("TMUX", "/tmp/tmux-1000/default,1234,0")
+    client = subprocess.Popen(
+        [sys.executable, "-c", "print('up', flush=True); input()"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=client_env,
+    )
+    try:
+        assert client.stdout.readline().strip() == b"up"
+        tmux = tmp_path / "bin" / "tmux"
+        tmux.parent.mkdir()
+        tmux.write_text(
+            "#!/bin/sh\n"
+            f'[ -e "{tmp_path}/calls" ] && exit 1\n'
+            f'case "$*" in "display-message -p "*) echo 1 {client.pid} ;; *) exit 1 ;; esac\n',
+            encoding="utf-8",
+        )
+        tmux.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{tmux.parent}{os.pathsep}{os.environ['PATH']}")
+
+        code, cmux, calls, handed = _open_from_a_terminal(tmp_path, monkeypatch, focus="exit 0")
+    finally:
+        client.communicate(b"\n")
+
+    assert code == 0
+    assert calls == ["workspace ws_row7 focus"]
+    assert handed == ([] if shown_in_cmux else [[str(cmux), "attach"]])
+
+
 def test_attach_from_outside_cmux_shows_cmuxs_refusal_and_opens_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:

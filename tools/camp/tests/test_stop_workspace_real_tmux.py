@@ -155,3 +155,78 @@ def test_the_clients_showing_a_panes_session_are_the_ones_attached_to_it(real_tm
         client.wait()
         os.close(ours)
         os.close(theirs)
+
+
+@pytest.mark.skipif(_REAL_TMUX is None, reason="no tmux binary on PATH (captured at import time)")
+@pytest.mark.parametrize("server_started_in_cmux", [False, True])
+def test_a_pane_knows_whether_the_terminal_it_is_typed_in_is_a_cmux_one(
+    real_tmux_socket: str, tmp_path: Path, server_started_in_cmux: bool
+) -> None:
+    """One session shown in a cmux tab and in an ssh login at once: the
+    command typed in each is told about that terminal, whichever kind of
+    terminal started the server."""
+    import pty
+
+    sock = real_tmux_socket
+    plain = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE", "CMUX_TUI_TERMINAL_ID")}
+    plain["TERM"] = "xterm"
+    in_cmux = {**plain, "CMUX_TUI_TERMINAL_ID": "term_1"}
+    ask = tmp_path / "ask.py"
+    ask.write_text(
+        "import os, sys\n"
+        f"sys.path.insert(0, {str(_PLUGIN_DIR)!r})\n"
+        "from camp.attach.prefix_warning import inside_cmux_terminal\n"
+        "out = sys.argv[1]\n"
+        "open(out + '.part', 'w').write(str(inside_cmux_terminal()))\n"
+        "os.rename(out + '.part', out)\n",
+        encoding="utf-8",
+    )
+    made = subprocess.run(
+        [_REAL_TMUX, "-L", sock, "-f", "/dev/null", "new-session", "-d", "-s", "work", "/bin/sh"],
+        env=in_cmux if server_started_in_cmux else plain, capture_output=True, text=True, timeout=5,
+    )
+    assert made.returncode == 0, made.stderr
+
+    def wait_for(ready, what: str) -> None:
+        deadline = time.monotonic() + 10
+        while not ready():
+            assert time.monotonic() < deadline, what
+            time.sleep(0.05)
+
+    clients, fds, keyboards = [], [], {}
+    try:
+        for name, env in (("cmux", in_cmux), ("ssh", plain)):
+            ours, theirs = pty.openpty()
+            fds += [ours, theirs]
+            keyboards[name] = ours
+            clients.append(
+                subprocess.Popen(
+                    [_REAL_TMUX, "-L", sock, "attach-session", "-t", "=work"],
+                    stdin=theirs, stdout=theirs, stderr=theirs, env=env, start_new_session=True,
+                )
+            )
+        wait_for(
+            lambda: len(_sock_run(sock, "list-clients").stdout.splitlines()) == 2, "the clients never attached"
+        )
+
+        answers = {}
+        for name in ("cmux", "ssh", "cmux"):
+            out = tmp_path / f"answer-{len(answers)}-{name}"
+            os.write(keyboards[name], f"{sys.executable} {ask} {out}\r".encode())
+            wait_for(out.exists, f"no answer to the command typed in {name}")
+            answers[out.name] = out.read_text(encoding="utf-8")
+
+        assert list(answers.values()) == ["True", "False", "True"]
+
+        # Nobody is looking at this session, so the clients of the other one
+        # say nothing about it and the pane's own environment decides.
+        out = tmp_path / "answer-detached"
+        _sock_run(sock, "new-session", "-d", "-s", "unseen", f"{sys.executable} {ask} {out}")
+        wait_for(out.exists, "no answer from the detached session")
+        assert out.read_text(encoding="utf-8") == str(server_started_in_cmux)
+    finally:
+        for client in clients:
+            client.kill()
+            client.wait()
+        for fd in fds:
+            os.close(fd)
