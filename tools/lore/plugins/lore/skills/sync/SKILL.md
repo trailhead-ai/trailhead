@@ -33,6 +33,9 @@ Output is one labeled block per vault:
 - Relay the per-vault outcomes. A vault reporting "No origin remote" holds records
   that exist only on this disk — worth telling the user.
 - If every vault is clean, report that nothing needed committing.
+- A "Mirrored origin" line is a read-only vault, which sync resets to its remote and
+  never commits or pushes. If it says "local changes discarded", tell the user, with
+  the commit ID when it names one: that is how the work is recovered.
 - A "Pulled N commit(s)" line means records captured on another device just
   landed here; the trailing reindex line confirms `lore search` can see them.
 

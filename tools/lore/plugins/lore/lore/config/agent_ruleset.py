@@ -75,7 +75,9 @@ or as an agent; `lore sync` commits it with the rest of the vault.
 write a vault whose scope is `read-only` in `lore vault ls`. Change its records by
 hand, outside lore, where the vault's source lives, and have the change reviewed like
 source code. For trailhead's `core` vault that is the `core-vault/` folder of a
-trailhead checkout, never the installed copy at the path `lore vault ls` prints.
+trailhead checkout, never the installed copy at the path `lore vault ls` prints. For a
+vault cloned from a git remote, edit another checkout and push it: `lore sync` resets
+the folder `lore vault ls` prints to its `origin`, discarding commits and edits there.
 Every other vault keeps the rules above.
 
 Capture and read records via the CLI: `lore session candidate …` to capture

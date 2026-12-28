@@ -153,7 +153,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import subprocess
 import sys
 import unicodedata
@@ -167,7 +166,6 @@ from ..record import model as record_model
 from ..record import sidecar as sidecar_format
 from ..search import xml_escape
 from ..vault import layers as layers_mod
-from ..vault import signing as signing_mod
 from . import resolve_state
 from .common import (
     _git,
@@ -176,6 +174,7 @@ from .common import (
     _vault_is_git_toplevel,
     _vault_mid_rebase,
     _vault_upstream_ref,
+    vault_git_env,
 )
 from .sync import _make_emitters, _push_one
 
@@ -466,7 +465,7 @@ def _stage_text(vault: Path, stage: int, path: str) -> str | StageStatus:
     """
     proc = subprocess.run(
         ["git", "-C", str(vault), "show", f":{stage}:{path}"],
-        capture_output=True, text=True,
+        capture_output=True, text=True, env=vault_git_env(),
     )
     return proc.stdout if proc.returncode == 0 else StageStatus.ABSENT
 
@@ -864,9 +863,8 @@ def _rebase_continue(vault: Path) -> tuple[int, bool]:
     tells those apart — treating exit code alone as "another conflict" would spin
     the loop on a genuine failure.
     """
-    env = dict(os.environ)
+    env = vault_git_env()
     env["GIT_EDITOR"] = "true"
-    env = signing_mod.apply_env_overrides(env)
     try:
         proc = subprocess.run(
             ["git", "-C", str(vault), "rebase", "--continue"],
@@ -1053,7 +1051,7 @@ def _stage_size_over_ceiling(vault: Path, path: str) -> str | None:
     for stage in (2, 3):
         proc = subprocess.run(
             ["git", "-C", str(vault), "cat-file", "-s", f":{stage}:{path}"],
-            capture_output=True, text=True,
+            capture_output=True, text=True, env=vault_git_env(),
         )
         if proc.returncode != 0:
             continue
@@ -1107,9 +1105,11 @@ def _auto_take_published_side(vault: Path, path: str) -> str | None:
 
     remote = subprocess.run(
         ["git", "-C", str(vault), "show", f":2:{path}"], capture_output=True,
+        env=vault_git_env(),
     )
     local = subprocess.run(
         ["git", "-C", str(vault), "show", f":3:{path}"], capture_output=True,
+        env=vault_git_env(),
     )
     if remote.returncode != 0 or local.returncode != 0:
         rc, _, err = _git(vault, "rm", "-f", "--ignore-unmatch", "--", path)
@@ -1871,6 +1871,7 @@ def _apply_take_file(vault: Path, marker: dict, entry: dict, side: str) -> None:
     stage = 3 if side == "local" else 2
     proc = subprocess.run(
         ["git", "-C", str(vault), "show", f":{stage}:{path}"], capture_output=True,
+        env=vault_git_env(),
     )
     if proc.returncode != 0:
         raise ResolveError(

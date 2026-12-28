@@ -52,8 +52,9 @@ write).
   :func:`normalize_vault_name`).  Raw names like ``trailhead-ai/trailhead``
   are converted at load time so callers never see a ``/`` in a vault name.
 - ``scope`` ∈ ``{repo, product, suite, team, default, read-only}``. A
-  ``read-only`` vault is one lore never writes to; ``Vault.read_only`` is the
-  one predicate for it. It is declared as a scope value (not a separate key) so
+  ``read-only`` vault is one lore never writes records to (``lore sync`` resets
+  one that is a git clone to its ``origin``); ``Vault.read_only`` is the one
+  predicate for it. It is declared as a scope value (not a separate key) so
   a release that predates it rejects the whole config instead of silently
   treating the vault as writable.
 - ``records`` is a (possibly empty) list of record kind strings; empty means
@@ -174,7 +175,7 @@ class Vault(NamedTuple):
 
     @property
     def read_only(self) -> bool:
-        """``True`` iff the vault is declared ``read-only`` (lore never writes to it)."""
+        """``True`` iff the vault is declared ``read-only`` (lore writes no record to it)."""
         return self.scope == "read-only"
 
 
