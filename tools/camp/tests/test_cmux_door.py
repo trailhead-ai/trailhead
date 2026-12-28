@@ -130,37 +130,51 @@ def test_attach_from_a_tmux_pane_outside_cmux_warns_about_the_key_prefix_first(
 
 
 @pytest.mark.needs_process_table
-@pytest.mark.parametrize("shown_in_cmux", [False, True], ids=["ssh-login", "cmux-tab"])
+@pytest.mark.parametrize(
+    ("client_in_cmux", "in_the_pane", "shown_in_cmux"),
+    [(False, True, False), (True, True, True), (False, False, True)],
+    ids=["ssh-login", "cmux-tab", "cmux-tab-of-a-server-started-in-tmux"],
+)
 def test_attach_from_a_tmux_pane_goes_by_the_terminal_showing_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shown_in_cmux: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client_in_cmux: bool, in_the_pane: bool, shown_in_cmux: bool
 ) -> None:
     """A pane inherits cmux's variable, or its absence, from whatever started
     the tmux server. The attached client's own environment says which
     terminal the operator is looking at, so here the two always disagree.
 
+    A cmux server started from a tmux pane hands tmux's variables to its
+    terminals. Those are not that pane, which shows in the terminal device,
+    and there the caller's own environment is right.
+
     Switching the app's row can change which client tmux says was last used,
     so tmux stops answering here once cmux has been told to focus the row."""
     import os
+    import pty
     import subprocess
 
     client_env = {k: v for k, v in os.environ.items() if k != "CMUX_TUI_TERMINAL_ID"}
-    if shown_in_cmux:
+    if client_in_cmux:
         client_env["CMUX_TUI_TERMINAL_ID"] = "term_client"
     else:
         monkeypatch.setenv("CMUX_TUI_TERMINAL_ID", "term_that_started_the_server")
     monkeypatch.setenv("TMUX", "/tmp/tmux-1000/default,1234,0")
+    monkeypatch.setenv("TMUX_PANE", "%3")
     client = subprocess.Popen(
         [sys.executable, "-c", "print('up', flush=True); input()"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=client_env,
     )
+    ours, theirs = pty.openpty()
+    stdin = os.dup(0)
     try:
+        os.dup2(theirs, 0)
+        pane_tty = os.ttyname(theirs) if in_the_pane else "/dev/pts/some-other-pane"
         assert client.stdout.readline().strip() == b"up"
         tmux = tmp_path / "bin" / "tmux"
         tmux.parent.mkdir()
         tmux.write_text(
             "#!/bin/sh\n"
             f'[ -e "{tmp_path}/calls" ] && exit 1\n'
-            f'case "$*" in "display-message -p "*) echo 1 {client.pid} ;; *) exit 1 ;; esac\n',
+            f'case "$*" in "display-message -p "*) echo 1 {client.pid} {pane_tty} ;; *) exit 1 ;; esac\n',
             encoding="utf-8",
         )
         tmux.chmod(0o755)
@@ -168,6 +182,9 @@ def test_attach_from_a_tmux_pane_goes_by_the_terminal_showing_it(
 
         code, cmux, calls, handed = _open_from_a_terminal(tmp_path, monkeypatch, focus="exit 0")
     finally:
+        os.dup2(stdin, 0)
+        for fd in (stdin, ours, theirs):
+            os.close(fd)
         client.communicate(b"\n")
 
     assert code == 0
