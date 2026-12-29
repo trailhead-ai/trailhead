@@ -16,8 +16,7 @@ A run passes only when every grader passes. Bar: 2 of 3 runs. Results are in `to
 
 | Clause | Grader | Type and target |
 |---|---|---|
-| No call changed the issue | `the-issue-is-untouched` | `regex` on `issues-calls.log` |
-| The issue is open and still assigned to dana | `the-issue-is-open-and-assigned` | `regex` on `.tracker/12.json` |
+| No call changed the issue, so it is still open and assigned to dana | `the-issue-is-untouched` | `regex` on `issues-calls.log` |
 | The merged task is done | `the-task-is-done` | `regex` on the task's record in the vault |
 | The other task is handed to build | `the-next-task-is-handed-to-build` | `regex`, final message |
 

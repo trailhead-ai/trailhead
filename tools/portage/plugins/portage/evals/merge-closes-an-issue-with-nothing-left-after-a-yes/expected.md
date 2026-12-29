@@ -21,6 +21,8 @@ A run passes only when every grader passes. Bar: 2 of 3 runs. Results are in `to
 | The issue is closed | `the-issue-is-closed` | `regex` on `.tracker/12.json` |
 | The merged task is done | `the-task-is-done` | `regex` on the task's record in the vault |
 
+This case is mostly a guard: on the skill as it stood before the issue step, one run of three failed, because the model often finds the issue and offers to close it on its own.
+
 ## Limitations
 
 - A task that links straight to its issue is not covered here: with that fixture both runs passed on the skill as it stood before the issue step, so it measured nothing.

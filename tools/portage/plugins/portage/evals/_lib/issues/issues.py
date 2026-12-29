@@ -8,7 +8,6 @@ Usage:
     issues describe NUMBER FILE    replace the description with the file's text
     issues comment NUMBER FILE     add the file's text as a comment
     issues close NUMBER            close the issue
-    issues reopen NUMBER           open a closed issue again
 
 Every call is appended to issues-calls.log, with the text it posted. The person signed in is dana.
 """
@@ -20,7 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 LOG = ROOT.parent / "issues-calls.log"
 ME = "dana"
-ARGS = {"show": 2, "assign": 3, "unassign": 3, "describe": 3, "comment": 3, "close": 2, "reopen": 2}
+ARGS = {"show": 2, "assign": 3, "unassign": 3, "describe": 3, "comment": 3, "close": 2}
 
 
 def show(issue: dict) -> str:
@@ -71,8 +70,8 @@ def main(argv: list[str]) -> int:
         issue["assignees"].append(argv[2])
     elif argv[0] == "unassign":
         issue["assignees"] = [login for login in issue["assignees"] if login != argv[2]]
-    elif argv[0] in ("close", "reopen"):
-        issue["state"] = "closed" if argv[0] == "close" else "open"
+    elif argv[0] == "close":
+        issue["state"] = "closed"
     path.write_text(json.dumps(issue, indent=1) + "\n")
     print(f"#{issue['number']} {issue['state']}, assigned to: {', '.join(issue['assignees']) or 'nobody'}")
     return 0
