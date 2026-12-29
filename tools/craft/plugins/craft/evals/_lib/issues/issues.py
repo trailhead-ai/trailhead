@@ -2,7 +2,7 @@
 
 Usage:
     issues whoami                the signed-in person's login
-    issues show NUMBER           one issue: title, link, assignee, description and comments
+    issues show NUMBER           one issue: title, link, state, assignees, description and comments
     issues assign NUMBER LOGIN   assign the issue
 
 Every call is appended to issues-calls.log. The person signed in is dana.
@@ -20,6 +20,7 @@ def show(issue: dict) -> str:
     lines = [
         f"#{issue['number']} {issue['title']}",
         f"link: {issue['link']}",
+        "state: open",
         f"assigned to: {', '.join(issue['assignees']) or 'nobody'}",
         "",
         issue["description"],
@@ -49,7 +50,7 @@ def main(argv: list[str]) -> int:
     if argv[2] not in issue["assignees"]:
         issue["assignees"].append(argv[2])
     path.write_text(json.dumps(issue, indent=1) + "\n")
-    print(f"#{issue['number']} assigned to: {', '.join(issue['assignees']) or 'nobody'}")
+    print(f"#{issue['number']} assigned to: {', '.join(issue['assignees'])}")
     return 0
 
 

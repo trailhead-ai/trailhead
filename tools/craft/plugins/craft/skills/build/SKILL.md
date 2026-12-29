@@ -19,10 +19,9 @@ reason and carry on.
 
 Given an issue instead of a task record, start with it; otherwise skip to reading the task. Read
 `../_shared/issue.md` now and follow it in full. Then create one task for this execution from what the
-issue says, before you change any code, and start and build that task like any other. When
-`lore search 'kind:task related-urls:"<link to the issue>"'` finds an unfinished one, build that and
-don't create a second. The task's body holds what's wrong, what to build, Done when, Tests, what's left
-out, and the tier and stage with a one-line reason each:
+issue says, before you change any code, and start and build that task like any other. Its body holds
+what's wrong, what to build, Done when, Tests, what's left out, and the tier and stage with a one-line
+reason each:
 
 ```sh
 lore record create --kind task --title '<what gets built>' --status ready \
