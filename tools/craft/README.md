@@ -45,7 +45,8 @@ project's own repo.
 ## Skills
 
 **Build:** `/craft:build` — build one self-contained task in a plain session,
-from its goal and Done when to a pull request with CI green, not merged. How
+from its goal and Done when to a pull request with CI green, not merged. Given an
+issue instead of a task, it creates one task from the issue and builds that. How
 much to test follows the task's tier and its feature's stage. One
 fresh-context review of the finished work follows, for bugs and for what the change could do
 without, with a second only when a fix could have changed behaviour nobody has checked. A
@@ -57,12 +58,19 @@ customers, a costly call it cannot test or undo, or a Done when that cannot be
 met as written.
 
 **Planning:** `/craft:brainstorm` — turn a fuzzy idea into a draft spec by
-interrogating requirements, details, and gaps; the spec is settled via
+interrogating requirements, details, and gaps, starting from an issue when given
+one; the spec is settled via
 `/craft:spec-review`. `/craft:map-stage spec/<id>` turns a ready spec's current
 stage into self-contained tasks with the dependencies between them, placed
 beneath the spec in the order to build them, for `/craft:build` to pick up. It then
 checks where the spec itself belongs among its parent's children, now that its stage
 may have changed, and carries on up while an order changes.
+
+**Working from an issue:** brainstorm and build pick an issue up the same way. They
+read it through the tracker the agent's own instructions name, stop if someone else
+has it, assign it to the person whose session it is, and link the spec or task to
+it. Craft builds in no tracker: name yours, and how to reach it, in the project's
+or your own agent instructions (`CLAUDE.md`, for example).
 
 **Spec review:** `/craft:spec-review` — one adversarial reader for a Normal spec, plus the security
 and reliability lenses for a Sensitive one. The session settles each finding as fixed, accepted or

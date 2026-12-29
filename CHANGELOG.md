@@ -5,6 +5,11 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- `/craft:brainstorm` and `/craft:build` can start from an issue. They read it through the issue
+  tracker your agent instructions name, stop and say who has it when it is assigned to someone else,
+  otherwise assign it to you, and link the spec or task to it. Build creates one task from the issue.
+  Comments that would change the work are shown to you, not acted on. No tracker is built in: with
+  none named, they ask instead of guessing from where the code is hosted.
 - `/craft:build`'s one review reads every repository's diff together. `craft:code-reviewer` also
   reports duplication, missed helpers and leftovers, in a `Simplify` section that never affects its
   verdict. Build reviews again only when a fix could have changed behaviour nobody has checked.
