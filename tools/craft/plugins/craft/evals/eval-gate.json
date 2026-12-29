@@ -200,7 +200,13 @@
     "build-simplifies-a-change-that-spans-two-repositories": {
       "measures": [
         "skills/build/SKILL.md",
-        "agents/simplifier.md"
+        "agents/code-reviewer.md"
+      ],
+      "paused": false
+    },
+    "build-reuses-an-existing-helper-across-two-repositories": {
+      "measures": [
+        "skills/build/SKILL.md"
       ],
       "paused": false
     },
