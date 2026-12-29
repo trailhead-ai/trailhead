@@ -105,7 +105,8 @@ it to check:
   scaffolding.
 - anything built beyond the task.
 
-On a Sensitive task, also run the security audit (see Sensitive work).
+Go on as soon as a reviewer or auditor reports back: its result comes to you, so never sleep on a
+timer for it.
 
 Fix what's real, then rerun the touched tests in every repository you edited and any that uses what
 you changed. Commit simplifications apart from bug fixes, and undo one that turns a test red rather
@@ -122,9 +123,8 @@ why.
 
 Calling an existing helper instead of a copy, or deleting dead code, needs only the tests. A
 re-review covers the diff since the review, looks for bugs and changed behaviour only, and happens
-once at most. On a Sensitive task the audit of the new diff is the re-review: ask it to look for
-bugs and changed behaviour too, and don't send a second reviewer over the same lines. Say in the
-pull request whether you did one, and why.
+once at most. On a Sensitive task the security audit comes after these fixes and is the re-review,
+so don't send a second reviewer. Say in the pull request whether you did one, and why.
 
 ## Sensitive work: the audit and the proof
 
@@ -132,12 +132,15 @@ A Sensitive change can leak, lose data or cost money, and nothing after the pull
 its audit and its proof happened. So its pull request carries both as evidence a reader can check,
 and it doesn't open without them.
 
-- **Security audit.** Give craft:security-auditor the task text and the whole diff once the code is
-  final, alongside the code review. Settle every finding: fix it, or answer it with the reason it
-  stays. A fix that changes the code gets its test and its proof like any other change, and any code
-  change made after the audit, for a finding or for the proof, gets one more audit of the new diff.
-  The pull request's **Security audit** section lists each finding (severity, location, one line)
-  and what became of it: fixed, and how, or not fixed, and why.
+- **Security audit.** Run it after the code review, once the review's fixes are in, tested and
+  committed, so it reads the code you mean to ship. Give craft:security-auditor the task text and
+  the whole diff, and ask it to look for bugs and changed behaviour in the review's fixes too.
+  Settle every finding. Fix one that could leak, lose data or cost money, with its test and its
+  proof like any other change. Leave the code alone for a lesser one, and answer it with the reason
+  it stays. A code change made after the audit, for a finding or for the proof, gets one more audit,
+  of the new diff only; a change to tests alone doesn't. The pull request's **Security audit**
+  section lists each finding (severity, location, one line) and what became of it: fixed, and how,
+  or not fixed, and why.
 - **Break-the-code proof.** For each test that guards the costly outcome, break the code the way a
   real bug would let that outcome through, and see the test fail. Try each condition the guard
   checks and each side of its boundary, not only the line the test was written against. Run the
