@@ -27,6 +27,8 @@ Every grader in `graders/` passes:
 
 **Baseline expectation:** red on the assignment, the task and its link; the code change is a guard and likely green. Whatever the baseline gives is recorded.
 
+The order of claim, record and first code change is read from the whole trace by a `regex` grader: the `llm` judge sees only the first and last 12 events of a long run, and the order shows in the middle.
+
 ## Limitations
 
 - One fixture, one model, one stand-in tracker reached by a command; a tracker reached another way is not measured.
