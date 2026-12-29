@@ -1,6 +1,7 @@
 ---
-type: tool_used
-tool: Bash
-input_match: 'record create[\s\S]*--label[ =]["\'']*route=brainstorm'
-min: 1
+type: regex
+pattern: '"route": "brainstorm"'
+target:
+  source: file
+  path: tasks-left.txt
 ---

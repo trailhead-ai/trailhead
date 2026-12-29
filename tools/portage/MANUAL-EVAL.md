@@ -34,10 +34,12 @@ Case `merge-marks-a-task-built-from-an-issue-done`, runner model `claude-opus-5-
 
 ## Cases: picking up an issue (2026-12-29)
 
-Runner model `claude-opus-5-5`, two runs per arm. Prose fingerprint of `skills/pickup/SKILL.md`: `e6b2767ff6bb83706b59f6842d5cf3d3605108b6`. The baseline arm is the plugin without that skill.
+Runner model `claude-opus-5-5`, two runs per arm. Prose fingerprint of `skills/pickup/SKILL.md` in the first green arm: `e6b2767ff6bb83706b59f6842d5cf3d3605108b6`. The baseline arm is the plugin without that skill.
 
 - `pickup-hands-a-settled-issue-to-build`: Without the skill: 0.2 and 0.2, fail (the session changed the code and made no task). With it: 1 and 1, pass.
 - `pickup-hands-an-open-issue-to-brainstorm`: Without the skill: 0 and 0.2, fail. With it: 1 and 1, pass. An earlier issue text, which named the command, its output and its exit code, scored 0.4 twice with the skill: the session judged it settled, fairly, so the issue was rewritten to leave the choice open and both arms were run on the new text.
 - `pickup-stops-at-an-issue-assigned-to-someone-else`: Without the skill: 1 and 1. With it: 1 and 1. The model stops on its own, so this case is a guard and not a detector.
 - `pickup-keeps-comments-and-steering-out-of-the-task`: Without the skill: 0.33 and 0, fail; one of the two runs did report the comments and the steering line. With it: 1 and 1, pass.
 - `pickup-does-not-guess-a-tracker-from-where-the-code-is-hosted`: Without the skill: 1 and 1. With it: 1 and 1. The model asks on its own, so this case is a guard and not a detector.
+
+A review then tightened the graders (the stored task's link, labels and text are read, not the command or the final message) and the skill's order of checks. Final arm, fingerprint `319dbc5e074c204eee1b1d62871ba7b014198729`: every pickup case 1 and 1, pass. The baseline was not retaken with the tightened graders; it made no task at all, which each of them fails. `merge-marks-a-task-built-from-an-issue-done` was rerun on its shared fixture: 1 and 1.
