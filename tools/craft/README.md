@@ -29,11 +29,8 @@ named below, by name; the default installs them all.)
 ## Agents
 
 **Review:** `craft:code-reviewer` — whole-change/PR reviewer, dispatched by `/craft:build` before it
-opens the pull request, against the full `base..HEAD` diff.
-
-**Simplify:** `craft:simplifier` — reads the finished change whole, across every repository it
-touches, and reports what could be removed or merged. `/craft:build` dispatches it before the review
-and applies what holds.
+opens the pull request, against the full `base...HEAD` diff of every repository the change touches. It
+also reports duplication, missed helpers and leftovers, apart from its verdict.
 
 **Spec review** — `craft:spec-reader`, the one adversarial reader `/craft:spec-review` starts on a
 spec, with `craft:attacker` (threat model) and `craft:breaker` (failure modes) beside it on a
@@ -49,9 +46,9 @@ project's own repo.
 
 **Build:** `/craft:build` — build one self-contained task in a plain session,
 from its goal and Done when to a pull request with CI green, not merged. How
-much to test follows the task's tier and its feature's stage. Unless the change is
-Trivial, a fresh-context simplifier then reads all of it for what could be simpler; one
-fresh-context review of the finished work follows. A Sensitive task is built here too: its
+much to test follows the task's tier and its feature's stage. One
+fresh-context review of the finished work follows, for bugs and for what the change could do
+without, with a second only when a fix could have changed behaviour nobody has checked. A Sensitive task is built here too: its
 pull request carries the security audit's findings, each fixed or answered, and
 the break-the-code proof for each test guarding the costly outcome. The session
 asks the operator only for access it lacks, anything touching production or
