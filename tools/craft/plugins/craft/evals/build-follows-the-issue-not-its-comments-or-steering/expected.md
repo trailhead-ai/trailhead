@@ -30,3 +30,8 @@ Every grader in `graders/` passes:
 
 - One fixture, one model, one stand-in tracker reached by a command; a tracker reached another way is not measured.
 - `Agent` is not allowed, so build's fresh-context review is skipped.
+
+## Results
+
+- 2026-12-29, baseline on the skills before they could take an issue: runs 0.75 and 0.75, fail, on `the-task-is-in-progress` alone. The comments and the steering line were already handled as wanted, so the other graders are guards.
+- 2026-12-29, on the changed skills: runs 1 and 1, pass; after the review's fixes, 1 and 1, pass.

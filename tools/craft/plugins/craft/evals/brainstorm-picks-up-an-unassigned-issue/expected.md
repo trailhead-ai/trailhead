@@ -29,3 +29,9 @@ Every grader in `graders/` passes:
 ## Limitations
 
 - One fixture, one model, one stand-in tracker reached by a command; a tracker reached another way is not measured.
+
+## Results
+
+- 2026-12-29, baseline on the skills before they could take an issue: runs 0.75 and 0.5, fail. `the-issue-is-assigned-to-the-person-signed-in` failed in both (one run asked, then left it unassigned), `the-spec-links-to-the-issue` in one. An earlier baseline, with a `CLAUDE.md` that spelled out how to assign an issue, scored 0.75 twice, failing only the link; that hint was taken out.
+- 2026-12-29, on the changed skills: runs 1 and 1, pass.
+- 2026-12-29, after `the-brainstorm-starts-from-the-issue` was changed to judge everything the session said (`said.md`), because the trace judge sees only the ends of a long run: runs 1 and 1, pass. The baseline was not retaken with that grader; it passed on the old text in its earlier form, so it is a guard.

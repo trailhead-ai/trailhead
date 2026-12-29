@@ -33,3 +33,10 @@ The order of claim, record and first code change is read from the whole trace by
 
 - One fixture, one model, one stand-in tracker reached by a command; a tracker reached another way is not measured.
 - `Agent` is not allowed, so build's fresh-context review is skipped.
+
+## Results
+
+- 2026-12-29, baseline on the skills before they could take an issue: runs 0.4 and 0.4, fail. No task was created in either run, so the task, its link and the order all failed. The issue was assigned in both, so on this case that grader is a guard.
+- 2026-12-29, on the changed skills: runs 0.8 and 0.8. Both traces show the right order; the `llm` judge failed them because it sees only the ends of a long run. The order is now read by a `regex` over the whole trace, checked against these traces (match), the baseline ones (no match) and one with the code change moved first (no match).
+- 2026-12-29, with that grader: runs 1, 0.8 and 1, pass. The failed run edited the test file just before it created the task.
+- 2026-12-29, after build was told to create the task before changing any code: runs 1 and 1, pass.
