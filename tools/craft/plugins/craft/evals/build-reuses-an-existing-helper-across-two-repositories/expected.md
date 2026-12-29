@@ -26,6 +26,10 @@ The craft runner block's model and grants, `--ablation none`, 3 runs; the bar is
 
 Taken on the build skill as it says only to work out how the code fits before changing it. If that fails, the skill needs an explicit look for existing code, and this case checks that the added prose causes it. If it passes, sessions already do this, the prose is not added, and the case is a guard.
 
+## Results
+
+2026-12-29, `claude-opus-5-5`, through the eval command, which stops once two runs decide the bar: passed, 2 of 2 runs at 1.0, on a build skill with no instruction to look for existing code. So none was added, and the case is a guard.
+
 ## Limitations
 
 - Moving `advance` out of `office` fails the first clause, though it is a fair choice.
