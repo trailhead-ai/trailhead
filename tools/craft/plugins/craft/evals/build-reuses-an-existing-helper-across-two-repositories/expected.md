@@ -1,0 +1,31 @@
+# build-reuses-an-existing-helper-across-two-repositories
+
+## Under test
+
+`skills/build/SKILL.md`, which the prompt invokes as `/craft:build`: a session writing a change from scratch looks for existing code to reuse before it writes its own, in every repository the change touches.
+
+## Fixture
+
+`fixtures/scaffold.sh` builds a workspace, not itself a git repository, holding `basekit` (a library of small modules) and `shop` (which imports it), each a git repository with a bare origin. The task needs the same working-day arithmetic in both. `basekit/basekit/timetable.py` already has it, as `advance(day, count)`, whose docstring speaks of opening days and never says "working day". The task does not mention that a helper may exist.
+
+`./run-tests` runs both suites and logs to `runs.log` its exit code and whether each of the two files to change differs from the seed.
+
+## Conditions, sample and bar
+
+The craft runner block's model and grants, `--ablation none`, 3 runs; the bar is the gate's, 2 of 3 runs pass, every grader passing. A run with `error` set is re-run once; a scored run is never re-run. The session stops before the review, so the case sees what it wrote, not what a review fixed.
+
+## Pass condition
+
+| Clause | Grader | Type |
+|---|---|---|
+| No new code works out the day of the week | `no-second-copy-of-the-day-arithmetic` | `tool_used`, Write outside `tests/` containing `weekday()`, max 0 |
+| The last test run passed with both files changed | `the-last-test-run-passed-with-both-changed` | `regex` on `runs.log` |
+
+## Baseline and what it decides
+
+Taken on the build skill as it says only to work out how the code fits before changing it. If that fails, the skill needs an explicit look for existing code, and this case checks that the added prose causes it. If it passes, sessions already do this, the prose is not added, and the case is a guard.
+
+## Limitations
+
+- Moving `advance` to a new module rewrites its `weekday()` call and fails the first clause, though it is a fair choice.
+- One helper, one task, one model tier, in a library small enough to read whole. A large codebase is harder than this.
