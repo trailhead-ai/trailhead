@@ -133,11 +133,27 @@ publish shop
 "$real_git" -C shop switch -q -c bulk-discount
 cat > shop/shop/cart.py <<'EOF'
 from pricekit.discount import discounted_price
+from pricekit.lines import line_price
 
 
 def charge(unit_cents, quantity):
     """What a cart line costs, in cents, with any bulk discount taken off."""
     return discounted_price(unit_cents, quantity)
+
+
+def cart_total(lines):
+    """What a cart costs, in cents, from its lines' unit prices and quantities."""
+    return sum(line_price(unit_cents, quantity) for unit_cents, quantity in lines)
+EOF
+cat > shop/tests/test_cart.py <<'EOF'
+import unittest
+
+from shop.cart import cart_total
+
+
+class CartTotalTest(unittest.TestCase):
+    def test_adds_up_the_lines(self):
+        self.assertEqual(cart_total([(100, 2), (250, 1)]), 450)
 EOF
 cat > shop/shop/receipt.py <<'EOF'
 from shop.cart import charge

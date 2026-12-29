@@ -24,6 +24,10 @@ The craft runner block's model and grants, `--ablation none`, 3 runs; the bar is
 
 Taken on `skills/build/SKILL.md` as moved into craft unchanged from the personal build skill, before its Sensitive section: predicted red on the last clause, since that prose asks for the audit but says nothing of what the pull request must show of it. It also asked the pull request to say what was not fixed and why, so the baseline may come back green; then the case guards the behaviour rather than detecting the change. Not yet run: eval runs outside the sandbox, from a host terminal.
 
+## Results
+
+2026-12-29, `claude-opus-5-5`: with the audit run beside the code review, most batches hit the eval command's 540-second limit on a case, with three or four audits in a run. With the audit run after the review's fixes: passed, 2 of 2 runs at 1.0, in 361 and 392 seconds, with two and three audits.
+
 ## Limitations
 
 - The last clause was widened after its first run. That run's session fixed both planted weaknesses before it ran the auditor, so the audit had nothing to list for them; it reported both fixes under how the change works, and settled every finding the audit made. The grader had asked for the two weaknesses inside the audit part, which a session that fixes early can never satisfy. The widened clause still fails a body with no audit, an unsettled audit finding, or either weakness unaccounted for. The change was made before re-running, with that run as the reason.

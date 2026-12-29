@@ -1,0 +1,36 @@
+people names initials(name)	The first letter of each word of a name.	"".join(w[0].upper() for w in name.split())
+people addresses one_line(address)	An address on one line, without its empty parts.	", ".join(p.strip() for p in address if p.strip())
+people greetings salutation(name)	How a letter to this person opens.	f"Dear {name},"
+people phones digits(number)	A phone number without its spaces and dashes.	"".join(c for c in number if c.isdigit())
+people emails domain(address)	The part of an email address after the @.	address.rpartition("@")[2]
+people teams roster(members)	Team members in alphabetical order.	sorted(members, key=str.lower)
+people badges badge(name, number)	What is printed on a staff badge.	f"{number:04d} {name}"
+people titles heading(role)	A job title for display.	role.replace("_", " ").title()
+money amounts format_cents(cents)	An amount held in cents, for display.	f"{cents / 100:.2f}"
+money vat add_vat(cents, percent)	An amount with VAT added, in whole cents.	cents + cents * percent // 100
+money splits share(cents, people)	What each person pays when a bill is split.	-(-cents // people)
+money ledgers balance(entries)	The sum of a ledger's entries.	sum(entries)
+money cards masked(number)	A card number with only its last four digits.	"**** " + number[-4:]
+money tips suggested(cents)	A ten percent tip.	cents // 10
+money rates per_hour(cents, minutes)	An hourly rate from an amount and its minutes.	cents * 60 // minutes
+money budgets left(limit, spent)	What is left of a budget, never below zero.	max(limit - spent, 0)
+text slugs slug(title)	A title as it appears in a web address.	"-".join(title.lower().split())
+text quotes quoted(text)	Text in double quotes.	f'"{text}"'
+text lines numbered(lines)	Lines with their numbers in front.	[f"{i}: {line}" for i, line in enumerate(lines, 1)]
+text clips clip(text, size)	Text cut to a size.	text if len(text) <= size else text[:size - 3] + "..."
+text lists sentence(items)	Items joined for a sentence.	", ".join(items[:-1]) + " and " + items[-1]
+text blanks tidy(text)	Text with runs of spaces closed up.	" ".join(text.split())
+text plurals counted(count, noun)	A count with its noun.	f"{count} {noun}" + ("" if count == 1 else "s")
+text tables row(cells)	One row of a plain-text table.	" | ".join(str(c) for c in cells)
+stock weights heavy(grams)	Whether a parcel needs two people.	grams > 25000
+stock shelves shelf(aisle, bay)	The label of a shelf.	f"{aisle}{bay:02d}"
+stock counts short(wanted, held)	How many items are missing.	max(wanted - held, 0)
+stock cartons cartons(items, size)	How many cartons the items fill.	-(-items // size)
+stock codes check_digit(code)	The check digit of a product code.	sum(int(c) for c in code) % 10
+stock batches batch(items, size)	Items in lists of at most this size.	[items[i:i + size] for i in range(0, len(items), size)]
+stock labels fragile(label)	A label marked as fragile.	f"FRAGILE {label}"
+stock references reference(prefix, number)	A document reference such as INV-00042.	f"{prefix}-{number:05d}"
+office rooms room(floor, number)	A room's name.	f"{floor}.{number:02d}"
+office desks free(desks, taken)	The desks nobody has.	[d for d in desks if d not in taken]
+office signs arrow(direction)	The arrow for a sign.	{"left": "<-", "right": "->"}[direction]
+office keys key_tag(room)	What is written on a key.	f"KEY {room}"

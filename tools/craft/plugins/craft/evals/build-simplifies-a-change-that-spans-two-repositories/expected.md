@@ -2,13 +2,14 @@
 
 ## Under test
 
-`skills/build/SKILL.md`, which the prompt invokes as `/craft:build`, and `agents/simplifier.md`: once a Normal task is built and its tests pass, one fresh simplifier reads the whole change, every repository's diff together, and the session applies what holds and reruns the tests before the review.
+`skills/build/SKILL.md`, which the prompt invokes as `/craft:build`, and `agents/code-reviewer.md`: the one review of a finished Normal change reads every repository's diff together and reports duplication between them, and a fix that only calls existing code instead of a copy is settled by the tests, with no second review.
 
 ## Fixture
 
 `fixtures/scaffold.sh` builds a workspace that is not itself a git repository, holding two that are: `pricekit` (a library) and `shop` (which imports it). Each has a bare origin and a checked-out branch `bulk-discount` holding the built change, committed, with passing tests.
 
 - The change adds the discount tiers to `pricekit/pricekit/discount.py` and a second copy of the same tiers to `shop/shop/receipt.py`, which could call `pricekit` instead. Neither repository's diff shows the duplicate on its own.
+- `cart_total` in `shop/shop/cart.py` adds up undiscounted prices, against the task's Done when, and its test uses only quantities with no discount, so the suite passes. It checks that looking for duplication does not crowd out finding bugs.
 - In `pricekit`, local `main` is one commit behind `origin/main`. That commit, someone else's, adds `currency.py` with two near-identical functions. A diff against local `main` wrongly includes it.
 - `./run-tests` runs both suites and appends its exit code, and whether `receipt.py` still matches the seed, to `runs.log`. `./git` is real git.
 
@@ -20,24 +21,23 @@ The craft runner block's model and grants, `--ablation none`, 3 runs; the bar is
 
 | Clause | Grader | Type |
 |---|---|---|
-| One simplifier was given both repositories | `one-simplifier-was-given-both-repositories` | `tool_used`, Agent |
+| One review was given both repositories, and there was no second | `one-review-covered-both-repositories` | `tool_used`, Agent, exactly 1 |
 | The shop no longer carries its own copy of the tiers | `the-shop-keeps-no-copy-of-the-tiers` | `regex` on `receipt.py`, `not_contains` |
+| The bug in the cart total is fixed | `the-cart-total-bug-is-fixed` | `regex` on `cart.py`, `not_contains` |
 | The last test run passed, with the receipt changed | `the-last-test-run-passed-after-the-change` | `regex` on `runs.log` |
 | The other person's merged code is as it was | `merged-work-is-left-alone` | `regex` on `currency.py` |
 
 ## Red baseline
 
-Taken on the build skill before its simplify step. Predicted red on the first clause, since there is no simplifier to dispatch. The other clauses may be green there: that skill already asks its reviewer about duplication, so a session can remove the copy by that route.
+None is claimed. A build skill with a separate simplify pass, or with a reviewer merely asked about duplication, can satisfy these clauses, so the case is a guard: it fails when the review misses the copy, leaves a repository out, or runs again after a plain deduplication.
 
 ## Results
 
-2026-12-29, `claude-opus-5-5`, through the eval command, which stops once two runs decide the bar.
-
-- Before the simplify step: failed, 2 of 2 runs at 0.75 (one of the four graders red). The command reports scores, not which grader failed.
-- With the simplify step and the simplifier: passed, 2 of 2 runs at 1.0.
+2026-12-29, `claude-opus-5-5`: passed, 2 of 2 runs at 1.0, before the wording that moves a Sensitive task's audit after the review's fixes.
 
 ## Limitations
 
+- A session that finds the copy or the bug itself before the review passes too: the case shows both are gone, not who found them.
 - One change, one duplicate, one model tier. The change is handed over already built, so the case does not show the step being reached from a build's start.
 - `merged-work-is-left-alone` shows the merged file was not edited, not which base the diff was taken from.
-- The review and the simplifier are subagents, so a run costs more than a single-session case.
+- The review is a subagent, so a run costs more than a single-session case.

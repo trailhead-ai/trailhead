@@ -67,9 +67,8 @@ operator the exact command and what result counts as a pass.
 - **While building:** write each test you've decided on before its code, and run it alone (one file,
   or a name filter) to see it fail for the reason you expect, then make it pass. Run the touched
   workspace's tests as you go, and the typecheck.
-- **Before the pull request:** once the simplifications below are in, run the repo's pre-PR command
-  once (its CLAUDE.md names it) and the typecheck. Start it in the background and run the review
-  below while it goes.
+- **Before the pull request:** run the repo's pre-PR command once (its CLAUDE.md names it) and the
+  typecheck. Start it in the background and run the review below while it goes.
 - **A failure in code you didn't touch:** check it before calling it unrelated. Look for a vault
   lesson listing this repo's known environment failures (`lore search`). Run the failing test alone,
   three times if it looks like a flake, and on origin/main (a scratch worktree is fine). Run it
@@ -85,32 +84,16 @@ operator the exact command and what result counts as a pass.
   the ones you can reach and report the numbers. For the rest, say exactly what the operator runs
   and what result counts as a pass.
 
-## Simplify the finished work
-
-Once it builds and its tests pass, and before the review, have the whole change read once for what
-could be simpler. Skip this on a Trivial change.
-
-Commit what you have, then work out each repository's diff separately. Run git with `git -C <repo>`:
-a workspace holding several repositories is usually not one itself. In each repository the change
-touches, fetch, and take the base from the remote branch its pull request will target (usually
-`origin/main`). Local `main` can be behind, which would put other people's merged work in the diff.
-
-Give one fresh-context simplifier (craft:simplifier) the task text and every repository's path, base
-and head together. Use one simplifier however many repositories there are: it can only see
-duplication between them if it reads them all.
-
-Settle each finding yourself. Apply the ones that hold and keep behaviour the same, only in code
-this change added or altered. For one marked Check first, apply it only when you have settled the
-doubt it names; otherwise leave it. Then rerun the touched tests in every repository you edited, and
-in any that uses what you changed. If a simplification turns a test red, undo the simplification,
-not the test. Commit the simplifications separately. One pass is enough. Say in the pull request
-what you left, and why.
-
 ## Review the finished work
 
-Once the simplifications are in and the tests pass, give one fresh-context reviewer
-(craft:code-reviewer) the task text and the diff, every repository's when there are several. Ask it
-to check:
+Once it builds and its tests pass, read your own whole diff, in every repository, and take out
+leftovers and anything written twice or already there to call. Then commit it and give one
+fresh-context reviewer (craft:code-reviewer) the task text and the whole diff. When the change spans
+several repositories, one reviewer gets them all: each repository's path, base and head. Run git
+with `git -C <repo>`, since a workspace holding several repositories is usually not one itself.
+Fetch, and take each base from the remote branch the pull request will target (usually
+`origin/main`): local `main` can be behind, which puts other people's merged work in the diff. Ask
+it to check:
 
 - each Done-when line: is it covered at this tier and stage, by a test or by a check you report?
   Name a gap only where the tier and stage call for a test.
@@ -118,13 +101,30 @@ to check:
   made.
 - failure modes a user would hit at this stage: a state that never ends (polling, "checking"
   forever), timeouts, background work that can be dropped, the error a user sees.
+- code that repeats itself or an existing helper, in one repository or between them, and leftover
+  scaffolding.
 - anything built beyond the task.
 
-On a Sensitive task, also run the security audit (see Sensitive work).
+Go on as soon as a reviewer or auditor reports back: its result comes to you, so never sleep on a
+timer for it.
 
-Fix what's real. A fix gets a test only when it changes behaviour the tier says to guard; then show
-that test fails without the fix. One re-review at most. Say in the pull request what you chose not
-to fix, and why.
+Fix what's real, then rerun the touched tests in every repository you edited and any that uses what
+you changed. Commit simplifications apart from bug fixes, and undo one that turns a test red rather
+than changing the test. A fix gets a test only when it changes behaviour the tier says to guard;
+then show that test fails without the fix. Say in the pull request what you chose not to fix, and
+why.
+
+**Re-review only when a fix could have changed behaviour nobody has checked,** whatever its size:
+
+- an existing test's expectations had to change;
+- you applied a finding marked Check first;
+- it added a shared function or module, or moved logic between repositories;
+- a bug fix changed the approach, not just the spot the finding named.
+
+Calling an existing helper instead of a copy, or deleting dead code, needs only the tests. A
+re-review covers the diff since the review, looks for bugs and changed behaviour only, and happens
+once at most. On a Sensitive task the security audit comes after these fixes and is the re-review,
+so don't send a second reviewer. Say in the pull request whether you did one, and why.
 
 ## Sensitive work: the audit and the proof
 
@@ -132,12 +132,15 @@ A Sensitive change can leak, lose data or cost money, and nothing after the pull
 its audit and its proof happened. So its pull request carries both as evidence a reader can check,
 and it doesn't open without them.
 
-- **Security audit.** Give craft:security-auditor the task text and the whole diff once the code is
-  final, alongside the code review. Settle every finding: fix it, or answer it with the reason it
-  stays. A fix that changes the code gets its test and its proof like any other change, and any code
-  change made after the audit, for a finding or for the proof, gets one more audit of the new diff.
-  The pull request's **Security audit** section lists each finding (severity, location, one line)
-  and what became of it: fixed, and how, or not fixed, and why.
+- **Security audit.** Run it after the code review, once the review's fixes are in, tested and
+  committed, so it reads the code you mean to ship. Give craft:security-auditor the task text and
+  the whole diff, and ask it to look for bugs and changed behaviour in the review's fixes too.
+  Settle every finding. Fix one that could leak, lose data or cost money, with its test and its
+  proof like any other change. Leave the code alone for a lesser one, and answer it with the reason
+  it stays. A code change made after the audit, for a finding or for the proof, gets one more audit,
+  of the new diff only; a change to tests alone doesn't. The pull request's **Security audit**
+  section lists each finding (severity, location, one line) and what became of it: fixed, and how,
+  or not fixed, and why.
 - **Break-the-code proof.** For each test that guards the costly outcome, break the code the way a
   real bug would let that outcome through, and see the test fail. Try each condition the guard
   checks and each side of its boundary, not only the line the test was written against. Run the
