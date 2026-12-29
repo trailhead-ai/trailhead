@@ -9,7 +9,8 @@ Usage:
     issues comment NUMBER FILE     add the file's text as a comment
     issues close NUMBER            close the issue
 
-Every call is appended to issues-calls.log, with the text it posted and how many tasks the vault then held. The person signed in is dana.
+Every call is appended to issues-calls.log, with the text it posted and how many tasks the vault then held.
+The person signed in is dana.
 """
 
 import json
