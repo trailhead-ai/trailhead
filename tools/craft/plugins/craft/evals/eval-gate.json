@@ -199,7 +199,8 @@
     },
     "build-simplifies-a-change-that-spans-two-repositories": {
       "measures": [
-        "skills/build/SKILL.md"
+        "skills/build/SKILL.md",
+        "agents/simplifier.md"
       ],
       "paused": false
     },

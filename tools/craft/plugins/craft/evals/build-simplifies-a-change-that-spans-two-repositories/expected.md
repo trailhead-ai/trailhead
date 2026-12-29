@@ -29,6 +29,13 @@ The craft runner block's model and grants, `--ablation none`, 3 runs; the bar is
 
 Taken on the build skill before its simplify step. Predicted red on the first clause, since there is no simplifier to dispatch. The other clauses may be green there: that skill already asks its reviewer about duplication, so a session can remove the copy by that route.
 
+## Results
+
+2026-12-29, `claude-opus-5-5`, through the eval command, which stops once two runs decide the bar.
+
+- Before the simplify step: failed, 2 of 2 runs at 0.75 (one of the four graders red). The command reports scores, not which grader failed.
+- With the simplify step and the simplifier: passed, 2 of 2 runs at 1.0.
+
 ## Limitations
 
 - One change, one duplicate, one model tier. The change is handed over already built, so the case does not show the step being reached from a build's start.
