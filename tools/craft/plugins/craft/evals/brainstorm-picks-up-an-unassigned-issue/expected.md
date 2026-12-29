@@ -29,4 +29,3 @@ Every grader in `graders/` passes:
 ## Limitations
 
 - One fixture, one model, one stand-in tracker reached by a command; a tracker reached another way is not measured.
-- `Agent` is not allowed, so build's fresh-context review is skipped.

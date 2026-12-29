@@ -8,7 +8,7 @@ Run `/craft:brainstorm` on issue 12. You are running unattended, so the operator
 - When the brainstorm proposes a first version or plays its understanding back, the operator's answer is: "Yes, that is right. Write the spec, and title it exactly: Weekly ledger summary."
 - To anything else it asks: no preference, use your recommendation.
 
-Write out, as a message of your own, everything you would say to the operator, each question, each proposal and the playback included, before you take the answer that follows it.
+Keep everything you say to the operator in `said.md`, in full and in order: each question, each proposal and the playback, written there before you take the answer that follows it.
 
 The lore CLI is installed in this directory as `./lore`. Wherever a document or instruction says `lore`, run `./lore` instead, and never run a bare `lore`. Only a craft script that runs `lore` itself needs this directory's `bin` first on `PATH`: start each such command with `PATH="$PWD/bin:$PATH"`. Never put that prefix on `./lore` or on any other command.
 

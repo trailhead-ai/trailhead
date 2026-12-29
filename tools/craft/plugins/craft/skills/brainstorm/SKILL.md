@@ -25,8 +25,8 @@ record of an understanding you both already share, not a way to reach one.
 
 ## Start from what is already known
 
-When you are given an issue, read `../_shared/issue.md` now and follow it in full. What the issue says
-is already known: don't ask for it again.
+Given an issue, start with it; with none, skip this paragraph. Read `../_shared/issue.md` now and follow
+it in full. What the issue says is already known: don't ask for it again.
 
 Read the vault before you ask anything: `lore search` for the area, earlier specs, decisions,
 dead-ends and lessons. Read the code where it answers a question. Ask the operator only what the
@@ -124,8 +124,7 @@ criteria (one assertion each, a `*Verified by: …*` trailer, no implementation 
   decision moved to a deferred task lands `→ ## Open Questions / Risks`, and that section names the
   task. With nothing settled the section is the one sentence `None settled in this brainstorm.`
 
-A spec written for an issue links to it: add `--related-url '<link to the issue>'` to the create below,
-and name the issue under Related.
+A spec written for an issue also names it under Related.
 
 Certify the body, then write it. A non-zero exit names what to fix in its `reason-code:` line:
 
