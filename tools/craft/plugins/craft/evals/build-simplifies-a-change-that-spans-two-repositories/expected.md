@@ -31,6 +31,10 @@ The craft runner block's model and grants, `--ablation none`, 3 runs; the bar is
 
 None is claimed. A build skill with a separate simplify pass, or with a reviewer merely asked about duplication, can satisfy these clauses, so the case is a guard: it fails when the review misses the copy, leaves a repository out, or runs again after a plain deduplication.
 
+## Results
+
+2026-12-29, `claude-opus-5-5`: passed, 2 of 2 runs at 1.0, before the wording that moves a Sensitive task's audit after the review's fixes.
+
 ## Limitations
 
 - A session that finds the copy or the bug itself before the review passes too: the case shows both are gone, not who found them.
