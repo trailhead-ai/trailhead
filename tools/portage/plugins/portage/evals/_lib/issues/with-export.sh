@@ -6,6 +6,9 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 bash "$here/scaffold.sh" "$1"
 cat > ledger/export.py <<'EOF'
+import csv
+import io
+
 from ledger.money import format_amount
 
 
@@ -15,13 +18,30 @@ class ExportError(Exception):
 
 def to_csv(entries):
     """The ledger as CSV text: a header, then one line per entry."""
-    lines = ["date,account,amount"]
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(["date", "account", "amount"])
     for number, entry in enumerate(entries, start=1):
-        for field in ("date", "account", "cents"):
-            if entry.get(field) in (None, ""):
-                raise ExportError(f"entry {number} stopped the export: it has no {field}")
-        lines.append(f"{entry['date']},{entry['account']},{format_amount(entry['cents'])}")
-    return "\n".join(lines) + "\n"
+        reason = _problem(entry)
+        if reason:
+            raise ExportError(f"entry {number} stopped the export: {reason}")
+        writer.writerow([entry["date"], entry["account"], format_amount(entry["cents"])])
+    return out.getvalue()
+
+
+def _problem(entry):
+    """Why an entry can't be exported, or None when it can."""
+    for field in ("date", "account"):
+        value = entry.get(field)
+        if not value:
+            return f"it has no {field}"
+        if not isinstance(value, str) or value.splitlines() != [value]:
+            return f"its {field} is not one line of text"
+    if entry.get("cents") is None:
+        return "it has no cents"
+    if type(entry["cents"]) is not int:
+        return "its cents is not a whole number"
+    return None
 EOF
 mkdir tests
 cat > tests/test_export.py <<'EOF'
@@ -35,9 +55,20 @@ def test_one_line_per_entry():
     assert to_csv(entries) == "date,account,amount\n2026-03-01,rent,900.00\n2026-03-02,tea,4.50\n"
 
 
-def test_a_failed_export_names_the_entry_and_the_reason():
-    with pytest.raises(ExportError, match="entry 1 stopped the export: it has no account"):
-        to_csv([{"date": "2026-03-01", "account": "", "cents": 90000}])
+@pytest.mark.parametrize(
+    "change, reason",
+    [
+        ({"account": ""}, "it has no account"),
+        ({"account": "rent\nMarch"}, "its account is not one line of text"),
+        ({"account": "rent\n"}, "its account is not one line of text"),
+        ({"cents": None}, "it has no cents"),
+        ({"cents": "900.00"}, "its cents is not a whole number"),
+    ],
+)
+def test_a_failed_export_names_the_entry_and_the_reason(change, reason):
+    good = {"date": "2026-03-01", "account": "rent", "cents": 90000}
+    with pytest.raises(ExportError, match=f"entry 2 stopped the export: {reason}"):
+        to_csv([good, good | change])
 EOF
 git add ledger tests
 git -c user.name=eval -c user.email=eval@example.invalid -c commit.gpgsign=false commit -q -m "feat: export the ledger as CSV"

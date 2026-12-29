@@ -82,6 +82,7 @@ Picking up an issue and merging live in the sibling [portage](../portage) plugin
 |---|---|
 | Start from an issue | `/portage:pickup` |
 | Merge a PR | `/portage:merge` |
+| Close an issue whose work is done | `/portage:settle` |
 | Resume a shelved session | camp session-resume (`claude -r <slug>`) |
 
 ## Layout
