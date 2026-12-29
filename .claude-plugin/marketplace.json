@@ -23,7 +23,7 @@
     {
       "name": "portage",
       "source": "./tools/portage/plugins/portage",
-      "description": "Get the PR merged: merge ordering for a camp group and plugin eval runs, on the trailhead.vcs provider library."
+      "description": "Pick up issues and get PRs merged: issue pickup, merge ordering for a camp group and plugin eval runs, on the trailhead.vcs provider library."
     },
     {
       "name": "outpost",

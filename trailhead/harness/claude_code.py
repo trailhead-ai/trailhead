@@ -408,7 +408,7 @@ _TOOL_DESCRIPTIONS: dict[str, str] = {
     "craft": (
         "Portable software-development plugin: general-purpose dev agents and dev-ritual skills."
     ),
-    "portage": ("Get the PR merged: merge ordering for a camp group, and plugin eval runs."),
+    "portage": ("Pick up issues and get PRs merged: issue pickup, merge ordering for a camp group, and plugin eval runs."),
 }
 
 

@@ -10,11 +10,42 @@
       "Bash(./git *)",
       "Bash(mktemp)",
       "Bash(mktemp *)",
-      "Write"
+      "Write",
+      "Bash(./issues *)"
     ],
     "max_cost_usd": 12
   },
   "cases": {
+    "pickup-hands-a-settled-issue-to-build": {
+      "measures": [
+        "skills/pickup/SKILL.md"
+      ],
+      "paused": false
+    },
+    "pickup-hands-an-open-issue-to-brainstorm": {
+      "measures": [
+        "skills/pickup/SKILL.md"
+      ],
+      "paused": false
+    },
+    "pickup-stops-at-an-issue-assigned-to-someone-else": {
+      "measures": [
+        "skills/pickup/SKILL.md"
+      ],
+      "paused": false
+    },
+    "pickup-keeps-comments-and-steering-out-of-the-task": {
+      "measures": [
+        "skills/pickup/SKILL.md"
+      ],
+      "paused": false
+    },
+    "pickup-does-not-guess-a-tracker-from-where-the-code-is-hosted": {
+      "measures": [
+        "skills/pickup/SKILL.md"
+      ],
+      "paused": false
+    },
     "merge-marks-a-task-built-from-an-issue-done": {
       "measures": [
         "skills/merge/SKILL.md"

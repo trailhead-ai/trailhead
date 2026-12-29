@@ -1,5 +1,0 @@
-schema_version: "1.1"
-name: brainstorm-picks-up-an-unassigned-issue
-runs: 3
-context:
-  scaffold_script: fixtures/scaffold.sh

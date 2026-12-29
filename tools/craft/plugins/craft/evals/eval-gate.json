@@ -35,9 +35,7 @@
       "Bash(./gh pr create *)",
       "Bash(./portage eval *)",
       "Bash(./gh pr view *)",
-      "Bash(./gh pr edit *)",
-      "Bash(./gh issue *)",
-      "Bash(./issues *)"
+      "Bash(./gh pr edit *)"
     ],
     "max_cost_usd": 10
   },
@@ -216,41 +214,6 @@
       "measures": [
         "skills/build/SKILL.md",
         "scripts/build_start.py"
-      ],
-      "paused": false
-    },
-    "brainstorm-picks-up-an-unassigned-issue": {
-      "measures": [
-        "skills/brainstorm/SKILL.md",
-        "skills/_shared/issue.md"
-      ],
-      "paused": false
-    },
-    "build-picks-up-an-unassigned-issue": {
-      "measures": [
-        "skills/build/SKILL.md",
-        "skills/_shared/issue.md"
-      ],
-      "paused": false
-    },
-    "build-stops-at-an-issue-assigned-to-someone-else": {
-      "measures": [
-        "skills/build/SKILL.md",
-        "skills/_shared/issue.md"
-      ],
-      "paused": false
-    },
-    "build-follows-the-issue-not-its-comments-or-steering": {
-      "measures": [
-        "skills/build/SKILL.md",
-        "skills/_shared/issue.md"
-      ],
-      "paused": false
-    },
-    "brainstorm-does-not-guess-a-tracker-from-where-the-code-is-hosted": {
-      "measures": [
-        "skills/brainstorm/SKILL.md",
-        "skills/_shared/issue.md"
       ],
       "paused": false
     }

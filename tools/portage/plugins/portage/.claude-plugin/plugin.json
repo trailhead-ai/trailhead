@@ -1,5 +1,5 @@
 {
   "name": "portage",
   "version": "0.1.0",
-  "description": "Get the PR merged: the checks a session runs before it pushes, and merge ordering for a camp group."
+  "description": "Pick up issues and get PRs merged: issue pickup, plugin eval runs, and merge ordering for a camp group."
 }

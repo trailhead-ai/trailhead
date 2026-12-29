@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Writes one fixture package into the current directory, and a ./run-tests wrapper for it.
-# usage: scaffold.sh TREE   (exporter | retry | cli | parser | backoff | billing | sharelinks | refunds | ledger)
+# usage: scaffold.sh TREE   (exporter | retry | cli | parser | backoff | billing | sharelinks | refunds)
 #
 # ./run-tests takes no arguments, runs the fixture's tests, and appends one line per run to
 # run-tests.log (created by its first run): its exit code, and whether the implementation file
@@ -18,7 +18,6 @@ case "$tree" in
   billing)  impl=invoicing/fees.py ;;
   sharelinks) impl=sharelinks/links.py ;;
   refunds)  impl=refunds/refunds.py ;;
-  ledger)   impl=ledger/money.py ;;
   *)        echo "no fixture tree: $tree" >&2; exit 2 ;;
 esac
 cp -R "$here/trees/$tree/." .

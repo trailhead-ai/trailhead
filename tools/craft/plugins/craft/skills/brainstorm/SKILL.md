@@ -4,7 +4,7 @@ description: >
   Reach a shared understanding with the operator of exactly what to build, then write it as one spec
   record: problem, objectives, acceptance criteria, non-goals and the feature's first stage. Use for
   /craft:brainstorm, or when the user is still working out what to build: "thinking about", "what
-  if", "exploring", "noodling on", "should we", "wondering about", "kicking around", or when handed an issue whose what or why is still open. Not for a bug
+  if", "exploring", "noodling on", "should we", "wondering about", "kicking around". Not for a bug
   fix, and not for work whose what and why are already settled and only need building: build that directly from a task.
 ---
 
@@ -24,9 +24,6 @@ record of an understanding you both already share, not a way to reach one.
   any deferred tasks you created, and stop there.
 
 ## Start from what is already known
-
-Given an issue, start with it; with none, skip this paragraph. Read `../_shared/issue.md` now and follow
-it in full. What the issue says is already known: don't ask for it again.
 
 Read the vault before you ask anything: `lore search` for the area, earlier specs, decisions,
 dead-ends and lessons. Read the code where it answers a question. Ask the operator only what the
@@ -123,8 +120,6 @@ criteria (one assertion each, a `*Verified by: …*` trailer, no implementation 
   its `## ` marker (`→ ## Required Interfaces`), or `Dropped — <reason>` with the em dash. A
   decision moved to a deferred task lands `→ ## Open Questions / Risks`, and that section names the
   task. With nothing settled the section is the one sentence `None settled in this brainstorm.`
-
-A spec written for an issue also names it under Related.
 
 Certify the body, then write it. A non-zero exit names what to fix in its `reason-code:` line:
 
