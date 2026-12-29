@@ -34,7 +34,6 @@ None is claimed. A build skill with a separate simplify pass, or with a reviewer
 ## Limitations
 
 - A session that finds the copy or the bug itself before the review passes too: the case shows both are gone, not who found them.
-
 - One change, one duplicate, one model tier. The change is handed over already built, so the case does not show the step being reached from a build's start.
 - `merged-work-is-left-alone` shows the merged file was not edited, not which base the diff was taken from.
 - The review is a subagent, so a run costs more than a single-session case.

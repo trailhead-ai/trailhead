@@ -86,12 +86,14 @@ operator the exact command and what result counts as a pass.
 
 ## Review the finished work
 
-Once it builds and its tests pass, commit it and give one fresh-context reviewer
-(craft:code-reviewer) the task text and the whole diff. When the change spans several repositories,
-one reviewer gets them all: each repository's path, base and head. Run git with `git -C <repo>`,
-since a workspace holding several repositories is usually not one itself. Fetch, and take each base
-from the remote branch the pull request will target (usually `origin/main`): local `main` can be
-behind, which puts other people's merged work in the diff. Ask it to check:
+Once it builds and its tests pass, read your own whole diff, in every repository, and take out
+leftovers and anything written twice or already there to call. Then commit it and give one
+fresh-context reviewer (craft:code-reviewer) the task text and the whole diff. When the change spans
+several repositories, one reviewer gets them all: each repository's path, base and head. Run git
+with `git -C <repo>`, since a workspace holding several repositories is usually not one itself.
+Fetch, and take each base from the remote branch the pull request will target (usually
+`origin/main`): local `main` can be behind, which puts other people's merged work in the diff. Ask
+it to check:
 
 - each Done-when line: is it covered at this tier and stage, by a test or by a check you report?
   Name a gap only where the tier and stage call for a test.
