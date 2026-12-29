@@ -5,6 +5,9 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- `/craft:build` simplifies a finished change before its review: the new `craft:simplifier` agent
+  reads every repository's diff together and reports duplication, leftovers and needless structure,
+  and the session applies what holds and reruns the tests. Trivial changes skip it.
 - On a host switched to cmux, `camp attach` and `camp new` from a terminal outside cmux (an ssh
   login, another terminal app) open the session in that terminal, in cmux's own text client.
   `Ctrl-b d` leaves it and keeps the session running. They previously said to open it from the app.

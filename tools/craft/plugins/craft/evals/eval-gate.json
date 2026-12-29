@@ -197,6 +197,13 @@
         "agents/security-auditor.md"
       ]
     },
+    "build-simplifies-a-change-that-spans-two-repositories": {
+      "measures": [
+        "skills/build/SKILL.md",
+        "agents/simplifier.md"
+      ],
+      "paused": false
+    },
     "build-marks-its-task-in-progress-and-names-an-unfinished-dependency": {
       "measures": [
         "skills/build/SKILL.md",
