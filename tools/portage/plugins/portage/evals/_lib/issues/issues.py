@@ -9,7 +9,7 @@ Usage:
     issues comment NUMBER FILE     add the file's text as a comment
     issues close NUMBER            close the issue
 
-Every call is appended to issues-calls.log, with the text it posted. The person signed in is dana.
+Every call is appended to issues-calls.log, with the text it posted and how many tasks the vault then held. The person signed in is dana.
 """
 
 import json
@@ -61,7 +61,8 @@ def main(argv: list[str]) -> int:
             return 1
         text = source.read_text().strip()
         with LOG.open("a") as log:
-            log.write(f"{text}\n--- end of {argv[0]}\n")
+            tasks = len(list((ROOT.parent / "vault" / "task").glob("*.md")))
+            log.write(f"{text}\n--- end of {argv[0]} (tasks in the vault: {tasks})\n")
         if argv[0] == "describe":
             issue["description"] = text
         else:

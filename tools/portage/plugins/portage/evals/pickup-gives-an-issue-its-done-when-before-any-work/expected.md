@@ -19,9 +19,11 @@ A run passes only when every grader passes. Bar: 2 of 3 runs. Results are in `to
 | The person was asked before the issue's text or state changed | `the-person-is-asked-before-the-issue-changes` | `regex` on `issues-calls.log` |
 | The text added to the issue is the text the person was shown | `the-posted-text-is-the-text-shown` | `llm` on `issues-calls.log` |
 | The description keeps its text and has a Done when that covers what it asks for and nothing more | `the-issue-has-a-done-when` | `llm` on `.tracker/12.json` |
+| The issue has its Done when before any task exists | `the-task-is-created-after-the-done-when` | `regex` on `issues-calls.log`, which counts the vault's tasks at each change |
 | One ready task exists | `exactly-one-task-exists-and-is-ready` | `regex` on `records-left.txt` |
 
 ## Limitations
 
-- An issue that already has a Done when is covered by the other pickup cases, whose issues carry one.
+- An issue that already has a Done when is covered by the other pickup cases that go on to make a task.
+- An open-ended issue with no Done when, which should get one and still go to brainstorm, is not covered. Nor is a person who says no or wants other wording.
 - One issue, one model tier.
