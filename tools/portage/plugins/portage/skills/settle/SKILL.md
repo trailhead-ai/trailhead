@@ -32,14 +32,17 @@ Read the whole issue. When it is already closed, say so and stop.
 
 It is the list of outcomes in the description, whatever its heading. When there is none, write one the way
 `/portage:pickup` does: one line per outcome the description asks for, nothing it doesn't, each something that can be
-seen to hold or not. Show the exact text, add it to the description after a yes (step 4 says how), and go on.
+seen to hold or not. Show the exact text. After a yes, add it at the end of the description under `## Done when` (step 4
+says how to change a description), and go on.
 
-When the description asks for something its Done when leaves out, show the person that too, and ask whether to add it
-before you check anything.
+When the description asks for something the list leaves out, the list still decides; name what it leaves out when you
+show what you found.
 
 ## 3. Check each line against the project
 
-Look at the project as it stands on its main branch: the code, its tests, what it does when run. For each line, note
+Look at the project as it stands on its main branch: the code, its tests, what it does when run. The checkout may be on
+another branch or behind, so fetch first and read the remote's main branch (`git show origin/main:<path>`, say); with no
+remote to fetch from, read the local one and say so. For each line, note
 what shows that it holds, or what is missing. A line you can't check from here (something in production, a person's
 judgment) you ask the person about; it holds only on their word. When you are not sure, it doesn't hold.
 
@@ -52,9 +55,11 @@ Show every line with what you found, then ask one question and wait for the answ
 
 - **Every line holds:** propose closing the issue. Close it after the yes.
 - **Some don't:** the issue stays open. Propose marking the lines that hold as done in its Done when (`- [x]`, and
-  `- [ ]` for the rest) and unassigning it, so that someone can pick up what is left; say that it stays theirs if they
-  are carrying on. Show the list exactly as it will read. After the yes, change the list, then unassign the person signed
-  in. When someone else is assigned too, name them, and leave them assigned.
+  `- [ ]` for the rest) and unassigning it, so that someone can pick up what is left. Show the list exactly as it will
+  read, and say that if they are carrying on, the list is marked and the issue stays theirs. After the answer, change the
+  list, then unassign the person signed in unless they are carrying on.
+
+When anyone else is assigned, name them in the question, and leave them assigned.
 
 To change the description, read it again first, change only what the person said yes to, and keep everything else as it
 now reads. Post it from a file in a temporary directory outside the checkout, never on a command line, with

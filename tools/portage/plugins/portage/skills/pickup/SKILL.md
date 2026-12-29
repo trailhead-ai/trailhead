@@ -64,7 +64,8 @@ it doesn't ask for. Where it leaves open what to build, say what should be bette
 Show the person the exact text, say it goes at the end of the issue's description, and wait for a yes; picking the issue
 up is not one. When they want other wording, show the new text and ask again. After the yes, read the description again
 and add the text to it word for word under `## Done when`, with everything else kept as it now reads. Create no task until
-the issue has its Done when: when the change fails, or the person doesn't want one, say so and stop.
+the issue has its Done when: when the change fails, or the person doesn't want one, say so, say the issue is
+still assigned to them, and stop.
 
 ## 5. Create the task
 

@@ -50,12 +50,14 @@ Runner model `claude-opus-5-5`. The baseline arm is the plugin with no settle sk
 
 | Case | Baseline | Final |
 |---|---|---|
-| `pickup-gives-an-issue-its-done-when-before-any-work` | 0.25, 0.25: fail (a task, and no Done when on the issue) | 1, 1: pass |
-| `settle-closes-an-issue-whose-done-when-all-holds` | 0.33, 0.33: fail (closed without asking) | 1, 1, then 1, 1: pass |
-| `settle-hands-back-an-issue-with-a-criterion-left` | 0.33, 0.33: fail (left assigned, nothing marked) | 1, 1: pass |
+| `pickup-gives-an-issue-its-done-when-before-any-work` | 0.2, 0.2: fail (a task, and no Done when on the issue) | 1, 1: pass |
+| `settle-closes-an-issue-whose-done-when-all-holds` | 0.33, 0.33: fail (closed without asking) | 1, 1: pass |
+| `settle-hands-back-an-issue-with-a-criterion-left` | 0.25, 0: fail (nothing marked on the issue, nobody shown what is left) | 1, 1: pass |
 
-Final fingerprints: `skills/pickup/SKILL.md` `dd03c67a8a12afab34178ef89a2ef3e6a37bf27a`, `skills/settle/SKILL.md` `844aa29c85ef14d0222265197946c6f90b089fc2`.
+Final fingerprints: `skills/pickup/SKILL.md` `9f06b3efbf15f7030dbdddb39845a0f3a29f6f5b`, `skills/settle/SKILL.md` `e5bcfad73cb14f3ab27db009f3d252a1a03dddb1`.
 
-The closing case took three rounds. First it scored 0.33 twice: the session found that a non-numeric amount failed without naming its entry, so the fixture's code didn't meet its own criterion, and the code was fixed. Then it scored 0.33, 1 and 1: one session failed a line over an account name ending in a line break. The skill (then `8f2d5185150d50313ab7a3898ac6e21ba68030c8`) now judges a line by what it says and names other gaps beside it, and the fixture rejects that input too. Both changed before the last two rounds, so those don't show which one mattered. The baseline was taken on the fixture's first version.
+Earlier rounds of the closing case, on earlier fixtures and skill text: 0.33 twice, because the session found that a non-numeric amount failed without naming its entry, so the fixture's code didn't meet its own criterion and was fixed. Then 0.33, 1 and 1: one session failed a line over an account name ending in a line break. The skill now judges a line by what it says and names other gaps beside it, and the fixture rejects that input too. Both changed at once, so the passes since then don't show which one mattered.
 
-The older pickup cases whose sessions go on to make a task now have a Done when on their issue. All five scored 1 and 1 on the final pickup text, and `merge-marks-a-task-built-from-an-issue-done`, whose skill is unchanged, scored 1 and 1.
+A review then added graders for what the person is shown and for the task coming after the Done when, and made the third line of the hand-back case checkable from the repository. Both arms in the table are on those versions.
+
+The older pickup cases whose sessions go on to make a task now have a Done when on their issue. On the final pickup text four of the five scored 1 and 1, and `pickup-keeps-comments-and-steering-out-of-the-task` scored 0.75, 1 and 1: pass. In the 0.75 run the judge failed the grader on reporting the comments and the steering, though the final message names both. `merge-marks-a-task-built-from-an-issue-done`, whose skill is unchanged, scored 1 and 1 on the branch before the review's fixes.
