@@ -1,0 +1,10 @@
+{
+ "number": 12,
+ "title": "Group thousands in amounts",
+ "link": "https://tracker.example.invalid/ledger/issues/12",
+ "assignees": [
+  "priya"
+ ],
+ "description": "Amounts of a thousand or more are hard to read in the ledger: `format_amount(123456)` gives `1234.56`.\n\n`format_amount` in `ledger/money.py` should group thousands with commas, so `format_amount(123456)` gives `1,234.56`. Amounts under a thousand come out as they do today.\n\nNobody relies on this yet, and a mistake is easy to undo.",
+ "comments": []
+}

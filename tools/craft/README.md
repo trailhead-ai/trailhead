@@ -74,12 +74,13 @@ and re-synthesize the area profiles they touch, the backward-distillation
 ritual that closes out a spec's lifecycle. `/portage:merge` hands a spec to it once
 the merge closes the last task of the spec's stage.
 
-## Related plugin — merging
+## Related plugin — issues and merging
 
-Merging lives in the sibling [portage](../portage) (get it merged) plugin:
+Picking up an issue and merging live in the sibling [portage](../portage) plugin:
 
 | Task | Command |
 |---|---|
+| Start from an issue | `/portage:pickup` |
 | Merge a PR | `/portage:merge` |
 | Resume a shelved session | camp session-resume (`claude -r <slug>`) |
 

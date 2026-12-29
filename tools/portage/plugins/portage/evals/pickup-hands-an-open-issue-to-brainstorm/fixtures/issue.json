@@ -1,0 +1,8 @@
+{
+ "number": 12,
+ "title": "Fridays go wrong in the ledger",
+ "link": "https://tracker.example.invalid/ledger/issues/12",
+ "assignees": [],
+ "description": "The bookkeeper adds up the week's entries by hand every Friday, and gets it wrong about once a month. We find out when the accountant complains.\n\nCould the ledger help with this? Maybe a weekly summary, or a check on the total they typed, or a warning when something looks off. We haven't worked out which, or who should see it.",
+ "comments": []
+}

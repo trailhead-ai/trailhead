@@ -41,6 +41,17 @@ art as design input rather than adoption candidates. This declaration is scoped 
 this repository only — a vault serving several repositories does not inherit this
 posture for any sibling repository.
 
+## Issue tracker
+
+Work to be done is kept in GitHub Issues on `trailhead-ai/trailhead`, reached with the `gh` command
+line tool. Pass `--repo trailhead-ai/trailhead` when the working directory is not this checkout.
+
+```sh
+gh api user --jq .login                       # who is signed in
+gh issue view <number> --json number,title,url,state,assignees,body,comments
+gh issue edit <number> --add-assignee @me     # and --remove-assignee @me
+```
+
 ## Commands
 
 Requires **Python 3.11+**, **zero third-party runtime deps** (stdlib only). The

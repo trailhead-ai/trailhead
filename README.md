@@ -196,7 +196,7 @@ subagents and skills. The full schema and resolution rules live in
 | `lore` | Agent-native project memory — capture, recall, sessions |
 | `camp` | Worktree + group orchestration across repos |
 | `craft` | Dev rituals — brainstorm, spec review, test-first build, review |
-| `portage` | Running eval cases for a session, and merging a group's PRs in order |
+| `portage` | Picking up issues, running eval cases for a session, and merging a group's PRs in order |
 | `cairn` | Occasional maintenance passes: consolidate lessons, retire eval cases. Opt-in: add `"cairn"` to an install config's `plugins` |
 
 `camp` and `lore` also ship standalone CLIs (`camp`, `lore`) that trailhead puts
@@ -228,7 +228,7 @@ format, as part of the same change.
 - [lore](tools/lore/README.md) — skills, recall mechanics, vault layout
 - [craft](tools/craft/README.md) — agents and skills
 - [camp](tools/camp/README.md) — worktree commands, group config
-- [portage](tools/portage/README.md) — the eval runner and the merge skill
+- [portage](tools/portage/README.md) — the pickup and merge skills, and the eval runner
 
 ## License
 
