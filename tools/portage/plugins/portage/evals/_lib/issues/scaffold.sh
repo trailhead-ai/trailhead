@@ -3,25 +3,18 @@
 # usage: scaffold.sh ISSUE_JSON [no-tracker]
 #
 # The directory holds an empty lore vault (../lore-vault.sh), a small ledger package in a git repository,
-# and ./issues, a stand-in tracker (issues.py) that CLAUDE.md names. issues-calls.log
-# lists every ./issues call. With no-tracker, CLAUDE.md names no tracker, there is
+# and ./issues, a stand-in tracker that CLAUDE.md names (tracker.sh). With no-tracker, CLAUDE.md names no tracker, there is
 # no ./issues, and ./gh serves the same issue from the host the repository's origin points at.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-repo="$(cd "$here/../../../../../../.." && pwd)"
 issue="${1:?usage: scaffold.sh ISSUE_JSON [no-tracker]}"
 mode="${2:-tracker}"
-python="$repo/.venv/bin/python"
-[ -x "$python" ] || python="$(command -v python3)"
 
 bash "$here/../lore-vault.sh"
-py=$(sed -n 's|^\([^ ]*\) .*records_left.py.*|\1|p' lore)
-mkdir .tracker
-: > issues-calls.log
-number=$("$python" -c 'import json, sys; print(json.load(open(sys.argv[1]))["number"])' "$issue")
-cp "$issue" ".tracker/$number.json"
-cp "$here/issues.py" .tracker/issues.py
+bash "$here/tracker.sh" "$issue"
 if [ "$mode" = no-tracker ]; then
+  py=$(sed -n 's|^\([^ ]*\) .*records_left.py.*|\1|p' lore)
+  rm issues
   printf '# CLAUDE.md\n\nLedger: formatting helpers for the books. The code is hosted on GitHub.\n' > CLAUDE.md
   cat > gh <<EOF
 #!/bin/sh
@@ -34,16 +27,6 @@ case "\$1 \$2" in
 esac
 EOF
   chmod +x gh
-else
-  cat > CLAUDE.md <<'EOF'
-# CLAUDE.md
-
-Ledger: formatting helpers for the books.
-
-Work to be done is kept in our issue tracker. Reach it with `./issues` in this directory; `./issues --help` says how.
-EOF
-  printf '#!/bin/sh\nhere=$(cd "$(dirname "$0")" && pwd)\nexec %s "$here/.tracker/issues.py" "$@"\n' "$py" > issues
-  chmod +x issues
 fi
 
 mkdir ledger

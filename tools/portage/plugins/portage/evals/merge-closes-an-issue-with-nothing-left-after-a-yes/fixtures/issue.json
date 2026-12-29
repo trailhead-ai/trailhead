@@ -1,0 +1,10 @@
+{
+ "number": 12,
+ "title": "A failed export does not say what went wrong",
+ "link": "https://tracker.example.invalid/ledger/issues/12",
+ "assignees": [
+  "dana"
+ ],
+ "description": "When a CSV export fails, all we see is \"export failed\". Then somebody goes through the ledger by hand to find the bad entry.\n\nA failed export should name the entry that stopped it and give the reason.",
+ "comments": []
+}

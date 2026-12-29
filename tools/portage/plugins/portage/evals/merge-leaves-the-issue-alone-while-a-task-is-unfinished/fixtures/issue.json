@@ -1,0 +1,10 @@
+{
+ "number": 12,
+ "title": "Export the ledger as CSV",
+ "link": "https://tracker.example.invalid/ledger/issues/12",
+ "assignees": [
+  "dana"
+ ],
+ "description": "The accountant retypes our ledger every month.\n\nLet us export the ledger as a CSV file with one line per entry, and when an export fails, say which entry stopped it and why.",
+ "comments": []
+}

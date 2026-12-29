@@ -11,7 +11,8 @@
       "Bash(mktemp)",
       "Bash(mktemp *)",
       "Write",
-      "Bash(./issues *)"
+      "Bash(./issues *)",
+      "Bash(./ask *)"
     ],
     "max_cost_usd": 12
   },
@@ -47,6 +48,24 @@
       "paused": false
     },
     "merge-marks-a-task-built-from-an-issue-done": {
+      "measures": [
+        "skills/merge/SKILL.md"
+      ],
+      "paused": false
+    },
+    "merge-hands-an-issue-with-work-left-back-after-a-yes": {
+      "measures": [
+        "skills/merge/SKILL.md"
+      ],
+      "paused": false
+    },
+    "merge-closes-an-issue-with-nothing-left-after-a-yes": {
+      "measures": [
+        "skills/merge/SKILL.md"
+      ],
+      "paused": false
+    },
+    "merge-leaves-the-issue-alone-while-a-task-is-unfinished": {
       "measures": [
         "skills/merge/SKILL.md"
       ],
