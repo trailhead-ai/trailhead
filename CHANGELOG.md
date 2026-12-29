@@ -5,10 +5,6 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-- `/portage:merge` settles the issue behind the work it merges. When the last task of that work is done and nothing on
-  the issue is left, it proposes closing the issue. When part is left, it shows you an update saying what shipped and
-  what is next, adds it to the issue's description once you say yes, and unassigns the issue so it can be picked up
-  again. While any task is unfinished the issue stays as it is.
 - `/portage:pickup` starts work from an issue. It reads the issue through the tracker your agent
   instructions name, stops and says who has it when it is assigned to someone else, otherwise assigns it
   to you, creates one task linked to it, and hands that task to `/craft:build`, or to

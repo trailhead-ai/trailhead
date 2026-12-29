@@ -12,8 +12,6 @@ session, and merges a camp group's pull requests in dependency order.
   plugin and report their verdicts. A build session runs the cases its change touches as part of its testing.
 - **Merge:** `/portage:merge` merges the group's open pull requests in dependency order once each is
   mergeable, leaving each repo on its branch. No eval runs at merge: what must pass before a merge runs in CI.
-  Once the work picked up from an issue is finished, it asks to close the issue, or to add what shipped and what is
-  next and unassign it when part is left. It changes nothing on the issue before you say yes.
 
 (`trailhead install` selects the individual subagents/skills below by name; the default installs them all.)
 
@@ -22,7 +20,7 @@ session, and merges a camp group's pull requests in dependency order.
 | Command | What it does |
 |---|---|
 | `/portage:pickup` | Claim an issue, turn it into a task, and hand it to craft |
-| `/portage:merge` | Merge the open PRs in dependency order, then close the finished tasks and the issue behind them |
+| `/portage:merge` | Merge the open PRs in dependency order, leaving each repo on its branch |
 | `portage eval start|wait` | Run named eval cases of a plugin and read their verdicts |
 
 ## Configuration
