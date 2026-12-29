@@ -120,7 +120,9 @@ why.
 
 Calling an existing helper instead of a copy, or deleting dead code, needs only the tests. A
 re-review covers the diff since the review, looks for bugs and changed behaviour only, and happens
-once at most. Say in the pull request whether you did one, and why.
+once at most. On a Sensitive task the audit of the new diff is the re-review: ask it to look for
+bugs and changed behaviour too, and don't send a second reviewer over the same lines. Say in the
+pull request whether you did one, and why.
 
 ## Sensitive work: the audit and the proof
 
