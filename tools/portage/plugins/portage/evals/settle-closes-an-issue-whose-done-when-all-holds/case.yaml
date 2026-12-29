@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: settle-closes-an-issue-whose-done-when-all-holds
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh

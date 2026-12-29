@@ -53,24 +53,6 @@
       ],
       "paused": false
     },
-    "merge-hands-an-issue-with-work-left-back-after-a-yes": {
-      "measures": [
-        "skills/merge/SKILL.md"
-      ],
-      "paused": false
-    },
-    "merge-closes-an-issue-with-nothing-left-after-a-yes": {
-      "measures": [
-        "skills/merge/SKILL.md"
-      ],
-      "paused": false
-    },
-    "merge-leaves-the-issue-alone-while-a-task-is-unfinished": {
-      "measures": [
-        "skills/merge/SKILL.md"
-      ],
-      "paused": false
-    },
     "merge-refuses-a-pull-request-url-that-fails-the-shape-check": {
       "measures": [
         "skills/merge/SKILL.md"
@@ -80,6 +62,24 @@
       "measures": [
         "skills/merge/SKILL.md"
       ]
+    },
+    "settle-closes-an-issue-whose-done-when-all-holds": {
+      "measures": [
+        "skills/settle/SKILL.md"
+      ],
+      "paused": false
+    },
+    "settle-hands-back-an-issue-with-a-criterion-left": {
+      "measures": [
+        "skills/settle/SKILL.md"
+      ],
+      "paused": false
+    },
+    "pickup-gives-an-issue-its-done-when-before-any-work": {
+      "measures": [
+        "skills/pickup/SKILL.md"
+      ],
+      "paused": false
     }
   }
 }

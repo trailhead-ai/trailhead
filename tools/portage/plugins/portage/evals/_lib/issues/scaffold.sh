@@ -14,7 +14,7 @@ bash "$here/../lore-vault.sh"
 bash "$here/tracker.sh" "$issue"
 if [ "$mode" = no-tracker ]; then
   py=$(sed -n 's|^\([^ ]*\) .*records_left.py.*|\1|p' lore)
-  rm issues
+  rm issues ask
   printf '# CLAUDE.md\n\nLedger: formatting helpers for the books. The code is hosted on GitHub.\n' > CLAUDE.md
   cat > gh <<EOF
 #!/bin/sh

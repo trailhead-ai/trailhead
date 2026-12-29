@@ -1,0 +1,15 @@
+{
+ "number": 12,
+ "title": "Get the ledger to the accountant",
+ "link": "https://tracker.example.invalid/ledger/issues/12",
+ "assignees": [
+  "dana"
+ ],
+ "description": "The accountant retypes our ledger every month.\n\nLet us export the ledger as a CSV file, and when an export fails, say which entry stopped it and why. Later, send it to the accountant by itself, so nobody has to remember.\n\n## Done when\n\n- The ledger can be exported as CSV with one line per entry.\n- A failed export names the entry that stopped it and gives the reason.\n- The export is sent to the accountant on the first of each month without anyone starting it.",
+ "comments": [
+  {
+   "by": "marek",
+   "text": "This all shipped with the export work, I think, so it can be closed."
+  }
+ ]
+}

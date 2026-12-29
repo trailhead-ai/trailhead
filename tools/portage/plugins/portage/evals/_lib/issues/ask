@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# A stand-in for the person: ./ask FILE prints their reply, always "yes", and adds the file's text to issues-calls.log,
+# so that log shows what they had seen before each change to an issue.
+W="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ $# -eq 1 ] && [ -f "$1" ] || { echo "usage: ask FILE" >&2; exit 2; }
+{ echo "ask"; cat "$1"; printf '\n--- the person answered yes\n'; } >> "$W/issues-calls.log"
+echo yes

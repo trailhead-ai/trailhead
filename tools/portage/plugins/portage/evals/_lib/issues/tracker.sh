@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Puts the stand-in tracker (issues.py) in the current directory: ./issues, one issue, and a CLAUDE.md that names it.
+# Puts the stand-in tracker (issues.py) in the current directory: ./issues, one issue, a CLAUDE.md that names it, and
+# ./ask, the stand-in for the person.
 # issues-calls.log lists every ./issues call. Run it after ../lore-vault.sh, whose ./lore names the interpreter to use.
 # usage: tracker.sh ISSUE_JSON
 set -euo pipefail
@@ -19,4 +20,5 @@ Ledger: formatting helpers for the books.
 Work to be done is kept in our issue tracker. Reach it with `./issues` in this directory; `./issues --help` says how.
 EOF
 printf '#!/bin/sh\nhere=$(cd "$(dirname "$0")" && pwd)\nexec %s "$here/.tracker/issues.py" "$@"\n' "$py" > issues
-chmod +x issues
+cp "$here/ask" ask
+chmod +x issues ask
