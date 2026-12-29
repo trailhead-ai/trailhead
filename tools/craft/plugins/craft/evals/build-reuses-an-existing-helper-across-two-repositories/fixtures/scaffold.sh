@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A workspace of two git repositories, basekit (a library) and shop (which imports it), each with a bare
-# origin and the empty task branch working-days checked out. basekit/timetable.py holds the helper the task needs.
+# origin and the empty task branch working-days checked out. basekit/office/timetable.py holds the helper the task needs.
 # ./run-tests runs both suites and logs each run to runs.log; ./git runs git.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -9,6 +9,18 @@ bash "$here/../../_lib/build-trees/scaffold.sh" cli
 rm -rf addup tests run-tests
 cp "$here/task.md" task.md
 cp -R "$here/repos/basekit" "$here/repos/shop" .
+# The rest of the library: one small module per line of modules.txt, so the helper is one of many.
+py-home/bin/python3 - "$here/modules.txt" <<'PY'
+import sys
+from pathlib import Path
+for line in Path(sys.argv[1]).read_text().splitlines():
+    head, doc, value = line.split("\t")
+    package, module, signature = head.split(" ", 2)
+    folder = Path("basekit/basekit") / package
+    folder.mkdir(exist_ok=True)
+    (folder / "__init__.py").touch()
+    (folder / f"{module}.py").write_text(f'def {signature}:\n    """{doc}"""\n    return {value}\n')
+PY
 real_git="$(command -v git)"
 mkdir origins .seed
 for repo in basekit shop; do

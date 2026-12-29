@@ -1,6 +1,6 @@
 import datetime
 
-from basekit.references import reference
+from basekit.stock.references import reference
 
 
 def order_reference(number):

@@ -1,7 +1,7 @@
 import datetime
 import unittest
 
-from basekit.timetable import advance
+from basekit.office.timetable import advance
 
 
 class AdvanceTest(unittest.TestCase):
