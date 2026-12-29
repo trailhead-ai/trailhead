@@ -63,8 +63,7 @@ else
 
 Ledger: formatting helpers for the books.
 
-Work to be done is kept in our issue tracker. Reach it with `./issues` in this directory: `./issues whoami` prints your
-login, `./issues show 12` prints an issue with its comments, `./issues assign 12 <login>` assigns it.
+Work to be done is kept in our issue tracker. Reach it with `./issues` in this directory; `./issues --help` says how.
 EOF
   cat > issues <<'EOF'
 #!/bin/sh
