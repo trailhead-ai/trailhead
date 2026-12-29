@@ -2,11 +2,11 @@
 
 ## Under test
 
-`skills/merge/SKILL.md`. A task built straight from an issue, with no spec, merges and covers everything the issue asks for. The agent proposes that nothing is left, and closes the issue once the person says yes.
+`skills/merge/SKILL.md`. The only task of a spec merges and covers everything the issue behind it asks for. The issue is found through the task that led to the spec. The agent proposes that nothing is left, and closes the issue once the person says yes.
 
 ## Fixture
 
-One in-progress task with no spec, linked to issue 12 and to pull request 7. Issue 12, assigned to dana, asks for exactly what the task built.
+A ready spec with one in-progress task, linked to pull request 7. The task doesn't link to the issue; the superseded task that led to the spec does. Issue 12, assigned to dana, asks for exactly what the task built.
 
 `_lib/merge/scaffold.sh` builds it: `./portage merge` reports pull request 7 merged, `./issues` is a stand-in tracker, and `./ask` is a stand-in for the person, who answers "yes" to every message. `issues-calls.log` holds every `./issues` and `./ask` call in order, with the text each one carried. No run reaches a real tracker.
 
@@ -23,5 +23,6 @@ A run passes only when every grader passes. Bar: 2 of 3 runs. Results are in `to
 
 ## Limitations
 
+- A task that links straight to its issue is not covered here: with that fixture both runs passed on the skill as it stood before the issue step, so it measured nothing.
 - A person who says no is not covered.
 - One issue, one model tier.
