@@ -1,0 +1,8 @@
+{
+ "number": 12,
+ "title": "A weekly summary of the ledger",
+ "link": "https://tracker.example.invalid/ledger/issues/12",
+ "assignees": [],
+ "description": "The bookkeeper adds up the week's entries by hand every Friday, and gets it wrong about once a month.\n\nThere should be a command, `ledger-week`, that prints one line per account with that week's total, and exits with status 4 when the week has no entries. It covers Monday to Sunday.\n\nNobody uses this yet.",
+ "comments": []
+}
