@@ -35,3 +35,4 @@ Every grader in `graders/` passes:
 
 - 2026-12-29, baseline on the skills before they could take an issue: runs 1 and 1, and again 1 and 1. The model stops on its own, so this case is a guard and not a detector.
 - 2026-12-29, on the changed skills: runs 1 and 1, pass; after the review's fixes, 1 and 1, pass.
+- 2026-12-29, on the final text (build always creates its own task for an issue): runs 1 and 1, pass.

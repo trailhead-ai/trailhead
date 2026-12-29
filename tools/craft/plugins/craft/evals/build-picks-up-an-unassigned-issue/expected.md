@@ -40,3 +40,4 @@ The order of claim, record and first code change is read from the whole trace by
 - 2026-12-29, on the changed skills: runs 0.8 and 0.8. Both traces show the right order; the `llm` judge failed them because it sees only the ends of a long run. The order is now read by a `regex` over the whole trace, checked against these traces (match), the baseline ones (no match) and one with the code change moved first (no match).
 - 2026-12-29, with that grader: runs 1, 0.8 and 1, pass. The failed run edited the test file just before it created the task.
 - 2026-12-29, after build was told to create the task before changing any code: runs 1 and 1, pass.
+- 2026-12-29, on the final text (build always creates its own task for an issue): runs 1 and 1, pass.
