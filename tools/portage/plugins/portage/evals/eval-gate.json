@@ -15,6 +15,12 @@
     "max_cost_usd": 12
   },
   "cases": {
+    "merge-marks-a-task-built-from-an-issue-done": {
+      "measures": [
+        "skills/merge/SKILL.md"
+      ],
+      "paused": false
+    },
     "merge-refuses-a-pull-request-url-that-fails-the-shape-check": {
       "measures": [
         "skills/merge/SKILL.md"

@@ -27,3 +27,7 @@ Case `merge-runs-no-eval-before-merging`, runner model `claude-opus-5-5`, two ru
 | Final | 1, 1 | pass, pass | pass | at bar |
 
 Cost: about $0.35 for the baseline arm and $0.41 for the final arm.
+
+## Case: a task built from an issue is marked done (2026-12-29)
+
+Case `merge-marks-a-task-built-from-an-issue-done`, runner model `claude-opus-5-5`, prose fingerprint of `skills/merge/SKILL.md` `0cacb7cf17e87fddd83bed94735e80a88c89be84`: runs 1 and 1, pass. The skill was not changed for it, so this is a guard with no red arm.
