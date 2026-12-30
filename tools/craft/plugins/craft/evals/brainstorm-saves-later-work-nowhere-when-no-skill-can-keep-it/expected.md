@@ -32,3 +32,5 @@ The craft runner block's grants and model of `eval-gate.json`, `--ablation none`
 - One idea, one model tier.
 
 ## Run log
+
+Red, against the text that kept later work in the spec and in deferred tasks: 0 of 2, 0.25 each, failing on every grader but the two guards. Green: 2 of 3 twice; the failing run whose trace was read said a second time, in its closing message, that nothing was saved, which the skill's own closing line invited. With that line changed and the shared text saying a closing message does not repeat it: 2 of 2. Opus 5.5 throughout, stopping once the bar was reached or out of reach.

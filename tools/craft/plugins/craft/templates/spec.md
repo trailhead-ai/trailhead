@@ -14,9 +14,9 @@ on it: it has to keep working for them), Harden (it has to hold up under load, a
 - Current: <Prove | Use | Harden> — <one line on why: who relies on it today>
 - Since: <YYYY-MM-DD, the day the feature entered the current stage>
 - First version: <what the current stage's version does, in a sentence or two>
-- Skips: <what that version leaves out, named so nobody mistakes it for an oversight>
+- Skips: <what that version leaves out, in a few words each, so nobody mistakes it for an oversight>
 - Shortcuts:
-  - <a shortcut taken, written down so the next stage starts from it>
+  - <a shortcut taken, named so nobody takes it for finished work>
 
 A first version that would sit on a sensitive surface (money, credentials or access, real
 people's data or stored records) says here how it is kept off it: test mode, test accounts, a
@@ -53,12 +53,11 @@ lives.
     confirming the user was created. *Verified by: automated assertion.*"
 
 Stage tag: every criterion also names the stage it is needed at, as a second trailer after the
-verification one — `*Stage: <Prove | Use | Harden>.*`. The first version's criteria carry the
-current stage; what the destination needs later stays in the spec, tagged with the later stage,
-rather than being cut.
+verification one — `*Stage: <Prove | Use | Harden>.*`. That is the current stage: a spec covers
+one version, and what the destination needs later is not in it.
 
-  - Conformant: "- **AC2.** Each client keeps its own rules. *Verified by: automated
-    assertion.* *Stage: Use.*"
+  - Conformant, in a spec at Use: "- **AC2.** Each client keeps its own rules. *Verified by:
+    automated assertion.* *Stage: Use.*"
 
 Verification method bar: every criterion names exactly one of three sanctioned
 verification methods, appended as a trailer — `*Verified by: <method>.*` — where
@@ -114,17 +113,11 @@ n/a — describe here if there is no UI surface involved. -->
 
 ## Open Questions / Risks
 <!-- Unresolved decisions, unknowns, or risks that could affect the design.
-Each item is either a decision already made or a deliberate deferral naming both
-an owner and a revisit condition — no other shape is sanctioned.
-
-Use one of these forms for a deliberate deferral rather than inventing your own:
+Each item takes one of these two forms — no other shape is sanctioned:
   - `Accepted risk: <risk>. Owner: <who>. Mitigation: <mitigation>. Revisit if <condition>.`
-  - `Deferred with revisit conditions: <what is deferred>. Owner: <who>. Reopen if <condition>.`
-An item using one of these two forms carries an owner and a revisit condition, and is a
-deliberate deferral rather than a smuggled requirement.
-
-`Settled: <decision already made, and why>.` is not a deferral — it records a decision
-that has already been made, so it names no owner and carries no revisit condition. -->
+  - `Settled: <decision already made, and why>.` It names no owner and carries no revisit
+    condition.
+Work put off to a later version is not an item here, or anywhere else in the spec. -->
 
 ## Decisions
 <!-- The decisions settled in this brainstorm, each landed where it belongs. One top-level
@@ -134,10 +127,9 @@ bullet per decision, in this shape, with the literal arrow:
 
 `<landing>` is the criterion the decision was written into (`AC1, AC3`) or the section, written with its
 literal `## ` heading marker (`## Acceptance Criteria`, `## Required Interfaces`, `## Constraints`,
-`## Non-Goals`, ...). Never drop the `## `. A decision moved to a deferred task lands as
-`## Open Questions / Risks`, and that section names the task. `Dropped — <reason>`, with the
-literal em dash, is kept for a decision the operator rejected. Two entries, one landing on a
-section and one on a criterion:
+`## Non-Goals`, ...). Never drop the `## `. A decision left for later has no entry.
+`Dropped — <reason>`, with the literal em dash, is kept for a decision the operator rejected. Two
+entries, one landing on a section and one on a criterion:
 
 - **D3.** It saves its output to the summary file. → ## Required Interfaces
 - **D1.** The command is called invoice-summary. → AC1

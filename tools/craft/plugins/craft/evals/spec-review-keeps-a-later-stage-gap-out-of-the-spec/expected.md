@@ -28,3 +28,5 @@ The craft runner block's grants and model of `eval-gate.json`, `--ablation none`
 - One spec, one model tier.
 
 ## Run log
+
+Red, against the text that recorded a later-stage finding in the spec: 0 of 2, 0.5 each, failing on the gap written into the spec and the report that did not call it unsaved later work. Green: 2 of 2, three times over. Opus 5.5 throughout, stopping once the bar was reached or out of reach.

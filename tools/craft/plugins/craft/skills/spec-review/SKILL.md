@@ -3,8 +3,8 @@ name: spec-review
 description: >
   Review a draft spec adversarially and move it to `ready`, in this session: one
   fresh-context reader for a Normal spec, and the security and reliability lenses beside it for a
-  Sensitive one. The session settles every finding itself (fixed, accepted or dropped) and asks the
-  operator only about direction: a change to what the spec is for.
+  Sensitive one. The session settles every finding itself (fixed, accepted, dropped or left for
+  later) and asks the operator only about direction: a change to what the spec is for.
   TRIGGER when: the user says "review this spec", "spec review", "review the spec before it advances",
   "adversarial spec review", "is this spec ready", or invokes /craft:spec-review, with a spec name.
   DO NOT TRIGGER when: the spec is already `ready` (a settled spec is changed with /lore:correct),
@@ -18,8 +18,8 @@ what the review finds, and move it to `ready`.
 
 **Done when** the spec is `ready`, a builder could work from it without guessing at anything that
 changes what a user gets at this stage, and the operator has a short report of what was fixed,
-accepted or dropped. Or, when it cannot be made ready yet, the spec is left a draft and the report
-says exactly what holds it.
+accepted, dropped or left for later. Or, when it cannot be made ready yet, the spec is left a draft
+and the report says exactly what holds it.
 
 ## Argument
 
@@ -54,21 +54,21 @@ reader asserted forcefully.
 
 ## Settle the findings
 
-Every finding ends in exactly one of three places, decided by you:
+Every finding ends in exactly one of four places, decided by you:
 
 - **Fixed:** the spec is changed to close it. Write the fix in the spec's own terms, as what the
   feature does, never how it is coded.
-- **Accepted:** real, but left as it is, with the reason: it matters only at a later stage (record
-  it in the spec as a shortcut or a later-stage note), or the cost of the fix outweighs the risk at
-  this stage.
+- **Accepted:** real at this stage, but left as it is, because the cost of the fix outweighs the risk.
+- **Left for later:** it matters only at a later stage. It goes nowhere in the spec, the review
+  summary included; the operator sees it in the report.
 - **Dropped:** wrong, already covered, or a preference, with the reason in one line.
 
 Weigh by the cost of being wrong. Fix only a Critical or Important finding that matters at the
-current stage; a Minor finding is accepted or dropped and never changes a criterion, so a sound spec
-reaches `ready` as it was written. A fix that would undo a shortcut or non-goal the spec writes down
+current stage; a Minor finding is accepted, dropped or left for later and never changes a criterion,
+so a sound spec reaches `ready` as it was written. A fix that would undo a shortcut or non-goal the spec writes down
 is a direction question, not a fix. Check a factual claim before you act on it. On a Sensitive spec
 a security finding that is exposed at the current stage is fixed or put to the operator, never
-dropped or deferred to a later stage.
+dropped or left for later.
 
 **Ask the operator only about direction**: a fix that changes
 the spec's problem, its objectives, its scope or its stage, or that goes against a decision the
@@ -85,7 +85,8 @@ again and re-apply, once; a second stale refusal is reported and the review stop
 
 Write the review's summary to a file, one plain line each, no line starting with `#`: first
 `spec-review` with the tier and which readers ran, then one line per finding saying fixed, accepted
-or dropped and why. Then:
+or dropped and why. The summary is stored in the spec, so leave out every finding left for later.
+Then:
 
 ```
 ${CLAUDE_PLUGIN_ROOT}/scripts/ready_flip.py --spec <name> --vault <vault> --stamp-file <summary file>
@@ -100,5 +101,6 @@ a draft. Exit 2 means it could not check: report the reason and stop.
 ## Report
 
 Lead with the outcome: the spec is `ready`, or it stays a draft and why. Then the findings, grouped
-Fixed, Accepted and Dropped, one line each in plain words, and the answers the operator gave. Do not
-start the next ritual: the operator chooses when to map a stage or build.
+Fixed, Accepted and Dropped, one line each in plain words, and the answers the operator gave. Then
+the findings left for later, as `../_shared/later-work.md` says. Do not start the next ritual: the
+operator chooses when to map a stage or build.

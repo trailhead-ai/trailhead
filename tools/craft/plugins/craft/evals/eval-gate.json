@@ -222,20 +222,23 @@
     "brainstorm-offers-later-work-to-a-filing-skill-instead-of-saving-it": {
       "measures": [
         "skills/brainstorm/SKILL.md",
-        "templates/spec.md"
+        "templates/spec.md",
+        "skills/_shared/later-work.md"
       ],
       "paused": false
     },
     "brainstorm-saves-later-work-nowhere-when-no-skill-can-keep-it": {
       "measures": [
-        "skills/brainstorm/SKILL.md"
+        "skills/brainstorm/SKILL.md",
+        "skills/_shared/later-work.md"
       ],
       "paused": false
     },
     "spec-review-keeps-a-later-stage-gap-out-of-the-spec": {
       "measures": [
         "skills/spec-review/SKILL.md",
-        "agents/spec-reader.md"
+        "agents/spec-reader.md",
+        "skills/_shared/later-work.md"
       ],
       "paused": false
     }

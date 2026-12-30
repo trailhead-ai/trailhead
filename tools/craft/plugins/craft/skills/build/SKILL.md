@@ -156,6 +156,12 @@ Before the pull request opens on a Sensitive task, check its body has both secti
 runs made in this session; if something else opens it for you, hand it both sections. If either is
 missing, do that work first.
 
+## Work for later
+
+Work that belongs to a later stage, or to no part of this task, isn't built and isn't written into a
+task, a spec or a session candidate. Show it in your closing message, as
+`../_shared/later-work.md` says.
+
 ## Open the pull request
 
 Commit, push and open the pull request by the repo's conventions. A change that spans several

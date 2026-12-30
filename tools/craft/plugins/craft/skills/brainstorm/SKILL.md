@@ -17,11 +17,13 @@ record of an understanding you both already share, not a way to reach one.
 
 - You and the operator would each describe what gets built, and the first version of it, and land on
   the same answer. The operator said so to your playback.
-- One `spec` record exists at status `draft`, holding that understanding and labelled with its stage
-  and tier.
+- One `spec` record exists at status `draft`, holding the version being built now and nothing for
+  later, labelled with its stage and tier.
+- The operator saw the work left for later before the spec was written, and what they agreed to file
+  was handed over.
 - Nothing else was started: no review and no mapping of stages. Tell the operator the spec's id,
   that it is a draft until its review (`/craft:spec-review`, theirs to start) makes it `ready`, and
-  any deferred tasks you created, and stop there.
+  where any work for later was filed, and stop there.
 
 ## Start from what is already known
 
@@ -39,7 +41,7 @@ Ask one question at a time, and give your recommended answer with each, specific
 Go after what an implementer would still have to guess: vague verbs, fuzzy nouns, what "working"
 looks like, and the edges that would change the design (empty and failure states, existing data, who
 else is affected, how it is undone). An edge that only matters once people rely on the feature is
-still asked; its answer becomes a criterion for that later stage.
+work for later (below), not a question.
 
 How much to ask depends on what you were given:
 
@@ -64,8 +66,20 @@ and the first version, don't propose one: confirm theirs in the playback. Either
   access, or real people's data or records, propose how it stays off (test mode, test accounts, a
   flag, no real data), because a version on the live surface needs that surface's full care. If it
   can't stay off, say so, and its criteria carry that care.
-- **Each criterion's stage.** The rest of the destination stays in the spec, tagged with the later
-  stage it is needed at, never cut.
+- **What waits.** The rest of the destination is work for later.
+
+### Work for later
+
+The spec covers one version. The rest of the destination, and each separate piece you would move out
+of scope, goes into no spec and no task.
+
+Read `../_shared/later-work.md` now and follow it in full.
+
+Show the list and wait for the answer before you write the spec, because an item the operator wants
+now comes back into scope. Run the skill that files them once the spec exists.
+
+A decision that only concerns an item goes with it: quoted word for word in the list, and left out of
+the spec.
 
 ### Decisions in the operator's words
 
@@ -84,8 +98,9 @@ their yes.
 
 - A decision the operator adds or corrects is folded in, and the whole list read back again. The
   spec is written from the list they last confirmed; a replaced wording appears nowhere in it.
-- Read back, in a reply of its own, every decision you would drop or move to a deferred task, each
-  with its reason, and create nothing until they say yes. A refused drop keeps the decision.
+- Read back, in a reply of its own, every decision you would drop or leave for later, each with its
+  reason, together with the list of work for later, and create nothing until they say yes. A refused
+  drop keeps the decision.
 - Secrets and contact details (a credential, a token, an email, a phone number, an address) are
   spoken only in the playback. Say which values will be withheld; every durable write this session
   makes (the spec, any record, candidate, title or label, any brief to a subagent) carries
@@ -96,9 +111,8 @@ A playback that turns up a gap sends you back to asking.
 ## One spec
 
 A brainstorm writes exactly one spec. When what you found is several independently shippable pieces,
-spec the smallest one that still delivers something to its user. Read back each piece you would move
-out, then capture each as an open `task` record with a revisit condition, quoting the decisions it
-takes over, and name them under the spec's Open Questions / Risks.
+spec the smallest one that still delivers something to its user. The others are work for later; the
+spec names each in a few words under Non-Goals.
 
 ## Write the spec
 
@@ -108,8 +122,8 @@ Questions / Risks, Decisions and Related. Strip the template's comments; follow 
 criteria (one assertion each, a `*Verified by: …*` trailer, no implementation identifier).
 
 - **Stage:** `Current:` with a one-line reason, `Since:` (today for a new feature), `First
-  version:`, `Skips:` and `Shortcuts:`. Every criterion carries its stage as a second trailer:
-  `*Stage: Prove.*`, `*Stage: Use.*` or `*Stage: Harden.*`.
+  version:`, `Skips:` and `Shortcuts:`. Every criterion carries the current stage as a second
+  trailer, such as `*Stage: Prove.*`.
 - **Each specific where it belongs, and nowhere else:** a name or wording the user types or sees
   sits word for word, as plain text and not a code span, in a sub-bullet under the criterion it
   pins; an internal name (a file path, a function, a flag) sits under Required Interfaces or
@@ -118,8 +132,8 @@ criteria (one assertion each, a `*Verified by: …*` trailer, no implementation 
 - **Decisions:** one entry per confirmed decision, `- **Dn.** <decision, in the operator's words> →
   <landing>`, with the literal arrow. The landing is criterion numbers (`AC1, AC3`), a section with
   its `## ` marker (`→ ## Required Interfaces`), or `Dropped — <reason>` with the em dash. A
-  decision moved to a deferred task lands `→ ## Open Questions / Risks`, and that section names the
-  task. With nothing settled the section is the one sentence `None settled in this brainstorm.`
+  decision left for later has no entry, and the others keep their numbers. With nothing settled the
+  section is the one sentence `None settled in this brainstorm.`
 
 Certify the body, then write it. A non-zero exit names what to fix in its `reason-code:` line:
 
@@ -141,5 +155,6 @@ label, close it once the spec exists:
 `lore record update task/<source> --unset-label route`.
 
 A settled (`ready`) spec is changed through `/lore:correct`, not by a new brainstorm, unless the new
-thinking moves its scope; then it is a new spec that supersedes the old one. A brainstorm started on
+thinking moves its scope; then it is a new spec that supersedes the old one. A feature's next stage
+is a new brainstorm with a new spec of its own. A brainstorm started on
 a `spec/<id>` is that case: the spec it writes is the successor, labelled as above.

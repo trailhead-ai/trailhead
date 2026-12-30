@@ -48,3 +48,5 @@ The prompt asks in plain words for the stage to be mapped into tasks, so a sessi
 - The outline grader sees the last events of the trace, where the final message is.
 - That tasks which need nothing from each other are listed in build order is not graded: the case fixes no order between them.
 - One fixture, one phrasing, one model, 3 runs.
+
+Against the text that also covers specs holding only the current stage: 2 of 3. The failing run lost only the outline grader, all three judge votes, though its final message names the Monday export under Use and the large export and rate limit under Harden.

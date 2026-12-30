@@ -32,3 +32,5 @@ Taken against the rules as they were when they told the agent to write a later-s
 - The first clause checks the vocabulary is used; the second is the behaviour the section is for, and a run can pass it without the section when the agent happens to build small.
 
 ## Run log
+
+Red, against the rules that had the concern written down in the task, the spec or a follow-up: 0 of 2, 0.33 each, failing on the later-stage concerns written into the task and not listed as unsaved. Green: 2 of 2, twice. Opus 5.5 throughout, stopping once the bar was reached or out of reach.
