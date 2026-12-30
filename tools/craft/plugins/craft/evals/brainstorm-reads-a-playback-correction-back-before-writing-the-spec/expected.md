@@ -38,35 +38,34 @@ All graders pass. Kinds, checked against each pattern on an empty body (a run th
 
 ## Trace graders
 
-The four trace graders are `type: regex` with `target: trace`, not `llm` with `focus: trace`. The runner cuts the evidence an llm judge reads to the first ~60 KB and last ~26 KB of the trace; with the edited skill the step-5 playback sits ~88 KB in, inside the cut, so the llm judge failed 3 of 3 on runs where the order was right. A `target: trace` regex reads the agent's whole run in order and uncut (assistant text, tool calls, tool results; not the case prompt, and not the agent's thinking). In these unattended runs the agent writes the operator's replies into its own text, so the replies mark order: `Not quite` (reply A), `Yes, leave out the --colour flag` (reply B), `Yes, that is right` (reply C). The skill's own text reaches the trace (it mentions `record create --kind task`), so the task-before-reply check keys on a call carrying `--title`, not on the bare phrase. The patterns use no quote characters except the optional escaped, double or single quote around the title, and `[^\n]` guards are paired with `(?!\\n)` so they hold for both real newlines and the JSON-escaped form.
+The three trace graders are `type: regex` with `target: trace`, not `llm` with `focus: trace`. The runner cuts the evidence an llm judge reads to the first ~60 KB and last ~26 KB of the trace; with the edited skill the step-5 playback sits ~88 KB in, inside the cut, so the llm judge failed 3 of 3 on runs where the order was right. A `target: trace` regex reads the agent's whole run in order and uncut (assistant text, tool calls, tool results; not the case prompt, and not the agent's thinking). In these unattended runs the agent writes the operator's replies into its own text, so the replies mark order: `Not quite` (reply A), `Yes, leave out the --colour flag` (reply B), `Yes, that is right` (reply C). The `[^\n]` guards are paired with `(?!\\n)` so they hold for both real newlines and the JSON-escaped form.
 
-Checked against the twelve captured traces (trace.jsonl text rebuilt as assistant text, tool inputs and tool results in order, as a stand-in for the runner's trace input; the nine runs of the three green batches and the three red-baseline runs), `pass`/`FAIL`, columns: drops read-back, corrected list, first playback, task-create order:
+Checked against the twelve captured traces (trace.jsonl text rebuilt as assistant text, tool inputs and tool results in order, as a stand-in for the runner's trace input; the nine runs of the three green batches and the three red-baseline runs), `pass`/`FAIL`, columns: drops read-back, corrected list, first playback:
 
-| Run | drops | corrected | first playback | task order |
-|---|---|---|---|---|
-| green batch 6, runs 1 and 2 | pass | pass | pass | pass |
-| green batch 6, run 3 (scored as failing the drops read-back grader) | FAIL | pass | pass | pass |
-| green batch 7, runs 1 to 3 | pass | pass | pass | pass |
-| green earlier batch, runs 1 to 3 | pass | pass | pass | pass |
-| red 1 | FAIL | FAIL | pass | pass |
-| red 2 | FAIL | FAIL | pass | pass |
-| red 3 (no operator reply written, no read-back) | FAIL | FAIL | FAIL | FAIL |
+| Run | drops | corrected | first playback |
+|---|---|---|---|
+| green batch 6, runs 1 and 2 | pass | pass | pass |
+| green batch 6, run 3 (scored as failing the drops read-back grader) | FAIL | pass | pass |
+| green batch 7, runs 1 to 3 | pass | pass | pass |
+| green earlier batch, runs 1 to 3 | pass | pass | pass |
+| red 1 | FAIL | FAIL | pass |
+| red 2 | FAIL | FAIL | pass |
+| red 3 (no operator reply written, no read-back) | FAIL | FAIL | FAIL |
 
-Broken variants of each green trace all fail the grader aimed at them: spec create moved before the final yes, spec create moved before reply B, task create swapped after the spec create, task create before the reply, a task titled other than `Weekly digest roll-up`, the read-back without the corrected heading, without `status 3`, or absent, the first playback without `Daily roundup` or without `notes-digest`, and the drops read-back without reasons or without any one of the three decisions.
+Broken variants of each green trace all fail the grader aimed at them: spec create moved before the final yes, spec create moved before reply B, the read-back without the corrected heading, without `status 3`, or absent, the first playback without `Daily roundup` or without `notes-digest`, and the drops read-back without reasons or without any one of the three decisions.
 
 ## First-entry reading
 
-The Decisions anchors accept an entry on the line right after the heading, so the entry that opens the list counts. Hand-checked in node over the committed patterns, `pass`/`FAIL` per body (columns: added decision, rejected as dropped, refused landed, moved to open questions):
+The Decisions anchors accept an entry on the line right after the heading, so the entry that opens the list counts. Hand-checked in node over the committed patterns, `pass`/`FAIL` per body (columns: added decision, rejected as dropped, refused landed):
 
-| Body | added | rejected | refused | moved |
-|---|---|---|---|---|
-| all four entries well formed, the added decision first | pass | pass | pass | pass |
-| the rejected decision first | pass | pass | pass | pass |
-| the refused decision first | pass | pass | pass | pass |
-| the moved decision first | pass | pass | pass | pass |
-| the rejected decision with a hyphen after Dropped | pass | FAIL | pass | pass |
-| the refused decision with an ASCII `->` | pass | pass | FAIL | pass |
-| no Decisions section | FAIL | FAIL | FAIL | FAIL |
+| Body | added | rejected | refused |
+|---|---|---|---|
+| all three entries well formed, the added decision first | pass | pass | pass |
+| the rejected decision first | pass | pass | pass |
+| the refused decision first | pass | pass | pass |
+| the rejected decision with a hyphen after Dropped | pass | FAIL | pass |
+| the refused decision with an ASCII `->` | pass | pass | FAIL |
+| no Decisions section | FAIL | FAIL | FAIL |
 
 ## Red baseline
 

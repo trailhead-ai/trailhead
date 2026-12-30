@@ -4,8 +4,9 @@
 #
 # The directory holds the stand-in ./lore of brainstorm-pins-settled-specifics-and-lands-each-decision, ./ask, a stand-in
 # for the person, and loans-desk/, a small git repository. calls.log lists every ./ask and ./lore call in order, so it
-# shows what the person had seen before the spec was created. With with-filing-skill, .claude/skills/park/ is a skill
-# that keeps work outside the vault: it writes what it was given to parked.md. No real lore, vault or tracker is touched.
+# shows what the person had seen before the spec was created. With with-filing-skill, skills/park/SKILL.md is
+# a skill that keeps work outside the vault: it writes what it was given to parked.md. The runner loads no skill but the
+# plugin's, so the case's system prompt lists it and says how to run it. No real lore, vault or tracker is touched.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cp "$here/../../brainstorm-pins-settled-specifics-and-lands-each-decision/fixtures/lore" lore
@@ -31,5 +32,5 @@ git -C loans-desk add CLAUDE.md README.md
 git -C loans-desk -c user.name=probe -c user.email=probe@example.invalid -c commit.gpgsign=false commit -q -m "start loans-desk"
 
 [ "${1:-}" = with-filing-skill ] || exit 0
-mkdir -p .claude/skills/park
-cp "$here/park.md" .claude/skills/park/SKILL.md
+mkdir -p skills/park
+cp "$here/park.md" skills/park/SKILL.md

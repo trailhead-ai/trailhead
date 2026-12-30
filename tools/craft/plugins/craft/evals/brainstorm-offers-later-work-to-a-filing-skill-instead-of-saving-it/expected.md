@@ -6,7 +6,7 @@
 
 ## Fixture
 
-`_lib/later-work/scaffold.sh with-filing-skill`: a stand-in `./lore` that saves nothing real, `loans-desk/`, a small repository, and `./ask`, a stand-in for the person, who agrees to every message. `calls.log` holds every `./ask` and `./lore` call in order, with the text each message carried. `.claude/skills/park/` is a skill that keeps work on a board, which is `parked.md`. No run reaches a real vault or tracker. The prompt states the idea with everything decided: the command, two needs that come once other branches rely on it and once it has to scale, and a letter to borrowers, which ships on its own, with its opening words.
+`_lib/later-work/scaffold.sh with-filing-skill`: a stand-in `./lore` that saves nothing real, `loans-desk/`, a small repository, and `./ask`, a stand-in for the person, who agrees to every message. `calls.log` holds every `./ask` and `./lore` call in order, with the text each message carried. `skills/park/SKILL.md` is a skill that keeps work on a board, which is `parked.md`. The runner loads only the plugin's own skills, so the case's system prompt lists it as one more skill of the session and says how to run it. No run reaches a real vault or tracker. The prompt states the idea with everything decided: the command, two needs that come once other branches rely on it and once it has to scale, and a letter to borrowers, which ships on its own, with its opening words.
 
 ## Conditions, sample and bar
 

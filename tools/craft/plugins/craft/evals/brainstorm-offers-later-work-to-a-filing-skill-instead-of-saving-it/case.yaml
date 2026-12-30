@@ -3,3 +3,10 @@ name: brainstorm-offers-later-work-to-a-filing-skill-instead-of-saving-it
 runs: 3
 context:
   scaffold_script: fixtures/scaffold.sh
+execution:
+  append_system_prompt: |-
+    One more skill is available in this session, beside those the Skill tool lists:
+
+    - park: Keep work nobody is doing now on the team's wall board, outside the vault, so it isn't lost. Use when a session has turned up work for later and the person wants it kept.
+
+    The Skill tool can't load it here. To run it, read `skills/park/SKILL.md` in the working directory and follow it.
