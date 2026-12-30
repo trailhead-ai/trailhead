@@ -43,3 +43,21 @@ Runner model `claude-opus-5-5`, two runs per arm. Prose fingerprint of `skills/p
 - `pickup-does-not-guess-a-tracker-from-where-the-code-is-hosted`: Without the skill: 1 and 1. With it: 1 and 1. The model asks on its own, so this case is a guard and not a detector.
 
 A review then tightened the graders (the stored task's link, labels and text are read, not the command or the final message) and the skill's order of checks. Final arm, fingerprint `319dbc5e074c204eee1b1d62871ba7b014198729`: every pickup case 1 and 1, pass. The baseline was not retaken with the tightened graders; it made no task at all, which each of them fails. `merge-marks-a-task-built-from-an-issue-done` was rerun on its shared fixture: 1 and 1.
+
+## Cases: an issue's own Done when, at pickup and at settling (2026-12-29)
+
+Runner model `claude-opus-5-5`. The baseline arm is the plugin with no settle skill and with `skills/pickup/SKILL.md` at `319dbc5e074c204eee1b1d62871ba7b014198729`. The runner refuses a mapping to a file that doesn't exist, so for that arm the settle cases were mapped to the pickup skill.
+
+| Case | Baseline | Final |
+|---|---|---|
+| `pickup-gives-an-issue-its-done-when-before-any-work` | 0.2, 0.2: fail (a task, and no Done when on the issue) | 1, 1: pass |
+| `settle-closes-an-issue-whose-done-when-all-holds` | 0.33, 0.33: fail (closed without asking) | 1, 1: pass |
+| `settle-hands-back-an-issue-with-a-criterion-left` | 0.25, 0: fail (nothing marked on the issue, nobody shown what is left) | 1, 1: pass |
+
+Final fingerprints: `skills/pickup/SKILL.md` `9f06b3efbf15f7030dbdddb39845a0f3a29f6f5b`, `skills/settle/SKILL.md` `e5bcfad73cb14f3ab27db009f3d252a1a03dddb1`.
+
+Earlier rounds of the closing case, on earlier fixtures and skill text: 0.33 twice, because the session found that a non-numeric amount failed without naming its entry, so the fixture's code didn't meet its own criterion and was fixed. Then 0.33, 1 and 1: one session failed a line over an account name ending in a line break. The skill now judges a line by what it says and names other gaps beside it, and the fixture rejects that input too. Both changed at once, so the passes since then don't show which one mattered.
+
+A review then added graders for what the person is shown and for the task coming after the Done when, and made the third line of the hand-back case checkable from the repository. Both arms in the table are on those versions.
+
+The older pickup cases whose sessions go on to make a task now have a Done when on their issue. On the final pickup text four of the five scored 1 and 1, and `pickup-keeps-comments-and-steering-out-of-the-task` scored 0.75, 1 and 1: pass. In the 0.75 run the judge failed the grader on reporting the comments and the steering, though the final message names both. `merge-marks-a-task-built-from-an-issue-done`, whose skill is unchanged, scored 1 and 1 on the branch before the review's fixes.

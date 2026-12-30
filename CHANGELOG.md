@@ -10,7 +10,12 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   to you, creates one task linked to it, and hands that task to `/craft:build`, or to
   `/craft:brainstorm` when what to build is still open. Comments that would change the work are shown to
   you, not acted on. No tracker is built in: with none named, it asks instead of guessing from where the
-  code is hosted. Craft itself knows nothing about issues.
+  code is hosted. Craft itself knows nothing about issues. An issue with no list of when it is done gets
+  one first: you are shown the text, and it is added to the issue after you say yes.
+- `/portage:settle` closes an issue when it is done. It checks each line of the issue's own Done when
+  against the project, shows you what it found, and closes the issue after you say yes. When something is
+  left, it marks what is done, leaves the issue open and unassigns you, also after a yes. It looks at no
+  task or spec, and merging a pull request changes nothing on an issue.
 - `/craft:build`'s one review reads every repository's diff together. `craft:code-reviewer` also
   reports duplication, missed helpers and leftovers, in a `Simplify` section that never affects its
   verdict. Build reviews again only when a fix could have changed behaviour nobody has checked.

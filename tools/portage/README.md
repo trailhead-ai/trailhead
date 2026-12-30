@@ -1,13 +1,17 @@
 # portage
 
-The bridge to the systems outside: portage picks work up from an issue tracker, runs named eval cases for a
-session, and merges a camp group's pull requests in dependency order.
+The bridge to the systems outside: portage picks work up from an issue tracker and settles it there, runs named eval
+cases for a session, and merges a camp group's pull requests in dependency order.
 
 ## What portage covers
 
 - **Pickup:** `/portage:pickup` claims an issue for you, creates one task linked to it, and hands the task to craft
   to build or brainstorm. It builds in no tracker: name yours, and how to reach it, in the project's or your own agent
-  instructions (`CLAUDE.md`, for example). Craft never touches the issue.
+  instructions (`CLAUDE.md`, for example). Craft never touches the issue. An issue that doesn't say when it is done
+  gets a Done when first, once you agree to the text.
+- **Settle:** `/portage:settle` checks an issue's own Done when against the project and closes the issue when all of it
+  holds, or marks what is done and unassigns you when something is left. Either way it asks first. It is a step of its
+  own: no merge starts it, and it looks at no task or spec.
 - **Eval runs:** `portage eval start`/`wait` (through the `portage-eval` shim) run named eval cases of a
   plugin and report their verdicts. A build session runs the cases its change touches as part of its testing.
 - **Merge:** `/portage:merge` merges the group's open pull requests in dependency order once each is
@@ -20,6 +24,7 @@ session, and merges a camp group's pull requests in dependency order.
 | Command | What it does |
 |---|---|
 | `/portage:pickup` | Claim an issue, turn it into a task, and hand it to craft |
+| `/portage:settle` | Check an issue's Done when against the project, then close it or hand it back |
 | `/portage:merge` | Merge the open PRs in dependency order, leaving each repo on its branch |
 | `portage eval start|wait` | Run named eval cases of a plugin and read their verdicts |
 

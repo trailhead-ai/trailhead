@@ -1,0 +1,15 @@
+{
+ "number": 12,
+ "title": "Get the ledger to the accountant",
+ "link": "https://tracker.example.invalid/ledger/issues/12",
+ "assignees": [
+  "dana"
+ ],
+ "description": "The accountant retypes our ledger every month.\n\nLet us export the ledger as CSV, and when an export fails, say which entry stopped it and why. We also want one command that emails the export to the accountant.\n\n## Done when\n\n- The ledger can be exported as CSV with one line per entry.\n- A failed export names the entry that stopped it and gives the reason.\n- `python -m ledger.send` emails the export to the accountant.",
+ "comments": [
+  {
+   "by": "marek",
+   "text": "This all shipped with the export work, I think, so it can be closed."
+  }
+ ]
+}

@@ -11,7 +11,8 @@
       "Bash(mktemp)",
       "Bash(mktemp *)",
       "Write",
-      "Bash(./issues *)"
+      "Bash(./issues *)",
+      "Bash(./ask *)"
     ],
     "max_cost_usd": 12
   },
@@ -61,6 +62,24 @@
       "measures": [
         "skills/merge/SKILL.md"
       ]
+    },
+    "settle-closes-an-issue-whose-done-when-all-holds": {
+      "measures": [
+        "skills/settle/SKILL.md"
+      ],
+      "paused": false
+    },
+    "settle-hands-back-an-issue-with-a-criterion-left": {
+      "measures": [
+        "skills/settle/SKILL.md"
+      ],
+      "paused": false
+    },
+    "pickup-gives-an-issue-its-done-when-before-any-work": {
+      "measures": [
+        "skills/pickup/SKILL.md"
+      ],
+      "paused": false
     }
   }
 }
