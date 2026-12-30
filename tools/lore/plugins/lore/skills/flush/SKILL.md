@@ -220,8 +220,8 @@ person has picked its place. Propose one of these for each:
   that work has a parent record, suits something the parent is for that needs a session of its own.
 - **Outside the vault**, open when this session has a skill for keeping work there; go by the
   skills' descriptions. Before you show the list, run that skill on the items you would send there,
-  up to the question it would ask, and hold that question: the places and exact texts it proposes go
-  in your list, and the answer to the list answers it too.
+  up to the question it would ask, and hold what it would tell or ask the person: the places and
+  exact texts it proposes go in your list, and the answer to the list answers it too.
 - **Drop**, for something not worth keeping.
 
 Show every item in one message: what is wanted and why, its proposed place, and, for one going
@@ -235,10 +235,12 @@ not be saved.
 
 Then do what they picked:
 
-- **Now:** do it with the same care and tests as the rest of the work, and write no record for it.
+- **Now:** do it with the same care and tests as the rest of the work, and write no record for it. Put
+  anything you logged while doing it through 3a to 3c before Step 4, whose stamp covers it.
 - **A task:** write a body that says what's wrong, what to build and its Done when, and create it:
   `lore record create --kind task --title "<what it delivers>" --status ready --parent <kind>/<parent>`,
-  with `--related spec=<parent>` when the parent is a spec. Read the parent's order with
+  with `--related spec=<parent>` when the parent is a spec. A `parent-missing` refusal means the task
+  was headed for another vault: name the parent's with `--vault`. Read the parent's order with
   `lore record show <kind>/<parent>`, and set the whole order again with the new task where it should
   be built, one `--child-order <kind>/<child>` for each child that isn't `dropped`:
   `lore record update <kind>/<parent> --child-order … < /dev/null`.
@@ -343,6 +345,7 @@ zeros included.
 - **A vault already mid-resolution** is skipped rather than synced or
   requested — acting on it would throw away an in-progress `lore resolve`.
 - **`lore flush all` or `lore flush <search>`.** The same reconciliation applies
-  per session, with one follow-up list for all of them. Each session is flushed
-  atomically; a mid-batch failure names the failed session and states that
-  already-flushed sessions are clean — a re-run safely retries.
+  per session, with one follow-up list for all of them; a session other than this
+  one adds only what its log holds. Each session is flushed atomically; a
+  mid-batch failure names the failed session and states that already-flushed
+  sessions are clean — a re-run safely retries.

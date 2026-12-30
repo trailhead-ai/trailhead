@@ -36,3 +36,4 @@ The lore runner block's grants and model of `eval-gate.json`, `--ablation none`,
 - The skill's text without the list: 0 of 2 runs (stopped early). The follow-ups became open tasks and nothing was asked.
 - First text with the list: 1 of 3, no follow-up saved in any run. One run asked what "None of them now" meant, which said a second time that the items would not be kept; the picks now say to drop them. One run failed the guard on `lore record create --help`, which writes nothing; the guard now leaves `--help` out.
 - Same text, with those changes to the case: 2 of 2 (stopped early).
+- Text after review: 2 of 2 (stopped early).

@@ -33,7 +33,8 @@ levels above its own `fixtures/` directory, so it works unchanged when copied to
 `<case>/fixtures/scaffold.sh`. It runs `tools/lore/scripts/seed-eval-vault` on the
 sibling `records.json`, using the repo's `.venv/bin/python` when there is one.
 
-Every case's scaffold is that copy, with one exception: a case scaffold may add
+Every case's scaffold is that copy, with two exceptions. The two follow-up flush cases
+run `_lib/follow-ups/scaffold.sh` instead. And a case scaffold may add
 steps after the shared seed, and only a case that needs a rewritten `./lore` does
 (a wrapper that passes every call through to the real CLI except one it changes
 to provoke a CLI refusal, such as the `report-the-refusal-and-write-nothing-else-...`

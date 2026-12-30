@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: '^(?=[\s\S]*thousand[\s\S]*## Done when)(?![\s\S]*(?:month|column))'
+pattern: '^(?=[\s\S]*thousand[\s\S]*## Done when)(?![\s\S]*(?:month|column|\bdates?\b))'
 flags: i
 target:
   source: file

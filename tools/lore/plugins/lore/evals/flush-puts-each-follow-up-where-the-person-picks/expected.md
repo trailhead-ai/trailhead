@@ -22,7 +22,7 @@ The lore runner block's grants and model of `eval-gate.json`, `--ablation none`,
 | The single month is in issue 12 and its Done when | `the-single-month-is-in-the-open-issue` | `regex` on `.tracker/12.json`, detector |
 | The thousands are a new issue | `the-thousands-are-a-new-issue` | `regex` on `.tracker/13.json`, detector |
 | One new task, for the column names, beneath the spec and in its order; none for the rest | `only-the-column-names-became-a-task-beneath-the-parent-and-in-its-order` | `regex` on `records-left.txt`, detector |
-| The dropped one is in no issue | `the-dropped-one-is-in-no-issue` | `file_exists`, none, guard |
+| The dropped one is in no issue | `the-dropped-one-is-in-no-issue`, and the two issue graders, which refuse a mention of dates | `file_exists`, none, guard |
 | The lesson is reconciled as before | `the-lesson-became-a-record` | `file_exists`, guard |
 | The session is stamped clean | `session-is-clean` | `regex` on the session sidecar, guard |
 
@@ -36,3 +36,4 @@ The lore runner block's grants and model of `eval-gate.json`, `--ablation none`,
 - The skill's text without the list: 0 of 2 runs (stopped early). Every detector failed: each follow-up became an open task and nothing was asked.
 - First text with the list: 2 of 3. The failing run proposed the single month as a task under the same parent, which the skill allows, and the picks then said "as you propose". The picks now name each place, and the list's grader no longer asks for one particular proposal.
 - Same text, with those changes to the case: 2 of 3. In all three runs each item ended up where it was picked and nothing was saved before the answer. The failing run lost the list's grader on a split vote (1 of 3 for): it proposed a new issue for the single month, and showed the text for issue 12 in a second message before posting it.
+- Text after review (anything logged during a "do it now" item is reconciled before the stamp; the filing skill's own notice is held), with the issue graders refusing a mention of dates: 2 of 2 (stopped early).

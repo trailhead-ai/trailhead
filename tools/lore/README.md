@@ -2,8 +2,8 @@
 
 Agent-native project memory that works with your existing setup. Lore captures
 the durable, non-obvious things worth remembering across sessions — decisions,
-lessons, tasks (the work being done), area mental models, and a running session log — and surfaces what's relevant on
-demand.
+lessons, tasks (the work being done), area mental models, and a running session
+log — and surfaces what's relevant on demand.
 
 **No MCP required.** Agents read and write the vault only through the `lore`
 CLI (invoked over `Bash`) plus `Bash(git)` — no MCP server, no bespoke tools.
