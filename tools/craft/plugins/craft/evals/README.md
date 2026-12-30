@@ -78,9 +78,8 @@ On a heavily shared file the core cases are the detectors, one per behaviour the
 other cases are marked `"merge_only": true`. Every measured file keeps at least one core case, which
 `/cairn:retire-evals` enforces.
 
-The `runner` block holds the grants of that batch command, the model `claude-opus-5-5`, and
-`max_cost_usd` 3.5 per case, sized from the logged cost of the dearest batch with about 40 percent
-headroom.
+The `runner` block holds the grants of that batch command, the model, and `max_cost_usd`, the cost
+cap per case.
 
 ### The stage-mapping cases
 
