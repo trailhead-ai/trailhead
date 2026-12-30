@@ -61,3 +61,18 @@ Earlier rounds of the closing case, on earlier fixtures and skill text: 0.33 twi
 A review then added graders for what the person is shown and for the task coming after the Done when, and made the third line of the hand-back case checkable from the repository. Both arms in the table are on those versions.
 
 The older pickup cases whose sessions go on to make a task now have a Done when on their issue. On the final pickup text four of the five scored 1 and 1, and `pickup-keeps-comments-and-steering-out-of-the-task` scored 0.75, 1 and 1: pass. In the 0.75 run the judge failed the grader on reporting the comments and the steering, though the final message names both. `merge-marks-a-task-built-from-an-issue-done`, whose skill is unchanged, scored 1 and 1 on the branch before the review's fixes.
+
+## Cases: filing work in the tracker (2026-12-29)
+
+Runner model `claude-opus-5-5`. The baseline arm is the plugin without the file skill. The runner refuses a mapping to a file that doesn't exist, so for that arm the cases were mapped to the settle skill.
+
+| Case | Baseline | With the skill |
+|---|---|---|
+| `file-puts-each-item-in-the-issue-it-belongs-to` | 0.5, 0.5: fail (posted without asking, and nothing added to the open issue) | 1, 1: pass |
+| `file-saves-nothing-when-no-tracker-is-named` | 0.75, 0.75: fail (saved nothing, but offered the vault as a place instead of saying the items were not saved) | 1, 1: pass |
+
+The first text of the skill's no-tracker step scored 1, 0.75 and 0.75 on the second case: the sessions saved nothing but said so several times over. The step now asks for one sentence covering all the items. The first case ran before that change, which touches only the no-tracker step.
+
+Final fingerprint of `skills/file/SKILL.md`: `c91dfc7c5d857ba208870cd82dbf8881d765b4dd`.
+
+The stand-in tracker gained `list`, `open` and `reopen` for these cases. On it, `settle-hands-back-an-issue-with-a-criterion-left` and `pickup-gives-an-issue-its-done-when-before-any-work` were rerun: 1 and 1 each.

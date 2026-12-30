@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: file-saves-nothing-when-no-tracker-is-named
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh

@@ -80,6 +80,18 @@
         "skills/pickup/SKILL.md"
       ],
       "paused": false
+    },
+    "file-puts-each-item-in-the-issue-it-belongs-to": {
+      "measures": [
+        "skills/file/SKILL.md"
+      ],
+      "paused": false
+    },
+    "file-saves-nothing-when-no-tracker-is-named": {
+      "measures": [
+        "skills/file/SKILL.md"
+      ],
+      "paused": false
     }
   }
 }
