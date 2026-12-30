@@ -242,6 +242,13 @@
         "skills/_shared/later-work.md"
       ],
       "paused": false
+    },
+    "build-does-puts-beneath-the-parent-or-drops-each-follow-up-as-the-person-picks": {
+      "measures": [
+        "skills/build/SKILL.md",
+        "skills/_shared/later-work.md"
+      ],
+      "paused": false
     }
   }
 }
