@@ -95,8 +95,8 @@ write for deliberately authored artifacts (`task`, `spec`, `area`) or an explici
 PRIMER = """\
 ## Lore — agent project memory
 
-Lore is durable, searchable project memory: decisions, dead-ends, deferred
-work, follow-ups, area notes, and session history — all in a git-backed vault.
+Lore is durable, searchable project memory: decisions, dead-ends, area notes,
+the specs and tasks being worked on, and session history — all in a git-backed vault.
 
 - `lore search …` — read the vault before deciding; check for prior art,
   dead-ends, and decisions on the area you're about to touch.
@@ -114,14 +114,15 @@ work, follow-ups, area notes, and session history — all in a git-backed vault.
   one now". Incidental findings go through a candidate instead.
 - `/lore:flush` — reconcile the session's candidates and the records it leaned
   on against the vault: update, merge or retire what is there, and create only
-  what nothing covers.
+  what nothing covers. It also lists the session's follow-up work and asks where each item goes.
+- Follow-up work (a piece left for later, something to revisit or watch) is not kept in lore, as a
+  candidate or as a task. Tell the person when it comes up; a `task` is for work they chose to do.
 - A fix to a record is applied now, not deferred, only when the operator stated or accepted it in
   their own message this session; run `/lore:correct`. When in doubt, log a candidate. A
   subagent never applies a correction; it reports it.
 
 Reach for lore when: starting work in an unfamiliar area, about to repeat an
-approach that may have failed before, making a non-obvious design call, or
-setting something aside to revisit later.
+approach that may have failed before, or making a non-obvious design call.
 """
 
 

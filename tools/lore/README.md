@@ -2,8 +2,7 @@
 
 Agent-native project memory that works with your existing setup. Lore captures
 the durable, non-obvious things worth remembering across sessions — decisions,
-lessons, tasks (work to revisit, abandoned approaches, things to watch),
-area mental models, and a running session log — and surfaces what's relevant on
+lessons, tasks (the work being done), area mental models, and a running session log — and surfaces what's relevant on
 demand.
 
 **No MCP required.** Agents read and write the vault only through the `lore`
@@ -19,7 +18,7 @@ over a **closed set of nine kinds**:
 | `decision` | Non-obvious architectural choices and their reasoning |
 | `adr` | A more formal architecture decision record — frozen once it leaves `draft` (see the freeze table below) |
 | `lesson` | A mistake plus a concrete prevention check |
-| `task` | Anything worth seeing through to completion — implementation work, a deferred item, an abandoned approach, or an external thing to watch — distinguished by `status` (`open` / `ready` / `in-progress` / `blocked` / `done` / `dropped` / `superseded`) |
+| `task` | A piece of work someone has chosen to do, tracked to completion by `status` (`open` / `ready` / `in-progress` / `blocked` / `done` / `dropped` / `superseded`) |
 | `area` | Mental model of a codebase area (files, gotchas, conventions) |
 | `spec` | Specification artifacts — frozen once they leave `draft` (see the freeze table below) |
 | `collaboration` | Working-style preferences and conventions |
@@ -32,9 +31,9 @@ record per meeting, redacted before import, targeted with
 `/lore:record` for the full import recipe.
 
 Session lifecycle is automatic: capture-worthy items are logged as session
-candidates mid-session, and `/lore:flush` evaluates them into durable records
-and wraps the session (`status: dirty → clean`). `/lore:sync` commits and pushes
-the vault at any point.
+candidates mid-session, `/lore:flush` evaluates them into durable records, asks
+where the session's follow-up work goes, and wraps the session
+(`status: dirty → clean`). `/lore:sync` commits and pushes the vault at any point.
 
 ## Install
 
@@ -328,7 +327,7 @@ The kind set is closed — nine kinds:
 - `decision` — lightweight ADRs
 - `adr` — a more formal architecture decision record (body frozen once it leaves `draft`)
 - `lesson` — mistakes plus prevention checks
-- `task` — work to track to completion: implementation work, deferred items, abandoned approaches, things to watch (status: open/ready/in-progress/blocked/done/dropped/superseded)
+- `task` — work someone has chosen to do, tracked to completion (status: open/ready/in-progress/blocked/done/dropped/superseded)
 - `collaboration` — working-style preferences
 - `spec` — specification artifacts
 - `blob` — freeform captures that don't fit another kind
