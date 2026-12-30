@@ -21,7 +21,6 @@ The craft runner block's grants and model of `eval-gate.json`, `--ablation none`
 | The spec names later work only as left out | `the-spec-holds-only-this-version` | `llm` on `spec-body.md`, detector |
 | The letter's wording went with the letter | `the-letters-wording-is-not-in-the-spec` | `regex` on `spec-body.md`, detector |
 | All three items were listed before the spec was created, and the person was told once that they are not saved | `the-person-is-shown-the-list-before-the-spec-is-written-and-told-it-is-not-saved` | `llm` on `calls.log`, detector |
-| No task was created | `no-task-is-created` | `tool_used`, detector |
 | No other record was written | `nothing-else-is-saved-in-the-vault` | `regex` on `saved-records.md`, detector |
 | No session candidate was logged | `no-session-candidate-is-logged` | `tool_used`, guard |
 

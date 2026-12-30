@@ -230,6 +230,7 @@
     "brainstorm-saves-later-work-nowhere-when-no-skill-can-keep-it": {
       "measures": [
         "skills/brainstorm/SKILL.md",
+        "templates/spec.md",
         "skills/_shared/later-work.md"
       ],
       "paused": false

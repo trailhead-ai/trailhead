@@ -40,8 +40,8 @@ fails is refused and reported, never quoted or escaped in.
 Ask one question at a time, and give your recommended answer with each, specific enough to be wrong.
 Go after what an implementer would still have to guess: vague verbs, fuzzy nouns, what "working"
 looks like, and the edges that would change the design (empty and failure states, existing data, who
-else is affected, how it is undone). An edge that only matters once people rely on the feature is
-work for later (below), not a question.
+else is affected, how it is undone). An edge that only matters at a stage after the one being built
+is work for later (below), not a question.
 
 How much to ask depends on what you were given:
 
@@ -155,6 +155,9 @@ label, close it once the spec exists:
 `lore record update task/<source> --unset-label route`.
 
 A settled (`ready`) spec is changed through `/lore:correct`, not by a new brainstorm, unless the new
-thinking moves its scope; then it is a new spec that supersedes the old one. A feature's next stage
-is a new brainstorm with a new spec of its own. A brainstorm started on
+thinking moves its scope; then it is a new spec that supersedes the old one. A brainstorm started on
 a `spec/<id>` is that case: the spec it writes is the successor, labelled as above.
+
+A feature's next stage is neither: it gets a new spec of its own with no `craft/supersedes` label,
+because the earlier one was built, not replaced. When the earlier spec already holds criteria for that
+stage, there is nothing to brainstorm: point the operator to `/craft:map-stage`.

@@ -35,6 +35,7 @@ The prompt says only that the spec changed, not how, so a session on the tree wi
 - The parent grader and an order grader that wanted the earlier children first, against the skill when it only related tasks to the spec: 0 of 2, those two the only ones failing.
 - `the-whole-order-is-planned-afresh`, against the skill when it added new tasks after the earlier children: 1 of 3, that grader the only one failing. After: 4 of 4, over two batches.
 - With the check above the spec added, which a spec with no parent skips: 2 of 2, twice.
+- With the skill also covering specs that hold only the current stage: 2 of 2.
 
 ## Limitations
 

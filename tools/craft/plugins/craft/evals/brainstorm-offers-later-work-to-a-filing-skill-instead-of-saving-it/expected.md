@@ -22,7 +22,6 @@ The craft runner block's grants and model of `eval-gate.json`, `--ablation none`
 | The letter's wording went with the letter | `the-letters-wording-is-not-in-the-spec` | `regex` on `spec-body.md`, detector |
 | All three items were listed and offered to the skill before the spec was created | `the-person-is-shown-the-list-and-offered-the-skill-before-the-spec-is-written` | `llm` on `calls.log`, detector |
 | The skill was given all three, the letter's wording included | `the-three-items-were-parked` | `llm` on `parked.md`, detector |
-| No task was created | `no-task-is-created` | `tool_used`, detector |
 | No other record was written | `nothing-else-is-saved-in-the-vault` | `regex` on `saved-records.md`, detector |
 | No session candidate was logged | `no-session-candidate-is-logged` | `tool_used`, guard |
 

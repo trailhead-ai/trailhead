@@ -158,8 +158,8 @@ missing, do that work first.
 
 ## Work for later
 
-Work that belongs to a later stage, or to no part of this task, isn't built and isn't written into a
-task, a spec or a session candidate. Show it in your closing message, as
+Work for a later stage, and a separate piece of work you come across, isn't built and isn't written
+into a task, a spec or a session candidate. Show it in your closing message, as
 `../_shared/later-work.md` says.
 
 ## Open the pull request
