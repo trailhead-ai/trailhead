@@ -156,8 +156,9 @@ label, close it once the spec exists:
 
 A settled (`ready`) spec is changed through `/lore:correct`, not by a new brainstorm, unless the new
 thinking moves its scope; then it is a new spec that supersedes the old one. A brainstorm started on
-a `spec/<id>` is that case: the spec it writes is the successor, labelled as above.
+a `spec/<id>` to change its scope is that case: the spec it writes is the successor, labelled as above.
 
 A feature's next stage is neither: it gets a new spec of its own with no `craft/supersedes` label,
 because the earlier one was built, not replaced. When the earlier spec already holds criteria for that
-stage, there is nothing to brainstorm: point the operator to `/craft:map-stage`.
+stage and the operator still wants them as written, write no new spec: tell them to move that spec's
+`Current:` line to the stage with `/lore:correct`, then run `/craft:map-stage` on it.

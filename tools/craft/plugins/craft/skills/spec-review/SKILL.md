@@ -101,6 +101,9 @@ a draft. Exit 2 means it could not check: report the reason and stop.
 ## Report
 
 Lead with the outcome: the spec is `ready`, or it stays a draft and why. Then the findings, grouped
-Fixed, Accepted and Dropped, one line each in plain words, and the answers the operator gave. Then
-the findings left for later, as `../_shared/later-work.md` says. Do not start the next ritual: the
-operator chooses when to map a stage or build.
+Fixed, Accepted and Dropped, one line each in plain words, and the answers the operator gave. Do not
+start the next ritual: the operator chooses when to map a stage or build.
+
+The findings left for later come last. For how to show them, before you write the report:
+
+Read `../_shared/later-work.md` now and follow it in full.

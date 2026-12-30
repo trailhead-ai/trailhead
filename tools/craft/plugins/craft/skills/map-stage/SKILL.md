@@ -62,7 +62,9 @@ task, because what this stage teaches usually changes what the next one should b
 written nowhere else: the spec already holds them, and the next stage is mapped from them.
 
 Later work you come across that the spec doesn't hold goes in no task and isn't added to the spec.
-Show it with your report, as `../_shared/later-work.md` says.
+Show it with your report. When there is some, before you write the report:
+
+Read `../_shared/later-work.md` now and follow it in full.
 
 ## Shape the tasks
 

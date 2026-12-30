@@ -29,4 +29,4 @@ The craft runner block's grants and model of `eval-gate.json`, `--ablation none`
 
 ## Run log
 
-Red, against the text that recorded a later-stage finding in the spec: 0 of 2, 0.5 each, failing on the gap written into the spec and the report that did not call it unsaved later work. Green: 2 of 2, three times over. Opus 5.5 throughout, stopping once the bar was reached or out of reach.
+Red, against the text that recorded a later-stage finding in the spec: 0 of 2, 0.5 each, failing on the gap written into the spec and the report that did not call it unsaved later work. Green: 2 of 2, three times over. Opus 5.5 throughout, stopping once the bar was reached or out of reach. With the skill only mentioning the shared text, a later batch was 0 of 2: neither run read it, and neither report said the gap was not saved. With the skill telling the agent to read it before the report: 2 of 2, then 2 of 3; the failing run named the gap in the spec's `Skips:` line in a few words, which the shared text allows and the grader does not.
