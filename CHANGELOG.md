@@ -16,6 +16,11 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   against the project, shows you what it found, and closes the issue after you say yes. When something is
   left, it marks what is done, leaves the issue open and unassigns you, also after a yes. It looks at no
   task or spec, and merging a pull request changes nothing on an issue.
+- `/portage:file` puts work you won't do now in the issue tracker. Each item goes into the open issue it belongs
+  to, in its description and its Done when, or into a new issue with its own Done when, assigned to nobody. You see
+  every place and the exact text first, and can change or drop any item; nothing is posted before you say yes. Credentials
+  and contact details are left out. Adding work to a closed issue reopens it. With no tracker named, it tells you the
+  items were not saved and saves them nowhere.
 - `/craft:build`'s one review reads every repository's diff together. `craft:code-reviewer` also
   reports duplication, missed helpers and leftovers, in a `Simplify` section that never affects its
   verdict. Build reviews again only when a fix could have changed behaviour nobody has checked.

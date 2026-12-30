@@ -85,7 +85,7 @@ later, so it has to stay where it is. Don't clone into a temp directory.
    | `lore` | Project memory: decisions, lessons, tasks, and session logs in git-backed vaults |
    | `camp` | Worktree workspaces that span several repos, each with its own tmux session |
    | `craft` | Development loop: brainstorm, spec review, map a stage into tasks, build to a pull request, review |
-   | `portage` | Pick up an issue as a task and settle it when done; merge a group's pull requests in dependency order; run plugin eval cases |
+   | `portage` | File work as issues, pick an issue up as a task and settle it when done; merge a group's pull requests in dependency order; run plugin eval cases |
    | `outpost` | Agent-side skills for the Outpost dashboard (for example, publishing a static site into a vault) |
    | `trailhead` | A session-start notice when the install is behind its source |
 

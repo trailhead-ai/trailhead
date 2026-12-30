@@ -76,10 +76,11 @@ the merge closes the last task of the spec's stage.
 
 ## Related plugin — issues and merging
 
-Picking up an issue and merging live in the sibling [portage](../portage) plugin:
+Filing work as issues, picking an issue up and merging live in the sibling [portage](../portage) plugin:
 
 | Task | Command |
 |---|---|
+| Keep work for later in the issue tracker | `/portage:file` |
 | Start from an issue | `/portage:pickup` |
 | Merge a PR | `/portage:merge` |
 | Close an issue whose work is done | `/portage:settle` |

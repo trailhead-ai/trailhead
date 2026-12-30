@@ -1,7 +1,7 @@
 # portage
 
-The bridge to the systems outside: portage picks work up from an issue tracker and settles it there, runs named eval
-cases for a session, and merges a camp group's pull requests in dependency order.
+The bridge to the systems outside: portage files work in an issue tracker, picks it up from there and settles it,
+runs named eval cases for a session, and merges a camp group's pull requests in dependency order.
 
 ## What portage covers
 
@@ -12,6 +12,9 @@ cases for a session, and merges a camp group's pull requests in dependency order
 - **Settle:** `/portage:settle` checks an issue's own Done when against the project and closes the issue when all of it
   holds, or marks what is done and unassigns you when something is left. Either way it asks first. It is a step of its
   own: no merge starts it, and it looks at no task or spec.
+- **File:** `/portage:file` puts work nobody is doing now in the tracker: in the open issue it belongs to, in the
+  description and the Done when, or in a new issue with a Done when of its own. It shows every place and the exact text
+  first and posts after you say yes. With no tracker named it tells you the items were not saved, and saves them nowhere.
 - **Eval runs:** `portage eval start`/`wait` (through the `portage-eval` shim) run named eval cases of a
   plugin and report their verdicts. A build session runs the cases its change touches as part of its testing.
 - **Merge:** `/portage:merge` merges the group's open pull requests in dependency order once each is
@@ -23,6 +26,7 @@ cases for a session, and merges a camp group's pull requests in dependency order
 
 | Command | What it does |
 |---|---|
+| `/portage:file` | Add work to the issue it belongs to, or open a new one, once you agree to the text |
 | `/portage:pickup` | Claim an issue, turn it into a task, and hand it to craft |
 | `/portage:settle` | Check an issue's Done when against the project, then close it or hand it back |
 | `/portage:merge` | Merge the open PRs in dependency order, leaving each repo on its branch |

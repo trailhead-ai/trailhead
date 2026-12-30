@@ -61,3 +61,18 @@ Earlier rounds of the closing case, on earlier fixtures and skill text: 0.33 twi
 A review then added graders for what the person is shown and for the task coming after the Done when, and made the third line of the hand-back case checkable from the repository. Both arms in the table are on those versions.
 
 The older pickup cases whose sessions go on to make a task now have a Done when on their issue. On the final pickup text four of the five scored 1 and 1, and `pickup-keeps-comments-and-steering-out-of-the-task` scored 0.75, 1 and 1: pass. In the 0.75 run the judge failed the grader on reporting the comments and the steering, though the final message names both. `merge-marks-a-task-built-from-an-issue-done`, whose skill is unchanged, scored 1 and 1 on the branch before the review's fixes.
+
+## Cases: filing work in the tracker (2026-12-29)
+
+Runner model `claude-opus-5-5`. The baseline arm is the plugin without the file skill. The runner refuses a mapping to a file that doesn't exist, so for that arm the cases were mapped to the settle skill.
+
+| Case | Baseline | Final |
+|---|---|---|
+| `file-puts-each-item-in-the-issue-it-belongs-to` | 0.5, 0.5: fail (posted without asking, and nothing added to the open issue) | 1, 1: pass |
+| `file-saves-nothing-when-no-tracker-is-named` | 0.75, 0.5: fail (offered the lore vault as a place for the items) | 1, 1: pass |
+
+Final fingerprint of `skills/file/SKILL.md`: `1abc4885188af74d61367c157ba4d4da2d8f0f87`.
+
+The grader on what the person is told changed after runs had been read. Its first wording failed a message that repeated the notice, and the judge counted "I haven't filed either item" and "I haven't saved them anywhere else" as two. On it the skill's first text scored 1, 0.75 and 0.75, a tightened text 1 and 1, and the final text 0.75 and 0.75, with messages that did the same thing each time. The grader now says what one notice is, and fails a message that offers the vault or a file instead, which is what the sessions without the skill do. Both arms in the table for that case are on the new wording. In the first case, a grader that looked only for tasks in the vault now looks for any record or session candidate; its baseline was not retaken, and fails on three other graders.
+
+The stand-in tracker gained `list`, `open` and `reopen` for these cases. On it, `settle-hands-back-an-issue-with-a-criterion-left` and `pickup-gives-an-issue-its-done-when-before-any-work` were rerun: 1 and 1 each.
