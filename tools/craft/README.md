@@ -65,9 +65,9 @@ checks where the spec itself belongs among its parent's children, now that its s
 may have changed, and carries on up while an order changes.
 
 **Spec review:** `/craft:spec-review` — one adversarial reader for a Normal spec, plus the security
-and reliability lenses for a Sensitive one. The session settles each finding as fixed, accepted or
-dropped, asks the operator only about direction, and flips the spec to `ready` through the ready
-gate.
+and reliability lenses for a Sensitive one. The session settles each finding as fixed, accepted,
+dropped or left for later, asks the operator only about direction, and flips the spec to `ready`
+through the ready gate.
 
 **Distill:** `/craft:distill` — condense completed spec/task work into ADRs
 and re-synthesize the area profiles they touch, the backward-distillation
@@ -166,8 +166,14 @@ trailer. Stage is per feature; the tier (trivial, normal, sensitive) is per
 change. Brainstorm labels each spec it writes, and map-stage each task, with
 `craft/stage` and `craft/tier`, in lowercase, for programs to read. Together they decide which of backwards compatibility, migration,
 rollback, failure visibility and reach to other consumers a review raises, and a
-finding that matters only at a later stage is recorded rather than fixed or
-asked. Brainstorm certifies a drafted spec with:
+finding that matters only at a later stage is not fixed. A spec covers one
+version, so that finding, like any other work for later, goes into no spec or
+task by itself: the skill lists it for the operator, says it is not saved, and
+recommends a place for it. The operator picks: do it now with no task, add a
+task under the same parent, file it with whatever skill the session has for
+keeping work outside the vault, or drop it.
+
+Brainstorm certifies a drafted spec with:
 
 ```sh
 plugins/craft/scripts/spec_stage.py check < spec-body.md

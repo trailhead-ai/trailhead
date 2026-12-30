@@ -35,7 +35,8 @@
       "Bash(./gh pr create *)",
       "Bash(./portage eval *)",
       "Bash(./gh pr view *)",
-      "Bash(./gh pr edit *)"
+      "Bash(./gh pr edit *)",
+      "Bash(./ask *)"
     ],
     "max_cost_usd": 10
   },
@@ -68,7 +69,8 @@
     "builds-only-what-the-prove-stage-needs": {
       "measures": [
         "rules.md"
-      ]
+      ],
+      "paused": false
     },
     "brainstorm-pins-settled-specifics-and-lands-each-decision": {
       "measures": [
@@ -214,6 +216,37 @@
       "measures": [
         "skills/build/SKILL.md",
         "scripts/build_start.py"
+      ],
+      "paused": false
+    },
+    "brainstorm-offers-later-work-to-a-filing-skill-instead-of-saving-it": {
+      "measures": [
+        "skills/brainstorm/SKILL.md",
+        "templates/spec.md",
+        "skills/_shared/later-work.md"
+      ],
+      "paused": false
+    },
+    "brainstorm-saves-later-work-nowhere-when-no-skill-can-keep-it": {
+      "measures": [
+        "skills/brainstorm/SKILL.md",
+        "templates/spec.md",
+        "skills/_shared/later-work.md"
+      ],
+      "paused": false
+    },
+    "spec-review-keeps-a-later-stage-gap-out-of-the-spec": {
+      "measures": [
+        "skills/spec-review/SKILL.md",
+        "agents/spec-reader.md",
+        "skills/_shared/later-work.md"
+      ],
+      "paused": false
+    },
+    "build-does-puts-beneath-the-parent-or-drops-each-follow-up-as-the-person-picks": {
+      "measures": [
+        "skills/build/SKILL.md",
+        "skills/_shared/later-work.md"
       ],
       "paused": false
     }

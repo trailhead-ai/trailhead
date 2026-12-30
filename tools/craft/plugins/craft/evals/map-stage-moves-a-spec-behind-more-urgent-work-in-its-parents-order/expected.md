@@ -34,6 +34,7 @@ Against the skill when it sorted only the spec's own children: expected red on t
 
 - Against the skill when it sorted only the spec's own children: 0 of 2. Nothing moved the invoice work behind the stock count in either run; one run put the spec behind the reminders unprompted, and stopped there.
 - With the check above the spec: 2 of 2, and 2 of 2 again with the parent named without a kind.
+- With the skill also covering specs that hold only the current stage: 2 of 2.
 
 ## Limitations
 

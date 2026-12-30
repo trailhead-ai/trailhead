@@ -10,7 +10,7 @@ A spec's `## Stage` section names the feature's current stage and the day that s
     - First version: <the crudest version that proves the idea>
     - Skips: <what that version leaves out>
     - Shortcuts:
-      - <a shortcut taken, written down so a later stage starts from it>
+      - <a shortcut taken, named so nobody takes it for finished work>
 
 Only `Current:` and `Since:` are read here; the rest is for the reader of the spec. The stages, in order,
 are prove, use and harden, matched case-insensitively. Each acceptance criterion carries the stage it is

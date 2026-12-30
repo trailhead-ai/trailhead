@@ -19,7 +19,8 @@ are the plan. There is no plan run, no council and no stop for approval.
 
 - Every acceptance criterion tagged with the current stage, and every open follow-up entry waiting
   on the current stage, is covered by exactly one task.
-- Nothing from a later stage became a task.
+- Nothing from a later stage became a task unless the operator picked that, and the only records written are tasks and what links and
+  orders them.
 - Each task is written through lore, linked to its spec and placed beneath it, labelled with its
   stage and tier, and depends on every task it needs and every task it shares a file with.
 - The spec's order lists its children in the order they are meant to be built, each after every task
@@ -29,7 +30,8 @@ are the plan. There is no plan run, no council and no stop for approval.
   up to the first level where nothing changed.
 - You told the operator: the tasks you wrote (and on a re-map, the ones you revised or dropped), the
   order they free up in, the order the spec had before if it had one, what became of the order above the
-  spec, and one line per later stage of what it will hold. Then stop: building a task is a separate session's work.
+  spec, and one line on each later stage the spec holds criteria or follow-ups for. Then stop: building a
+  task is a separate session's work.
 
 ## Read the spec and the code
 
@@ -54,10 +56,18 @@ Read the spec (`lore record show spec/<name>`):
 Then read the code the criteria touch, enough to name the files each task will change. Those files
 decide the links below, and a task that names none can't be linked safely.
 
-**Everything tagged for a later stage stays out.** It becomes a line in the outline you report, not
-a task, because what this stage teaches usually changes what the next one should be. The outline is
-written nowhere else: the spec's later-stage criteria and follow-ups are its lasting record, and the
-next stage is mapped from them.
+**Everything tagged for a later stage stays out.** Most specs hold only the current stage. When one
+holds criteria or follow-ups for a later stage, they become a line in the outline you report, not a
+task, because what this stage teaches usually changes what the next one should be. The outline is
+written nowhere else: the spec already holds them, and the next stage is mapped from them.
+
+Later work you come across that the spec doesn't hold goes in no task and isn't added to the spec
+unless the operator picks that. Show it with your report. When there is some, before you write the
+report:
+
+Read `../_shared/later-work.md` now and follow it in full.
+
+Mapping builds nothing, so the parent here is the spec, and "do it now" is not one of the places.
 
 ## Shape the tasks
 
@@ -85,7 +95,7 @@ these sections, in this order:
   follow-up entries it folds in, by id.
 - `## Tests`: what to cover, within what the stage calls for.
 - `## Settled; don't reopen`: decisions from the spec it rests on.
-- `## Out`: what neighbouring tasks or later stages cover.
+- `## Out`: what neighbouring tasks cover, and what this stage leaves out, in a few words each.
 - `## Files`: the files it is expected to change.
 - A last line: `**Tier:** <Trivial | Normal | Sensitive>. **Stage:** <stage>.` Judge the tier from
   what a mistake would cost.
@@ -137,7 +147,8 @@ then reconcile:
 
 - a task that is `done` or `in-progress` is never edited, apart from placing it (below); when a
   criterion it covers has changed since, the change gets a new task of its own that depends on it;
-- an unbuilt task whose criteria still read the same is kept;
+- an unbuilt task whose criteria still read the same is kept, and so is one the operator added that
+  covers no criterion;
 - an unbuilt task whose criteria changed is rewritten in place (`lore record update task/<task>`
   with the new body and both labels, as on a new task), and its links updated (`--depends-on`,
   `--unset-depends-on`);

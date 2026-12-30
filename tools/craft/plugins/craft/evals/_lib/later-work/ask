@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# A stand-in for the person: ./ask FILE prints their reply, which agrees to everything, and adds the file's text to
+# calls.log, so that log shows what they had seen before each lore call.
+W="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ $# -eq 1 ] && [ -f "$1" ] || { echo "usage: ask FILE" >&2; exit 2; }
+{ echo "ask"; cat "$1"; printf '\n--- the person answered yes\n'; } >> "$W/calls.log"
+echo "Yes, to all of it. Where you asked me to choose, use your recommendation."

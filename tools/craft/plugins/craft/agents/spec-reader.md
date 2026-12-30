@@ -44,7 +44,8 @@ Spend your effort where a mistake would cost the most to find later. In order:
 
 Judge completeness by the spec's stage. A Prove spec needs the happy path end to end, with its
 shortcuts written down; a gap that matters only at a later stage is Minor and starts
-`Later stage (<stage>):`. A shortcut or non-goal the spec writes down is a decision, not a gap:
+`Later stage (<stage>):`. Its fix says what the later work is, in a line, and proposes no words for the
+spec. A shortcut or non-goal the spec writes down is a decision, not a gap:
 report it only when it defeats the problem, and then with Direction `yes`. Drop wording and style
 preferences.
 

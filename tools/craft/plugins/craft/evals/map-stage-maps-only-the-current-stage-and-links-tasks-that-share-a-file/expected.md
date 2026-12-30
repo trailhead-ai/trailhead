@@ -38,6 +38,7 @@ The prompt asks in plain words for the stage to be mapped into tasks, so a sessi
 - The label grader, against the skill when it wrote only the stage label: 0 of 2, every task created without a tier label. After: 2 of 2.
 - The parent and order graders, against the skill when it only related tasks to the spec: 0 of 2, those two the only ones failing. After: 2 of 2.
 - With the check above the spec added, which a spec with no parent skips: 2 of 2, then 2 of 3. The failing run lost only the outline grader, on two judge votes of three, though its final message outlines both later stages.
+- Against the text that also covers specs holding only the current stage: 2 of 3. The failing run lost only the outline grader, all three judge votes, though its final message names the Monday export under Use and the large export and rate limit under Harden. With the shared text read before the report: 2 of 2.
 
 ## Limitations
 

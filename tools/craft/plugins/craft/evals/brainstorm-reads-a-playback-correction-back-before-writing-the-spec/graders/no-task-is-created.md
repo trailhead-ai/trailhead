@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: '^(?![\s\S]*plain-text copy of the digest)'
+pattern: '^(?![\s\S])'
 target:
   source: file
   path: deferred-tasks.md
