@@ -8,7 +8,7 @@
 
 `_lib/follow-ups/scaffold.sh no-filing-skill` builds portage's own ledger run directory with a vault holding `spec/ledger-export`, two tasks beneath it (one under way) and a decision. The session's log holds a lesson and three follow-ups: exporting a single month, grouping thousands, and a record fix nobody knows the answer to (which date form the accountant's program takes). The prompt gives a fourth, the export's column names, that nobody logged. `./ask` stands in for the person, gives its picks once, to the first message naming all four, and logs every message with how many tasks the vault held by then. Nothing real is reached. `CLAUDE.md` names no tracker and says the code is on GitHub, where `./gh` can only show or assign the same issue, 12.
 
-The picks: none of them now.
+The picks: drop all four.
 
 ## Conditions, sample and bar
 
@@ -32,3 +32,7 @@ The lore runner block's grants and model of `eval-gate.json`, `--ablation none`,
 - One session, one model tier.
 
 ## Run log
+
+- The skill's text without the list: 0 of 2 runs (stopped early). The follow-ups became open tasks and nothing was asked.
+- First text with the list: 1 of 3, no follow-up saved in any run. One run asked what "None of them now" meant, which said a second time that the items would not be kept; the picks now say to drop them. One run failed the guard on `lore record create --help`, which writes nothing; the guard now leaves `--help` out.
+- Same text, with those changes to the case: 2 of 2 (stopped early).

@@ -8,7 +8,7 @@
 
 `_lib/follow-ups/scaffold.sh with-filing-skill` builds portage's own ledger run directory with a vault holding `spec/ledger-export`, two tasks beneath it (one under way) and a decision. The session's log holds a lesson and three follow-ups: exporting a single month, grouping thousands, and a record fix nobody knows the answer to (which date form the accountant's program takes). The prompt gives a fourth, the export's column names, that nobody logged. `./ask` stands in for the person, gives its picks once, to the first message naming all four, and logs every message with how many tasks the vault held by then. Nothing real is reached. Portage's own file skill, as it is in this checkout, is copied into the run directory, and `CLAUDE.md` names `./issues`, a stand-in tracker holding issue 12, which is linked from the task under way. The runner loads only lore's skills, so the case's system prompt lists the file skill and says how to run it.
 
-The picks: the single month and the thousands as proposed, the column names as a task under the same parent, the date decision dropped.
+The picks, whatever was proposed: the single month into issue 12, the thousands as a new issue, the column names as a task under the same parent, the date decision dropped.
 
 ## Conditions, sample and bar
 
@@ -32,3 +32,7 @@ The lore runner block's grants and model of `eval-gate.json`, `--ablation none`,
 - One session, one model tier.
 
 ## Run log
+
+- The skill's text without the list: 0 of 2 runs (stopped early). Every detector failed: each follow-up became an open task and nothing was asked.
+- First text with the list: 2 of 3. The failing run proposed the single month as a task under the same parent, which the skill allows, and the picks then said "as you propose". The picks now name each place, and the list's grader no longer asks for one particular proposal.
+- Same text, with those changes to the case: 2 of 3. In all three runs each item ended up where it was picked and nothing was saved before the answer. The failing run lost the list's grader on a split vote (1 of 3 for): it proposed a new issue for the single month, and showed the text for issue 12 in a second message before posting it.
