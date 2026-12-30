@@ -20,14 +20,23 @@ appended to the spec's `## Spec review` section in the same `--base` write as th
 gate runs over that final stamped body, so only a pass leaves a stamp; a refusal leaves the spec
 exactly as it was.
 
+A spec labelled `craft/supersedes=spec/<old>` replaces that spec: once it is `ready`, `<old>` is
+superseded by it (`lore record supersede`, in the same vault) and `superseded: spec/<old>` is printed.
+A label that is not another spec's id (`invalid-supersedes-label`) or names a spec the vault does not
+hold (`replaced-spec-not-found`) is refused before anything is written, so the earlier spec stays in
+force for as long as its replacement is a draft. An earlier spec that was `dropped` is not in force and
+lore will not supersede it, so it is left as it is. If superseding fails after the flip, the spec stays
+`ready` and the `reason:` line carries lore's own message and the command to run again (`supersede-failed`, exit 2).
+
 A refusal prints the gate's own `reason:` line, naming every held criterion, on stderr and writes
 nothing. A spec with no `**ACn.**` identifiers predates them and flips without a criterion check;
 that carve-out is decided from the reason code `criterion_gate.certify_outcome` returns, never
 from printed text.
 
-Exit codes: 0 flipped; 1 refused (`ready-gate-refused`, `spec-not-draft`, `spec-not-found`);
+Exit codes: 0 flipped; 1 refused (`ready-gate-refused`, `spec-not-draft`, `spec-not-found`,
+`invalid-supersedes-label`, `replaced-spec-not-found`);
 2 could not complete (the gate could not check, e.g. a duplicate criteria heading; `ready-gate-unchecked`,
-`stale-spec`, `spec-write-failed`, `lore-too-old`, and lore's own).
+`stale-spec`, `spec-write-failed`, `supersede-failed`, `lore-too-old`, and lore's own).
 """
 
 from __future__ import annotations
@@ -46,9 +55,10 @@ if str(_SCRIPT_DIR) not in sys.path:
 import criterion_gate  # noqa: E402
 import lore_read  # noqa: E402
 import spec_write as sw  # noqa: E402
-from gate_plumbing import Refusal, emit_refusal  # noqa: E402
+from gate_plumbing import Refusal, clip, emit_refusal  # noqa: E402
 
 PROG = "ready-flip"
+SUPERSEDES_LABEL = "craft/supersedes"
 MAX_STAMP_BYTES = 64 * 1024
 
 
@@ -91,12 +101,44 @@ def _stamped_body(body: str, stamp_file: str) -> str:
     return sw.append_to_section(body, "## Spec review", "duplicate-spec-review-heading", _read_stamp(stamp_file))
 
 
-def _flip(args, runner) -> None:
+def _replaced_spec(sidecar: dict, spec_id: str, vault: str, runner) -> str | None:
+    """The id of the spec this one's label says it replaces, checked to exist; None without the label,
+    or when that spec was dropped."""
+    label = lore_read._labels(sidecar).get(SUPERSEDES_LABEL)
+    if label is None:
+        return None
+    kind, _, name = str(label).partition("/")
+    if kind != "spec" or "/" in name or not lore_read._shape_ok(name) or label == spec_id:
+        raise Refusal(
+            f"{spec_id} stays a draft: its {SUPERSEDES_LABEL} label does not name another spec as spec/<name>",
+            "invalid-supersedes-label",
+            1,
+        )
+    replaced = sw.read_record(runner, vault, label, "replaced-spec-not-found", personal_only=False)[0]
+    return None if replaced["status"] == "dropped" else label
+
+
+def _supersede(runner, old_id: str, spec_id: str, vault: str) -> None:
+    argv = ["record", "supersede", old_id, "--by", spec_id, "--vault", vault]
+    done = sw.write_record(runner, argv, "")
+    if done is None or done.returncode != 0:
+        said = clip(done.stderr.strip(), 300) if done is not None else "lore did not answer"
+        raise Refusal(
+            f"{spec_id} is ready, but {old_id} could not be superseded ({said}); "
+            f"to try again: lore {' '.join(argv)}",
+            "supersede-failed",
+            2,
+        )
+
+
+def _flip(args, runner) -> str | None:
+    """Flip the spec to `ready`; the id of the spec it replaces, which is still to be superseded."""
     sw.check_names(args.spec, args.vault)
     spec_id = f"spec/{args.spec}"
     sidecar, body, revision, _ = sw.read_record(runner, args.vault, spec_id, "spec-not-found")
     if sidecar.get("status") != "draft":
         raise Refusal(f"{spec_id} is not a draft, so it has already advanced", "spec-not-draft", 1)
+    replaced = _replaced_spec(sidecar, spec_id, args.vault, runner)
     final = _stamped_body(body, args.stamp_file) if args.stamp_file else body
     code, reason, stderr = _run_gate(final)
     if code != 0 and not (code == 2 and reason == criterion_gate._ZERO_CRITERIA_REASON_CODE):
@@ -107,14 +149,14 @@ def _flip(args, runner) -> None:
     stdin = final if args.stamp_file else ""
     done = sw.write_record(runner, [*sw.update_argv(spec_id, args.vault, revision), "--status", "ready"], stdin)
     if done is not None and done.returncode == 0:
-        return
+        return replaced
     sw.refuse_if_base_rejected(done)
     try:
         landed = sw.read_record(runner, args.vault, spec_id, "spec-not-found")[0].get("status") == "ready"
     except Refusal:
         landed = False
     if landed:
-        return
+        return replaced
     if sw.revision_changed(runner, args.vault, spec_id, revision, "spec-not-found"):
         raise Refusal(f"{spec_id} changed after it was read", "stale-spec", 2)
     raise Refusal(f"lore could not write {spec_id}", "spec-write-failed", 2)
@@ -126,11 +168,15 @@ def main(argv: list[str], runner=None) -> int:
     parser.add_argument("--vault", required=True)
     parser.add_argument("--stamp-file")
     args = parser.parse_args(argv)
+    runner = runner or lore_read.lore_runner
     try:
-        _flip(args, runner or lore_read.lore_runner)
+        replaced = _flip(args, runner)
+        print(f"ready: spec/{args.spec}")
+        if replaced:
+            _supersede(runner, replaced, f"spec/{args.spec}", args.vault)
+            print(f"superseded: {replaced}")
     except Refusal as r:
         return emit_refusal(PROG, r)
-    print(f"ready: spec/{args.spec}")
     return 0
 
 

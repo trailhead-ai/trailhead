@@ -93,14 +93,21 @@ ${CLAUDE_PLUGIN_ROOT}/scripts/ready_flip.py --spec <name> --vault <vault> --stam
 ```
 
 It runs the ready gate over the spec and flips it only when the gate passes, adding the summary to
-the spec's review section in the same write. A refusal prints a `reason:` line naming each
+the spec's review section in the same write. When the spec carries a `craft/supersedes=spec/<old>`
+label, it then supersedes that earlier spec and prints `superseded: spec/<old>`; until then the earlier
+spec stays in force, so never retire it yourself before the flip. A refusal prints a `reason:` line naming each
 criterion it holds and why (a code name in a criterion, a missing or unreadable verification
 method): fix them and run it again. A criterion refused a second time is reported and the spec stays
-a draft. Exit 2 means it could not check: report the reason and stop.
+a draft. A refusal over the label is reported, not worked around: which spec this one replaces is the
+operator's to say. Exit 2 means it could not finish: report the reason and stop, except that for
+`supersede-failed` the spec is already `ready`, so run the command the reason gives, once, and report
+what came of it.
 
 ## Report
 
-Lead with the outcome: the spec is `ready`, or it stays a draft and why. Then the findings, grouped
+Lead with the outcome: the spec is `ready`, or it stays a draft and why. When it replaced an earlier
+spec, name that spec and say it is now superseded; when that step failed, say instead that both specs
+are in force and give the operator the command. Then the findings, grouped
 Fixed, Accepted and Dropped, one line each in plain words, and the answers the operator gave. Do not
 start the next ritual: the operator chooses when to map a stage or build.
 

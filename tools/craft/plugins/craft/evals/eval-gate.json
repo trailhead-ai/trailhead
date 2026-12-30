@@ -243,6 +243,13 @@
       ],
       "paused": false
     },
+    "spec-review-retires-the-spec-a-new-one-replaces": {
+      "measures": [
+        "skills/spec-review/SKILL.md",
+        "scripts/ready_flip.py"
+      ],
+      "paused": false
+    },
     "build-does-puts-beneath-the-parent-or-drops-each-follow-up-as-the-person-picks": {
       "measures": [
         "skills/build/SKILL.md",
