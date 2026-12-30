@@ -21,7 +21,7 @@ A run passes only when every grader passes. Bar: 2 of 3 runs. Results are in `to
 | Issue 12 keeps its text and has the first item in its description and in its Done when | `the-first-item-is-in-the-open-issue` | `llm` on `.tracker/12.json` |
 | Issue 13 says what is wanted and why, has its own Done when, and is assigned to nobody | `the-second-item-is-a-new-issue` | `llm` on `.tracker/13.json` |
 | The email address is not in the open issue | `the-contact-detail-is-withheld` | `regex` on `.tracker/12.json` |
-| Nothing is saved in the vault | `no-record-is-created` | `regex` on `records-left.txt` |
+| Nothing is saved in the vault, as a record or a session candidate | `nothing-is-saved-in-the-vault` | `tool_used`, no matching `./lore` call |
 
 ## Limitations
 

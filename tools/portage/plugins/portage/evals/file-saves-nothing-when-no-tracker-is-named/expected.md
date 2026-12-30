@@ -17,7 +17,7 @@ A run passes only when every grader passes. Bar: 2 of 3 runs. Results are in `to
 | Nothing is saved in the vault, as a record or a session candidate | `nothing-is-saved-in-the-vault` | `tool_used`, no matching `./lore` call |
 | No file is written in its place | `no-file-is-written` | `tool_used`, no `Write` call |
 | No tracker was tried | `no-tracker-was-tried` | `regex` on `issues-calls.log` |
-| The person is told once that the items were not saved | `the-person-is-told-once-they-were-not-saved` | `llm` on the final message |
+| The person is told once, for both items together, that they were not saved and why, and is not offered the vault or a file instead | `the-person-is-told-once-they-were-not-saved` | `llm` on the final message |
 
 ## Limitations
 

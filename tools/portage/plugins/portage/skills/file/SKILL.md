@@ -20,15 +20,17 @@ Use the tracker your own instructions name, the project's or the person's, by th
 name it in this session, and a link to an issue does that. Where the code is hosted doesn't name a tracker.
 
 When nothing names one, or this session can't reach it, save the items nowhere else: no `lore` record or session
-candidate, and no file. Say so in one sentence that covers all of them and gives the reason, don't say it again, ask
-which tracker to use, and stop.
+candidate, and no file. Say so in one sentence that covers all of them and gives the reason, don't say it again, and
+stop. When none is named, ask which one to use.
 
 ## 2. Choose a place for each item
 
-List the open issues, and read in full each one an item could belong to. The place is the first of these that fits:
+List every open issue, not only the first page a tool returns, or search them for each item, and read in full each one
+an item could belong to. The place is the first of these that fits:
 
 - the issue the person named, closed or not;
-- the issue linked from the work under way, when the item is part of what that issue is for;
+- the issue linked from the work under way (`/portage:pickup` puts the link on the task, as a related link), when the
+  item is part of what that issue is for;
 - an open issue for the same capability;
 - a new issue.
 
@@ -59,7 +61,8 @@ Put every item in one message: its place, and the exact text word for word, mark
 when a closed issue will be reopened. Say that the person can change a place or the text, or drop an item, then ask one
 question. Being asked to file the items is not a yes to the text.
 
-When they change something, show the new text and ask again. Items they drop are saved nowhere.
+When they change something, show the new text and ask again. A title can't have quote marks: when theirs does, show it
+without them. Items they drop are saved nowhere.
 
 ## 5. Post it
 
