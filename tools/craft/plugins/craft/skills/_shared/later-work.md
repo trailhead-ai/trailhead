@@ -19,7 +19,7 @@ In the same message, say which of these places are open, recommend one for each 
   parent is for and that needs a session of its own.
 - **File it outside the vault**, open when this session has a skill for that. Go by the skills' descriptions, and name
   the one you found. It can add the item to something already filed or file it as new. Recommend it for anything else
-  worth keeping.
+  worth keeping; when no such skill exists, recommend the best of the places that are open and say what it costs.
 - **Drop it.**
 
 Do nothing with an item before the answer.
@@ -27,13 +27,17 @@ Do nothing with an item before the answer.
 ## Do what they picked
 
 - **Now:** do it with the same care, tests and review as the rest of the work, and write no task or other record for it.
-- **A task:** `lore record create --kind task --title "<what it delivers>" --status ready --parent <kind>/<parent>
-  --label craft/stage=<stage> --label craft/tier=<tier>`, with a body that says what's wrong, what to build and its Done
-  when. Then read the parent's order with `lore record show <kind>/<parent>` and set it again with the new task in its
-  place: `lore record update <kind>/<parent> --child-order task/<first> ... < /dev/null`, naming every child.
+- **A task:** write a body that says what's wrong, what to build and its Done when, to a file, and create the task from
+  it: `lore record create --kind task --title "<what it delivers>" --status ready --parent <kind>/<parent>
+  --label craft/stage=<stage> --label craft/tier=<tier> < <body file>`. When the parent is a spec, add
+  `--related spec=<parent>`, since programs find a stage's tasks by it. A create refused with `parent-missing` went to
+  another vault: name the parent's with `--vault`. Then read the parent's order with `lore record show <kind>/<parent>`
+  and set the whole order again with the new task where it should be built, one flag for each child that isn't
+  `dropped`: `lore record update <kind>/<parent> --child-order <kind>/<first> --child-order <kind>/<second> ... < /dev/null`.
 - **File it:** run that skill with the items picked for it. Where each one goes, its exact text and the yes to post it
   belong to that skill, so don't file one any other way.
 - **Dropped, or given no place:** it is saved nowhere. Don't look for another place to keep it.
 
-Say once that the items are not saved. A later message, the closing one included, says what became of the ones the person
-picked a place for, and doesn't list the others again.
+Say that the items are not saved in the list, and only there. Later messages, a playback and the closing one included,
+report only the items that were done, made a task or filed. They leave out the dropped ones, and don't say again that
+those are not saved.

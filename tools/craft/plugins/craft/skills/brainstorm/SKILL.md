@@ -23,7 +23,7 @@ record of an understanding you both already share, not a way to reach one.
   chose.
 - Nothing else was started: no review and no mapping of stages. Tell the operator the spec's id,
   that it is a draft until its review (`/craft:spec-review`, theirs to start) makes it `ready`, and
-  where any work for later went, and stop there.
+  where any work for later that was made a task or filed went, and stop there.
 
 ## Start from what is already known
 
@@ -76,7 +76,8 @@ of scope, goes into no spec and no task unless the operator picks that.
 Read `../_shared/later-work.md` now and follow it in full.
 
 Show the list and wait for the answer before you write the spec: an item the operator wants done now
-goes into this version of it. Create or file the others once the spec exists.
+goes into this version of it. The parent here is the record the spec itself will sit beneath, when it
+has one. Create or file the others once the spec exists.
 
 A decision that only concerns an item goes with it: quoted word for word in the list, and left out of
 the spec.

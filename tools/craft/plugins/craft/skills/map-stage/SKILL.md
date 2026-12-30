@@ -19,7 +19,7 @@ are the plan. There is no plan run, no council and no stop for approval.
 
 - Every acceptance criterion tagged with the current stage, and every open follow-up entry waiting
   on the current stage, is covered by exactly one task.
-- Nothing from a later stage became a task, and the only records written are tasks and what links and
+- Nothing from a later stage became a task unless the operator picked that, and the only records written are tasks and what links and
   orders them.
 - Each task is written through lore, linked to its spec and placed beneath it, labelled with its
   stage and tier, and depends on every task it needs and every task it shares a file with.

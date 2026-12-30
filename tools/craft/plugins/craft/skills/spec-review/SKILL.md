@@ -108,4 +108,6 @@ The findings left for later come last. For how to show them, before you write th
 
 Read `../_shared/later-work.md` now and follow it in full.
 
-One the operator wants done now goes into this spec, which is `ready`, so through `/lore:correct`.
+The parent here is the record this spec itself sits beneath, when it has one. One the operator wants
+done now goes into this spec: through `/lore:correct` once it is `ready`, by a plain update while it
+is a draft.

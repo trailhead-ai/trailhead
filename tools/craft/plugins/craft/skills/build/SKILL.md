@@ -165,6 +165,7 @@ message. When there is some, before you write that message:
 Read `../_shared/later-work.md` now and follow it in full.
 
 One the operator wants done now is built on this branch, and the pull request updated to cover it.
+When the review is already done, the new part gets its own, and on a Sensitive task its own audit.
 
 ## Open the pull request
 
