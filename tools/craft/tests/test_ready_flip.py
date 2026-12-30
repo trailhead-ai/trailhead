@@ -267,3 +267,67 @@ def test_a_spec_that_does_not_exist_is_refused(runner, capsys):
     code, _out, err = _flip(runner, capsys)
     assert code == 1
     assert "reason-code: spec-not-found" in err
+
+
+OLD_ID = "spec/the-earlier-spec"
+
+
+def _make_replacement(runner, body, replaces=OLD_ID):
+    done = runner(
+        ["record", "create", "--kind", "spec", "--title", "The earlier spec", "--status", "ready", "--vault", VAULT],
+        _body(AUTOMATED),
+    )
+    assert done.returncode == 0, done.stderr
+    _make_spec(runner, body)
+    done = runner(["record", "update", SPEC_ID, "--vault", VAULT, "--label", f"craft/supersedes={replaces}"])
+    assert done.returncode == 0, done.stderr
+
+
+def _sidecar(runner, record_id):
+    return json.loads(runner(["record", "show", record_id, "--vault", VAULT, "--json"]).stdout)["sidecar"]
+
+
+def test_a_spec_that_replaces_another_retires_it_on_becoming_ready(runner, capsys):
+    _make_replacement(runner, _body(AUTOMATED))
+    code, out, err = _flip(runner, capsys)
+    assert code == 0, err
+    assert _sidecar(runner, SPEC_ID)["status"] == "ready"
+    assert _sidecar(runner, SPEC_ID)["supersedes"] == [OLD_ID]
+    assert _sidecar(runner, OLD_ID)["status"] == "superseded"
+    assert f"superseded: {OLD_ID}" in out
+
+
+def test_a_replacement_that_stays_a_draft_leaves_the_earlier_spec_in_force(runner, capsys):
+    _make_replacement(runner, _body(CODE_NAMED))
+    before = _sidecar(runner, OLD_ID)
+    code, _out, _err = _flip(runner, capsys)
+    assert code == 1
+    assert _sidecar(runner, SPEC_ID)["status"] == "draft"
+    assert _sidecar(runner, OLD_ID) == before
+
+
+@pytest.mark.parametrize(
+    ("replaces", "reason"),
+    [
+        ("spec/no-such-spec", "replaced-spec-not-found"),
+        ("the-earlier-spec", "invalid-supersedes-label"),
+        (SPEC_ID, "invalid-supersedes-label"),
+    ],
+    ids=["missing", "not-a-spec-id", "itself"],
+)
+def test_a_replacement_naming_no_usable_spec_stays_a_draft(runner, capsys, replaces, reason):
+    _make_replacement(runner, _body(AUTOMATED), replaces)
+    code, _out, err = _flip(runner, capsys)
+    assert code == 1
+    assert f"reason-code: {reason}" in err
+    assert _sidecar(runner, SPEC_ID)["status"] == "draft"
+
+
+def test_a_retirement_that_fails_says_the_spec_is_ready_and_how_to_finish(runner, capsys):
+    _make_replacement(runner, _body(AUTOMATED))
+    runner.inject(["record", "supersede"], returncode=1, stderr="disk full")
+    code, _out, err = _flip(runner, capsys)
+    assert code == 2
+    assert "reason-code: supersede-failed" in err
+    assert f"{SPEC_ID} is ready" in err
+    assert f"lore record supersede {OLD_ID} --by {SPEC_ID} --vault {VAULT}" in err
