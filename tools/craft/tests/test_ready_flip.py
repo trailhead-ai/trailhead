@@ -325,9 +325,23 @@ def test_a_replacement_naming_no_usable_spec_stays_a_draft(runner, capsys, repla
 
 def test_a_retirement_that_fails_says_the_spec_is_ready_and_how_to_finish(runner, capsys):
     _make_replacement(runner, _body(AUTOMATED))
-    runner.inject(["record", "supersede"], returncode=1, stderr="disk full")
+    runner.inject(["record", "supersede"], returncode=1, stderr="disk full", times=1)
     code, _out, err = _flip(runner, capsys)
     assert code == 2
     assert "reason-code: supersede-failed" in err
-    assert f"{SPEC_ID} is ready" in err
-    assert f"lore record supersede {OLD_ID} --by {SPEC_ID} --vault {VAULT}" in err
+    assert "disk full" in err
+    assert _sidecar(runner, SPEC_ID)["status"] == "ready"
+    assert _sidecar(runner, OLD_ID)["status"] == "ready"
+    command = err.split("to try again: lore ")[1].splitlines()[0]
+    assert runner(command.split()).returncode == 0
+    assert _sidecar(runner, OLD_ID)["status"] == "superseded"
+
+
+def test_a_replacement_for_a_dropped_spec_becomes_ready_and_leaves_it_dropped(runner, capsys):
+    _make_replacement(runner, _body(AUTOMATED))
+    assert runner(["record", "update", OLD_ID, "--vault", VAULT, "--status", "dropped"]).returncode == 0
+    code, out, err = _flip(runner, capsys)
+    assert code == 0, err
+    assert _sidecar(runner, SPEC_ID)["status"] == "ready"
+    assert _sidecar(runner, OLD_ID)["status"] == "dropped"
+    assert "superseded:" not in out

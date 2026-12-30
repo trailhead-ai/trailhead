@@ -106,7 +106,8 @@ what came of it.
 ## Report
 
 Lead with the outcome: the spec is `ready`, or it stays a draft and why. When it replaced an earlier
-spec, name that spec and say it is now superseded. Then the findings, grouped
+spec, name that spec and say it is now superseded; when that step failed, say instead that both specs
+are in force and give the operator the command. Then the findings, grouped
 Fixed, Accepted and Dropped, one line each in plain words, and the answers the operator gave. Do not
 start the next ritual: the operator chooses when to map a stage or build.
 

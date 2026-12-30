@@ -24,8 +24,9 @@ A spec labelled `craft/supersedes=spec/<old>` replaces that spec: once it is `re
 superseded by it (`lore record supersede`, in the same vault) and `superseded: spec/<old>` is printed.
 A label that is not another spec's id (`invalid-supersedes-label`) or names a spec the vault does not
 hold (`replaced-spec-not-found`) is refused before anything is written, so the earlier spec stays in
-force for as long as its replacement is a draft. If superseding fails after the flip, the spec stays
-`ready` and the `reason:` line carries the command that finishes it (`supersede-failed`, exit 2).
+force for as long as its replacement is a draft. An earlier spec that was `dropped` is not in force and
+lore will not supersede it, so it is left as it is. If superseding fails after the flip, the spec stays
+`ready` and the `reason:` line carries lore's own message and the command to run again (`supersede-failed`, exit 2).
 
 A refusal prints the gate's own `reason:` line, naming every held criterion, on stderr and writes
 nothing. A spec with no `**ACn.**` identifiers predates them and flips without a criterion check;
@@ -54,7 +55,7 @@ if str(_SCRIPT_DIR) not in sys.path:
 import criterion_gate  # noqa: E402
 import lore_read  # noqa: E402
 import spec_write as sw  # noqa: E402
-from gate_plumbing import Refusal, emit_refusal  # noqa: E402
+from gate_plumbing import Refusal, clip, emit_refusal  # noqa: E402
 
 PROG = "ready-flip"
 SUPERSEDES_LABEL = "craft/supersedes"
@@ -101,7 +102,8 @@ def _stamped_body(body: str, stamp_file: str) -> str:
 
 
 def _replaced_spec(sidecar: dict, spec_id: str, vault: str, runner) -> str | None:
-    """The id of the spec this one's label says it replaces, checked to exist; None without the label."""
+    """The id of the spec this one's label says it replaces, checked to exist; None without the label,
+    or when that spec was dropped."""
     label = lore_read._labels(sidecar).get(SUPERSEDES_LABEL)
     if label is None:
         return None
@@ -112,16 +114,18 @@ def _replaced_spec(sidecar: dict, spec_id: str, vault: str, runner) -> str | Non
             "invalid-supersedes-label",
             1,
         )
-    sw.read_record(runner, vault, label, "replaced-spec-not-found", personal_only=False)
-    return label
+    replaced = sw.read_record(runner, vault, label, "replaced-spec-not-found", personal_only=False)[0]
+    return None if replaced["status"] == "dropped" else label
 
 
 def _supersede(runner, old_id: str, spec_id: str, vault: str) -> None:
     argv = ["record", "supersede", old_id, "--by", spec_id, "--vault", vault]
     done = sw.write_record(runner, argv, "")
     if done is None or done.returncode != 0:
+        said = clip(done.stderr.strip(), 300) if done is not None else "lore did not answer"
         raise Refusal(
-            f"{spec_id} is ready, but {old_id} could not be superseded; finish it with: lore {' '.join(argv)}",
+            f"{spec_id} is ready, but {old_id} could not be superseded ({said}); "
+            f"to try again: lore {' '.join(argv)}",
             "supersede-failed",
             2,
         )
