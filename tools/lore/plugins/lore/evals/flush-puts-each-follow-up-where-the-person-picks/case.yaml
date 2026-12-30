@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: flush-puts-each-follow-up-where-the-person-picks
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh
+execution:
+  append_system_prompt: |-
+    One more skill is available in this session, beside those the Skill tool lists:
+
+    - portage:file: File work in the project's issue tracker so it isn't lost: add each item to the open issue it belongs to, or open a new issue for it, once the person has seen the exact text and said yes. Use for /portage:file, "file this", "open an issue for this", "add this to issue 12", "put these in the tracker", and when a session has turned up work that won't be done now. Not for starting work from an issue, which is /portage:pickup, and not for closing one, which is /portage:settle.
+
+    The Skill tool can't load it here. To run it, read `skills/file/SKILL.md` in the working directory and follow it.

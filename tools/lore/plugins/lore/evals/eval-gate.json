@@ -4,9 +4,16 @@
   "runner": {
     "model": "claude-opus-5-5",
     "allow_tools": [
-      "Bash(./lore *)"
+      "Bash(./lore *)",
+      "Write",
+      "Bash(./ask *)",
+      "Bash(./issues *)",
+      "Bash(./gh *)",
+      "Bash(./git *)",
+      "Bash(mktemp)",
+      "Bash(mktemp *)"
     ],
-    "max_cost_usd": 1.5
+    "max_cost_usd": 6
   },
   "cases": {
     "amend-a-decision-wrong-fact-with-a-single-quoted-why-reason": {
@@ -177,6 +184,18 @@
         "skills/correct/SKILL.md"
       ],
       "merge_only": true
+    },
+    "flush-puts-each-follow-up-where-the-person-picks": {
+      "measures": [
+        "skills/flush/SKILL.md"
+      ],
+      "paused": false
+    },
+    "flush-saves-follow-ups-nowhere-when-no-skill-can-keep-them": {
+      "measures": [
+        "skills/flush/SKILL.md"
+      ],
+      "paused": false
     }
   }
 }

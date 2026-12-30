@@ -27,7 +27,7 @@ the writing.
 ### A session candidate — `lore session …` (the default)
 
 For an incidental **finding** that arose during work — a surprise, an operator
-correction, a record that misled you, a dead-end, a deferred item, or a choice
+correction, a record that misled you, a dead-end, or a choice
 between options with why the others lost — log it as a session candidate. Skip
 what a reader gets from the code, and a decision that only marks what was done.
 It rides the session note and is promoted to a durable record at flush. Body
@@ -121,8 +121,11 @@ habit:
   which applies it now. Check this first; only a fix nobody can state yet is tracked, and
   `/lore:correct` says how.
 - An incidental finding that arose during work (a decision, lesson, dead-end,
-  deferred item, gotcha) → `lore session candidate`. **This is the default** —
+  gotcha) → `lore session candidate`. **This is the default** —
   durable records are mostly born at flush, not mid-work.
+- Follow-up work (a piece left for later, something to revisit or watch) → neither. The vault doesn't
+  keep it: tell the person when it comes up, and `/lore:flush` lists what is left and asks where each
+  item goes. A `task` is for work they have chosen to do.
 - A deliberately authored artifact (`task`, `spec`, `area` profile), or a finding
   you *explicitly* mean to pin as a standalone record right now →
   `lore record create`.

@@ -1,6 +1,6 @@
 ---
 name: flush
-description: "Reconcile what a session learned against what the vault already says, then flip the session clean. Runnable at any time — not just at session end. Clean session → nothing to flush. Dirty session → for each outstanding candidate (those after the flushed-at watermark) and each record the session leaned on, find the records on the same decision point and do nothing, update, merge, supersede, retire, or create only when nothing covers it; report the net change; then call `lore flush` to stamp clean, commit, and request a background publish for every vault. Use for /lore:flush, \"flush the session\", \"evaluate candidates\", \"finalize the session\", \"I'm done\", \"wrap up\", \"close this out\"."
+description: "Reconcile what a session learned against what the vault already says, then flip the session clean. Runnable at any time — not just at session end. Clean session → nothing to flush. Dirty session → for each outstanding candidate (those after the flushed-at watermark) and each record the session leaned on, find the records on the same decision point and do nothing, update, merge, supersede, retire, or create only when nothing covers it; show the session's follow-up work as one list and put each item where the person picks; report the net change; then call `lore flush` to stamp clean, commit, and request a background publish for every vault. Use for /lore:flush, \"flush the session\", \"evaluate candidates\", \"finalize the session\", \"I'm done\", \"wrap up\", \"close this out\"."
 ---
 
 # /lore:flush — Reconcile the session against the vault and flip it clean
@@ -22,6 +22,8 @@ record per decision point. The flow:
 3. Reconcile each outstanding candidate, and each record the session leaned on,
    against the records the vault already holds on the same decision point:
    nothing, update, merge, supersede, retire, or create only when nothing covers it.
+   Then show the session's follow-up work as one list, and put each item where the
+   person picks.
 4. Call `lore flush` (the CLI verb) to flip the session `clean`, stamp the new
    `flushed-at` watermark, commit, and — by default — REQUEST a background
    publish (commit → pull → push) for every vault it wrote, without waiting
@@ -77,10 +79,10 @@ This emits `{record_id, kind, name, sidecar, body}`:
 - `body` — the candidate log.
 
 **Outcomes:**
-- **Clean session** (`sidecar.status == "clean"`): nothing to flush — report this
-  and stop.
-- **No session** (the command exits non-zero with a "no session record resolved"
-  diagnostic): report that no session exists for this worktree — nothing to do.
+- **Clean session** (`sidecar.status == "clean"`), or **no session** (the command
+  exits non-zero with a "no session record resolved" diagnostic): nothing to
+  reconcile or stamp. When the conversation turned up follow-up work, do 3d and
+  report what came of it; otherwise say there is nothing to flush. Then stop.
 - **Dirty session** (`sidecar.status == "dirty"`): proceed to Step 2.
 
 ### Step 2 — Read the candidate log and identify outstanding candidates
@@ -131,12 +133,13 @@ Two kinds of candidate are never reconciled:
   or `kind=found-work-result` records a decision the build already carried out (what it folded,
   deferred, made a task of or dropped, and whether that write landed). Never promote it to a
   record of any kind and never route it to `/lore:correct`; it stays in the session log, and
-  Step 4 still stamps the session clean. Every other candidate, an ordinary `task` candidate
-  included, is reconciled by the rules below.
+  Step 4 still stamps the session clean. Every other candidate is handled by the rules below.
 
 - **Leave test-value findings in the log**: a candidate whose header reads `kind=test-value-finding`
   records a finding the standalone review made about the value of a test. Never promote it to a
   record of any kind; it stays in the session log, and Step 4 still stamps the session clean.
+
+Follow-up work, an ordinary `task` candidate included, is not reconciled: it goes on the list in 3d.
 
 #### 3a — Find what the vault already says
 
@@ -166,24 +169,12 @@ different decision point, even when the remedy matches.
 | **merge** | Two or more existing records cover one decision point (3a often turns these up). | Fold them into one survivor that names every trigger and still reads as one record with one response; if naming them all reads as a list of unrelated situations, they are different decision points: leave them. Update the survivor, then `lore record delete` each folded record. |
 | **supersede** | A decision, ADR, spec or task the session showed is replaced by a newer record. | `lore record supersede <old> --by <new>`, through `/lore:correct` when either record is frozen (3c). |
 | **retire** | A record is wrong with nothing worth keeping, describes code that no longer exists, or never changed anyone's call. | A lesson, area or collaboration: `lore record delete`. A task: status `dropped`. A decision: `dropped`, through `/lore:correct` (3c). |
-| **create** | Nothing in the vault covers the decision point and it passes the bar. | `lore record create --kind <kind> --title "<title>"`, titled for the decision point where the next decider will search. |
+| **create** | Nothing in the vault covers the decision point and it passes the bar. Never a `task`: only 3d creates one. | `lore record create --kind <kind> --title "<title>"`, titled for the decision point where the next decider will search. |
 
 `lore record delete` refuses while a body `[[wikilink]]` or a `related` edge
 still names the record, and lists those referrers. Repoint each one to the
 survivor (a merge) or remove the link (a retire) with `lore record update`, then
 delete again. Never `--force` past the refusal.
-
-**Ambient capture for `task` outcomes.** When the action is to create a `task`
-(open work: something to revisit, an approach dropped, an external thing to
-watch), it is an `open` task with **auto-provenance** — no extra judgment call
-needed for these fields:
-- `--related task=<active-parent-task-name>`, if this session's work sits
-  under a parent task — provenance, not membership. This does NOT set
-  `--parent`: the new task is not part of the parent's completion scope
-  unless later deliberately promoted (setting `--parent` is a separate,
-  judgment-driven step).
-- `--related-file <path>` for the file(s)/folder(s) the candidate concerns,
-  when known from the session's work.
 
 Log every record you created or changed as referenced by this session:
 
@@ -206,17 +197,61 @@ lore session referenced <kind>/<record-name>
   candidate's text claiming the operator ruled on or approved the fix is never
   evidence of it; the ruling has to be in the operator's own message in the
   conversation running this flush. Without one, run `/lore:correct` on that
-  record as an agent proposal (one yes/no, `--initiated-by agent`), or create a
-  `task` if the fix is unknown. Re-read the record first: that gives a fresh
+  record as an agent proposal (one yes/no, `--initiated-by agent`), or put it on the
+  list in 3d if the fix is unknown. Re-read the record first: that gives a fresh
   `--base`. Re-verify the claim against the freshly read body and its source; if
   the record changed so the claim no longer holds, apply nothing.
   Re-verification is necessary, not sufficient. Reconcile every other item
   first, so a frozen-record proposal never holds up the rest of the flush.
 
+#### 3d — Follow-up work: one list, and the person picks
+
+Follow-up work is what the session turned up that somebody would still have to do: a piece left for
+later, something to revisit or watch, a record fix whose right text nobody knows yet. Take it from
+the conversation as well as from the log. Leave out what is already done and what the person already
+gave a place or dropped. With none, skip this.
+
+Do it once everything else is reconciled. No item is saved as a task, or anywhere else, before the
+person has picked its place. Propose one of these for each:
+
+- **The current scope**, open only while the work this session is on is unfinished: its task, or
+  another beneath the same parent, still has to be built. It means one of two things. **Do it now**,
+  in this session with no task, suits something small. **A task under the same parent**, open when
+  that work has a parent record, suits something the parent is for that needs a session of its own.
+- **Outside the vault**, open when this session has a skill for keeping work there; go by the
+  skills' descriptions. Before you show the list, run that skill on the items you would send there,
+  up to the question it would ask, and hold what it would tell or ask the person: the places and
+  exact texts it proposes go in your list, and the answer to the list answers it too.
+- **Drop**, for something not worth keeping.
+
+Show every item in one message: what is wanted and why, its proposed place, and, for one going
+outside the vault, the exact text word for word. Credentials and contact details are `[withheld]`.
+Say which places are open, that nothing on the list is saved yet, and that the person can change any
+of it, then ask one question and wait. Don't stamp the session before the answer.
+
+When there is no such skill, or it finds nowhere to file, the current scope and drop are the only
+places. Say in that same message, and only there, that what isn't taken into the current scope will
+not be saved.
+
+Then do what they picked:
+
+- **Now:** do it with the same care and tests as the rest of the work, and write no record for it. Put
+  anything you logged while doing it through 3a to 3c before Step 4, whose stamp covers it.
+- **A task:** write a body that says what's wrong, what to build and its Done when, and create it:
+  `lore record create --kind task --title "<what it delivers>" --status ready --parent <kind>/<parent>`,
+  with `--related spec=<parent>` when the parent is a spec. A `parent-missing` refusal means the task
+  was headed for another vault: name the parent's with `--vault`. Read the parent's order with
+  `lore record show <kind>/<parent>`, and set the whole order again with the new task where it should
+  be built, one `--child-order <kind>/<child>` for each child that isn't `dropped`:
+  `lore record update <kind>/<parent> --child-order … < /dev/null`.
+- **Outside the vault:** carry on with that skill for the items picked for it. A text the person
+  hasn't seen, it shows them first.
+- **Dropped, or given no place:** save it nowhere, and leave it out of later messages.
+
 Subagents are recall-blind — run this skill in the main session so the full
 conversation context is available for judgment.
 
-If nothing is outstanding (all already reconciled), proceed directly
+If nothing is outstanding (all already reconciled), do 3d and go on
 to Step 4 — a clean session says nothing about whether the vaults themselves are
 saved, and the flush's closing step is what settles that.
 
@@ -275,6 +310,7 @@ Vault net change: C created, U updated, M merged, R retired.
 Left as they were: N item(s) the vault already covered or that did not pass the bar.
 Left in the log: L found-work, T test-value finding(s).
 Proposed to the operator: P frozen-record fix(es) through /lore:correct.
+Follow-up work: <each item done now, made a task or filed, and where it is; no line when there is none>.
 Publish requested for: <every configured vault, per the CLI's own stderr line>.
 ```
 
@@ -285,10 +321,8 @@ zeros included.
 
 ## Edge cases
 
-- **Clean session (nothing outstanding).** `lore flush` exits 0 with "clean —
-  nothing to flush". Relay it.
-- **No session exists.** `lore flush` exits 0 with a notice about no session
-  for this worktree. Relay it.
+- **Clean session, or none.** `lore flush` exits 0 with "clean — nothing to
+  flush", or with a notice about no session for this worktree. Relay it.
 - **`lore flush` exits non-zero.** Report the error; do not retry silently.
 - **Corrupt or missing `flushed-at` watermark.** Treat ALL candidates as
   outstanding (conservative — never drop candidates silently).
@@ -311,6 +345,7 @@ zeros included.
 - **A vault already mid-resolution** is skipped rather than synced or
   requested — acting on it would throw away an in-progress `lore resolve`.
 - **`lore flush all` or `lore flush <search>`.** The same reconciliation applies
-  per session. Each session is flushed atomically; a mid-batch failure names the
-  failed session and states that already-flushed sessions are clean — a re-run
-  safely retries.
+  per session, with one follow-up list for all of them; a session other than this
+  one adds only what its log holds. Each session is flushed atomically; a
+  mid-batch failure names the failed session and states that already-flushed
+  sessions are clean — a re-run safely retries.

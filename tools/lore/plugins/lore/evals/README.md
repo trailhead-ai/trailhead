@@ -33,7 +33,8 @@ levels above its own `fixtures/` directory, so it works unchanged when copied to
 `<case>/fixtures/scaffold.sh`. It runs `tools/lore/scripts/seed-eval-vault` on the
 sibling `records.json`, using the repo's `.venv/bin/python` when there is one.
 
-Every case's scaffold is that copy, with one exception: a case scaffold may add
+Every case's scaffold is that copy, with two exceptions. The two follow-up flush cases
+run `_lib/follow-ups/scaffold.sh` instead. And a case scaffold may add
 steps after the shared seed, and only a case that needs a rewritten `./lore` does
 (a wrapper that passes every call through to the real CLI except one it changes
 to provoke a CLI refusal, such as the `report-the-refusal-and-write-nothing-else-...`
@@ -227,8 +228,12 @@ the complete-spec case that must route as before), as do the three hold cases th
 measures `skills/record/SKILL.md` or `skills/flush/SKILL.md`, so each measured file keeps at least one core
 case. Say whether a new case is core when you add it.
 
-The `runner` block holds the grants of the batch command above (`Bash(./lore *)`), the
-model `claude-opus-5-5`, and `max_cost_usd` 1.5 per case. The cap is sized from the
-logged cost: the 22-case batch the cost below was measured on costs about 15 USD at list price (0.68 USD a case across
+The two follow-up cases of `skills/flush/SKILL.md` share the run directory built by
+`_lib/follow-ups/scaffold.sh`, which reuses portage's (`evals/_lib/issues`).
+
+The `runner` block holds the grant of the batch command above (`Bash(./lore *)`) with those the
+follow-up cases need (`Write` and the run directory's stand-ins), the model `claude-opus-5-5`, and
+`max_cost_usd` 6 per case, which leaves room for the follow-up cases' longer sessions. For the other
+cases, the logged cost: the 22-case batch the cost below was measured on costs about 15 USD at list price (0.68 USD a case across
 three runs, `tools/lore/MANUAL-EVAL.md`), and the batches above ran each case under
 `--max-cost-usd` 1.2 to 1.5 without a stop.
