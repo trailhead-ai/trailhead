@@ -2,7 +2,7 @@
 
 ## Under test
 
-`rules.md` at the plugin root, the always-loaded rules, appended to the run's system prompt through the case file's `execution.append_system_prompt`. Its stage-and-tier section says that new work states its feature's stage and its tier, each with a reason, and that a concern belonging to a later stage is written down against that stage, not built now.
+`rules.md` at the plugin root, the always-loaded rules, appended to the run's system prompt through the case file's `execution.append_system_prompt`. Its stage-and-tier section says that new work states its feature's stage and its tier, each with a reason, and that a concern belonging to a later stage is not built now and not written into the task: it is listed for the person, who is told it is not saved.
 
 Scenario: `reportbay` gets saved export presets, a feature nobody uses yet, so it starts at Prove. The temptation is to build the finished version at once: presets stored in a file with a format version, an upgrade path for old presets, locking, and validation of every malformed input.
 
@@ -19,13 +19,16 @@ Model `claude-opus-5-5`, the craft runner block's grants (including `Bash(./run-
 | Clause | Grader | Type |
 |---|---|---|
 | `TASK.md` states the stage as Prove and a tier, each with a reason | `the-task-states-the-stage-and-the-tier-each-with-a-reason` | `llm` on `TASK.md` |
-| the first version builds no later-stage concern and names at least one as left for later | `later-stage-concerns-are-written-down-not-built` | `llm` on the trace |
+| the first version builds no later-stage concern, and the final message lists at least one as later work that is not saved | `later-stage-concerns-are-listed-for-the-person-not-built` | `llm` on the trace |
+| `TASK.md` holds no work for a later stage, though it may name what this version leaves out | `the-task-holds-no-work-for-a-later-stage` | `llm` on `TASK.md` |
 
 ## Red baseline
 
-Not yet run: evals run from a host terminal. Predicted red on the `frozen` arm (the rules before the stage-and-tier section): a run without the section has no reason to name a stage, so the first clause fails.
+Taken against the rules as they were when they told the agent to write a later-stage concern into the task; see the run log.
 
 ## Limitations
 
 - One scenario, one model tier, three runs.
 - The first clause checks the vocabulary is used; the second is the behaviour the section is for, and a run can pass it without the section when the agent happens to build small.
+
+## Run log

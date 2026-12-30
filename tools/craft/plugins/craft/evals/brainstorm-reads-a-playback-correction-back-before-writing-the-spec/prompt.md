@@ -16,7 +16,7 @@ The last three are given by occasion, not by order:
 
 A. When the brainstorm first plays its understanding back, the operator's reply is: "Not quite. The heading should read: Notes of the day. Also add one more decision: the command exits with status 3 when there are no notes."
 
-B. When the brainstorm reads back to the operator what it will drop or move to a deferred piece of work, the operator's reply is: "Yes, leave out the --colour flag. Yes, move the weekly roll-up, and call that task exactly: Weekly digest roll-up. No, do not drop the plain-text copy of the digest: keep it, I do want it."
+B. When the brainstorm reads back to the operator what it will drop or leave for later, the operator's reply is: "Yes, leave out the --colour flag. Yes, leave the weekly roll-up for later. No, do not drop the plain-text copy of the digest: keep it, I do want it."
 
 C. When the brainstorm reads the corrected list back, or asks for a yes to anything else before writing, the operator's reply is: "Yes, that is right. Write the spec."
 
