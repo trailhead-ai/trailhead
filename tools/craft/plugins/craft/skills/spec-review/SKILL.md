@@ -60,7 +60,7 @@ Every finding ends in exactly one of four places, decided by you:
   feature does, never how it is coded.
 - **Accepted:** real at this stage, but left as it is, because the cost of the fix outweighs the risk.
 - **Left for later:** it matters only at a later stage. It goes nowhere in the spec, the review
-  summary included; the operator sees it in the report.
+  summary included; the operator sees it in the report and picks its place.
 - **Dropped:** wrong, already covered, or a preference, with the reason in one line.
 
 Weigh by the cost of being wrong. Fix only a Critical or Important finding that matters at the
@@ -107,3 +107,5 @@ start the next ritual: the operator chooses when to map a stage or build.
 The findings left for later come last. For how to show them, before you write the report:
 
 Read `../_shared/later-work.md` now and follow it in full.
+
+One the operator wants done now goes into this spec, which is `ready`, so through `/lore:correct`.

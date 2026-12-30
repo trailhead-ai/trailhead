@@ -28,3 +28,5 @@ The craft runner block's grants and model of `eval-gate.json`, `--ablation none`
 - One fixture, one model tier.
 
 ## Run log
+
+Red, against the text that offered only to file or drop: 0 of 2, 0.5 and 0.25; no message offered doing an item now or a task beneath the parent, and the task was missing or not beneath it, though the reply asked for both. Green: 2 of 2. Opus 5.5, stopping once the bar was reached or out of reach.

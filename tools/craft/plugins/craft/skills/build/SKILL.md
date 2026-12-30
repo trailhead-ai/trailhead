@@ -159,10 +159,12 @@ missing, do that work first.
 ## Work for later
 
 Work for a later stage, and a separate piece of work you come across, isn't built and isn't written
-into a task, a spec or a session candidate. Show it in your closing message. When there is some,
-before you write that message:
+into a task, a spec or a session candidate unless the operator picks that. Show it in your closing
+message. When there is some, before you write that message:
 
 Read `../_shared/later-work.md` now and follow it in full.
+
+One the operator wants done now is built on this branch, and the pull request updated to cover it.
 
 ## Open the pull request
 

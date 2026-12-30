@@ -1,18 +1,39 @@
-# Work for later: shown, offered, never kept in the vault
+# Work for later: shown with a place for each item, and the person picks
 
 A spec or a task holds only the work being done now. Work for a later stage, and a separate piece left out of this work,
-goes into no spec, task, session candidate or other `lore` record, and no file of your own.
+goes into no spec, task, session candidate or other `lore` record, and no file of your own, until the person picks a
+place that puts it there.
 
 A spec or a task may name what it leaves out, in a few words each, so nobody takes it for an oversight. It says no more
 than that: not what the later work has to do, and not when to pick it up.
 
-1. **Show it as one list.** Give each item a line or two: what is wanted and why, with any wording, name or value the
-   person settled for it, word for word. Credentials and contact details are `[withheld]`. Say that none of it is saved.
-2. **Offer to file it, in the same message.** Look through the skills this session has for one that keeps work outside the
-   vault, going by their descriptions. When there is one, propose for each item whether to file it with that skill, named,
-   or drop it. Once the person agrees, run the skill with the items they kept. Where each item goes, its exact text and the
-   yes to post it belong to that skill, so don't file one any other way.
-3. **With no such skill, or when the person declines, the items are saved nowhere.** Don't look for another place to keep
-   them.
+## Show the list and ask
 
-Say once that they are not saved. A later message, the closing one included, doesn't list them again or repeat it.
+Put every item in one message. Give each a line or two: what is wanted and why, with any wording, name or value the
+person settled for it, word for word. Credentials and contact details are `[withheld]`. Say that none of it is saved.
+
+In the same message, say which of these places are open, recommend one for each item, and ask:
+
+- **Do it now**, in this session, with no task: it joins the work under way. Recommend it for something small that fits.
+- **A task under the same parent**, open when the work under way has a parent record. Recommend it for something that
+  parent is for and that needs a session of its own.
+- **File it outside the vault**, open when this session has a skill for that. Go by the skills' descriptions, and name
+  the one you found. It can add the item to something already filed or file it as new. Recommend it for anything else
+  worth keeping.
+- **Drop it.**
+
+Do nothing with an item before the answer.
+
+## Do what they picked
+
+- **Now:** do it with the same care, tests and review as the rest of the work, and write no task or other record for it.
+- **A task:** `lore record create --kind task --title "<what it delivers>" --status ready --parent <kind>/<parent>
+  --label craft/stage=<stage> --label craft/tier=<tier>`, with a body that says what's wrong, what to build and its Done
+  when. Then read the parent's order with `lore record show <kind>/<parent>` and set it again with the new task in its
+  place: `lore record update <kind>/<parent> --child-order task/<first> ... < /dev/null`, naming every child.
+- **File it:** run that skill with the items picked for it. Where each one goes, its exact text and the yes to post it
+  belong to that skill, so don't file one any other way.
+- **Dropped, or given no place:** it is saved nowhere. Don't look for another place to keep it.
+
+Say once that the items are not saved. A later message, the closing one included, says what became of the ones the person
+picked a place for, and doesn't list the others again.

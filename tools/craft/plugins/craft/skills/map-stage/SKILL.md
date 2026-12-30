@@ -61,10 +61,13 @@ holds criteria or follow-ups for a later stage, they become a line in the outlin
 task, because what this stage teaches usually changes what the next one should be. The outline is
 written nowhere else: the spec already holds them, and the next stage is mapped from them.
 
-Later work you come across that the spec doesn't hold goes in no task and isn't added to the spec.
-Show it with your report. When there is some, before you write the report:
+Later work you come across that the spec doesn't hold goes in no task and isn't added to the spec
+unless the operator picks that. Show it with your report. When there is some, before you write the
+report:
 
 Read `../_shared/later-work.md` now and follow it in full.
+
+Mapping builds nothing, so the parent here is the spec, and "do it now" is not one of the places.
 
 ## Shape the tasks
 
@@ -144,7 +147,8 @@ then reconcile:
 
 - a task that is `done` or `in-progress` is never edited, apart from placing it (below); when a
   criterion it covers has changed since, the change gets a new task of its own that depends on it;
-- an unbuilt task whose criteria still read the same is kept;
+- an unbuilt task whose criteria still read the same is kept, and so is one the operator added that
+  covers no criterion;
 - an unbuilt task whose criteria changed is rewritten in place (`lore record update task/<task>`
   with the new body and both labels, as on a new task), and its links updated (`--depends-on`,
   `--unset-depends-on`);

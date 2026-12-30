@@ -168,8 +168,10 @@ change. Brainstorm labels each spec it writes, and map-stage each task, with
 rollback, failure visibility and reach to other consumers a review raises, and a
 finding that matters only at a later stage is not fixed. A spec covers one
 version, so that finding, like any other work for later, goes into no spec or
-task: the skill lists it for the operator, says it is not saved, and offers to
-file it with whatever skill the session has for keeping work outside the vault.
+task by itself: the skill lists it for the operator, says it is not saved, and
+recommends a place for it. The operator picks: do it now with no task, add a
+task under the same parent, file it with whatever skill the session has for
+keeping work outside the vault, or drop it.
 
 Brainstorm certifies a drafted spec with:
 

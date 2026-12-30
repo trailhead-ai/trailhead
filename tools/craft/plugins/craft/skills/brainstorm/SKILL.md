@@ -19,11 +19,11 @@ record of an understanding you both already share, not a way to reach one.
   the same answer. The operator said so to your playback.
 - One `spec` record exists at status `draft`, holding the version being built now and nothing for
   later, labelled with its stage and tier.
-- The operator saw the work left for later before the spec was written, and what they agreed to file
-  was handed over.
+- The operator saw the work left for later before the spec was written, and each item went where they
+  chose.
 - Nothing else was started: no review and no mapping of stages. Tell the operator the spec's id,
   that it is a draft until its review (`/craft:spec-review`, theirs to start) makes it `ready`, and
-  where any work for later was filed, and stop there.
+  where any work for later went, and stop there.
 
 ## Start from what is already known
 
@@ -71,12 +71,12 @@ and the first version, don't propose one: confirm theirs in the playback. Either
 ### Work for later
 
 The spec covers one version. The rest of the destination, and each separate piece you would move out
-of scope, goes into no spec and no task.
+of scope, goes into no spec and no task unless the operator picks that.
 
 Read `../_shared/later-work.md` now and follow it in full.
 
-Show the list and wait for the answer before you write the spec, because an item the operator wants
-now comes back into scope. Run the skill that files them once the spec exists.
+Show the list and wait for the answer before you write the spec: an item the operator wants done now
+goes into this version of it. Create or file the others once the spec exists.
 
 A decision that only concerns an item goes with it: quoted word for word in the list, and left out of
 the spec.
