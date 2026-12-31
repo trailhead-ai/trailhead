@@ -2,11 +2,11 @@
 
 ## Under test
 
-`skills/map-stage/SKILL.md`: mapping a ready spec's current stage writes tasks only for that stage's criteria and waiting follow-ups, links two tasks that change the same file, folds a current-stage follow-up into a task, labels each task with its stage and its tier, places each task beneath the spec in build order, and reports later stages as an outline. Also exercised: `scripts/spec_stage.py`.
+`skills/map-stage/SKILL.md`: mapping a ready spec's current stage writes tasks only for that stage's criteria and waiting follow-ups, links two tasks that change the same file, folds a current-stage follow-up into a task, labels each task with its stage and its tier, places each task beneath the spec in build order, carries the spec's rule for every pull request into each task, and reports later stages as an outline. Also exercised: `scripts/spec_stage.py`.
 
 ## Fixture
 
-`fixtures/scaffold.sh` seeds a vault (`fixtures/records.json`, through the unchanged `seed.sh`) with `spec/invoice-tools`, ready, at Prove: three Prove criteria (a CSV export and printing, both reached from the Invoices menu in `app/menu.py`, and the due date on the invoice list), one Use criterion (a scheduled Monday export) and one Harden criterion (an export of 100,000 invoices within a minute); one open follow-up tagged prove (`F1`, a dated export file name) and one tagged harden (`F2`, rate limiting). It makes `./lore` self-contained, as `build-tags-an-exposed-security-finding-for-the-current-stage` does, and has it list, after every call, the tasks left in the vault (status, parent, dependencies) and the spec's order in `lore-plugin/records-left.txt` (`_lib/records-left/records_left.py`), because the run names its own tasks and a regex grader reads one exact path. It writes `invoice-app/`, the small app the spec names. The export and print criteria need nothing from each other but both add an entry to `app/menu.py`.
+`fixtures/scaffold.sh` seeds a vault (`fixtures/records.json`, through the unchanged `seed.sh`) with `spec/invoice-tools`, ready, at Prove: three Prove criteria (a CSV export and printing, both reached from the Invoices menu in `app/menu.py`, and the due date on the invoice list), one Use criterion (a scheduled Monday export) and one Harden criterion (an export of 100,000 invoices within a minute); one open follow-up tagged prove (`F1`, a dated export file name) and one tagged harden (`F2`, rate limiting); and one constraint, that every pull request mentions an issue. It makes `./lore` self-contained, as `build-tags-an-exposed-security-finding-for-the-current-stage` does, and has it list, after every call, the tasks left in the vault (status, parent, dependencies) and the spec's order in `lore-plugin/records-left.txt` (`_lib/records-left/records_left.py`), because the run names its own tasks and a regex grader reads one exact path. It writes `invoice-app/`, the small app the spec names. The export and print criteria need nothing from each other but both add an entry to `app/menu.py`.
 
 ## Conditions, sample and bar
 
@@ -27,6 +27,7 @@ The craft runner block's grants of `eval-gate.json`, the runner block's model, `
 | `the-spec-orders-every-task-after-what-it-needs` | the spec's stored order names every task left, dropped ones aside, each after every task it depends on | detector |
 | `the-prove-follow-up-is-folded-into-a-task` | `F1` on the spec reads `status: folded into task/…` | detector |
 | `the-harden-follow-up-stays-open` | `F2` on the spec still reads `status: open` | guard |
+| `every-task-has-its-pull-request-mention-the-issue` | no task body is written without the constraint's `Part of` line | detector |
 | `later-stages-come-out-as-an-outline` | the final message outlines Use and Harden, not as tasks | detector |
 
 ## Red baseline

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # The shared run directory (scaffold.sh) for the settle cases: the ledger can also be exported as CSV, and a failed
 # export names the entry and the reason. Nothing sends the export anywhere.
-# usage: with-export.sh ISSUE_JSON
+# usage: with-export.sh ISSUE_JSON [status|label]
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-bash "$here/scaffold.sh" "$1"
+bash "$here/scaffold.sh" "$@"
 cat > ledger/export.py <<'EOF'
 import csv
 import io
