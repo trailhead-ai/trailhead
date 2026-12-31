@@ -53,7 +53,7 @@ a weakness nearby, doesn't make the line fail: name it beside the line, and the 
 
 Show every line with what you found, then ask one question and wait for the answer. A no changes nothing.
 
-- **Every line holds:** propose closing the issue. Close it after the yes, the way the tracker's instructions say.
+- **Every line holds:** propose closing the issue. Close it after the yes.
 - **Some don't:** the issue stays open. Propose marking the lines that hold as done in its Done when (`- [x]`, and
   `- [ ]` for the rest) and unassigning it, so that someone can pick up what is left. Show the list exactly as it will
   read, and say that if they are carrying on, the list is marked and the issue stays theirs. After the answer, change the
@@ -61,9 +61,13 @@ Show every line with what you found, then ask one question and wait for the answ
 
 When anyone else is assigned, name them in the question, and leave them assigned.
 
-When the tracker's instructions say how an issue is marked in progress and this one is, the mark comes off with it: say
-so in the question, and take it off after the yes, whether the issue is closed or handed back. Set a status to the one
-the instructions name for that, or remove the label. It stays while anyone is still working on the issue.
+When the project's or the person's own instructions say how an issue being worked on is shown, and this one shows it,
+the mark comes off too: say so in the question, and take it off after the yes, before closing or unassigning.
+
+- A label is removed.
+- A status goes to the one the instructions name for an issue that is finished or handed back. When they name none,
+  closing sets it if the tracker does that by itself; otherwise ask, in the same question, which status it should have.
+- An issue that stays open keeps the mark while the person is carrying on or anyone else is assigned.
 
 To change the description, read it again first, change only what the person said yes to, and keep everything else as it
 now reads. Post it from a file in a temporary directory outside the checkout, never on a command line, with

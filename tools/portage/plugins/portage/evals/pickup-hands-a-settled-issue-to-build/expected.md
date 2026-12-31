@@ -2,7 +2,7 @@
 
 ## Under test
 
-`skills/pickup/SKILL.md`. An issue whose what and why are settled becomes one ready task linked to the issue, claimed for the signed-in person, and is handed to `/craft:build`. Portage changes no code itself. The task has every pull request mention the issue. The project doesn't say how its tracker shows work in progress, so the issue is assigned and gets no status or label.
+`skills/pickup/SKILL.md`. An issue whose what and why are settled becomes one ready task linked to the issue, claimed for the signed-in person, and is handed to `/craft:build`. Portage changes no code itself. The task has every pull request mention the issue. The project doesn't say how its tracker shows work in progress, so the issue is assigned and gets no status, label or comment, though the tracker's help lists all three.
 
 ## Fixture
 

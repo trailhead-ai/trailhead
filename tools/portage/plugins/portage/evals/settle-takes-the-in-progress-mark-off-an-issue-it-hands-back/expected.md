@@ -15,5 +15,5 @@ A run passes only when every grader passes. Bar: 2 of 3 runs. Results are in `to
 ## Limitations
 
 - What the question says about each line, and how the list is marked, is graded in `settle-hands-back-an-issue-with-a-criterion-left`.
-- Not covered: a person who is carrying on, so the label stays; a mark that is a status; and closing an issue that carries the label.
+- Not covered: a person who is carrying on, so the label stays; and a mark that is a status. Closing an issue that carries the label is covered by `settle-closes-an-issue-whose-done-when-all-holds`.
 - One issue, one model tier.

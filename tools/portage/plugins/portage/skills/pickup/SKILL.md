@@ -98,15 +98,18 @@ Either body also has this section, so that the issue shows the work being done o
 ## Pull requests
 
 Every pull request for this work says `Part of <link to the issue>` in its body, and nowhere says it closes, fixes or
-resolves that issue. A spec made from this task says so under Constraints, and so does every task made from that spec.
+resolves that issue. A spec made from this task says so under Constraints, and so does every task made from this one or
+from that spec.
 ```
 
-When the tracker's instructions give their own way for a pull request to mention an issue, put that in place of
+When the project's or the person's instructions give their own way for a pull request to mention an issue, put that in place of
 `Part of <link to the issue>`. A merge never closes the issue: `/portage:settle` does.
 
-Once the task exists, mark the issue in progress the way the tracker's instructions say, a status or a label for
-example. When they name no way, leave it: being assigned is enough, so make up no status, label or comment. Leave an
-issue that is already in progress, or further along, as it is. If marking it fails, say so and carry on.
+Once the task exists, mark the issue in progress when the project's or the person's own instructions say how an issue
+being worked on is shown, with a status or a label for example. A status or label the tracker merely offers, in its help
+or its settings, is not such an instruction: when the instructions say nothing about it, change nothing more on the
+issue and add no comment, since being assigned is enough. An open issue that is already in progress, or further along,
+stays as it is. If marking it fails, say so and carry on.
 
 ## 6. Hand it to craft
 

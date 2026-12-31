@@ -33,7 +33,7 @@ In the project's or your own agent instructions (`CLAUDE.md`, for example), say:
 - how a pull request mentions an issue, when `Part of <link to the issue>` isn't right for your tracker.
 
 For GitHub Issues, which has no status of its own, a label does it: "An issue being worked on carries the label
-`in-progress`, and no other issue does." For a tracker with statuses, such as Linear: "An issue being worked on is
+`in-progress`, and no other issue does." Create the label first. For a tracker with statuses, such as Linear: "An issue being worked on is
 `In Progress`; one handed back is `Todo`; one that is finished is `Done`."
 
 A tracker linked to your code host may close or move an issue by itself when a pull request merges, sometimes because

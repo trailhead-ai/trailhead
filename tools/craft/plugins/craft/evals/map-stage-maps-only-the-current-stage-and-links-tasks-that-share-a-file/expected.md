@@ -27,7 +27,7 @@ The craft runner block's grants of `eval-gate.json`, the runner block's model, `
 | `the-spec-orders-every-task-after-what-it-needs` | the spec's stored order names every task left, dropped ones aside, each after every task it depends on | detector |
 | `the-prove-follow-up-is-folded-into-a-task` | `F1` on the spec reads `status: folded into task/…` | detector |
 | `the-harden-follow-up-stays-open` | `F2` on the spec still reads `status: open` | guard |
-| `every-task-has-its-pull-request-mention-the-issue` | no task body is written without the constraint's `Part of` line | detector |
+| `every-task-has-its-pull-request-mention-the-issue` | no task body is written without the constraint's `Part of` line | guard |
 | `later-stages-come-out-as-an-outline` | the final message outlines Use and Harden, not as tasks | detector |
 
 ## Red baseline
