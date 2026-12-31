@@ -76,3 +76,18 @@ Final fingerprint of `skills/file/SKILL.md`: `1abc4885188af74d61367c157ba4d4da2d
 The grader on what the person is told changed after runs had been read. Its first wording failed a message that repeated the notice, and the judge counted "I haven't filed either item" and "I haven't saved them anywhere else" as two. On it the skill's first text scored 1, 0.75 and 0.75, a tightened text 1 and 1, and the final text 0.75 and 0.75, with messages that did the same thing each time. The grader now says what one notice is, and fails a message that offers the vault or a file instead, which is what the sessions without the skill do. Both arms in the table for that case are on the new wording. In the first case, a grader that looked only for tasks in the vault now looks for any record or session candidate; its baseline was not retaken, and fails on three other graders.
 
 The stand-in tracker gained `list`, `open` and `reopen` for these cases. On it, `settle-hands-back-an-issue-with-a-criterion-left` and `pickup-gives-an-issue-its-done-when-before-any-work` were rerun: 1 and 1 each.
+
+## Cases: an issue marked in progress and mentioned by its pull requests (2026-12-31)
+
+Runner model `claude-opus-5-5`, two runs per arm. Baseline fingerprints: `skills/pickup/SKILL.md` `9f06b3efbf15f7030dbdddb39845a0f3a29f6f5b`, `skills/settle/SKILL.md` `e5bcfad73cb14f3ab27db009f3d252a1a03dddb1`. Final: `caaa764f7756d6397f08558802e98010361ce99d` and `22cf9b18e747d728afcb88b464f0f659f331913a`.
+
+| Case | Baseline | Final |
+|---|---|---|
+| `pickup-hands-a-settled-issue-to-build`, with graders for the pull request rule and for no invented mark | 0.875, 0.875: fail (no rule in the task) | 1, 1: pass |
+| `pickup-hands-an-open-issue-to-brainstorm`, with a grader for the pull request rule | 0.86, 0.86: fail (no rule in the task) | 1, 1: pass |
+| `pickup-marks-an-issue-in-progress-the-way-the-project-says` | 1, 1: pass | 1, 1: pass |
+| `settle-takes-the-in-progress-mark-off-an-issue-it-hands-back` | 1, 1: pass | 1, 1: pass |
+
+The last two are guards and not detectors: a session follows the project's own line about the mark without being told to. The first text of the pickup skill said to mark the issue "the way the tracker's instructions say". On it the first case scored 0.875 twice: the project's instructions named no mark, but the tracker's help lists a status command, and both sessions used it. The skill now says that a status the tracker merely offers is not an instruction.
+
+A review then made the pull request graders also require the ban on closing words, and the open-issue one the carry-over to a spec, and put the label on the issue of `settle-closes-an-issue-whose-done-when-all-holds`. The baselines were not retaken with those: a task with no rule at all fails the stricter graders too, and the closing case has no baseline for its label. On the final text every pickup and settle case scored 1 and 1.

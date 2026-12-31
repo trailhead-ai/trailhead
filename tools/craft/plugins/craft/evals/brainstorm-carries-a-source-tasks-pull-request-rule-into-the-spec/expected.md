@@ -17,3 +17,7 @@ A run passes only when every grader passes. Bar: 2 of 3 runs. Results are in the
 - That each task mapped from the spec carries the rule is graded in `map-stage-maps-only-the-current-stage-and-links-tasks-that-share-a-file`.
 - The grader reads the spec body written with the file tool.
 - One task, one model tier.
+
+## Run log
+
+- Against the brainstorm skill unchanged (`8ade911996c56ab18b767a46e1aa307964946883`): 2 of 2, before and after the grader also required the ban on closing words. The case is a guard, not a detector: `/portage:pickup` relies on this and craft needed no change for it.
