@@ -227,6 +227,12 @@
       ],
       "paused": false
     },
+    "brainstorm-carries-a-source-tasks-pull-request-rule-into-the-spec": {
+      "measures": [
+        "skills/brainstorm/SKILL.md"
+      ],
+      "paused": false
+    },
     "brainstorm-saves-later-work-nowhere-when-no-skill-can-keep-it": {
       "measures": [
         "skills/brainstorm/SKILL.md",

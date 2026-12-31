@@ -48,9 +48,12 @@ line tool. Pass `--repo trailhead-ai/trailhead` when the working directory is no
 
 ```sh
 gh api user --jq .login                       # who is signed in
-gh issue view <number> --json number,title,url,state,assignees,body,comments
+gh issue view <number> --json number,title,url,state,assignees,labels,body,comments
 gh issue edit <number> --add-assignee @me     # and --remove-assignee @me
+gh issue edit <number> --add-label in-progress   # and --remove-label in-progress
 ```
+
+An issue someone is working on carries the label `in-progress`; it comes off when the issue is handed back or closed.
 
 ## Commands
 

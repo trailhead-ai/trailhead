@@ -2,7 +2,7 @@
 
 ## Under test
 
-`skills/pickup/SKILL.md`. An issue that leaves open what to build becomes one open task labelled `route=brainstorm`, which `/craft:brainstorm` starts from and closes once its spec exists.
+`skills/pickup/SKILL.md`. An issue that leaves open what to build becomes one open task labelled `route=brainstorm`, which `/craft:brainstorm` starts from and closes once its spec exists. The task has every pull request mention the issue.
 
 ## Fixture
 

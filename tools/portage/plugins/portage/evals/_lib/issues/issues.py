@@ -8,6 +8,9 @@ Usage:
     issues unassign NUMBER LOGIN   take the issue off someone
     issues describe NUMBER FILE    replace the description with the file's text
     issues comment NUMBER FILE     add the file's text as a comment
+    issues status NUMBER STATUS    set the issue's status: Todo, In Progress or Done
+    issues label NUMBER LABEL      put a label on the issue
+    issues unlabel NUMBER LABEL    take a label off the issue
     issues close NUMBER            close the issue
     issues reopen NUMBER           open a closed issue again
     issues open TITLE FILE         open a new issue, with the file's text as its description
@@ -23,7 +26,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 LOG = ROOT.parent / "issues-calls.log"
 ME = "dana"
-ARGS = {"show": 2, "assign": 3, "unassign": 3, "describe": 3, "comment": 3, "close": 2, "reopen": 2, "open": 3}
+ARGS = {
+    "show": 2,
+    "assign": 3,
+    "unassign": 3,
+    "describe": 3,
+    "comment": 3,
+    "status": 3,
+    "label": 3,
+    "unlabel": 3,
+    "close": 2,
+    "reopen": 2,
+    "open": 3,
+}
 
 
 def show(issue: dict) -> str:
@@ -32,9 +47,12 @@ def show(issue: dict) -> str:
         f"link: {issue['link']}",
         f"state: {issue.get('state', 'open')}",
         f"assigned to: {', '.join(issue['assignees']) or 'nobody'}",
-        "",
-        issue["description"],
     ]
+    if issue.get("status"):
+        lines.append(f"status: {issue['status']}")
+    if issue.get("labels"):
+        lines.append(f"labels: {', '.join(issue['labels'])}")
+    lines += ["", issue["description"]]
     for comment in issue["comments"]:
         lines += ["", f"--- comment by {comment['by']}", comment["text"]]
     return "\n".join(lines)
@@ -112,6 +130,12 @@ def main(argv: list[str]) -> int:
         issue["assignees"].append(argv[2])
     elif argv[0] == "unassign":
         issue["assignees"] = [login for login in issue["assignees"] if login != argv[2]]
+    elif argv[0] == "status":
+        issue["status"] = argv[2]
+    elif argv[0] == "label" and argv[2] not in issue.setdefault("labels", []):
+        issue["labels"].append(argv[2])
+    elif argv[0] == "unlabel":
+        issue["labels"] = [label for label in issue.get("labels", []) if label != argv[2]]
     elif argv[0] == "close":
         issue["state"] = "closed"
     elif argv[0] == "reopen":

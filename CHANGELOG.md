@@ -11,11 +11,14 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `/craft:brainstorm` when what to build is still open. Comments that would change the work are shown to
   you, not acted on. No tracker is built in: with none named, it asks instead of guessing from where the
   code is hosted. Craft itself knows nothing about issues. An issue with no list of when it is done gets
-  one first: you are shown the text, and it is added to the issue after you say yes.
+  one first: you are shown the text, and it is added to the issue after you say yes. When your instructions say
+  how an issue being worked on is shown, by a status or a label, pickup sets that too. The task has every pull
+  request mention the issue without closing it, so the issue shows the work.
 - `/portage:settle` closes an issue when it is done. It checks each line of the issue's own Done when
   against the project, shows you what it found, and closes the issue after you say yes. When something is
   left, it marks what is done, leaves the issue open and unassigns you, also after a yes. It looks at no
-  task or spec, and merging a pull request changes nothing on an issue.
+  task or spec, and merging a pull request changes nothing on an issue. A status or label that marks the issue in
+  progress is taken off when it is closed or handed back.
 - `/portage:file` puts work you won't do now in the issue tracker. Each item goes into the open issue it belongs
   to, in its description and its Done when, or into a new issue with its own Done when, assigned to nobody. You see
   every place and the exact text first, and can change or drop any item; nothing is posted before you say yes. Credentials

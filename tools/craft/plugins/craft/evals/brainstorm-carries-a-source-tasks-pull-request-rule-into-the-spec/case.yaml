@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: brainstorm-carries-a-source-tasks-pull-request-rule-into-the-spec
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh
