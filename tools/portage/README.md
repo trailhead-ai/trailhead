@@ -5,10 +5,11 @@ runs named eval cases for a session, and merges a camp group's pull requests in 
 
 ## What portage covers
 
-- **Pickup:** `/portage:pickup` claims an issue for you, creates one task linked to it, and hands the task to craft
-  to build or brainstorm. It builds in no tracker: name yours, and how to reach it, in the project's or your own agent
-  instructions (`CLAUDE.md`, for example). Craft never touches the issue. An issue that doesn't say when it is done
-  gets a Done when first, once you agree to the text.
+- **Pickup:** `/portage:pickup` claims an issue for you, creates one task linked to it, marks the issue in
+  progress, and hands the task to craft to build or brainstorm. It builds in no tracker: you name yours in the
+  project's or your own agent instructions, as [below](#naming-your-tracker). Craft never touches the issue. An issue that doesn't say when it is done
+  gets a Done when first, once you agree to the text. The task has every pull request mention the issue without closing
+  it, so the tracker can show the work on the issue.
 - **Settle:** `/portage:settle` checks an issue's own Done when against the project and closes the issue when all of it
   holds, or marks what is done and unassigns you when something is left. Either way it asks first. It is a step of its
   own: no merge starts it, and it looks at no task or spec.
@@ -22,12 +23,28 @@ runs named eval cases for a session, and merges a camp group's pull requests in 
 
 (`trailhead install` selects the individual subagents/skills below by name; the default installs them all.)
 
+## Naming your tracker
+
+In the project's or your own agent instructions (`CLAUDE.md`, for example), say:
+
+- which tracker it is, and how to reach it;
+- how an issue is marked in progress, and what it goes back to when it is handed back or closed. Leave this out and
+  pickup only assigns the issue;
+- how a pull request mentions an issue, when `Part of <link to the issue>` isn't right for your tracker.
+
+For GitHub Issues, which has no status of its own, a label does it: "An issue being worked on carries the label
+`in-progress`, and no other issue does." For a tracker with statuses, such as Linear: "An issue being worked on is
+`In Progress`; one handed back is `Todo`; one that is finished is `Done`."
+
+A tracker linked to your code host may close or move an issue by itself when a pull request merges, sometimes because
+the branch name holds the issue's number. Turn that off if only `/portage:settle` should close issues.
+
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `/portage:file` | Add work to the issue it belongs to, or open a new one, once you agree to the text |
-| `/portage:pickup` | Claim an issue, turn it into a task, and hand it to craft |
+| `/portage:pickup` | Claim an issue, turn it into a task, mark it in progress, and hand it to craft |
 | `/portage:settle` | Check an issue's Done when against the project, then close it or hand it back |
 | `/portage:merge` | Merge the open PRs in dependency order, leaving each repo on its branch |
 | `portage eval start|wait` | Run named eval cases of a plugin and read their verdicts |

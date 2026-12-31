@@ -2,10 +2,10 @@
 name: pickup
 description: >
   Pick up an issue from the project's issue tracker: claim it, make sure it says when it is done, create one linked
-  task from what it says, and hand that task to craft to build, or to brainstorm when what to build is still open. Use
-  for /portage:pickup, and whenever the work is named by an issue, whatever the verb: "work on issue 12", "build issue
-  12", "brainstorm this issue", a link to an issue. Not for work already in a task or a spec, which craft starts from
-  directly, and not for closing an issue, which is /portage:settle.
+  task from what it says, mark the issue in progress, and hand that task to craft to build, or to brainstorm when what
+  to build is still open. Use for /portage:pickup, and whenever the work is named by an issue, whatever the verb: "work
+  on issue 12", "build issue 12", "brainstorm this issue", a link to an issue. Not for work already in a task or a
+  spec, which craft starts from directly, and not for closing an issue, which is /portage:settle.
 ---
 
 # Pick up an issue
@@ -67,7 +67,7 @@ and add the text to it word for word under `## Done when`, with everything else 
 the issue has its Done when: when the change fails, or the person doesn't want one, say so, say the issue is
 still assigned to them, and stop.
 
-## 5. Create the task
+## 5. Create the task and mark the issue in progress
 
 One issue makes one task for this execution. Which kind depends on whether what to build is settled. The person's word
 decides when they said build or brainstorm; otherwise it is settled when you could write the task's Done when from the
@@ -92,10 +92,26 @@ decision before you create the task.
     --label route=brainstorm --related-url '<link to the issue>' < <body file>
   ```
 
+Either body also has this section, so that the issue shows the work being done on it:
+
+```markdown
+## Pull requests
+
+Every pull request for this work says `Part of <link to the issue>` in its body, and nowhere says it closes, fixes or
+resolves that issue. A spec made from this task says so under Constraints, and so does every task made from that spec.
+```
+
+When the tracker's instructions give their own way for a pull request to mention an issue, put that in place of
+`Part of <link to the issue>`. A merge never closes the issue: `/portage:settle` does.
+
+Once the task exists, mark the issue in progress the way the tracker's instructions say, a status or a label for
+example. When they name no way, leave it: being assigned is enough, so make up no status, label or comment. Leave an
+issue that is already in progress, or further along, as it is. If marking it fails, say so and carry on.
+
 ## 6. Hand it to craft
 
-Tell the person the issue is theirs, the task's name, and what you reported in step 3. Then start craft on the task in
-this session, with the name `lore` printed:
+Tell the person the issue is theirs, whether it is marked in progress, the task's name, and what you reported in step 3.
+Then start craft on the task in this session, with the name `lore` printed:
 
 - settled: `/craft:build task/<name>`
 - still open: `/craft:brainstorm task/<name>`
