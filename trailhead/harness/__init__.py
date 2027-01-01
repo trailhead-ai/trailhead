@@ -18,12 +18,14 @@ from trailhead.harness.base import (
     SessionTranscript,
 )
 from trailhead.harness.claude_code import ClaudeCodeHarness, claude_config_file
+from trailhead.harness.linear import LinearHarness
 
 __all__ = [
     "Harness",
     "HarnessError",
     "SessionTranscript",
     "ClaudeCodeHarness",
+    "LinearHarness",
     "claude_config_file",
     "canonical_name",
     "get_harness",
@@ -34,6 +36,7 @@ __all__ = [
 # Canonical name → implementation class.
 _HARNESSES: dict[str, type[Harness]] = {
     ClaudeCodeHarness.name: ClaudeCodeHarness,
+    LinearHarness.name: LinearHarness,
 }
 
 # User-friendly aliases → canonical name.

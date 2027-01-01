@@ -34,6 +34,9 @@ Location: `state_dir("trailhead")/bin/`
 `install` calls `create_shims()` and then tells the user how to put the shim dir
 on PATH (below). `uninstall` simply `rmtree`s the shim dir.
 
+A harness whose machines are set up by a script (`Harness.prepare_machine`) is the exception to
+"trailhead does not edit the shell rc": nobody is there to add the line, so the harness does.
+
 ---
 
 ## `shellenv` (brew-style)

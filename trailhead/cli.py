@@ -84,6 +84,8 @@ harness (e.g. ~/.claude → claude_code) and installs every plugin. Override wit
   --harness <name>   target a harness explicitly (repeatable; e.g. claude_code)
   --plugin <name>    install only these plugins (repeatable; default: all)
   --no-camp/--no-lore/--no-portage  skip installing that CLI onto PATH
+  --vault-repo <owner/repo> --vault-key-secret <name>
+                     clone a team's private lore vault with the deploy key in that variable
   --config <path>    drive the install from a TOML config (see config/default.toml)
 
 Run `trailhead <command> --help` for details on each command.
@@ -102,6 +104,8 @@ def _cmd_install(args: argparse.Namespace) -> int:
         no_camp=args.no_camp,
         no_lore=args.no_lore,
         no_portage=args.no_portage,
+        vault_repo=args.vault_repo,
+        vault_key_secret=args.vault_key_secret,
         quiet=args.quiet,
         as_json=args.json,
     )
@@ -268,6 +272,18 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Skip installing/updating the portage CLI onto PATH.",
     )
     install_p.add_argument(
+        "--vault-repo",
+        metavar="OWNER/REPO",
+        default=None,
+        help="Clone this private GitHub repository as the team's lore vault. Needs --vault-key-secret.",
+    )
+    install_p.add_argument(
+        "--vault-key-secret",
+        metavar="NAME",
+        default=None,
+        help="Name of the environment variable holding a read-only deploy key for --vault-repo.",
+    )
+    install_p.add_argument(
         "--config",
         metavar="PATH",
         default=None,
@@ -416,6 +432,14 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     """Entry point. Returns an int exit code."""
+    # Before parsing, whose errors repeat the arguments they reject.
+    if any("-----BEGIN" in arg for arg in sys.argv[1:]):
+        print(
+            "trailhead: a private key was passed on the command line. Pass --vault-key-secret the name "
+            "of the secret that holds it",
+            file=sys.stderr,
+        )
+        return 1
     parser = _build_parser()
     args = parser.parse_args()
 

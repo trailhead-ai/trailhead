@@ -1,8 +1,9 @@
 # portage — get the PR merged. Thin consumer of trailhead/vcs/ (pr).
 # tool.name MUST equal the plugins/<name>/ dir ("portage").
 # Selectable skills (skills/*/ with SKILL.md) and subagents (agents/*.md) are
-# discovered on disk; no always-on base.
+# discovered on disk. `docs` always ships: the merge skill points to docs/pr-merge-rituals.md.
 
 [tool]
 name = "portage"
+base = ["docs"]
 cli_bin = "bin/portage"

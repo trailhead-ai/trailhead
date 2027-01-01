@@ -52,6 +52,8 @@ summarized here:
 - **Install everything into the detected harness:** `./bin/trailhead install`
 - **Target a specific harness:** `./bin/trailhead install --harness claude_code`
   (repeatable; canonical names come from `trailhead/harness/`).
+- **Set up Linear's cloud coding agent:** `./bin/trailhead install --harness linear`, from the
+  setup script in the [Linear guide](https://trailhead-ai.github.io/docs/linear.html).
 - **Install a subset of plugins:** `./bin/trailhead install --plugin lore --plugin craft`
 - **Fine-grained control** (which subagents/skills, local overrides, multiple
   harnesses): write a config file and pass `--config` (see *Config files* below).
@@ -79,6 +81,7 @@ trailhead update       # check for (or apply) an upgrade from your source checko
 | `--harness <name>` | Target a harness explicitly (repeatable). Default: auto-detect. |
 | `--plugin <name>` | Install only these agent-plugins (repeatable). Default: all. |
 | `--no-camp` / `--no-lore` / `--no-portage` | Skip installing/updating that CLI onto PATH. |
+| `--vault-repo <owner/repo>` and `--vault-key-secret <name>` | Clone a team's private lore vault and register it, with the read-only deploy key held in the environment variable `<name>`. |
 | `--config <path>` | Drive the install from a TOML config (absolute, or relative to the repo `config/` dir). Default: `config/default.toml`. |
 | `--quiet` / `--json` | Suppress progress / emit a machine-readable summary. |
 
