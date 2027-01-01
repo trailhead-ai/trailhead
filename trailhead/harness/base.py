@@ -261,6 +261,16 @@ class Harness(ABC):
     ) -> None:
         """Remove the harness registration for the composed tree (once, after all tools)."""
 
+    def prepare_machine(self, shim_dir: Path | None, *, env: dict[str, str]) -> bool:
+        """Finish setting up a machine nobody will log in to, and return True if that was done.
+
+        For a harness whose machines are made by a script: whatever an operator would otherwise do by
+        hand after an install (PATH, identity) has to happen here. ``shim_dir`` holds the CLI shims,
+        or is None when none were built. Must be safe to repeat. The default does nothing and returns
+        False, which tells ``install`` to print those steps for the operator instead.
+        """
+        return False
+
     # -- user-level rulesets --------------------------------------------------
     #
     # A *user-level ruleset* is harness-global agent guidance (e.g. lore's

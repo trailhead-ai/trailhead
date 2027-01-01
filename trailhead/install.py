@@ -14,6 +14,12 @@ Config-driven, non-interactive, multi-harness:
   5. Install the user-level ruleset of every wired tool whose manifest declares
      one, into each resolved harness. A harness with no user-ruleset support
      degrades visibly (it says so) rather than silently skipping.
+     Then let each harness finish the machine (``Harness.prepare_machine``): one whose machines
+     are made by a script puts the CLIs on PATH and sets an identity here, and the steps an
+     operator would do by hand are left out of the summary.
+     With ``--vault-repo`` and ``--vault-key-secret``, clone and register the team's private vault
+     (``trailhead/team_vault.py``). Its key is checked, and taken out of the environment, before
+     step 1, so a bad key fails the install before anything is written.
   6. Bootstrap the lore machine via `lore init` (non-interactive + idempotent):
      vault + global index + write-protection guardrail + agent rules. A failed
      bootstrap propagates as a non-zero install exit with the lore stderr — it is
@@ -80,6 +86,7 @@ from trailhead.pathint import (
 )
 from trailhead.provenance import write_stamp
 from trailhead.paths import PathResolutionError, state_dir
+from trailhead.team_vault import TeamVaultError, check_options, install_team_vault, take_key
 from trailhead.wire import LockError, WireError, default_manifest_paths, wire, wire_lock
 
 _REPO_ROOT = repo_root()
@@ -369,6 +376,8 @@ def run_install(
     no_camp: bool = False,
     no_lore: bool = False,
     no_portage: bool = False,
+    vault_repo: str | None = None,
+    vault_key_secret: str | None = None,
     env: dict[str, str] | None = None,
     quiet: bool = False,
     as_json: bool = False,
@@ -394,6 +403,19 @@ def run_install(
             no_portage=no_portage,
         )
     except (ConfigResolveError, UnknownSubagentError, UnknownSkillError) as exc:
+        print(f"trailhead: {exc}", file=sys.stderr)
+        return 1
+
+    vault_key = None
+    try:
+        if check_options(vault_repo, vault_key_secret):
+            vault_key = take_key(vault_key_secret, _env)
+            if env is None:
+                # `_env` is a copy; a child started without it inherits this process's own.
+                os.environ.pop(vault_key_secret, None)
+            if "lore" not in resolve_cli_tools(cfg.cli_flags):
+                raise TeamVaultError("--vault-repo needs the lore CLI, which this install leaves out")
+    except TeamVaultError as exc:
         print(f"trailhead: {exc}", file=sys.stderr)
         return 1
 
@@ -462,6 +484,29 @@ def run_install(
                 file=sys.stderr,
             )
 
+    machine_ready = False
+    for rh in cfg.harnesses:
+        machine_ready |= get_harness(rh.name).prepare_machine(shim_dir, env=_env)
+
+    # Ahead of `lore init`, which would otherwise make an empty vault the default one.
+    if vault_key is not None:
+        try:
+            install_team_vault(
+                vault_repo,
+                vault_key,
+                env=_env,
+                lore_bin=cli_tools["lore"],
+                file=sys.stderr if as_json else None,
+            )
+        except TeamVaultError as exc:
+            print(f"trailhead: {exc}", file=sys.stderr)
+            return 1
+    elif machine_ready:
+        print(
+            "trailhead: no team vault was set up; to add one, pass --vault-repo and --vault-key-secret",
+            file=sys.stderr if as_json else None,
+        )
+
     # ------------------------------------------------------------------
     # Bootstrap the lore machine (vault + index + guardrail + agent rules).
     # `lore init` is non-interactive + idempotent; a failed bootstrap must
@@ -523,6 +568,7 @@ def run_install(
             no_harness=no_harness,
             cli_tools=cli_tools,
             shim_build_failed=shim_build_failed,
+            machine_ready=machine_ready,
         )
 
     if no_harness:
@@ -563,7 +609,14 @@ def _collect_overrides(cfg) -> list[tuple[str, str, str, str, str]]:
 
 
 def _print_human_summary(
-    cfg, wired, shim_dir, *, no_harness: bool, cli_tools: dict[str, Path], shim_build_failed: bool
+    cfg,
+    wired,
+    shim_dir,
+    *,
+    no_harness: bool,
+    cli_tools: dict[str, Path],
+    shim_build_failed: bool,
+    machine_ready: bool,
 ) -> None:
     lines: list[str] = []
 
@@ -603,7 +656,7 @@ def _print_human_summary(
                 bin_path = cli_tools.get(name)
                 if bin_path is not None:
                     lines.append(f"    {name}: {bin_path}")
-        if commands:
+        if commands and not machine_ready:
             lines.append(
                 f"  {', '.join(commands)} on your PATH: add this to your shell profile:"
             )
@@ -611,7 +664,7 @@ def _print_human_summary(
             lines.append("  then restart your shell (or re-eval it in the current one)")
         lines.append("")
 
-    if not no_harness:
+    if not no_harness and not machine_ready:
         lines.append("start a fresh Claude Code session to load the installed plugins")
 
     print("\n".join(lines).rstrip())

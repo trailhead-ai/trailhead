@@ -5,6 +5,14 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- `trailhead install --harness linear` sets up Linear's cloud coding agent with one command, and needs no
+  Claude Code. It puts the skills and rules where the agent reads them, with the paths inside them filled in,
+  puts `lore`, `portage` and `trailhead` on the PATH of later shells, and sets a git identity when there is
+  none. `docs/linear.md` has the setup script to paste into Linear.
+- `trailhead install --vault-repo <owner/repo> --vault-key-secret <name>` clones a team's private lore vault
+  with a read-only deploy key and registers it. The key is rebuilt when its line breaks were lost, refused with
+  a message when part of it is missing, never printed, and removed when the clone ends.
+- The portage plugin now ships the merge-method guide its merge skill points to.
 - `/portage:pickup` starts work from an issue. It reads the issue through the tracker your agent
   instructions name, stops and says who has it when it is assigned to someone else, otherwise assigns it
   to you, creates one task linked to it, and hands that task to `/craft:build`, or to
