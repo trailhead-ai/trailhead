@@ -8,8 +8,8 @@ Key handling (binding):
   - ``take_key`` removes the variable from the environment it is given, so nothing the install
     starts afterwards inherits the key.
   - The key is on disk only inside ``_key_dir``, a 0700 temporary directory that is removed on
-    success, on failure and when the install is told to stop. Only a hard kill (SIGKILL) during the
-    check or the clone can leave it behind. Nothing written to the clone names it.
+    success, on failure, and on SIGTERM, SIGHUP, SIGQUIT and SIGINT. A process that ends any other
+    way during the check or the clone, such as by SIGKILL, leaves it behind. Nothing written to the clone names it.
   - No message contains the key, or a rejected option's value (someone may paste the key there by
     mistake).
 
