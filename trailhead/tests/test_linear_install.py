@@ -177,6 +177,7 @@ class TestInstalledSandbox:
         assert (config["hostname"], config["port"]) == ("ssh.github.com", "443")
         assert config["stricthostkeychecking"] == "true"
         assert Path(config["userknownhostsfile"]).parent == Path(with_vault.ssh_log.read_text().strip()).parent
+        assert config["globalknownhostsfile"] == "/dev/null"
 
 
 @pytest.mark.seam_real
@@ -212,7 +213,30 @@ def test_a_refused_clone_fails_the_install_and_leaves_no_key_or_half_a_vault(san
 
 
 @pytest.mark.seam_real
-def test_stopping_the_install_during_the_clone_leaves_no_key(sandbox):
+def test_the_machines_git_config_cannot_send_the_clone_somewhere_else(sandbox):
+    sandbox.serve_vault()
+    (sandbox.home / ".gitconfig").write_text(
+        f'[url "{sandbox.root}/impostor/"]\n\tinsteadOf = ssh://git@ssh.github.com:443/\n'
+    )
+    done = sandbox.install(*VAULT_OPTIONS, **{SECRET: sandbox.key})
+    assert done.returncode == 0, done.stderr
+    assert sandbox.ssh_log.exists()
+
+
+def test_someones_own_skill_with_the_same_name_is_never_replaced(sandbox):
+    own = sandbox.home / ".claude/skills/build/SKILL.md"
+    own.parent.mkdir(parents=True)
+    own.write_text("mine")
+    for _ in range(2):
+        done = sandbox.install()
+        assert done.returncode != 0
+        assert str(own.parent) in done.stderr
+        assert own.read_text() == "mine"
+
+
+@pytest.mark.seam_real
+@pytest.mark.parametrize("stop", [signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT, signal.SIGINT], ids=lambda s: s.name)
+def test_stopping_the_install_during_the_clone_leaves_no_key(sandbox, stop):
     sandbox.serve_vault()
     running = subprocess.Popen(
         [str(REPO_ROOT / "bin" / "trailhead"), "install", "--harness", "linear", *VAULT_OPTIONS],
@@ -224,7 +248,7 @@ def test_stopping_the_install_during_the_clone_leaves_no_key(sandbox):
         assert running.poll() is None and time.monotonic() < deadline
         time.sleep(0.05)
     assert sandbox.files_holding_the_key() != []
-    os.killpg(running.pid, signal.SIGTERM)
+    os.killpg(running.pid, stop)
     running.wait(timeout=30)
     assert sandbox.files_holding_the_key() == []
 

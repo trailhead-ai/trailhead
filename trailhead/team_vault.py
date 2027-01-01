@@ -8,13 +8,15 @@ Key handling (binding):
   - ``take_key`` removes the variable from the environment it is given, so nothing the install
     starts afterwards inherits the key.
   - The key is on disk only inside ``_key_dir``, a 0700 temporary directory that is removed on
-    success, on failure and on SIGTERM/SIGHUP. Nothing written to the clone names it.
+    success, on failure and when the install is told to stop. Only a hard kill (SIGKILL) during the
+    check or the clone can leave it behind. Nothing written to the clone names it.
   - No message contains the key, or a rejected option's value (someone may paste the key there by
     mistake).
 
 The clone goes to ``ssh.github.com:443``, GitHub's SSH endpoint on the HTTPS port: it works where
 port 22 is closed, and where github.com addresses are rewritten to a proxy that cannot reach the
-vault. GitHub's host key is pinned below, so the vault cannot be served by anyone else.
+vault. GitHub's host key is pinned below, and the machine's own git and ssh configuration is not read for
+the clone, so a rewrite rule or an extra trusted host there cannot put another vault in its place.
 """
 
 from __future__ import annotations
@@ -117,7 +119,7 @@ def _key_dir(key: str, env: MutableMapping[str, str]) -> Iterator[Path]:
 
     previous = {}
     if threading.current_thread() is threading.main_thread():
-        previous = {s: signal.signal(s, stop) for s in (signal.SIGTERM, signal.SIGHUP)}
+        previous = {s: signal.signal(s, stop) for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)}
     try:
         with tempfile.TemporaryDirectory(prefix="trailhead-vault-", dir=env.get("TMPDIR") or None) as name:
             folder = Path(name)
@@ -180,9 +182,16 @@ def _clone(repo: str, key: str, dest: Path, env: dict[str, str]) -> None:
         with _key_dir(key, env) as folder:
             ssh = (
                 f"ssh -F /dev/null -i {shlex.quote(str(folder / 'key'))} -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes "
-                f"-o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=yes -o UserKnownHostsFile={shlex.quote(str(folder / 'known_hosts'))}"
+                f"-o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=yes -o UserKnownHostsFile={shlex.quote(str(folder / 'known_hosts'))}"
             )
-            git_env = {**env, "GIT_SSH_COMMAND": ssh, "GIT_TERMINAL_PROMPT": "0"}
+            git_env = {
+                **env,
+                "GIT_CONFIG_GLOBAL": "/dev/null",
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_COUNT": "0",
+                "GIT_SSH_COMMAND": ssh,
+                "GIT_TERMINAL_PROMPT": "0",
+            }
             for args in (
                 ["clone", "-q", "--depth", "1", "--filter=blob:none", "--no-checkout", url, str(staging)],
                 ["-C", str(staging), "sparse-checkout", "set", "--no-cone", "/*", "!/sites/"],

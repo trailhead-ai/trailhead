@@ -32,7 +32,8 @@ that can read this one repository and nothing else.
 
 It does not matter if Linear drops the key's line breaks: the install rebuilds them. When part of the
 key is missing, the install fails and says so, without printing the key. The key is on disk only
-while it is checked and while the vault is cloned.
+while it is checked and while the vault is cloned. If the prepare script is killed outright in those
+seconds, the key file can stay behind, so refresh the environment before anyone starts a session.
 
 ## What the agent gets
 
