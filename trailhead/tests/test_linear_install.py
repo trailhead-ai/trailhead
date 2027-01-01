@@ -80,7 +80,7 @@ class Sandbox:
         (work / "sites" / "big").mkdir(parents=True)
         (work / "sites" / "big" / "index.html").write_text("a site")
         subprocess.run(["git", "init", "-q", str(work)], env=env, check=True)
-        seed = {**env, **self.env, "LORE_EMAIL": "t@e.st", "HOME": str(self.root / "seed-home")}
+        seed = {**self.env, "LORE_EMAIL": "t@e.st", "HOME": str(self.root / "seed-home")}
         lore = str(REPO_ROOT / "tools/lore/plugins/lore/bin/lore")
         subprocess.run([lore, "vault", "add", "acme", "--scope", "default", "--path", str(work)], env=seed, check=True)
         subprocess.run(
@@ -172,7 +172,9 @@ class TestInstalledSandbox:
     def test_git_is_not_handed_the_secret_and_trusts_only_the_pinned_host_key(self, with_vault):
         assert SECRET not in with_vault.ssh_log.with_suffix(".env").read_text()
         config = dict(
-            line.split(" ", 1) for line in with_vault.ssh_log.with_suffix(".config").read_text().splitlines() if " " in line
+            line.split(" ", 1)
+            for line in with_vault.ssh_log.with_suffix(".config").read_text().splitlines()
+            if " " in line
         )
         assert (config["hostname"], config["port"]) == ("ssh.github.com", "443")
         assert config["stricthostkeychecking"] == "true"
@@ -319,7 +321,9 @@ def test_vault_options_that_cannot_work_are_refused(sandbox, options):
     assert list(sandbox.home.iterdir()) == []
 
 
-@pytest.mark.parametrize("newline", ["", " ", "\\n", "\r\n", "\\r\\n"], ids=["none", "space", "escaped", "crlf", "escaped-crlf"])
+@pytest.mark.parametrize(
+    "newline", ["", " ", "\\n", "\r\n", "\\r\\n"], ids=["none", "space", "escaped", "crlf", "escaped-crlf"]
+)
 def test_a_key_that_lost_its_line_breaks_is_rebuilt(tmp_path, newline):
     key, _ = _generate_key(tmp_path / "keygen")
     assert rebuild_key(key.replace("\n", newline)) == key

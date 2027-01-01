@@ -101,7 +101,9 @@ def take_key(secret: str, env: MutableMapping[str, str]) -> str:
                     capture_output=True,
                 )
             except OSError as exc:
-                raise TeamVaultError(f"could not run ssh-keygen to check the vault's key ({type(exc).__name__})") from exc
+                raise TeamVaultError(
+                    f"could not run ssh-keygen to check the vault's key ({type(exc).__name__})"
+                ) from exc
         if check.returncode == 0:
             return key
     raise TeamVaultError(
@@ -180,9 +182,19 @@ def _clone(repo: str, key: str, dest: Path, env: dict[str, str]) -> None:
     url = f"ssh://git@ssh.github.com:443/{repo.removesuffix('.git')}.git"
     try:
         with _key_dir(key, env) as folder:
-            ssh = (
-                f"ssh -F /dev/null -i {shlex.quote(str(folder / 'key'))} -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes "
-                f"-o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=yes -o UserKnownHostsFile={shlex.quote(str(folder / 'known_hosts'))}"
+            options = (
+                "IdentitiesOnly=yes",
+                "IdentityAgent=none",
+                "BatchMode=yes",
+                "ConnectTimeout=30",
+                "ServerAliveInterval=15",
+                "ServerAliveCountMax=4",
+                "StrictHostKeyChecking=yes",
+                "GlobalKnownHostsFile=/dev/null",
+                f"UserKnownHostsFile={folder / 'known_hosts'}",
+            )
+            ssh = shlex.join(
+                ["ssh", "-F", "/dev/null", "-i", str(folder / "key"), *(arg for o in options for arg in ("-o", o))]
             )
             git_env = {
                 **env,
