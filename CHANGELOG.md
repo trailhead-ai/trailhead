@@ -7,7 +7,7 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `trailhead install --harness linear` sets up Linear's cloud coding agent with one command, and needs no
   Claude Code. It puts the skills and rules where the agent reads them, with the paths inside them filled in,
-  puts `lore`, `portage` and `trailhead` on the PATH of later shells, and sets a git identity when there is
+  puts `lore`, `portage` and `trailhead` on the PATH of the agent's shell, and sets a git identity when there is
   none. The [Linear guide](https://trailhead-ai.github.io/docs/linear.html) has the setup script to paste into Linear.
 - `trailhead install --vault-repo <owner/repo> --vault-key-secret <name>` clones a team's private lore vault
   with a read-only deploy key and registers it. The key is rebuilt when its line breaks were lost, refused with

@@ -7,8 +7,10 @@ nothing will fill in a plugin-root variable and a copied skill is no longer besi
 
 Where things land, all under the sandbox's home:
   - ``~/.agents/skills/<skill>/`` and ``~/.claude/skills/<skill>/``: the skills.
-  - ``~/.claude/rules/<name>.md``: the rules.
-  - ``~/.local/bin`` and the shell startup files: the CLIs, for shells that start after setup ends.
+  - ``~/.claude/rules/<name>.md``: the rules. Linear's agent does not load them by itself; its custom
+    guidance has to tell it to read them.
+  - ``~/.local/share/mise/shims`` when it exists, ``~/.local/bin``, and the shell startup files: the
+    CLIs, for shells that start after setup ends. The agent's own shell finds only the first.
   - the global git identity, when there is none: Linear sets one only inside the checkout, and lore
     signs records with the global one.
 
@@ -31,6 +33,9 @@ from trailhead.harness.base import Harness, HarnessError
 from trailhead.paths import state_dir
 
 _SKILL_ROOTS = (".agents/skills", ".claude/skills")
+#: The one writable folder on the PATH of Linear's agent, whose shell reads no startup file. ``mise reshim``
+#: deletes regular files here but keeps symlinks; ``mise reshim --force`` deletes both.
+_MISE_SHIMS = ".local/share/mise/shims"
 _RULESET_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _PLUGIN_ROOT_VARIABLE = "${CLAUDE_PLUGIN_ROOT}"
 _RELATIVE_PATH = re.compile(r"(?<![\w./-])(?:\.\./)+[\w./-]*\w")
@@ -163,21 +168,23 @@ class LinearHarness(Harness):
         return True
 
     def _put_on_path(self, shim_dir: Path, home: Path) -> None:
-        """Link each CLI into ``~/.local/bin`` and name both folders in the shell startup files.
+        """Link each CLI where the agent's shell looks, and put them on PATH for login shells too.
 
-        Both, because how the agent's shells start is Linear's choice: one that reads no startup file
-        still finds the links when ``~/.local/bin`` is on its PATH. The line goes first in each file,
-        since a stock ``.bashrc`` returns early in a shell that is not interactive.
+        The links in mise's folder are the ones the agent uses. ``~/.local/bin`` and the startup files
+        serve any other shell, and a sandbox without mise. The PATH line goes first in each file, since
+        a stock ``.bashrc`` returns early in a shell that is not interactive.
         """
         bin_dir = home / ".local" / "bin"
         bin_dir.mkdir(parents=True, exist_ok=True)
-        for shim in sorted(shim_dir.iterdir()):
-            link = bin_dir / shim.name
-            if link.exists() and not link.is_symlink():
-                print(f"trailhead: {link} is another program, so it was not replaced", file=sys.stderr)
-                continue
-            link.unlink(missing_ok=True)
-            link.symlink_to(shim)
+        mise_shims = home / _MISE_SHIMS
+        for folder in (bin_dir, mise_shims) if mise_shims.is_dir() else (bin_dir,):
+            for shim in sorted(shim_dir.iterdir()):
+                link = folder / shim.name
+                if link.exists() and not link.is_symlink():
+                    print(f"trailhead: {link} is another program, so it was not replaced", file=sys.stderr)
+                    continue
+                link.unlink(missing_ok=True)
+                link.symlink_to(shim)
 
         line = f'export PATH={shlex.quote(str(shim_dir))}:{shlex.quote(str(bin_dir))}:"$PATH"\n'
         # bash reads .profile only when neither of the other two login files exists.

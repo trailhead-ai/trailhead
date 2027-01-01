@@ -22,6 +22,7 @@ from trailhead.tests._git_support import make_hermetic_git_env
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SECRET = "TEAM_VAULT_KEY"
+MISE_SHIMS = ".local/share/mise/shims"
 VAULT_OPTIONS = ("--vault-repo", "acme/acme-vault", "--vault-key-secret", SECRET)
 
 FAKE_SSH = """#!/bin/bash
@@ -116,6 +117,7 @@ def sandbox(tmp_path):
 def with_vault(tmp_path_factory):
     """One install with the team's vault, its key saved without line breaks. Tests only add to it."""
     box = Sandbox(tmp_path_factory.mktemp("with-vault"))
+    (box.home / MISE_SHIMS).mkdir(parents=True)
     box.serve_vault()
     box.result = box.install(*VAULT_OPTIONS, **{SECRET: box.key.replace("\n", "")})
     assert box.result.returncode == 0, box.result.stderr
@@ -149,6 +151,16 @@ class TestInstalledSandbox:
         for command in ("lore --help", "portage --help", "trailhead --version"):
             done = with_vault.shell(command, *flags)
             assert done.returncode == 0, (command, done.stderr)
+
+    def test_the_commands_resolve_in_a_shell_that_reads_no_startup_file(self, with_vault):
+        """Linear's agent runs ``bash -c``: of the folders the install writes, only mise's is on its PATH."""
+        shims = with_vault.home / MISE_SHIMS
+        for name in ("lore", "portage", "trailhead"):
+            done = with_vault.shell(f'PATH="{shims}:$PATH"; command -v {name} && {name} --help')
+            assert done.returncode == 0, (name, done.stderr)
+            assert done.stdout.splitlines()[0] == str(shims / name)
+            # mise deletes regular files it did not put there, and keeps links.
+            assert (shims / name).is_symlink()
 
     def test_an_agent_finds_a_team_record_and_saves_one_beside_it(self, with_vault):
         found = with_vault.shell("lore search zanzibar", "-l")
