@@ -246,8 +246,7 @@ def _without_a_middle_line(key: str) -> str:
 def test_an_incomplete_key_is_refused_before_anything_is_installed(sandbox, damage):
     done = sandbox.install(*VAULT_OPTIONS, **{SECRET: damage(sandbox.key)})
     assert done.returncode != 0
-    assert SECRET in done.stderr
-    assert re.search("not a complete private key|is not set", done.stderr)
+    assert re.search(f"{SECRET} is not a complete private key|--vault-key-secret is not set", done.stderr)
     output = done.stdout + done.stderr
     assert [line for line in sandbox.key.splitlines()[1:-1] if line in output] == []
     assert sandbox.files_holding_the_key() == []
@@ -263,22 +262,29 @@ def test_the_key_leaves_the_installs_own_environment(sandbox, monkeypatch):
     assert not still_there
 
 
+def _letters_and_digits(key: str) -> str:
+    """A line of the key's body that could also be a variable's name."""
+    return "k" + re.sub("[+/]", "", key.splitlines()[2])
+
+
 @pytest.mark.parametrize(
     "options",
     [
         lambda key: ["--vault-repo", "acme/acme-vault", "--vault-key-secret", key],
         lambda key: ["--vault-repo", "acme/acme-vault", *f"--vault-key-secret={key}".split()],
-        lambda key: ["--vault-repo", "acme/acme-vault", "--vault-key-secret", key.splitlines()[2]],
+        lambda key: ["--vault-repo", "acme/acme-vault", "--vault-key-secret", key.splitlines()[2] + "+/"],
+        lambda key: ["--vault-repo", "acme/acme-vault", "--vault-key-secret", _letters_and_digits(key)],
         lambda key: ["--vault-repo", key.splitlines()[2], "--vault-key-secret", SECRET],
     ],
-    ids=["as-the-name", "as-the-name-unquoted", "body-as-the-name", "body-as-the-repository"],
+    ids=["as-the-name", "as-the-name-unquoted", "body-as-the-name", "plain-body-as-the-name", "body-as-the-repository"],
 )
 def test_a_key_pasted_into_the_command_is_refused_and_not_printed(sandbox, options):
     done = sandbox.install(*options(sandbox.key))
     assert done.returncode != 0
     assert "--vault-" in done.stderr
     output = done.stdout + done.stderr
-    assert [line for line in sandbox.key.splitlines()[1:-1] if line in output] == []
+    pieces = [*sandbox.key.splitlines()[1:-1], _letters_and_digits(sandbox.key)]
+    assert [piece for piece in pieces if piece in output] == []
 
 
 @pytest.mark.parametrize("options", [VAULT_OPTIONS[:2], VAULT_OPTIONS[2:], (*VAULT_OPTIONS, "--no-lore")])

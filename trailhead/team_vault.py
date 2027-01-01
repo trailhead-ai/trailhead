@@ -86,7 +86,8 @@ def take_key(secret: str, env: MutableMapping[str, str]) -> str:
     """
     raw = env.pop(secret, "")
     if not raw.strip():
-        raise TeamVaultError(f"{secret} is not set, so the vault's key could not be read")
+        # Not named: a variable that does not exist may be a piece of the key, pasted by mistake.
+        raise TeamVaultError("the variable named by --vault-key-secret is not set, so there is no key for the vault")
     key = rebuild_key(raw)
     if key is not None:
         with _key_dir(key, env) as folder:
