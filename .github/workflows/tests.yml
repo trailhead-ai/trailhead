@@ -307,12 +307,13 @@ jobs:
     # Refuses core-vault content that is not fit to publish: the content scrub, `lore validate`
     # over core-vault, and the check that every `trailhead core show <id>` pointer in a shipped
     # plugin resolves. Runs on `pull_request` and on pushes to main, never `pull_request_target`: a
-    # fork's code must not run with the secret. The deny-list secret is exposed to the gate step
-    # alone, as a step-level env var; a fork pull request or a repository without the secret gets an empty
-    # value, and the gate then annotates the run with a warning and runs its generic classes only.
-    # The secret is readable by any code a same-repository pull request runs, since write access
-    # to the repository implies access to the secret; for stronger protection, hold it in a
-    # GitHub Environment with required reviewers.
+    # fork's code must not run with the secret before it is merged. The deny-list secret is exposed
+    # to the gate step alone, as a step-level env var; a fork pull request or a repository without
+    # the secret gets an empty value, and the gate then annotates the run with a warning and runs its
+    # generic classes only. The secret is readable by any code a same-repository pull request runs,
+    # since write access to the repository implies access to the secret, and by any code merged to
+    # main. For stronger protection, hold it in a GitHub Environment with required reviewers; every
+    # run on main then waits for an approval too.
     # The job becomes a required status check only after its first green run, set by the operator
     # in the repository settings. Rollback: delete this job.
     name: core content gate
