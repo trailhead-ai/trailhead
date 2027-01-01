@@ -127,16 +127,16 @@ class TestInstalledSandbox:
     def test_every_plugin_path_an_installed_skill_gives_exists(self, with_vault):
         composed = with_vault.home / ".local/state/trailhead/composed/linear/plugins"
         for skills in (with_vault.home / ".agents/skills", with_vault.home / ".claude/skills"):
-            named, unresolved = set(), set()
+            named = set()
             for doc in skills.rglob("*.md"):
                 text = doc.read_text()
                 assert "CLAUDE_PLUGIN_ROOT" not in text, doc
-                unresolved |= set(re.findall(r"(?:\.\./)+[\w./-]*\w", text))
+                assert "../" not in text, doc
                 named |= set(re.findall(re.escape(str(composed)) + r"[\w./-]*\w", text))
             assert [p for p in named if not Path(p).exists()] == []
+            tools = {Path(p).relative_to(composed).parts[0] for p in named}
+            assert {"craft", "portage"} <= tools
             assert "_shared" in " ".join(named)
-            # Portage does not ship its docs folder, so no install has this background guide.
-            assert unresolved == {"../../docs/pr-merge-rituals.md"}
 
     def test_a_script_a_craft_skill_points_to_runs(self, with_vault):
         skill = (with_vault.home / ".agents/skills/build/SKILL.md").read_text()
