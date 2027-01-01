@@ -9,8 +9,8 @@ Key handling (binding):
     starts afterwards inherits the key.
   - The key is on disk only inside ``_key_dir``, a 0700 temporary directory that is removed on
     success, on failure and on SIGTERM/SIGHUP. Nothing written to the clone names it.
-  - No message contains the key, or the value given as the variable's name (someone may paste the
-    key there by mistake).
+  - No message contains the key, or a rejected option's value (someone may paste the key there by
+    mistake).
 
 The clone goes to ``ssh.github.com:443``, GitHub's SSH endpoint on the HTTPS port: it works where
 port 22 is closed, and where github.com addresses are rewritten to a proxy that cannot reach the
@@ -57,7 +57,7 @@ def check_options(repo: str | None, secret: str | None) -> bool:
     if not repo or not secret:
         raise TeamVaultError("--vault-repo and --vault-key-secret go together; only one was given")
     if not _REPO.fullmatch(repo):
-        raise TeamVaultError(f"--vault-repo must be a GitHub OWNER/REPO, not {repo!r}")
+        raise TeamVaultError("--vault-repo must be a GitHub repository, written OWNER/REPO")
     if not _VARIABLE.fullmatch(secret):
         raise TeamVaultError("--vault-key-secret takes the name of the secret that holds the key, not the key itself")
     return True
@@ -179,7 +179,7 @@ def _clone(repo: str, key: str, dest: Path, env: dict[str, str]) -> None:
         with _key_dir(key, env) as folder:
             ssh = (
                 f"ssh -F /dev/null -i {shlex.quote(str(folder / 'key'))} -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes "
-                f"-o ConnectTimeout=30 -o StrictHostKeyChecking=yes -o UserKnownHostsFile={shlex.quote(str(folder / 'known_hosts'))}"
+                f"-o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=yes -o UserKnownHostsFile={shlex.quote(str(folder / 'known_hosts'))}"
             )
             git_env = {**env, "GIT_SSH_COMMAND": ssh, "GIT_TERMINAL_PROMPT": "0"}
             for args in (

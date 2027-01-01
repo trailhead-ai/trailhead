@@ -432,6 +432,14 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main() -> int:
     """Entry point. Returns an int exit code."""
+    # Before parsing, whose errors repeat the arguments they reject.
+    if any("-----BEGIN" in arg for arg in sys.argv[1:]):
+        print(
+            "trailhead: a private key was passed on the command line. Pass --vault-key-secret the name "
+            "of the secret that holds it",
+            file=sys.stderr,
+        )
+        return 1
     parser = _build_parser()
     args = parser.parse_args()
 

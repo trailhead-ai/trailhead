@@ -157,6 +157,11 @@ class TestInstalledSandbox:
         assert made.returncode == 0, made.stderr
         assert (with_vault.home / ".local/state/lore/vaults/acme/task/fit-it.md").is_file()
 
+    def test_the_clone_leaves_out_the_vaults_sites_and_reads_as_unchanged(self, with_vault):
+        vault = with_vault.home / ".local/state/lore/vaults/acme"
+        assert (vault / "lesson").is_dir() and not (vault / "sites").exists()
+        assert "sites" not in with_vault.shell(f"git -C {vault} status --porcelain").stdout
+
     def test_the_key_was_used_and_then_left_nowhere(self, with_vault):
         assert with_vault.ssh_log.with_suffix(".pub").read_text().split()[:2] == with_vault.public_key.split()[:2]
         assert not Path(with_vault.ssh_log.read_text().strip()).exists()
@@ -254,14 +259,26 @@ def test_the_key_leaves_the_installs_own_environment(sandbox, monkeypatch):
         monkeypatch.setenv(name, value)
     asked = {"vault_repo": "acme/acme-vault", "vault_key_secret": SECRET}
     assert run_install(harnesses=["linear"], no_lore=True, **asked) != 0
-    assert SECRET not in os.environ
+    still_there = SECRET in os.environ  # Kept out of the assertion, which would print the environment.
+    assert not still_there
 
 
-def test_a_key_pasted_as_the_secrets_name_is_not_printed(sandbox):
-    done = sandbox.install("--vault-repo", "acme/acme-vault", "--vault-key-secret", sandbox.key)
+@pytest.mark.parametrize(
+    "options",
+    [
+        lambda key: ["--vault-repo", "acme/acme-vault", "--vault-key-secret", key],
+        lambda key: ["--vault-repo", "acme/acme-vault", *f"--vault-key-secret={key}".split()],
+        lambda key: ["--vault-repo", "acme/acme-vault", "--vault-key-secret", key.splitlines()[2]],
+        lambda key: ["--vault-repo", key.splitlines()[2], "--vault-key-secret", SECRET],
+    ],
+    ids=["as-the-name", "as-the-name-unquoted", "body-as-the-name", "body-as-the-repository"],
+)
+def test_a_key_pasted_into_the_command_is_refused_and_not_printed(sandbox, options):
+    done = sandbox.install(*options(sandbox.key))
     assert done.returncode != 0
-    assert "not the key itself" in done.stderr
-    assert sandbox.key.splitlines()[2] not in done.stdout + done.stderr
+    assert "--vault-" in done.stderr
+    output = done.stdout + done.stderr
+    assert [line for line in sandbox.key.splitlines()[1:-1] if line in output] == []
 
 
 @pytest.mark.parametrize("options", [VAULT_OPTIONS[:2], VAULT_OPTIONS[2:], (*VAULT_OPTIONS, "--no-lore")])

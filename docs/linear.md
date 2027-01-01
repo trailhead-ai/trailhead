@@ -43,12 +43,19 @@ while it is checked and while the vault is cloned.
 | `lore`, `portage`, `trailhead` and `camp` | `~/.local/bin`, and on PATH through `.bashrc` and `.profile` |
 | The team's vault | `~/.local/state/lore/vaults/<name>`, without its `sites/` folder |
 
-The vault's name is its repository's name without `-vault` at the end. It is lore's default vault, so
-`lore record create` saves there. Those records stay in the sandbox: the key cannot push, and it is
+The vault's name is its repository's name without `-vault` at the end. In a fresh sandbox it becomes
+lore's default vault, so `lore record create` saves there. If lore already had a default vault, that one
+stays the default, and `lore record create --vault <name>` saves to the team's. Those records stay in the sandbox: the key cannot push, and it is
 gone by the time the agent starts.
 
+Linear documents the two skills folders. It does not say whether its agent reads `~/.claude/rules`; to
+be sure the agent follows a rule, paste it into the environment's **Custom guidance**.
+
 Linear starts sessions from a snapshot of the prepared sandbox. The vault and trailhead are as old as
-that snapshot: choose **Refresh environment** to get newer ones.
+that snapshot: choose **Refresh environment** to get newer ones. If the prepare log then says the vault
+"is already registered; left as it is", the sandbox was reused and the vault was not updated. To fetch
+it again, put `rm -rf ~/.local/state/lore` at the top of the script; this also deletes any records
+saved only in that sandbox.
 
 When the sandbox has no global git identity, the install sets one (`Linear agent`), because `lore`
 signs records with it. To sign as someone else, set `git config --global user.email` before the
