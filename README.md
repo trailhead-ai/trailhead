@@ -53,7 +53,7 @@ summarized here:
 - **Target a specific harness:** `./bin/trailhead install --harness claude_code`
   (repeatable; canonical names come from `trailhead/harness/`).
 - **Set up Linear's cloud coding agent:** `./bin/trailhead install --harness linear`, from the
-  setup script in [`docs/linear.md`](docs/linear.md).
+  setup script in the [Linear guide](https://trailhead-ai.github.io/docs/linear.html).
 - **Install a subset of plugins:** `./bin/trailhead install --plugin lore --plugin craft`
 - **Fine-grained control** (which subagents/skills, local overrides, multiple
   harnesses): write a config file and pass `--config` (see *Config files* below).
