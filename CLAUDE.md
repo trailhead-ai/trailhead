@@ -151,7 +151,8 @@ subject needs the capability; when only a helper reads `/proc`, port the helper.
 runs on Linux, so it runs them all.
 
 **What gates merge.** `main` has no branch protection or ruleset, so a pull request merges
-when every job of the `tests` workflow is green. Each tier is a job of that workflow
+when every job of the `tests` workflow is green. The same workflow runs again on `main` after
+each merge. Each tier is a job of that workflow
 (`pytest-tiers`), beside the default job, which CI splits by area into parallel jobs
 (`[tool.trailhead.test-areas]` in `pyproject.toml`, `scripts/test-area-args`; a path added to
 `testpaths` lands in the `rest` job). The split is CI-only: the default command above stays

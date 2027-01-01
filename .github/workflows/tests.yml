@@ -1,16 +1,20 @@
 name: tests
 
 # Run the test suite on every pull request as it is opened and on each new push
-# to the PR branch (synchronize) or when it is reopened.
+# to the PR branch (synchronize) or when it is reopened, and on main after every
+# push to it: two pull requests that each pass alone can break main together.
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
-  # Cancel an in-flight run when the PR branch gets a newer push.
+  # Cancel an in-flight run when its PR branch, or main, gets a newer push. The newer
+  # run on main tests the older push's changes too.
   group: tests-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
@@ -302,9 +306,9 @@ jobs:
   core-content-gate:
     # Refuses core-vault content that is not fit to publish: the content scrub, `lore validate`
     # over core-vault, and the check that every `trailhead core show <id>` pointer in a shipped
-    # plugin resolves. Runs on `pull_request` only, never `pull_request_target`: a fork's code must
-    # not run with the secret. The deny-list secret is exposed to the gate step alone, as a
-    # step-level env var; a fork pull request or a repository without the secret gets an empty
+    # plugin resolves. Runs on `pull_request` and on pushes to main, never `pull_request_target`: a
+    # fork's code must not run with the secret. The deny-list secret is exposed to the gate step
+    # alone, as a step-level env var; a fork pull request or a repository without the secret gets an empty
     # value, and the gate then annotates the run with a warning and runs its generic classes only.
     # The secret is readable by any code a same-repository pull request runs, since write access
     # to the repository implies access to the secret; for stronger protection, hold it in a
