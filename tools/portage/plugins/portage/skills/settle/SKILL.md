@@ -53,11 +53,13 @@ a weakness nearby, doesn't make the line fail: name it beside the line, and the 
 
 Show every line with what you found, then ask one question and wait for the answer. A no changes nothing.
 
-- **Every line holds:** propose closing the issue. Close it after the yes.
-- **Some don't:** the issue stays open. Propose marking the lines that hold as done in its Done when (`- [x]`, and
-  `- [ ]` for the rest) and unassigning it, so that someone can pick up what is left. Show the list exactly as it will
-  read, and say that if they are carrying on, the list is marked and the issue stays theirs. After the answer, change the
-  list, then unassign the person signed in unless they are carrying on.
+Either way, the issue's own Done when is marked to match: `- [x]` for a line that holds, `- [ ]` for one that doesn't.
+Show the list in the question exactly as it will read. A list that already reads that way needs no change.
+
+- **Every line holds:** propose marking every line done and closing the issue. After the yes, change the list, then close.
+- **Some don't:** the issue stays open. Propose marking the list and unassigning the issue, so that someone can pick up
+  what is left, and say that if they are carrying on, the list is marked and the issue stays theirs. After the answer,
+  change the list, then unassign the person signed in unless they are carrying on.
 
 When anyone else is assigned, name them in the question, and leave them assigned.
 

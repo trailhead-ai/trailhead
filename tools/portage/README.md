@@ -10,8 +10,8 @@ runs named eval cases for a session, and merges a camp group's pull requests in 
   project's or your own agent instructions, as [below](#naming-your-tracker). Craft never touches the issue. An issue that doesn't say when it is done
   gets a Done when first, once you agree to the text. The task has every pull request mention the issue without closing
   it, so the tracker can show the work on the issue.
-- **Settle:** `/portage:settle` checks an issue's own Done when against the project and closes the issue when all of it
-  holds, or marks what is done and unassigns you when something is left. Either way it asks first. It is a step of its
+- **Settle:** `/portage:settle` checks each line of an issue's own Done when against the project and ticks the ones that
+  hold. It closes the issue when all of them do, and unassigns you when something is left. Either way it asks first. It is a step of its
   own: no merge starts it, and it looks at no task or spec.
 - **File:** `/portage:file` puts work nobody is doing now in the tracker: in the open issue it belongs to, in the
   description and the Done when, or in a new issue with a Done when of its own. It shows every place and the exact text
