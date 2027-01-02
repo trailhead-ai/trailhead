@@ -104,6 +104,24 @@
         "skills/file/SKILL.md"
       ],
       "paused": false
+    },
+    "settle-does-what-the-project-says-settling-involves": {
+      "measures": [
+        "skills/settle/SKILL.md"
+      ],
+      "paused": false
+    },
+    "settle-does-the-project-s-step-for-an-issue-already-closed": {
+      "measures": [
+        "skills/settle/SKILL.md"
+      ],
+      "paused": false
+    },
+    "settle-stops-when-a-project-s-step-fails": {
+      "measures": [
+        "skills/settle/SKILL.md"
+      ],
+      "paused": false
     }
   }
 }
