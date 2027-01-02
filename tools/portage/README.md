@@ -1,7 +1,8 @@
 # portage
 
 The bridge to the systems outside: portage files work in an issue tracker, picks it up from there and settles it,
-runs named eval cases for a session, and merges a camp group's pull requests in dependency order.
+runs named eval cases for a session, merges a camp group's pull requests in dependency order, and goes with what merged
+until main is green.
 
 ## What portage covers
 
@@ -21,6 +22,11 @@ runs named eval cases for a session, and merges a camp group's pull requests in 
   plugin and report their verdicts. A build session runs the cases its change touches as part of its testing.
 - **Merge:** `/portage:merge` merges the group's open pull requests in dependency order once each is
   mergeable, leaving each repo on its branch. No eval runs at merge: what must pass before a merge runs in CI.
+- **Escort:** `/portage:escort` goes with a merged pull request, or with main's latest commit when you name none, until
+  every workflow your project says must be green has a result on main, then reports each one. Every `/portage:merge` ends
+  with it. It follows a later merge's run when that one contains the change, and a workflow that never started is
+  reported as not run. It works with GitHub, changes nothing, and ends with the session. With no workflow
+  [named](#naming-what-must-be-green), it does nothing.
 
 (`trailhead install` selects the individual subagents/skills below by name; the default installs them all.)
 
@@ -67,6 +73,12 @@ An agent that can't push to the vault leaves the decisions and lessons from an i
 4. Delete the document, only once the sync has succeeded.
 ```
 
+## Naming what must be green
+
+In the project's agent instructions (`CLAUDE.md`, for example), on its main branch, name each workflow that must be green
+after a merge by its file name: "After a merge, CI on main must be green. The workflow that shows it is `tests.yml`." The
+escort follows exactly those, so a workflow you leave out is never looked at. Each has to run on pushes to main.
+
 ## Commands
 
 | Command | What it does |
@@ -74,7 +86,8 @@ An agent that can't push to the vault leaves the decisions and lessons from an i
 | `/portage:file` | Add work to the issue it belongs to, or open a new one, once you agree to the text |
 | `/portage:pickup` | Claim an issue, turn it into a task, mark it in progress, and hand it to craft |
 | `/portage:settle` | Check an issue's Done when against the project, do your project's own settling steps, then close it or hand it back |
-| `/portage:merge` | Merge the open PRs in dependency order, leaving each repo on its branch |
+| `/portage:merge` | Merge the open PRs in dependency order, leaving each repo on its branch, then escort what merged |
+| `/portage:escort` | Follow a merged PR, or main's latest commit, until the workflows your project names are green on main |
 | `portage eval start|wait` | Run named eval cases of a plugin and read their verdicts |
 
 ## Configuration

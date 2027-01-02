@@ -108,6 +108,8 @@ itself (`ROOT / "tools"`) and so reads every tool. A changed file under no area 
 `scripts/`, `docs/`) selects every area. References are followed one step only, and a test that
 reaches the tools directory without naming it (`Path(__file__).parents[2]`) is not seen, so those
 breaks show up in CI, not locally. The full suite and every tier run in CI before a merge.
+Run `ruff check .` as well: CI's lint job runs it over the whole repository with the rules in `pyproject.toml`, at the
+version `.pre-commit-config.yaml` pins, and fails the pull request on any finding.
 
 **Measuring test time.** `scripts/suite-measure --concurrency 3 --runs 2 --cold --label <name> -- <paths>`
 times a selection while three copies of it run at once, the load several workers on one machine put
@@ -166,7 +168,10 @@ the run summary. To undo the split, delete `and not seam_real` from the
 `addopts` in the root `pyproject.toml` and the three tool configs: the default command then
 runs everything again.
 
-There is no separate lint step configured in-repo. Path resolvers accept injected
+**After a merge, CI on `main` must be green.** The workflow that shows it is `tests.yml`. `/portage:escort`
+follows the workflows this paragraph names, by file name, and no others.
+
+Path resolvers accept injected
 `platform=` / `env=` — use those plus `tmp_path` so tests never touch real
 `~/.config`/`~/Library` data (Axiom 6).
 

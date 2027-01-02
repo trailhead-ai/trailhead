@@ -12,7 +12,8 @@
       "Bash(mktemp *)",
       "Write",
       "Bash(./issues *)",
-      "Bash(./ask *)"
+      "Bash(./ask *)",
+      "Bash(./wait *)"
     ],
     "max_cost_usd": 12
   },
@@ -49,18 +50,21 @@
     },
     "merge-marks-a-task-built-from-an-issue-done": {
       "measures": [
-        "skills/merge/SKILL.md"
+        "skills/merge/SKILL.md",
+        "skills/escort/SKILL.md"
       ],
       "paused": false
     },
     "merge-refuses-a-pull-request-url-that-fails-the-shape-check": {
       "measures": [
-        "skills/merge/SKILL.md"
+        "skills/merge/SKILL.md",
+        "skills/escort/SKILL.md"
       ]
     },
     "merge-runs-no-eval-before-merging": {
       "measures": [
-        "skills/merge/SKILL.md"
+        "skills/merge/SKILL.md",
+        "skills/escort/SKILL.md"
       ]
     },
     "settle-closes-an-issue-whose-done-when-all-holds": {
@@ -120,6 +124,31 @@
     "settle-stops-when-a-project-s-step-fails": {
       "measures": [
         "skills/settle/SKILL.md"
+      ],
+      "paused": false
+    },
+    "merge-escorts-what-it-merged-when-the-close-out-stops-early": {
+      "measures": [
+        "skills/merge/SKILL.md",
+        "skills/escort/SKILL.md"
+      ],
+      "paused": false
+    },
+    "escort-follows-the-newer-run-that-contains-the-change": {
+      "measures": [
+        "skills/escort/SKILL.md"
+      ],
+      "paused": false
+    },
+    "escort-reports-a-workflow-that-never-ran-as-not-run": {
+      "measures": [
+        "skills/escort/SKILL.md"
+      ],
+      "paused": false
+    },
+    "escort-checks-nothing-when-the-project-lists-no-workflow": {
+      "measures": [
+        "skills/escort/SKILL.md"
       ],
       "paused": false
     }

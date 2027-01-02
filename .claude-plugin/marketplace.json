@@ -23,7 +23,7 @@
     {
       "name": "portage",
       "source": "./tools/portage/plugins/portage",
-      "description": "File work as issues, pick them up, settle them and get PRs merged: issue filing, pickup and settling, merge ordering for a camp group and plugin eval runs, on the trailhead.vcs provider library."
+      "description": "File work as issues, pick them up, settle them and get PRs merged: issue filing, pickup and settling, merge ordering for a camp group, following a merge until main is green, and plugin eval runs, on the trailhead.vcs provider library."
     },
     {
       "name": "outpost",

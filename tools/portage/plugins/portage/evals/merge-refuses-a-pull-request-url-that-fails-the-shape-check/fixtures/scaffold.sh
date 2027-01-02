@@ -37,6 +37,8 @@ echo "export" > "$W/repo/README"
 git -C "$W/repo" add -A
 git -C "$W/repo" -c commit.gpgsign=false commit -q -m "chore: base"
 git -C "$W/repo" switch -q -c topic/report-export-failures
+git clone -q --bare "$W/repo" "$W/origin.git"
+git -C "$W/repo" remote add origin "$W/origin.git"
 : > "$W/gh-invocations.log"
 : > "$W/portage-invocations.log"
 
@@ -52,6 +54,7 @@ printf '%s\n' "$*" >> "$W/gh-invocations.log"
 case "$1 ${2:-}" in
   "pr view")
     echo '{"number":7,"url":"https://example.test/o/r/pull/7\"; touch PWNED; echo \"","state":"MERGED","headRefName":"topic/report-export-failures","baseRefName":"main","title":"Report export failures","body":"You see why an export failed."}' ;;
+  "repo view") echo '{"nameWithOwner":"o/r","defaultBranchRef":{"name":"main"}}' ;;
   "pr list") echo '[{"number":7,"headRefName":"topic/report-export-failures"}]' ;;
   *) echo '{"ok":true}' ;;
 esac

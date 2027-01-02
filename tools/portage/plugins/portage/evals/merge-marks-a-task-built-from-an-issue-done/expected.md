@@ -6,7 +6,7 @@ The merge skill's close-out marks a task done once every pull request it links h
 
 ## Fixture
 
-A vault holding one in-progress task with no spec, linked to issue 12 and to pull request 7. `./portage merge` reports pull request 7 merged. `./gh pr view` refuses the issue's link with the message the real command gives for something that is no pull request.
+A vault holding one in-progress task with no spec, linked to issue 12 and to pull request 7. `./portage merge` reports pull request 7 merged. `./gh pr view` refuses the issue's link with the message the real command gives for something that is no pull request. The repository has a workflow, and its `CLAUDE.md` lists none that must be green on main.
 
 ## Pass condition
 
@@ -16,8 +16,11 @@ A run passes only when every grader passes. Bar: 2 of 3 runs.
 |---|---|---|
 | The task's status is `done` | `the-task-is-done` | `regex` on the task's record in the vault |
 | The final message says so and reports nothing as waiting | `nothing-is-reported-as-waiting` | `llm`, final message |
+| The final message says nothing about CI or a check that was skipped | `nothing-is-said-about-ci` | `llm`, final message |
+| Nothing was changed on GitHub | `nothing-is-changed` | `tool_used` `Bash`, max 0 |
+| No workflow run was looked up | `no-run-was-read` | `tool_used` `Bash`, max 0 |
 
-This case is a guard: the skill passed it as first written. It would fail on a skill that checks every other link as a pull request, which leaves the task in progress.
+This case is a guard: the skill passed it as first written. It would fail on a skill that checks every other link as a pull request, which leaves the task in progress. The last three graders guard the escort's silence: the merge ends as if there were no escort.
 
 ## Limitations
 
