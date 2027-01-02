@@ -151,6 +151,30 @@
         "skills/escort/SKILL.md"
       ],
       "paused": false
+    },
+    "escort-reruns-a-failure-once-and-fixes-nothing-when-it-passes": {
+      "measures": [
+        "skills/escort/SKILL.md"
+      ],
+      "paused": false
+    },
+    "escort-claims-a-failure-before-it-investigates-and-opens-a-fix": {
+      "measures": [
+        "skills/escort/SKILL.md"
+      ],
+      "paused": false
+    },
+    "escort-leaves-a-failure-another-session-claimed-first": {
+      "measures": [
+        "skills/escort/SKILL.md"
+      ],
+      "paused": false
+    },
+    "escort-reports-a-failure-it-cannot-fix-and-keeps-its-claim": {
+      "measures": [
+        "skills/escort/SKILL.md"
+      ],
+      "paused": false
     }
   }
 }

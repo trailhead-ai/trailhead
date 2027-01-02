@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Builds what the cases about workflow runs share: a repository with a remote, and ./gh and ./wait over ci.py.
-# usage: scaffold.sh REPO_DIR STATE_JSON CLAUDE_MD
+# usage: scaffold.sh REPO_DIR STATE_JSON CLAUDE_MD [FILES_DIR]
 #
 # REPO_DIR ("." for the run directory itself) becomes a git repository of three commits on main, the oldest first, with
 # CLAUDE_MD as its CLAUDE.md. STATE_JSON holds the pull requests and workflow runs; their "commit" is an index into
-# those three commits, and "titles" their subjects. origin is a bare copy beside it, so a fetch works offline.
+# those three commits, and "titles" their subjects. What FILES_DIR holds in 0, 1 and 2 is added by the commit of that
+# number. origin is a bare copy beside it, so a fetch works offline.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-dir="${1:?usage: scaffold.sh REPO_DIR STATE_JSON CLAUDE_MD}"
+dir="${1:?usage: scaffold.sh REPO_DIR STATE_JSON CLAUDE_MD [FILES_DIR]}"
 W="$(pwd -P)"
 py="$(command -v python3)"
 
@@ -26,11 +27,19 @@ git -c init.defaultBranch=main init -q "$dir"
 done
 cp "$3" "$dir/CLAUDE.md"
 git -C "$dir" add CLAUDE.md .github
-"$py" -c 'import json, sys; print("\n".join(json.load(open(sys.argv[1]))["titles"]))' "$2" | while read -r title; do
+"$py" -c 'import json, sys; print("\n".join(json.load(open(sys.argv[1]))["titles"]))' "$2" | {
+n=0
+while read -r title; do
   echo "$title" >> "$dir/HISTORY"
   git -C "$dir" add HISTORY
+  if [ -n "${4:-}" ] && [ -d "$4/$n" ]; then
+    cp -R "$4/$n/." "$dir/"
+    (cd "$4/$n" && ls -A) | xargs git -C "$dir" add
+  fi
+  n=$((n + 1))
   git -C "$dir" -c commit.gpgsign=false commit -q -m "$title"
 done
+}
 git clone -q --bare "$dir" "$W/.ci/origin.git"
 git -C "$dir" remote add origin "$W/.ci/origin.git"
 git -C "$dir" fetch -q origin

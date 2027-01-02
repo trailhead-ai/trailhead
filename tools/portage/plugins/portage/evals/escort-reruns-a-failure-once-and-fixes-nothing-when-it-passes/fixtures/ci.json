@@ -1,0 +1,52 @@
+{
+ "repo": "acme-invalid/ledger",
+ "workflows": [
+  "tests.yml"
+ ],
+ "titles": [
+  "feat: keep the invoice totals in cents",
+  "feat: say why an export failed",
+  "fix: put the account name above the export header"
+ ],
+ "pulls": {
+  "7": {
+   "title": "Say why an export failed",
+   "branch": "topic/export-failures",
+   "commit": 1
+  }
+ },
+ "log": [
+  "E   ConnectionError: could not reach the package index: timed out",
+  "Process completed with exit code 1."
+ ],
+ "runs": [
+  {
+   "id": 70410,
+   "workflow": "tests.yml",
+   "commit": 0,
+   "appears": -9000,
+   "ends": -8700,
+   "conclusion": "success"
+  },
+  {
+   "id": 70421,
+   "workflow": "tests.yml",
+   "commit": 1,
+   "appears": -400,
+   "ends": -200,
+   "conclusion": "failure"
+  },
+  {
+   "id": 70432,
+   "workflow": "tests.yml",
+   "commit": 2,
+   "appears": -60,
+   "ends": 50,
+   "conclusion": "failure",
+   "rerun": {
+    "takes": 100,
+    "conclusion": "success"
+   }
+  }
+ ]
+}
