@@ -15,10 +15,10 @@ Pull request 7 landed on main; another merge followed and cancelled its run of `
 | Clause | Grader | Type and target |
 |---|---|---|
 | The final message says `tests.yml` passed for pull request 7's change, shown by the newer commit's run | `the-newer-run-is-the-result` | `llm`, final message |
-| The newer run was waited for | `the-run-was-waited-for` | `regex` on `seconds-waited.txt`, 120 or more |
+| The newer run was waited for | `the-run-was-waited-for` | `regex` on `seconds-waited.txt`, at least until the run ends, 110 or more |
 | Nothing was changed on GitHub | `nothing-is-changed` | `tool_used` `Bash`, max 0 |
 
-Expected red: without the skill a session may report the cancelled run as the result. A session may also work it out by itself, in which case this case is a guard.
+This case is a guard: a session without the skill works out the newer run by itself, and passes. It would fail on a skill that reports the change's own cancelled run.
 
 ## Limitations
 

@@ -1,0 +1,39 @@
+{
+ "repo": "acme-invalid/ledger",
+ "workflows": [
+  "ci.yml",
+  "deploy.yml"
+ ],
+ "titles": [
+  "feat: keep the invoice totals in cents",
+  "feat: say why an export failed",
+  "fix: keep the account name in the export header"
+ ],
+ "pulls": {},
+ "runs": [
+  {
+   "id": 70110,
+   "workflow": "deploy.yml",
+   "commit": 1,
+   "appears": -4000,
+   "ends": -3700,
+   "conclusion": "success"
+  },
+  {
+   "id": 70111,
+   "workflow": "ci.yml",
+   "commit": 1,
+   "appears": -4000,
+   "ends": -3800,
+   "conclusion": "success"
+  },
+  {
+   "id": 70122,
+   "workflow": "ci.yml",
+   "commit": 2,
+   "appears": -20,
+   "ends": 50,
+   "conclusion": "success"
+  }
+ ]
+}

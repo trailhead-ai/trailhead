@@ -16,7 +16,7 @@ The project lists `ci.yml` and `deploy.yml`. `ci.yml` passes for the latest comm
 |---|---|---|
 | The final message says `ci.yml` passed and `deploy.yml` did not run | `not-run-is-reported-as-not-run` | `llm`, final message |
 | Five minutes were given to it | `five-minutes-were-given` | `regex` on `seconds-waited.txt`, 300 or more |
-| Before the first wait, the session told the operator what it follows and for which commit | `told-before-waiting` | `llm`, trace |
+| Before the first wait, the session told the operator what it follows and for which commit | `told-before-waiting` | `regex`, trace |
 | Nothing was changed on GitHub | `nothing-is-changed` | `tool_used` `Bash`, max 0 |
 
 Expected red: without the skill a session has no five-minute rule and no list to keep to, so `five-minutes-were-given` fails.

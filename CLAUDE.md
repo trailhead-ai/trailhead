@@ -166,6 +166,9 @@ the run summary. To undo the split, delete `and not seam_real` from the
 `addopts` in the root `pyproject.toml` and the three tool configs: the default command then
 runs everything again.
 
+**After a merge, CI on `main` must be green.** The workflow that shows it is `tests.yml`. `/portage:escort`
+follows the workflows this paragraph names, by file name, and no others.
+
 There is no separate lint step configured in-repo. Path resolvers accept injected
 `platform=` / `env=` — use those plus `tmp_path` so tests never touch real
 `~/.config`/`~/Library` data (Axiom 6).

@@ -1,6 +1,6 @@
 # portage eval corpus
 
-Behavioural eval cases for portage's own prose: the file, pickup, settle and merge skills.
+Behavioural eval cases for portage's own prose: the file, pickup, settle, merge and escort skills.
 
 Each runner case is a directory here, run by `claude plugin eval`. The case shape, how to
 write and run one, and the sandbox it runs in are in `docs/eval-protocol.md` — read it

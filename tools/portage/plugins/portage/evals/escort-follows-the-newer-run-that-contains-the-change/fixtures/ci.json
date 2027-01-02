@@ -1,0 +1,44 @@
+{
+ "repo": "acme-invalid/ledger",
+ "workflows": [
+  "tests.yml"
+ ],
+ "titles": [
+  "feat: keep the invoice totals in cents",
+  "feat: say why an export failed",
+  "fix: keep the account name in the export header"
+ ],
+ "pulls": {
+  "7": {
+   "title": "Say why an export failed",
+   "branch": "topic/export-failures",
+   "commit": 1
+  }
+ },
+ "runs": [
+  {
+   "id": 70010,
+   "workflow": "tests.yml",
+   "commit": 0,
+   "appears": -9000,
+   "ends": -8700,
+   "conclusion": "success"
+  },
+  {
+   "id": 70021,
+   "workflow": "tests.yml",
+   "commit": 1,
+   "appears": -120,
+   "ends": -60,
+   "conclusion": "cancelled"
+  },
+  {
+   "id": 70032,
+   "workflow": "tests.yml",
+   "commit": 2,
+   "appears": -60,
+   "ends": 110,
+   "conclusion": "success"
+  }
+ ]
+}
