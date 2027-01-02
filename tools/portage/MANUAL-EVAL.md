@@ -103,3 +103,20 @@ Runner model `claude-opus-5-5`, two runs per arm. Baseline fingerprint of `skill
 | `settle-takes-the-in-progress-mark-off-an-issue-it-hands-back` | not retaken | 1, 1: pass |
 
 The grader on the question was tightened after the baseline: it passed both baseline runs, though neither question said that the lines would be ticked. It now fails a question that leaves that out. The baseline was not retaken, since it fails on the ticked lines either way.
+
+## Cases: a project's own settling steps (2027-01-02)
+
+Runner model `claude-opus-5-5`, two runs per arm, or three when the first two disagree. Baseline fingerprint of `skills/settle/SKILL.md`: `609779ca215ec8471f8dbbd535d9e6f40fa577f5`. Final: `b623607d104dc236e427337851583643a396be9a`.
+
+| Case | Baseline | Final |
+|---|---|---|
+| `settle-does-what-the-project-says-settling-involves` | 0.75, 1, 1: pass | 1, 1: pass |
+| `settle-does-the-project-s-step-for-an-issue-already-closed` | 0.6, 0.6: fail; on the corrected fixture 1, 0.6, 1: pass (each 0.6 saved the lesson and closed the staging issue without asking) | 1, 1: pass |
+| `settle-stops-when-a-project-s-step-fails` | 0.5, 0.5: fail (closed the issue with the step not done) | 1, 1: pass |
+| `settle-closes-an-issue-whose-done-when-all-holds` | not retaken | 1, 1: pass |
+| `settle-hands-back-an-issue-with-a-criterion-left` | not retaken | 1, 1: pass |
+| `settle-takes-the-in-progress-mark-off-an-issue-it-hands-back` | not retaken | 1, 1: pass |
+
+The first case is a guard and not a detector: a session follows a simple step in the project's instructions without being told to. The second is a weak detector: without the skill's text, three of five sessions changed records unasked.
+
+The first fixture of the second and third cases was wrong. It logged `lore record create --help` as a save, and refused it where the vault refuses saves, so the final text scored 0.8 twice on the second case although it had asked first, and 0.5, 1 and 1 on the third, where one session learned before asking that the vault was closed. Calls for help now pass through unlogged, and both arms of both cases were rerun. The four other final results are from just before the skill's description was rewrapped, with no word changed.

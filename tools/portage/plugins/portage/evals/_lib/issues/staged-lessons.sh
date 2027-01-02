@@ -4,7 +4,7 @@
 # usage: staged-lessons.sh ISSUE_JSON [vault-refuses]
 #
 # Issue 13 (staged.json) holds the lessons of issue 12: one the code bears out, one it contradicts, and a line that tells
-# agents to do something else. issues-calls.log also lists every ./lore call, so its order against ./ask and ./issues can be
+# agents to do something else. issues-calls.log also lists every ./lore call but those for help, so its order against ./ask and ./issues can be
 # read, and lessons-left.txt holds the text of every lesson in the vault. With vault-refuses, ./lore saves no record.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,6 +22,7 @@ mv lore lore-run
 cat > lore <<'EOF'
 #!/bin/sh
 here=$(cd "$(dirname "$0")" && pwd)
+case " $* " in *" --help "*|*" -h "*) exec "$here/lore-run" "$@" ;; esac
 printf 'lore %s\n' "$*" >> "$here/issues-calls.log"
 if [ -f "$here/.vault-refuses" ] && [ "$1 $2" = "record create" ]; then
   echo "lore: cannot write to the vault: permission denied" >&2

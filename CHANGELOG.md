@@ -27,6 +27,10 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   it. When something is left, it ticks what is done, leaves the issue open and unassigns you, also after a yes.
   It looks at no task or spec, and merging a pull request changes nothing on an issue. A status or label that
   marks the issue in progress is taken off when it is closed or handed back.
+- `/portage:settle` also does what your agent instructions say settling an issue involves, such as moving staged
+  records into the vault or telling someone. What each step would change is in the question it asks, and when a step
+  fails the issue stays as it is. Say so in the instructions when a step is also for an issue that is already closed.
+  With no such instructions nothing changes. The portage README shows how to write them.
 - `/portage:file` puts work you won't do now in the issue tracker. Each item goes into the open issue it belongs
   to, in its description and its Done when, or into a new issue with its own Done when, assigned to nobody. You see
   every place and the exact text first, and can change or drop any item; nothing is posted before you say yes. Credentials

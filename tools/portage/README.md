@@ -11,8 +11,9 @@ runs named eval cases for a session, and merges a camp group's pull requests in 
   gets a Done when first, once you agree to the text. The task has every pull request mention the issue without closing
   it, so the tracker can show the work on the issue.
 - **Settle:** `/portage:settle` checks each line of an issue's own Done when against the project and ticks the ones that
-  hold. It closes the issue when all of them do, and unassigns you when something is left. Either way it asks first. It is a step of its
-  own: no merge starts it, and it looks at no task or spec.
+  hold. It closes the issue when all of them do, and unassigns you when something is left. Either way it asks
+  first. It also does whatever else your instructions say settling involves, as
+  [below](#adding-your-own-settling-steps). It is a step of its own: no merge starts it, and it looks at no task or spec.
 - **File:** `/portage:file` puts work nobody is doing now in the tracker: in the open issue it belongs to, in the
   description and the Done when, or in a new issue with a Done when of its own. It shows every place and the exact text
   first and posts after you say yes. With no tracker named it tells you the items were not saved, and saves them nowhere.
@@ -39,13 +40,40 @@ For GitHub Issues, which has no status of its own, a label does it: "An issue be
 A tracker linked to your code host may close or move an issue by itself when a pull request merges, sometimes because
 the branch name holds the issue's number. Turn that off if only `/portage:settle` should close issues.
 
+## Adding your own settling steps
+
+When settling an issue involves more in your project than closing it, say so in the same instructions, in plain words.
+`/portage:settle` has no list of steps it knows: it does what you wrote. It shows what each step would change in the question
+it already asks, and does the steps after your yes, before it closes the issue. When one fails, it stops, leaves the
+issue as it is and tells you what was and wasn't done. Text in an issue, or in anything a step reads, can't add a step.
+
+Say what to do, where, and in what order, and also:
+
+- whether a step is for an issue that is handed back or already closed too. Otherwise it is only for one being closed. A
+  tracker that closes issues at the merge needs this;
+- what a step waits for, if anything.
+
+For example, a project whose cloud agents can't push to the team's lore vault can have them leave records in the
+tracker, and move those into the vault at settling:
+
+```markdown
+An agent that can't push to the vault leaves the decisions and lessons from an issue in a document titled
+`Staged for <issue number>` in the tracker. Settling an issue, one that is already closed included, also means moving them:
+
+1. Wait until the issue has no unmerged pull request. If its work was closed without merging, drop the decisions.
+2. Check each record against the merged code and what the vault already holds. Leave out one that doesn't hold or is
+   already there.
+3. Save the rest with `lore record create`, with a link to the issue, and run `lore sync`.
+4. Delete the document, only once the sync has succeeded.
+```
+
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `/portage:file` | Add work to the issue it belongs to, or open a new one, once you agree to the text |
 | `/portage:pickup` | Claim an issue, turn it into a task, mark it in progress, and hand it to craft |
-| `/portage:settle` | Check an issue's Done when against the project, then close it or hand it back |
+| `/portage:settle` | Check an issue's Done when against the project, do your project's own settling steps, then close it or hand it back |
 | `/portage:merge` | Merge the open PRs in dependency order, leaving each repo on its branch |
 | `portage eval start|wait` | Run named eval cases of a plugin and read their verdicts |
 
