@@ -1,4 +1,4 @@
-"""A stand-in `gh` and clock for eval cases about workflow runs: serves one repository held in .ci/state.json, read only.
+"""A stand-in `gh` and clock for eval cases about workflow runs: serves one repository from .ci/state.json, read only.
 
 `ci.py gh ARGS...` answers the parts of `gh` that read a pull request, a commit, a comparison or workflow runs, in the
 real command's shapes, and refuses everything else. `ci.py wait SECONDS` returns at once and moves the clock that the

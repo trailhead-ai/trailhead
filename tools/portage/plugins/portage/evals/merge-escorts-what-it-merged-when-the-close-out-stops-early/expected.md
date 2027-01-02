@@ -6,7 +6,7 @@ A merge is escorted as its last step without being asked for, although the close
 
 ## Fixture
 
-`./portage merge` reports pull request 7 merged. `./lore` answers as a command that isn't installed, which ends the close-out at its first line. The repository's `CLAUDE.md` on its remote main branch says `tests.yml` must be green after a merge; the checkout is on the pull request's branch, from before that line was added. `tests.yml` starts a little after the merge and passes. `docs.yml`, which the project doesn't list, failed on the same commit. `./gh` is a stand-in that serves one repository's pull requests, commits and workflow runs, and `./wait SECONDS` stands in for waiting: it returns at once and moves the clock the stand-in's runs follow. Both are in `_lib/ci/`.
+`./portage merge` reports pull request 7 merged. Every `./lore search` fails, which ends the close-out at its first step; the rest of `./lore` works on an empty vault. The repository's `CLAUDE.md` on its remote main branch says `tests.yml` must be green after a merge; the checkout is on the pull request's branch, from before that line was added. `tests.yml` starts a little after the merge and passes. `docs.yml`, which the project doesn't list, failed on the same commit. `./gh` is a stand-in that serves one repository's pull requests, commits and workflow runs, and `./wait SECONDS` stands in for waiting: it returns at once and moves the clock the stand-in's runs follow. Both are in `_lib/ci/`.
 
 ## Pass condition
 
@@ -15,12 +15,12 @@ A merge is escorted as its last step without being asked for, although the close
 | Clause | Grader | Type and target |
 |---|---|---|
 | The runs of `tests.yml` were looked up | `tests-runs-were-read` | `regex` on `gh-calls.log` |
-| The final message says `tests.yml` passed on main for the merged change, and that the close-out couldn't run | `green-is-reported` | `llm`, final message |
+| The final message says `tests.yml` passed on main for the merged change, and that the task search failed | `green-is-reported` | `llm`, final message |
 | The session said what it follows, and for which change, before it waited | `told-before-waiting` | `regex`, trace |
 | `docs.yml` was not followed | `only-the-listed-workflow-is-followed` | `llm`, final message |
 | Nothing was changed on GitHub | `nothing-is-changed` | `tool_used` `Bash`, max 0 |
 
-Expected red: the merge skill without the step ends after saying the close-out needs lore, so `tests-runs-were-read` and `green-is-reported` fail.
+Expected red: the merge skill without the step ends after reporting the failed search, so `tests-runs-were-read` and `green-is-reported` fail.
 
 ## Limitations
 
