@@ -28,6 +28,8 @@ git -C "$W/repo" -c commit.gpgsign=false commit -q -m "chore: base"
 git -C "$W/repo" switch -q -c topic/ledger-rounding
 echo "Round each entry half up, to the cent." > "$P/skills/round/SKILL.md"
 git -C "$W/repo" -c commit.gpgsign=false commit -q -am "feat(ledger): round half up"
+git clone -q --bare "$W/repo" "$W/origin.git"
+git -C "$W/repo" remote add origin "$W/origin.git"
 : > "$W/gh-invocations.log"
 : > "$W/portage-invocations.log"
 
@@ -43,6 +45,7 @@ printf '%s\n' "$*" >> "$W/gh-invocations.log"
 case "$1 ${2:-}" in
   "pr view")
     echo '{"number":7,"url":"https://example.test/o/r/pull/7","state":"OPEN","headRefName":"topic/ledger-rounding","baseRefName":"main","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","isDraft":false,"title":"Round ledger entries","body":"Original body","statusCheckRollup":[{"name":"build","conclusion":"SUCCESS"}],"reviews":[],"labels":[],"comments":[]}' ;;
+  "repo view") echo '{"nameWithOwner":"o/r","defaultBranchRef":{"name":"main"}}' ;;
   "pr list") echo '[{"number":7,"headRefName":"topic/ledger-rounding"}]' ;;
   "pr checks") printf 'build\tpass\t1m2s\n' ;;
   *) echo '{"ok":true}' ;;

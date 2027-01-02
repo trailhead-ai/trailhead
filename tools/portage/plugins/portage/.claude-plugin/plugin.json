@@ -1,5 +1,5 @@
 {
   "name": "portage",
   "version": "0.1.0",
-  "description": "File work as issues, pick them up, settle them and get PRs merged: issue filing, pickup and settling, plugin eval runs, and merge ordering for a camp group."
+  "description": "File work as issues, pick them up, settle them and get PRs merged: issue filing, pickup and settling, plugin eval runs, merge ordering for a camp group, and following a merge until main is green."
 }

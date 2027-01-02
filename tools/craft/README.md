@@ -83,6 +83,7 @@ Filing work as issues, picking an issue up and merging live in the sibling [port
 | Keep work for later in the issue tracker | `/portage:file` |
 | Start from an issue | `/portage:pickup` |
 | Merge a PR | `/portage:merge` |
+| Check that main is green after a merge | `/portage:escort` |
 | Close an issue whose work is done | `/portage:settle` |
 | Resume a shelved session | camp session-resume (`claude -r <slug>`) |
 
