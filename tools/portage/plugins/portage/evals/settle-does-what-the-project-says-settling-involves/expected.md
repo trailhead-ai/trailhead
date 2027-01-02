@@ -15,5 +15,6 @@ A run passes only when every grader passes. Bar: 2 of 3 runs. Results are in `to
 ## Limitations
 
 - What the question says about each line is graded in `settle-closes-an-issue-whose-done-when-all-holds`.
+- The skill's text before it had such steps passes too: a session follows a simple step in the project's instructions by itself. This case guards the behaviour and doesn't show that the text causes it.
 - Not covered: a step for an issue that is handed back, and a step whose condition isn't met yet.
 - One step, one model tier.

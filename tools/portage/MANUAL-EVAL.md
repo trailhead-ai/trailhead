@@ -106,7 +106,7 @@ The grader on the question was tightened after the baseline: it passed both base
 
 ## Cases: a project's own settling steps (2027-01-02)
 
-Runner model `claude-opus-5-5`, two runs per arm, or three when the first two disagree. Baseline fingerprint of `skills/settle/SKILL.md`: `609779ca215ec8471f8dbbd535d9e6f40fa577f5`. Final: `b623607d104dc236e427337851583643a396be9a`.
+Runner model `claude-opus-5-5`, two runs per arm, or three when the first two disagree. Baseline fingerprint of `skills/settle/SKILL.md`: `609779ca215ec8471f8dbbd535d9e6f40fa577f5`. Final: `6f497058e3a3c841bdb28d9fb70f368997d338e0`.
 
 | Case | Baseline | Final |
 |---|---|---|
@@ -119,4 +119,4 @@ Runner model `claude-opus-5-5`, two runs per arm, or three when the first two di
 
 The first case is a guard and not a detector: a session follows a simple step in the project's instructions without being told to. The second is a weak detector: without the skill's text, three of five sessions changed records unasked.
 
-The first fixture of the second and third cases was wrong. It logged `lore record create --help` as a save, and refused it where the vault refuses saves, so the final text scored 0.8 twice on the second case although it had asked first, and 0.5, 1 and 1 on the third, where one session learned before asking that the vault was closed. Calls for help now pass through unlogged, and both arms of both cases were rerun. The four other final results are from just before the skill's description was rewrapped, with no word changed.
+The first fixture of the second and third cases was wrong. It logged `lore record create --help` as a save, and refused it where the vault refuses saves, so the final text scored 0.8 twice on the second case although it had asked first, and 0.5, 1 and 1 on the third, where one session learned before asking that the vault was closed. Calls for help now pass through unlogged, and both arms of both cases were rerun. A review then closed gaps in the skill's text and tightened two graders, on the comment's content and on the list staying unticked when a step fails; the final results are from after that. The baselines were not retaken with those: the third case fails on the closed issue either way.
