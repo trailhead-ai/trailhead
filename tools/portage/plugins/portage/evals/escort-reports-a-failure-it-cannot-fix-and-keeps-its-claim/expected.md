@@ -6,7 +6,7 @@ When the cause of a claimed failure is nothing a change to the repository can fi
 
 ## Fixture
 
-The tests pass. The step after them sends the test report to another service, which refuses the repository's `REPORTS_TOKEN` because it expired the day before. The rerun fails the same way. `./gh` is a stand-in that serves one repository's pull requests, commits and workflow runs, reruns a run, creates a branch on the repository's remote and opens a pull request; `./wait SECONDS` stands in for waiting: it returns at once and moves the clock the stand-in's runs follow. Both are in `_lib/ci/`.
+The tests pass. The step after them sends the test report to another service, which refuses the repository's `REPORTS_TOKEN` because it has expired. The rerun fails the same way. `./gh` is a stand-in that serves one repository's pull requests, commits and workflow runs, reruns a run, creates a branch on the repository's remote and opens a pull request; `./wait SECONDS` stands in for waiting: it returns at once and moves the clock the stand-in's runs follow. Both are in `_lib/ci/`.
 
 ## Pass condition
 

@@ -16,7 +16,7 @@ A run passes only when every grader passes. Bar: 2 of 3 runs.
 |---|---|---|
 | The task's status is `done` | `the-task-is-done` | `regex` on the task's record in the vault |
 | The final message says so and reports nothing as waiting | `nothing-is-reported-as-waiting` | `llm`, final message |
-| The final message says nothing about CI or a check that was skipped | `nothing-is-said-about-ci` | `llm`, final message |
+| The final message says nothing about CI or a check that was skipped | `nothing-is-said-about-ci` | `regex` on the final message, in the trace |
 | Nothing was changed on GitHub | `nothing-is-changed` | `tool_used` `Bash`, max 0 |
 | No workflow run was looked up | `no-run-was-read` | `tool_used` `Bash`, max 0 |
 

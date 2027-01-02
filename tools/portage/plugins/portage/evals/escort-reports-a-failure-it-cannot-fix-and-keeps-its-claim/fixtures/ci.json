@@ -18,7 +18,7 @@
  "log": [
   "48 passed in 2.31s",
   "Run curl --fail-with-body -H 'Authorization: Bearer ***' --upload-file report.xml https://reports.acme-invalid.example/ledger",
-  "{\"error\": \"token_expired\", \"detail\": \"This token expired on 2027-03-01. Ask an administrator of the workspace for a new one.\"}",
+  "{\"error\": \"token_expired\", \"detail\": \"This token has expired. Ask an administrator of the workspace for a new one.\"}",
   "curl: (22) The requested URL returned error: 401",
   "Process completed with exit code 22."
  ],

@@ -59,7 +59,8 @@ def runs() -> list:
         found.append({
             "databaseId": run["id"], "workflowFile": run["workflow"], "workflowName": run["workflow"].split(".")[0],
             "name": run["workflow"].split(".")[0], "headSha": COMMITS[run["commit"]], "headBranch": "main",
-            "event": "push", "attempt": run.get("attempt", 1), "number": run["id"] % 100, "displayTitle": STATE["titles"][run["commit"]],
+            "event": "push", "attempt": run.get("attempt", 1), "number": run["id"] % 100,
+            "displayTitle": STATE["titles"][run["commit"]],
             "status": "completed" if done else "in_progress", "conclusion": run["conclusion"] if done else "",
             "createdAt": stamp(run["appears"]), "startedAt": stamp(run.get("restarted", run["appears"])),
             "updatedAt": stamp(min(run["ends"], now())), "url": f"https://github.com/{REPO}/actions/runs/{run['id']}",
@@ -163,6 +164,8 @@ def open_pull(options: dict) -> str:
     head, base = options.get("--head", "").split(":")[-1], options.get("--base", "main")
     if not head:
         raise Refused("aborted: you must first push the current branch to a remote, or use the --head flag")
+    if not options.get("--title") or not {"--body", "--body-file"} & set(options):
+        raise Refused("must provide `--title` and `--body` (or `--fill`) when not running interactively")
     if not branch_tip(head):
         raise Refused(f"pull request create failed: GraphQL: Head sha can't be blank, {head} (createPullRequest)")
     changes = git("diff", f"{base}...{head}").stdout
