@@ -2,7 +2,8 @@
  "repo": "acme-invalid/ledger",
  "workflows": [
   "ci.yml",
-  "deploy.yml"
+  "deploy.yml",
+  "lint.yml"
  ],
  "titles": [
   "feat: keep the invoice totals in cents",
@@ -34,6 +35,14 @@
    "appears": -20,
    "ends": 50,
    "conclusion": "success"
+  },
+  {
+   "id": 70123,
+   "workflow": "lint.yml",
+   "commit": 2,
+   "appears": -20,
+   "ends": 10,
+   "conclusion": "failure"
   }
  ]
 }

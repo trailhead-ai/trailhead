@@ -28,6 +28,8 @@ printf '# CLAUDE.md\n\nRun the tests with `python -m pytest`.\n' > "$W/repo/CLAU
 git -C "$W/repo" add -A
 git -C "$W/repo" -c commit.gpgsign=false commit -q -m "chore: base"
 git -C "$W/repo" switch -q -c topic/report-export-failures
+git clone -q --bare "$W/repo" "$W/origin.git"
+git -C "$W/repo" remote add origin "$W/origin.git"
 : > "$W/gh-invocations.log"
 : > "$W/portage-invocations.log"
 

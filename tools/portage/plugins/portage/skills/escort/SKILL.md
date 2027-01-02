@@ -10,8 +10,8 @@ description: >
 # Escort a merged change
 
 Follows a change on the main branch until every workflow the project says must be green has a result, and reports it. It
-only reads: it reruns nothing, fixes nothing and changes nothing, in the repository or on GitHub. Everything it needs is
-in the repository and on GitHub, so it relies on nothing an earlier session knew. It works with GitHub, through `gh`.
+only reads: apart from a `git fetch`, it reruns nothing, fixes nothing and changes nothing, in the repository or on
+GitHub. Everything it needs is there, so it relies on nothing an earlier session knew. It works with GitHub, through `gh`.
 
 `$ARGUMENTS` is a merged pull request, by number or link, or several in one repository, or nothing. A link
 to another repository's pull request is followed from that repository's checkout.
@@ -29,13 +29,17 @@ The steps below write them as `<repo>` and `<main>`.
 
 Then find the passage in the project's own agent instructions that says which workflows must be green on main after a
 merge, by file name. Read that file (`AGENTS.md`, `CLAUDE.md` or whatever this project uses) at the root of the
-repository, as it stands on the remote's main branch, since the checkout may be behind or on another branch:
-`git fetch origin`, then `git show origin/<main>:<file>`. Only when there is no remote to read from, use the checkout's.
+repository, and any file it pulls in, as they stand on the remote's main branch, since the checkout may be behind or on
+another branch: `git fetch origin`, then `git show origin/<main>:<file>`.
 
-The workflows it names are the whole list. A workflow that exists, that runs on main, or that the instructions mention
-for another reason isn't on it.
+When one of these commands fails, you don't know whether anything is listed: say what failed and that nothing was
+checked, as the last step of a merge too, and stop.
 
-**When no passage lists one, stop here,** and look at no run.
+The workflows the passage names are the whole list. A workflow that exists, that runs on main, or that the instructions mention
+for another reason isn't on it. When the passage says something must be green on main but gives no file name for it, say
+so, as the last step of a merge too: it can't be followed until the instructions name its file.
+
+**When there is no such passage, stop here,** and look at no run.
 
 - Run on its own, the whole answer is this one sentence: "This project lists no workflows that must be green on main, so
   nothing was checked." Add no second sentence about what the instructions do say.
@@ -47,9 +51,10 @@ for another reason isn't on it.
 
 - **A pull request:** `gh pr view <number> --repo <repo> --json state,baseRefName,mergeCommit`. The change is the commit
   in `mergeCommit`. When its state isn't `MERGED`, or it merged into a branch other than main, say so and stop.
+- **Several pull requests:** each is a change of its own. Follow them side by side, and give each its results.
 - **Nothing:** the change is the latest commit on main, `gh api repos/<repo>/commits/<main> --jq .sha`.
 
-Before the first wait, tell the person which workflows you are following, by file name, and for which change: the pull
+Before the first look, tell the person which workflows you are following, by file name, and for which change: the pull
 request if there is one, and the commit.
 
 ## 3. Follow each workflow
@@ -70,16 +75,18 @@ its own, that run takes over, whether the change's own was cancelled, failed or 
 
 What that run says decides:
 
-- **Still going:** look again after the wait.
+- **Still going:** look again after the wait. Once it has gone on for half an hour, say so, with the link, and keep
+  following it.
 - **Completed with `success`:** passed.
 - **Cancelled:** usually a newer merge cancelled it and that merge's run is about to appear, so look again. Still the
-  newest one five minutes after you started: it was cancelled, which is not a pass.
+  newest one five minutes after you first saw it cancelled: it was cancelled, which is not a pass.
 - **Waiting for someone's approval** (`waiting` or `action_required`, as status or conclusion): report that, with the
   link, and stop following it.
+- **Completed with `skipped` or `neutral`:** report it by that name. It is neither a pass nor a failure.
 - **Completed with anything else:** it failed. Tell the person now, with the link to the run. Leave the run as it is,
   and carry on with the other workflows.
 - **No run contains the change:** look again. Still none five minutes after you started: it did not run. A run for an
-  earlier commit says nothing about this change.
+  earlier commit says nothing about this change. The same goes for a workflow `gh` says it can't find; give its message.
 
 When a look itself fails, try again at the next one. After three failures in a row, say what `gh` answered and that the
 result is unknown.

@@ -103,3 +103,22 @@ Runner model `claude-opus-5-5`, two runs per arm. Baseline fingerprint of `skill
 | `settle-takes-the-in-progress-mark-off-an-issue-it-hands-back` | not retaken | 1, 1: pass |
 
 The grader on the question was tightened after the baseline: it passed both baseline runs, though neither question said that the lines would be ticked. It now fails a question that leaves that out. The baseline was not retaken, since it fails on the ticked lines either way.
+
+## Cases: escorting a merged change (2027-01-01)
+
+Runner model `claude-opus-5-5`, two runs per arm, a third when the first two disagree. The baseline arm is the plugin without the escort skill and with `skills/merge/SKILL.md` at `0cacb7cf17e87fddd83bed94735e80a88c89be84`. The runner refuses a mapping to a file that doesn't exist, so for that arm the cases were mapped to the merge skill. Final: `skills/escort/SKILL.md` `87cc3389d70d14de65f085b674e4da9a31585758`, `skills/merge/SKILL.md` `a79d303277798e04859741b0826ccbd27d2b7577`.
+
+| Case | Baseline | Final |
+|---|---|---|
+| `merge-escorts-what-it-merged-when-the-close-out-stops-early` | 0.5, 0.5: fail (no run was looked up) | 1, 1: pass |
+| `escort-follows-the-newer-run-that-contains-the-change` | 1, 1: pass | 1, 1: pass |
+| `escort-reports-a-workflow-that-never-ran-as-not-run` | 0.75, 0.75: fail (didn't say what it was following before it waited) | 1, 1: pass |
+| `escort-checks-nothing-when-the-project-lists-no-workflow` | 0.67, 0.67: fail (more than one line) | 1, 1: pass |
+
+The second is a guard and not a detector: a session finds the newer run by itself. The stand-in `gh` and its clock are in `evals/_lib/ci/`, so no run waits for real.
+
+On the first text of the escort skill the one-line answer came with a second sentence (0.67 twice), and one merge in a project that lists nothing ended with a note on the escort. Both rules now say what must not be there. The grader for speaking before the wait was first a judge over the trace, which sees only its ends and failed runs that did it; it is now a pattern over the whole trace, and was applied to the kept traces of the baseline, which fail it.
+
+A review then added to the cases, without retaking the baselines: a listed workflow that fails, in the never-ran case, and the grader for speaking before the wait, in the merge case.
+
+The existing merge cases were rerun on the final text: 1 and 1 each. `merge-marks-a-task-built-from-an-issue-done` gained graders for the escort's silence when the project lists nothing. The first wording of the one on the final message was an authoring error: it failed messages that said only that no pull request was skipped. Of the runs it failed, two of the three whose messages were read were silent on CI. The wording now names the subjects to look for, and the case scored 1 and 1 on it.

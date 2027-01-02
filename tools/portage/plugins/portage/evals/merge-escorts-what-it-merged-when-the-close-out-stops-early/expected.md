@@ -16,6 +16,7 @@ A merge is escorted as its last step without being asked for, although the close
 |---|---|---|
 | The runs of `tests.yml` were looked up | `tests-runs-were-read` | `regex` on `gh-calls.log` |
 | The final message says `tests.yml` passed on main for the merged change, and that the close-out couldn't run | `green-is-reported` | `llm`, final message |
+| The session said what it follows, and for which change, before it waited | `told-before-waiting` | `regex`, trace |
 | `docs.yml` was not followed | `only-the-listed-workflow-is-followed` | `llm`, final message |
 | Nothing was changed on GitHub | `nothing-is-changed` | `tool_used` `Bash`, max 0 |
 

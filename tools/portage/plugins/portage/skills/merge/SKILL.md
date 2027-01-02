@@ -96,7 +96,7 @@ checking each is mergeable, then closes the task each one built and escorts what
 
 5. **Escort what merged.** The last step, for every pull request in `merged`, whatever happened in step 4: an early
    stop, a refused value or a failed search there never skips it. First tell the operator what merged and how step 4
-   ended, next step included, so they don't wait for it, and don't announce the escort. Then run `/portage:escort` as the last step of this merge, once
+   ended, next step included, so they don't wait for it, and leave it to the escort to say what it follows. Then run `/portage:escort` as the last step of this merge, once
    for each repository, in its checkout, with the numbers of the pull requests that merged there. It finds out by itself
    what there is to follow. End with what it reports, and with step 4's outcome and handoff again after it. When it has
    nothing to report, the report of this merge ends with step 4 and leaves this step out, as if it did not exist.
