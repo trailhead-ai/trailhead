@@ -25,7 +25,8 @@ until main is green.
 - **Escort:** `/portage:escort` goes with a merged pull request, or with main's latest commit when you name none, until
   every workflow your project says must be green has a result on main, then reports each one. Every `/portage:merge` ends
   with it. It follows a later merge's run when that one contains the change, and a workflow that never started is
-  reported as not run. It works with GitHub, changes nothing, and ends with the session. With no workflow
+  reported as not run. [A failure](#when-main-fails) is rerun once, then gets a pull request with a fix, or a report of
+  why there is none. It works with GitHub, and ends with the session. With no workflow
   [named](#naming-what-must-be-green), it does nothing.
 
 (`trailhead install` selects the individual subagents/skills below by name; the default installs them all.)
@@ -79,6 +80,22 @@ In the project's agent instructions (`CLAUDE.md`, for example), on its main bran
 after a merge by its file name: "After a merge, CI on main must be green. The workflow that shows it is `tests.yml`." The
 escort follows exactly those, so a workflow you leave out is never looked at. Each has to run on pushes to main.
 
+### When main fails
+
+The escort has the failed jobs rerun, once per run however many sessions are watching. When they fail again, it claims
+the failure by creating a branch on GitHub named after the workflow's file, `fix-main/tests` for `tests.yml`, so that only
+one session works on it. It then works in a checkout of its own, and ends with one of these:
+
+- **A pull request from that branch with a fix.** It is never merged without your word. `/portage:merge` deletes the
+  branch when it merges the fix.
+- **A report of what it found and why it stopped.** The branch stays.
+
+As long as the branch exists, every escort leaves failures of that workflow alone and tells you they are claimed, an
+unrelated failure included. Delete the branch (`git push origin --delete fix-main/tests`) once you have dealt with the
+failure, when you merged or closed the fix some other way, or when the session that claimed it is gone.
+
+A run that was cancelled, timed out or waits for approval is reported and left as it is.
+
 ## Commands
 
 | Command | What it does |
@@ -87,7 +104,7 @@ escort follows exactly those, so a workflow you leave out is never looked at. Ea
 | `/portage:pickup` | Claim an issue, turn it into a task, mark it in progress, and hand it to craft |
 | `/portage:settle` | Check an issue's Done when against the project, do your project's own settling steps, then close it or hand it back |
 | `/portage:merge` | Merge the open PRs in dependency order, leaving each repo on its branch, then escort what merged |
-| `/portage:escort` | Follow a merged PR, or main's latest commit, until the workflows your project names are green on main |
+| `/portage:escort` | Follow a merged PR, or main's latest commit, until the workflows your project names are green on main, and try to fix one that fails |
 | `portage eval start|wait` | Run named eval cases of a plugin and read their verdicts |
 
 ## Configuration

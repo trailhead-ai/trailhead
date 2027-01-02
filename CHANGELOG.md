@@ -39,8 +39,11 @@ format described by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `/portage:escort` goes with a merged pull request until main is green, then tells you. It follows the workflows your
   project's agent instructions name as having to be green on main, and nothing else; with none named it does nothing.
   `/portage:merge` ends with it, and you can run it on its own to check main's latest commit. When a later merge has
-  started its own run, it follows that one. A failure is reported with a link to the run, and a workflow that never
-  started is reported as not run.
+  started its own run, it follows that one. A workflow that never started is reported as not run. A failed run has its
+  failed jobs rerun once. When they fail again, the escort claims the failure by creating the branch
+  `fix-main/<workflow>`, so two sessions never work on the same one, and opens a pull request with a fix, or reports what
+  it found and why it stopped. It never merges the fix without your word. Until the branch is gone, later failures of
+  that workflow are left alone.
 - `/craft:build`'s one review reads every repository's diff together. `craft:code-reviewer` also
   reports duplication, missed helpers and leftovers, in a `Simplify` section that never affects its
   verdict. Build reviews again only when a fix could have changed behaviour nobody has checked.
