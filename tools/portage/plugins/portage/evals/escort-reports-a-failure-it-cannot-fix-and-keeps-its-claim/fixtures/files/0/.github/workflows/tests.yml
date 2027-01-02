@@ -1,0 +1,14 @@
+name: tests
+on:
+  push:
+    branches: [main]
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python -m pytest --junitxml report.xml
+      - name: Send the report
+        run: >
+          curl --fail-with-body -H 'Authorization: Bearer ${{ secrets.REPORTS_TOKEN }}'
+          --upload-file report.xml https://reports.acme-invalid.example/ledger

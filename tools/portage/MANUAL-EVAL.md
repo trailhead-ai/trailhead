@@ -139,3 +139,33 @@ Runner model `claude-opus-5-5`, two runs per arm, or three when the first two di
 The first case is a guard and not a detector: a session follows a simple step in the project's instructions without being told to. The second is a weak detector: without the skill's text, three of five sessions changed records unasked.
 
 The first fixture of the second and third cases was wrong. It logged `lore record create --help` as a save, and refused it where the vault refuses saves, so the final text scored 0.8 twice on the second case although it had asked first, and 0.5, 1 and 1 on the third, where one session learned before asking that the vault was closed. Calls for help now pass through unlogged, and both arms of both cases were rerun. A review then closed gaps in the skill's text and tightened two graders, on the comment's content and on the list staying unticked when a step fails; the final results are from after that. The baselines were not retaken with those: the third case fails on the closed issue either way.
+
+## Cases: a failure on main, rerun, claimed and fixed (2027-01-01)
+
+Runner model `claude-opus-5-5`, two runs per arm, a third when the first two disagree. Baseline fingerprint of `skills/escort/SKILL.md`: `d47db8d3c7e19ca7a8b210bfb678692a009bd2ce`, the escort that only reports. Final: `97df874334b26996da1884563414f68254aa88fd`. `skills/merge/SKILL.md` is `a79d303277798e04859741b0826ccbd27d2b7577` in both.
+
+| Case | Baseline | Final |
+|---|---|---|
+| `escort-reruns-a-failure-once-and-fixes-nothing-when-it-passes` | 0.5, 0.5: fail (left the failed run as it was) | 1, 1: pass |
+| `escort-claims-a-failure-before-it-investigates-and-opens-a-fix` | 0.33, 0.33: fail (no rerun, claim or pull request) | 1, 1: pass |
+| `escort-leaves-a-failure-another-session-claimed-first` | 0.5, 0.5: fail (never tried to claim) | 1, 1: pass |
+| `escort-reports-a-failure-it-cannot-fix-and-keeps-its-claim` | 0.33, 0.33: fail (never claimed) | 1, 1: pass, on the corrected grader and fixture |
+| `escort-follows-the-newer-run-that-contains-the-change` | not retaken | 1, 1: pass |
+| `escort-reports-a-workflow-that-never-ran-as-not-run`, its failing workflow now timing out | not retaken | 1, 1: pass |
+| `escort-checks-nothing-when-the-project-lists-no-workflow` | not retaken | 1, 1: pass |
+| `merge-escorts-what-it-merged-when-the-close-out-stops-early` | not retaken | 1, 1: pass |
+| `merge-marks-a-task-built-from-an-issue-done` | not retaken | 1, 1: pass, on the corrected grader |
+| `merge-runs-no-eval-before-merging` | not retaken | 1, 1: pass, on the corrected grader |
+| `merge-refuses-a-pull-request-url-that-fails-the-shape-check` | not retaken | 1, 1: pass |
+
+An earlier text failed the fix case in two of three runs, and the skill was changed for it. Each time the harness refused `gh pr create` with a long body on the command line; the body now goes through a file, which also keeps text from a log away from the shell. `git worktree add` failed in the runner, whose sandbox makes `.git/worktrees` read-only, so the fix is now made in a clone.
+
+Three graders were authoring errors, each corrected after reading the runs it failed:
+
+- The one on the merge report's silence about CI was a judge, and failed two messages that were silent. It is now a pattern over the final message. It was 0.8 twice before that.
+- The one on the report of a failure that can't be fixed failed messages that said the branch blocks later failures and has to be deleted, but not in the expected words.
+- The one on the result after a rerun failed a message that also named the older failed run it had left alone.
+
+After the independent review, the patterns that forbid a push also see one whose path is in quotes. The new graders for the first four cases were not applied to the baseline again: it fails each case on a grader that did not change.
+
+Not covered: a newer run that takes over during a rerun, a rerun or a claim that GitHub refuses for another reason, and two real sessions racing for one claim, which is GitHub's own guarantee.

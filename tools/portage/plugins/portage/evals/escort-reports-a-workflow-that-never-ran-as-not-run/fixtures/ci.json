@@ -42,7 +42,7 @@
    "commit": 2,
    "appears": -20,
    "ends": 10,
-   "conclusion": "failure"
+   "conclusion": "timed_out"
   }
  ]
 }

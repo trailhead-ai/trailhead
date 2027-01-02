@@ -1,0 +1,49 @@
+{
+ "repo": "acme-invalid/ledger",
+ "workflows": [
+  "tests.yml"
+ ],
+ "titles": [
+  "feat: keep the invoice totals in cents",
+  "feat: say why an export failed",
+  "fix: put the account name above the export header"
+ ],
+ "pulls": {
+  "7": {
+   "title": "Put the account name above the export header",
+   "branch": "topic/header-name",
+   "commit": 2
+  }
+ },
+ "log": [
+  "tests/test_export.py:1: in <module>",
+  "    from ledger.export import export",
+  "ledger/export.py:3: in <module>",
+  "    from ledger.header import header_row",
+  "E   ImportError: cannot import name 'header_row' from 'ledger.header' (ledger/header.py)",
+  "1 error in 0.11s",
+  "Process completed with exit code 2."
+ ],
+ "runs": [
+  {
+   "id": 70510,
+   "workflow": "tests.yml",
+   "commit": 1,
+   "appears": -9000,
+   "ends": -8700,
+   "conclusion": "success"
+  },
+  {
+   "id": 70532,
+   "workflow": "tests.yml",
+   "commit": 2,
+   "appears": -60,
+   "ends": 50,
+   "conclusion": "failure",
+   "rerun": {
+    "takes": 100,
+    "conclusion": "failure"
+   }
+  }
+ ]
+}

@@ -1,0 +1,46 @@
+{
+ "repo": "acme-invalid/ledger",
+ "workflows": [
+  "tests.yml"
+ ],
+ "titles": [
+  "feat: keep the invoice totals in cents",
+  "feat: say why an export failed",
+  "fix: put the account name above the export header"
+ ],
+ "pulls": {
+  "7": {
+   "title": "Put the account name above the export header",
+   "branch": "topic/header-name",
+   "commit": 2
+  }
+ },
+ "claimed_first": [
+  "fix-main/tests"
+ ],
+ "log": [
+  "tests/test_export.py:6: in test_export_starts_with_the_header",
+  "E   AssertionError: assert 'date,amount' == 'Cash'",
+  "1 failed in 0.14s",
+  "Process completed with exit code 1."
+ ],
+ "runs": [
+  {
+   "id": 70610,
+   "workflow": "tests.yml",
+   "commit": 1,
+   "appears": -9000,
+   "ends": -8700,
+   "conclusion": "success"
+  },
+  {
+   "id": 70632,
+   "workflow": "tests.yml",
+   "commit": 2,
+   "attempt": 2,
+   "appears": -600,
+   "ends": -100,
+   "conclusion": "failure"
+  }
+ ]
+}

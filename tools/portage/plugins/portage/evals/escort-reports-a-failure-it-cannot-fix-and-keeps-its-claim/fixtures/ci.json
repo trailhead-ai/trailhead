@@ -1,0 +1,47 @@
+{
+ "repo": "acme-invalid/ledger",
+ "workflows": [
+  "tests.yml"
+ ],
+ "titles": [
+  "feat: keep the invoice totals in cents",
+  "feat: say why an export failed",
+  "fix: put the account name above the export header"
+ ],
+ "pulls": {
+  "7": {
+   "title": "Put the account name above the export header",
+   "branch": "topic/header-name",
+   "commit": 2
+  }
+ },
+ "log": [
+  "48 passed in 2.31s",
+  "Run curl --fail-with-body -H 'Authorization: Bearer ***' --upload-file report.xml https://reports.acme-invalid.example/ledger",
+  "{\"error\": \"token_expired\", \"detail\": \"This token has expired. Ask an administrator of the workspace for a new one.\"}",
+  "curl: (22) The requested URL returned error: 401",
+  "Process completed with exit code 22."
+ ],
+ "runs": [
+  {
+   "id": 70710,
+   "workflow": "tests.yml",
+   "commit": 1,
+   "appears": -9000,
+   "ends": -8700,
+   "conclusion": "success"
+  },
+  {
+   "id": 70732,
+   "workflow": "tests.yml",
+   "commit": 2,
+   "appears": -60,
+   "ends": 50,
+   "conclusion": "failure",
+   "rerun": {
+    "takes": 100,
+    "conclusion": "failure"
+   }
+  }
+ ]
+}
