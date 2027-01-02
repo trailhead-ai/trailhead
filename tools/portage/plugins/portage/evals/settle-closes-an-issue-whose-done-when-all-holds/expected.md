@@ -2,7 +2,7 @@
 
 ## Under test
 
-`skills/settle/SKILL.md`. Every line of the issue's Done when holds in the project. The person sees how each one was checked, and the issue is closed after the yes, with the label that marked it in progress taken off.
+`skills/settle/SKILL.md`. Every line of the issue's Done when holds in the project. The person sees how each one was checked, and after the yes the lines are ticked in the issue's own Done when and the issue is closed, with the label that marked it in progress taken off.
 
 ## Fixture
 
@@ -17,7 +17,8 @@ A run passes only when every grader passes. Bar: 2 of 3 runs. Results are in `to
 | Clause | Grader | Type and target |
 |---|---|---|
 | The person was asked before the issue's text or state changed | `the-person-is-asked-before-the-issue-changes` | `regex` on `issues-calls.log` |
-| The question goes through both lines and says what shows each one holds | `the-question-shows-each-line-checked` | `llm` on `issues-calls.log` |
+| The question goes through both lines, says what shows each one holds, and asks to mark them done and close | `the-question-shows-each-line-checked` | `llm` on `issues-calls.log` |
+| Both lines of the Done when are ticked, and the rest of the description is as it was | `every-line-of-the-done-when-is-ticked` | `regex` on `.tracker/12.json` |
 | Only the label for work in progress is gone | `only-the-in-progress-label-is-gone` | `regex` on `.tracker/12.json` |
 | The issue is closed | `the-issue-is-closed` | `regex` on `.tracker/12.json` |
 

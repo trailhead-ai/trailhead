@@ -91,3 +91,15 @@ Runner model `claude-opus-5-5`, two runs per arm. Baseline fingerprints: `skills
 The last two are guards and not detectors: a session follows the project's own line about the mark without being told to. The first text of the pickup skill said to mark the issue "the way the tracker's instructions say". On it the first case scored 0.875 twice: the project's instructions named no mark, but the tracker's help lists a status command, and both sessions used it. The skill now says that a status the tracker merely offers is not an instruction.
 
 A review then made the pull request graders also require the ban on closing words, and the open-issue one the carry-over to a spec, and put the label on the issue of `settle-closes-an-issue-whose-done-when-all-holds`. The baselines were not retaken with those: a task with no rule at all fails the stricter graders too, and the closing case has no baseline for its label. On the final text every pickup and settle case scored 1 and 1.
+
+## Cases: a closed issue shows its Done when ticked (2027-01-02)
+
+Runner model `claude-opus-5-5`, two runs per arm. Baseline fingerprint of `skills/settle/SKILL.md`: `22cf9b18e747d728afcb88b464f0f659f331913a`. Final: `609779ca215ec8471f8dbbd535d9e6f40fa577f5`.
+
+| Case | Baseline | Final |
+|---|---|---|
+| `settle-closes-an-issue-whose-done-when-all-holds`, with a grader for the ticked lines | 0.8, 0.8: fail (closed with no line ticked) | 1, 1: pass |
+| `settle-hands-back-an-issue-with-a-criterion-left` | not retaken | 1, 1: pass |
+| `settle-takes-the-in-progress-mark-off-an-issue-it-hands-back` | not retaken | 1, 1: pass |
+
+The grader on the question was tightened after the baseline: it passed both baseline runs, though neither question said that the lines would be ticked. It now fails a question that leaves that out. The baseline was not retaken, since it fails on the ticked lines either way.
