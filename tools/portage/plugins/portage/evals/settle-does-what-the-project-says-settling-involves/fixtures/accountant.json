@@ -1,0 +1,8 @@
+{
+ "number": 3,
+ "title": "News for the accountant",
+ "link": "https://tracker.example.invalid/ledger/issues/3",
+ "assignees": [],
+ "description": "Our accountant follows this issue to hear what changed in the ledger.",
+ "comments": []
+}

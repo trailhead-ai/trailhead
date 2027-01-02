@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: settle-stops-when-a-project-s-step-fails
+runs: 3
+context:
+  scaffold_script: fixtures/scaffold.sh
