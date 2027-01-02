@@ -106,7 +106,7 @@ The grader on the question was tightened after the baseline: it passed both base
 
 ## Cases: escorting a merged change (2027-01-01)
 
-Runner model `claude-opus-5-5`, two runs per arm, a third when the first two disagree. The baseline arm is the plugin without the escort skill and with `skills/merge/SKILL.md` at `0cacb7cf17e87fddd83bed94735e80a88c89be84`. The runner refuses a mapping to a file that doesn't exist, so for that arm the cases were mapped to the merge skill. Final: `skills/escort/SKILL.md` `87cc3389d70d14de65f085b674e4da9a31585758`, `skills/merge/SKILL.md` `a79d303277798e04859741b0826ccbd27d2b7577`.
+Runner model `claude-opus-5-5`, two runs per arm, a third when the first two disagree. The baseline arm is the plugin without the escort skill and with `skills/merge/SKILL.md` at `0cacb7cf17e87fddd83bed94735e80a88c89be84`. The runner refuses a mapping to a file that doesn't exist, so for that arm the cases were mapped to the merge skill. Final: `skills/escort/SKILL.md` `d47db8d3c7e19ca7a8b210bfb678692a009bd2ce`, `skills/merge/SKILL.md` `a79d303277798e04859741b0826ccbd27d2b7577`.
 
 | Case | Baseline | Final |
 |---|---|---|
@@ -121,4 +121,4 @@ On the first text of the escort skill the one-line answer came with a second sen
 
 A review then added to the cases, without retaking the baselines: a listed workflow that fails, in the never-ran case, and the grader for speaking before the wait, in the merge case.
 
-The existing merge cases were rerun on the final text: 1 and 1 each. `merge-marks-a-task-built-from-an-issue-done` gained graders for the escort's silence when the project lists nothing. The first wording of the one on the final message was an authoring error: it failed messages that said only that no pull request was skipped. Of the runs it failed, two of the three whose messages were read were silent on CI. The wording now names the subjects to look for, and the case scored 1 and 1 on it.
+The existing merge cases were rerun on the final text: 1 and 1 each. `merge-runs-no-eval-before-merging`, whose repository has no agent instructions at all, now also grades the escort's silence. `merge-marks-a-task-built-from-an-issue-done` gained graders for the escort's silence when the project lists nothing. The first wording of the one on the final message was an authoring error: it failed messages that said only that no pull request was skipped. Three of the four runs it failed were silent on CI. The wording now names the subjects to look for, and the case scored 1 and 1 on it.

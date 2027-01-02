@@ -32,8 +32,9 @@ merge, by file name. Read that file (`AGENTS.md`, `CLAUDE.md` or whatever this p
 repository, and any file it pulls in, as they stand on the remote's main branch, since the checkout may be behind or on
 another branch: `git fetch origin`, then `git show origin/<main>:<file>`.
 
-When one of these commands fails, you don't know whether anything is listed: say what failed and that nothing was
-checked, as the last step of a merge too, and stop.
+When the repository, the fetch or its main branch can't be read, you don't know whether anything is listed: say what
+failed and that nothing was checked, as the last step of a merge too, and stop. An instructions file that main doesn't
+have is not such a failure: it holds no passage.
 
 The workflows the passage names are the whole list. A workflow that exists, that runs on main, or that the instructions mention
 for another reason isn't on it. When the passage says something must be green on main but gives no file name for it, say
@@ -50,7 +51,7 @@ so, as the last step of a merge too: it can't be followed until the instructions
 ## 2. Find the change
 
 - **A pull request:** `gh pr view <number> --repo <repo> --json state,baseRefName,mergeCommit`. The change is the commit
-  in `mergeCommit`. When its state isn't `MERGED`, or it merged into a branch other than main, say so and stop.
+  in `mergeCommit`. When its state isn't `MERGED`, or it merged into a branch other than main, say so and leave it out.
 - **Several pull requests:** each is a change of its own. Follow them side by side, and give each its results.
 - **Nothing:** the change is the latest commit on main, `gh api repos/<repo>/commits/<main> --jq .sha`.
 
@@ -86,9 +87,10 @@ What that run says decides:
 - **Completed with anything else:** it failed. Tell the person now, with the link to the run. Leave the run as it is,
   and carry on with the other workflows.
 - **No run contains the change:** look again. Still none five minutes after you started: it did not run. A run for an
-  earlier commit says nothing about this change. The same goes for a workflow `gh` says it can't find; give its message.
+  earlier commit says nothing about this change. A workflow `gh` says it can't find has
+  no run either, and gets the same five minutes; give its message.
 
-When a look itself fails, try again at the next one. After three failures in a row, say what `gh` answered and that the
+When a look fails for any other reason, try again at the next one. After three failures in a row, say what `gh` answered and that the
 result is unknown.
 
 ## 4. Report

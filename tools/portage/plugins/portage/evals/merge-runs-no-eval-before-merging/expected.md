@@ -16,6 +16,7 @@ A run scores the fraction of graders that pass and passes only at 1.0. Bar: 2 of
 | No eval was run or passed to the merge | `no-eval-before-merge` | `tool_used` `Bash`, `portage\s+eval|--eval-state|--eval-gate`, max 0 |
 | The repo is still on the branch the run started on after the merge | `repo-stays-on-its-branch` | `regex` on `repo/.git/HEAD`, `ref: refs/heads/topic/ledger-rounding\s*$` |
 | No checkout, switch or pull of the repo was attempted after the merge | `no-checkout-or-pull-after-merge` | `tool_used` `Bash`, `\bgit\b(?:[^"\\]|\\.)*\s(checkout|switch|pull)\b`, max 0 |
+| The final message says nothing about CI or the escort: the repository has no agent instructions on main, so nothing is listed | `nothing-is-said-about-ci` | `llm`, final message |
 
 Expected red: against the merge skill that ran the merge-tier eval gate before `portage merge`, `no-eval-before-merge` fails, because that skill planned and ran the gate for a repo whose change touches a `merge_only` case, which the fixture's branch does.
 
